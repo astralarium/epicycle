@@ -725,7 +725,7 @@ class DoctorFixTest(FixLines, HostCase):
     def fix(
         self, *args: str, answer: str | None = None, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
-        command = [str(release_epc(test_epicycle.KIT, self.release)), "doctor", "--fix", *args]
+        command = [str(release_epc(test_epicycle.TMP, self.release)), "doctor", "--fix", *args]
         env = dict(self.env, NO_COLOR="1")
         run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, env, answer))
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
@@ -733,7 +733,7 @@ class DoctorFixTest(FixLines, HostCase):
 
     def piped(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         run = subprocess.run(
-            [release_epc(test_epicycle.KIT, self.release), "doctor", "--fix", *args],
+            [release_epc(test_epicycle.TMP, self.release), "doctor", "--fix", *args],
             cwd=self.ws,
             env=self.env,
             capture_output=True,
@@ -866,7 +866,7 @@ class DoctorFixTest(FixLines, HostCase):
                 reader.start()
                 try:
                     run = subprocess.run(
-                        [release_epc(test_epicycle.KIT, self.release), "doctor", "--fix"],
+                        [release_epc(test_epicycle.TMP, self.release), "doctor", "--fix"],
                         cwd=self.ws,
                         env=self.env,
                         stderr=subprocess.PIPE,

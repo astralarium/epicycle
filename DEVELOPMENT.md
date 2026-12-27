@@ -1,6 +1,6 @@
 # Development
 
-A release's version folder, `.epicycle/<version>/`, holds this file, `LICENSE`,
+The installed package holds this file, `LICENSE`,
 `releases.json`, `bin/`, `lib/`, `skills/`, `agents/` and `blocks/`.
 Every other path of the kit that this file names is in the kit's repository.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
@@ -32,26 +32,12 @@ epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc co
 
 Then, in the workspace's `epicycle.json`, set `"version": "main"`
 and run `epc sync`.
-At the workspace's root,
-install the launcher editable from the primary checkout, with pipx:
 
-```sh
-pipx install --force --editable ./main/epicycle
-```
-
-or with uv:
-
-```sh
-uv tool install --force --editable ./main/epicycle
-```
-
-The workspace pins `main`:
-every command runs the working tree of the primary checkout, `main/epicycle`,
+There every command runs the working tree of the primary checkout, `main/epicycle`,
 and each checkout of the kit runs its own working tree's hooks
 (`kit_tree` in `lib/epicycle/launcher.py`).
-The installed `epc` runs the primary checkout's `lib/epicycle/launcher.py` too,
-so a launcher change reaches the workspace as `main` moves, with no reinstall;
-a `pyproject.toml` change needs the editable install again.
+The installed `epc` still picks the tree and serves `epc lock`.
+Where the primary checkout is missing, the installed `epc` runs, so `epc sync` clones it.
 After editing a block in `blocks/`,
 copy the block between its markers in `AGENTS.md` or the `verify` skill.
 
@@ -97,7 +83,8 @@ since the package holds only these folders.
 
 ## The consumer interface
 
-A workspace holds a project's repos and, in `.epicycle/<version>/`, the kit release it pins.
+A workspace holds a project's repos.
+The installed `epc` runs each command and hook there, and one serves every workspace of the machine.
 The user decides which repos the workspace holds, and each repo's own setup is in use.
 The workspace links each repo's skills and agents.
 `.epicycle/kit/` is the workspace's own copy of the kit's skills, agents, `core` block and `lib/`,
@@ -139,30 +126,13 @@ An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`):
-the kit's releases in `kit/<version>/`, the locks in `lock/`
-and the agents' tokens in `agent/`.
+the locks in `lock/` and the agents' tokens in `agent/`.
 `lock/check` and `lock/holder` are the check turn's.
 An empty file in `lock/workspace/`, `lock/repo/` or `lock/item/`,
 named by the SHA-256 of the lowered name,
 is the lock of the commands that write that workspace, repo, issue or PR
 (`alone` in `lib/epicycle/lock.py`).
 These files stay: a deleted one would let two commands in.
-
-The installed `epc` holds a whole release.
-It puts that release into the cache ahead of each command but `epc guard` and `epc lock`,
-so a workspace that pins it needs no download.
-A release that neither the workspace nor the cache holds comes from the index, `EPICYCLE_INDEX`.
-Behind an index that asks for a login,
-`pip install epicycle==<version>` and then one `epc` command put that release into the cache.
-Inside a workspace the release that the workspace pins runs every command and hook
-but `epc lock`, which the installed `epc` serves.
-Outside a workspace the installed release runs, and `epc init`, `clone` and `convert` pin it.
-Where the workspace that `epc clone` or `convert` joins pins another release,
-that release runs the command instead, before anything changes.
-The installed `epc` refuses a release newer than itself, before anything changes;
-only `epc guard` runs the release that the workspace pins, whatever its version.
-An `epc` installed from a checkout is no release: it runs any, and never pins itself.
-Name one, as in `epc --kit <version> init`.
 
 An adopted repo holds the items below.
 `epc install` writes a missing `core` block and `CLAUDE.md`,
@@ -227,7 +197,7 @@ and sets `minimum_version` to it where a block changes or the file has none.
 An `epc` that is no release, run from a checkout or a commit, meets every minimum,
 and its `epc install` refuses: no minimum fits the text of its blocks.
 
-The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
+The installed `epc`, the launcher, owns the machine's check turn.
 Its interface holds for every v0.2.x kit and every later launcher:
 
 - `epc lock -- <command> [<arguments>]` runs the command (an argument list, no shell)
@@ -276,13 +246,6 @@ The launcher's own, free to change with the launcher:
 
 v0.2.0's launcher holds one turn at a time per user and machine.
 
-At the workspace's root, `epc install` has the release that the workspace takes write the harness:
-it runs that release's `bin/epc install` with `EPICYCLE_INSTALLER=1`.
-This holds for every release from v0.2.0.
-
-`epc clone` and `convert` hand over as `--kit <version>` does:
-the pinned release's `bin/epc` runs the same arguments in the process's place.
-
 ## Git hooks and agent guard
 
 | Hook | Refuses |
@@ -297,7 +260,7 @@ Both hooks refuse in a checkout whose `minimum_version` is newer than the `epc` 
 
 `epc clone`, `epc convert`, `epc repo add`, `epc sync` and `epc doctor --fix`
 write the hooks to each clone's git config, as `hook.epc-pre-commit` and `hook.epc-pre-push`.
-Each starts `epc hook <name>` of the release that the workspace pins.
+Each starts `epc hook <name>`.
 So a kit passes a hook name that it lacks.
 A checkout that holds an `epicycle.json` refuses each commit and push
 of a git that finds no `epc` on its `PATH`, such as a GUI client's.
@@ -465,7 +428,7 @@ Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
 2. `build` tags `main` as the next `vMAJOR.MINOR.PATCH` in its own clone and builds two wheels:
    the release's, `epicycle-<version>-py3-none-any.whl`, in the artifact `dist`,
    and the same kit as `<version>rc<run number>` in the artifact `trial`, which is never published.
-   It installs the release's wheel, makes a workspace with it, without an index,
+   It installs the release's wheel, makes a workspace with it,
    and commits there against a failing check.
    The run's page then shows both versions and the message of the tag.
 3. `tag` waits for your approval, which the environment `release` asks.
@@ -496,13 +459,11 @@ The bump rules and what it refuses:
 ### Try the wheel
 
 While the run waits for your approval, install its trial wheel in an environment of its own.
-Try it on a throwaway repo without an `epicycle.json`:
-its workspace pins the trial, so each command and hook runs it.
+Try it on a throwaway repo without an `epicycle.json`.
 In a new shell, with the run's ID from its page:
 
 ```sh
 mkdir ~/epc-trial && cd ~/epc-trial
-export EPICYCLE_CACHE="$PWD/cache"
 gh run download <run id> --repo astralarium/epicycle --name trial
 python3 -m venv venv
 venv/bin/pip install ./epicycle-*.whl
@@ -532,8 +493,7 @@ Once `main` moves, a new run releases the next version, and the failed version s
 ### After a release
 
 Yank a broken release on PyPI, with a reason, and never delete it:
-a pin of a yanked release still installs.
-An installed `epc` refuses the releases after it, so the wheel's layout
-and the form of `releases.json` may change.
-It still has to find the workspace and read the `version` and the `minimum_version`
-of an `epicycle.json` that a later release wrote.
+`pipx install --force epicycle==<version>` still installs a yanked release.
+The wheel's layout and the form of `releases.json` may change.
+An installed `epc` still has to find the workspace and read the `version`
+and the `minimum_version` of an `epicycle.json` that a later release wrote.

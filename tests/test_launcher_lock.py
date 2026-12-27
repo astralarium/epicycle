@@ -115,8 +115,6 @@ class LauncherLockTest(unittest.TestCase):
         self.addCleanup(self.stop_all)
         self.ws = self.dir / "ws"
         self.ws.mkdir()
-        (self.ws / ".epicycle").mkdir()
-        (self.ws / ".epicycle" / "v0.9.0").symlink_to(ROOT)
         self.repos = {}
 
     def stop_all(self) -> None:
@@ -204,9 +202,7 @@ class LauncherLockTest(unittest.TestCase):
 
     def repo(self, name: str, config: Mapping[str, object] | str) -> Path:
         self.repos[name] = {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
-        (self.ws / "epicycle.json").write_text(
-            json.dumps({"repos": self.repos, "version": "v0.9.0"})
-        )
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": self.repos}))
         path = self.ws / "main" / name
         path.mkdir(parents=True)
         git("init", "-q", "-b", "main", cwd=path)

@@ -75,7 +75,6 @@ Where a repo should have the release's new blocks,
 ask an agent to run `epc install` there, through a pull request.
 A repo's `epicycle.json` may name a `minimum_version`:
 an older `epc` refuses to work in the repo and names the upgrade.
-A new workspace takes the release of `epc`; each workspace keeps the release it pins.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 To bring in the branches of another clone of a repo, run in `main/<repo>` for each branch,

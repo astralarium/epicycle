@@ -1,4 +1,4 @@
-"""Builds a workspace around its primary checkouts and keeps its config, pin and harness."""
+"""Builds a workspace around its primary checkouts and keeps its config and harness."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from typing import overload
 from . import config
 from . import harness
 from . import hooks
-from . import launcher
 from . import layout
 from . import lock
 from . import style
@@ -100,33 +99,11 @@ def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
     return rewritten is not None and url_key(rewritten, cwd) == held
 
 
-def load_pinned(root: Path) -> layout.Workspace:
-    """config.load_workspace, by the release that the workspace at root pins:
-    its epicycle.json may hold a field that another one does not know."""
-    launcher.follow(layout.read_workspace(root).version, root)
-    return config.load_workspace(root)
-
-
-def own_pin() -> str:
-    """The running release, which a new workspace pins."""
-    own = launcher.own_release()
-    if own is None:
-        command = layout.bare_text(shlex.join(sys.argv[1:]))
-        raise Failure(
-            f"this epc runs from a checkout and is no release; run `epc --kit <version> {command}`"
-        )
-    return own
-
-
-def write_config(root: str | Path, repos: dict[str, dict[str, str]], version: str | None) -> bool:
-    """Writes the workspace's epicycle.json at root: repos, name -> its remotes, remote name -> URL,
-    and the pin.
+def write_config(root: str | Path, repos: dict[str, dict[str, str]]) -> bool:
+    """Writes the workspace's epicycle.json at root: repos, name -> its remotes, remote name -> URL.
     A config in place is kept; returns whether it wrote one."""
     path = Path(root) / CONFIG
-    data = {
-        "repos": {name: {"remotes": remotes} for name, remotes in repos.items()},
-        "version": version,
-    }
+    data = {"repos": {name: {"remotes": remotes} for name, remotes in repos.items()}}
     with harness.alone_where_possible(root):
         if path.exists():
             return False
@@ -232,27 +209,12 @@ def write_hooks(workspace: layout.Workspace) -> list[str]:
     return failed
 
 
-def place_versions(workspace: layout.Workspace) -> list[str]:
-    """Fetches the release that the workspace pins where it is missing; returns the failures."""
-    if not launcher.release_key(workspace.version):
-        return []
-    try:
-        launcher.pinned_release(workspace, workspace.version)
-    except (launcher.Failure, OSError) as error:
-        return [f"cannot fetch {workspace.version}: {error}"]
-    return []
-
-
-def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layout.Workspace:
+def finish(root: str | Path) -> int:
     """Completes the workspace at root around its primary checkouts:
-    places the version folder its config pins,
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
     then runs each present primary's setup and makes origin gh's default repo;
-    a failing setup raises Failure once every setup has run.
-    Returns the workspace."""
+    a failing setup raises Failure once every setup has run."""
     workspace = config.load_workspace(Path(root).resolve())
-    if workspace.version and workspace.version != layout.MAIN:
-        launcher.pinned_release(workspace, workspace.version, releases)
     primaries = {
         repo: layout.path(workspace, repo)
         for repo in workspace.repos
@@ -271,12 +233,7 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
             failed.append(str(error))
     if failed:
         raise Failure("; ".join(failed))
-    return workspace
-
-
-def finish(root: Path, releases: launcher.Releases | None) -> int:
-    workspace = lay_out(root, releases)
-    print(f"epc: the workspace {root} runs {workspace.version}")
+    print(f"epc: the workspace {root} is ready")
     return 0
 
 
@@ -340,11 +297,7 @@ def twin_specs(specs: list[Named]) -> str | None:
     return None
 
 
-def init(
-    path: str | Path | None = None,
-    cwd: str | Path | None = None,
-    releases: launcher.Releases | None = None,
-) -> int:
+def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
     cwd = Path(cwd or Path.cwd())
     root = (cwd / (path or ".")).resolve()
     held = layout.find_workspace(root)
@@ -360,24 +313,21 @@ def init(
         raise Failure(f"{root} exists and is no folder")
     if (root / CONFIG).exists():
         raise Failure(f"{root / CONFIG} exists and holds no repos; move it aside, then init")
-    pinned = own_pin()
     root.mkdir(parents=True, exist_ok=True)
-    if not write_config(root, {}, pinned):
+    if not write_config(root, {}):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
     print(f"epc: wrote {root / CONFIG}")
-    return finish(root, releases)
+    return finish(root)
 
 
 def clone(
     urls: Sequence[str],
     path: str | Path | None = None,
     cwd: str | Path | None = None,
-    releases: launcher.Releases | None = None,
     fork: bool = False,
 ) -> int:
     """Builds a workspace at path from the [<name>=]<url> arguments urls, as init then repo add.
     path defaults to the repo's name with one URL.
-    It pins the running release.
     A workspace already holding each repo keeps its checkouts and config.
     With fork, each URL is an upstream, as repo add does."""
     cwd = Path(cwd or Path.cwd())
@@ -408,7 +358,7 @@ def clone(
     if held and held != root:
         raise Failure(f"{root} sits in the workspace {held}; run `{add}` there")
     if held:
-        workspace = load_pinned(root)
+        workspace = config.load_workspace(root)
         unlisted = [found.given for found in specs if found.name not in workspace.repos]
         if unlisted:
             raise Failure(
@@ -421,12 +371,11 @@ def clone(
             )
             url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
             listed_repo(workspace, found.name, url, cwd, root)
-        return finish(root, releases)
+        return finish(root)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise Failure(
             f"{root} exists and is no empty folder; move it aside or name another with --dir"
         )
-    pinned = own_pin()
     upstreams = {}
     if fork:
         specs, upstreams = take_forks(specs, cwd, rerun)
@@ -435,9 +384,11 @@ def clone(
     try:
         added = clone_all(specs, root, cwd, {}, upstreams)
     except BaseException:
-        shutil.rmtree(root if made else root / layout.PRIMARY, ignore_errors=True)
+        drop_folder(root / layout.PRIMARY)
+        if made:
+            drop_folder(root)
         raise
-    if not write_config(root, added, pinned):
+    if not write_config(root, added):
         found = (
             f"{name}={shlex.quote(remotes[config.UPSTREAM if fork else 'origin'])}"
             for name, remotes in added.items()
@@ -448,7 +399,7 @@ def clone(
             f"`epc repo add {'--fork ' if fork else ''}{' '.join(found)}` in {root}"
         )
     print(f"epc: wrote {root / CONFIG}")
-    return finish(root, releases)
+    return finish(root)
 
 
 def listed_repo(
@@ -598,59 +549,6 @@ def check_listed(
             )
     elif primary.exists() or primary.is_symlink():
         raise Failure(f"{primary} exists and holds no checkout")
-
-
-def install(
-    root: str | Path,
-    version: str | None = None,
-    releases: launcher.Releases | None = None,
-) -> int:
-    """Pins the workspace at root and writes its harness: at version where given,
-    else at its pin, else at the running release.
-    Places the version folder."""
-    root = Path(root).resolve()
-    workspace = config.load_workspace(root)
-    before = workspace.version
-    if before == layout.MAIN and not version:
-        return write_harness(root)
-    releases = releases or launcher.Releases()
-    given = version
-    if not version:
-        version = before or own_pin()
-    tree = launcher.workspace_release(workspace, version, releases)
-    if before == version:
-        print(f"epc: the workspace runs {version}")
-    else:
-        with harness.alone(root):
-            text, data = config.read(root)
-            if not given:
-                refuse_moved("the workspace", before, data.get("version"), version)
-            # Until the pin is written, another command may delete the folder: place it again.
-            tree = launcher.workspace_release(workspace, version, releases)
-            layout.write_whole(root / CONFIG, config.pinned_text(text, data, "version", version))
-        print(f"epc: the workspace moved from {before or 'no pin'} to {version}")
-    if launcher.same_kit(tree, harness.KIT):
-        return write_harness(root)
-    # Each version writes the harness by its own rules.
-    command = tree / launcher.COMMAND
-    env = dict(config.project_env(), **{launcher.INSTALLER: "1"})
-    sys.stdout.flush()
-    return subprocess.run([str(command), "install"], cwd=root, env=env).returncode
-
-
-def refuse_moved(what: str, before: str | None, held: str | None, target: str | None) -> None:
-    """Refuses to pin what, read at the version before, where another command has moved it to held,
-    unless that is the target."""
-    if held not in (before, target):
-        raise Failure(
-            f"another command moved {what} from {before or 'no pin'} to {held or 'no pin'}; "
-            "run `epc install` again"
-        )
-
-
-def write_harness(root: str | Path) -> int:
-    harness.write(root)
-    return 0
 
 
 def folder_clash(
@@ -812,8 +710,14 @@ def set_remote(workspace: layout.Workspace, repo: str, remotes: dict[str, str], 
 
 
 def clone_into(url: str, path: str | Path, cwd: str | Path, *options: str) -> str:
+    """Clones url into path and returns its origin as git reads it.
+    A failure leaves no clone."""
     git("clone", "-q", *options, "--", url, str(path), cwd=cwd)
-    return git("remote", "get-url", "origin", cwd=path)
+    try:
+        return git("remote", "get-url", "origin", cwd=path)
+    except BaseException:
+        shutil.rmtree(path, ignore_errors=True)
+        raise
 
 
 def fork_target(found: Spec) -> tuple[provider.GitHub, str]:
@@ -1057,7 +961,6 @@ def clone_all(
 def repo_add(
     urls: Sequence[str],
     cwd: str | Path | None = None,
-    releases: launcher.Releases | None = None,
     fork: bool = False,
 ) -> int:
     """Adds the repos of the [<name>=]<url> arguments urls to the workspace holding cwd.
@@ -1158,7 +1061,7 @@ def repo_add(
         print(f"epc: added {', '.join(added)} to {root / CONFIG}")
     failed = []
     try:
-        finish(root, releases)
+        finish(root)
     except (Failure, config.ConfigError, layout.LayoutError) as error:
         failed.append(str(error))
     from . import worktree  # worktree imports this module

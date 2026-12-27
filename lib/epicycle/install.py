@@ -1,4 +1,4 @@
-"""epc install: a checkout's blocks and minimum version, or the workspace's pin."""
+"""epc install: a checkout's blocks and minimum version."""
 
 from __future__ import annotations
 
@@ -9,10 +9,8 @@ from typing import Any
 
 from . import check as kit_check
 from . import config as kit_config
-from . import environment
 from . import launcher
 from . import layout
-from . import workspace
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
 from .check import CLAUDE_MD
@@ -26,7 +24,6 @@ from .check import words
 KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-RELEASE = launcher.RELEASE
 MARKER_TEXT = "<!-- epicycle:"
 
 
@@ -42,10 +39,6 @@ def git(
 
 # A hook's git environment names the project's repository; kit commands drop it.
 KIT_ENV = kit_config.project_env()
-
-
-def requested_version(version: str | None) -> str | None:
-    return f"v{version}" if version and RELEASE.fullmatch(f"v{version}") else version
 
 
 def marked_files(root: Path) -> list[str]:
@@ -106,20 +99,15 @@ def checkout_place(directory: Path) -> layout.Place:
     if found is not None and place.kind is None:
         raise Failure(
             f"{found} is no checkout of the workspace's repos: neither a primary checkout nor a linked "
-            "worktree of one; run `epc` in a checkout of the workspace, or at the workspace root outside any "
-            "checkout"
+            "worktree of one; run `epc install` in a task worktree"
         )
     return place
 
 
-def install(directory: Path, version: str | None = None) -> int:
+def install(directory: Path) -> int:
     place = checkout_place(directory)
     if place.root is None:
-        if environment.INSTALLER.read() == "1":
-            return workspace.write_harness(place.workspace.root)
-        return workspace.install(place.workspace.root, requested_version(version))
-    if version:
-        raise Failure("takes no version in a checkout; run `epc install`")
+        raise Failure("runs in a checkout; run `epc install` in a task worktree")
     if place.kind == "primary":
         raise Failure(
             f"{place.root} is a primary checkout, which only fast-forwards; run `epc install` in a "
@@ -128,7 +116,8 @@ def install(directory: Path, version: str | None = None) -> int:
     release = launcher.own_release()
     if release is None:
         raise Failure(
-            "this epc is no release; run `epc install` in a workspace that runs a release"
+            "this epc is no release, and no minimum version fits its blocks; "
+            "run `epc install` with a release"
         )
     text, config = checkout_config(place)
     return lay_out(place.root, text, config, release, kit_check.kit_blocks(KIT))
@@ -222,7 +211,7 @@ def lay_out(
         layout.write_whole(root / CONFIG, json.dumps(starter, indent=2, ensure_ascii=False) + "\n")
         print(f"epc: created {CONFIG}")
     elif raises:
-        layout.write_whole(root / CONFIG, kit_config.pinned_text(text, config, field, release))
+        layout.write_whole(root / CONFIG, kit_config.minimum_text(text, config, release))
         done.append(f"set {field} of {CONFIG} to {release}")
     print(f"epc: installed {release}")
     for line in done:

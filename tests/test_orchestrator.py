@@ -20,9 +20,7 @@ sys.path.insert(0, str(HERE))
 from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator as claimed  # noqa: E402
-from test_clone import release_kit  # noqa: E402
-from test_epicycle import copy_tree  # noqa: E402
-from test_epicycle import release_epc  # noqa: E402
+from test_epicycle import EPC  # noqa: E402
 from test_epicycle import run  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
@@ -475,16 +473,9 @@ class TwoWorkspacesTest(HostCase):
 
 
 class SetupTest(HostCase):
-    def test_epc_convert_epc_install_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
+    def test_epc_convert_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
         self.host.app(installed=True)
-        index, cache = release_kit(self.ws), self.ws / "cache"
-        release = release_epc(self.ws / "kit")
-        copy_tree(release.parent.parent, cache / "kit" / "v0.10.0")
-        env = {
-            **self.host.app_env(),
-            "EPICYCLE_INDEX": index.as_uri(),
-            "EPICYCLE_CACHE": str(cache),
-        }
+        env = {**self.host.app_env(), "EPICYCLE_CACHE": str(self.ws / "cache")}
         source, scratch = self.ws / "source", self.ws
         git("init", "-q", "-b", "main", str(source), cwd=scratch)
         (source / "epicycle.json").write_text(json.dumps({"check": "true"}))
@@ -494,9 +485,9 @@ class SetupTest(HostCase):
         git("clone", "-q", str(scratch / "repo.git"), str(self.ws), cwd=scratch)
         git("remote", "set-url", "origin", f"https://github.com/{REPO}.git", cwd=self.ws)
         self.feature_issue()
-        for command in ("convert", "install", "sync"):
+        for command in ("convert", "sync"):
             if command == "convert":
-                run(release, command, cwd=self.ws, env=epc_env({**ENV, **self.host.env(), **env}))
+                run(EPC, command, cwd=self.ws, env=epc_env({**ENV, **self.host.env(), **env}))
             else:
                 self.epc(command, env=env)
             env.update(

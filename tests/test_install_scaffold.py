@@ -12,40 +12,25 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from hoststub import HOOKLESS
+from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import block
 from test_epicycle import git
 from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import serve
-from test_epicycle import served
 from test_epicycle import tree
 
-KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 
 
 TMP: Path
-KIT: Path
 EPC: Path
-RELEASES: dict[str, str]
 
 
 def setUpModule() -> None:
-    global TMP, KIT, EPC, RELEASES
+    global TMP, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-install-scaffold."))
-    KIT = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
-    for name in KIT_PATHS:
-        if (ROOT / name).is_dir():
-            shutil.copytree(
-                ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
-            )
-    git("add", "-A", cwd=KIT)
-    git("commit", "-qm", "feat: kit", cwd=KIT)
-    git("tag", "-a", "v0.10.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(serve(KIT, TMP), TMP / "cache")
-    EPC = release_epc(KIT)
+    EPC = release_epc(TMP, kit=ROOT)
 
 
 def tearDownModule() -> None:
@@ -56,11 +41,12 @@ class InstallScaffoldTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.ws = self.dir / "ws"
+        self.env = dict(ENV, EPICYCLE_CACHE=str(TMP / "cache"))
 
     def epc(
         self, *args: object, cwd: str | Path, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
-        result = run(EPC, *args, cwd=cwd, env=RELEASES, check=False)
+        result = run(EPC, *args, cwd=cwd, env=self.env, check=False)
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
@@ -172,7 +158,7 @@ class InstallScaffoldTest(unittest.TestCase):
         checkout = self.task(check="true")
         config = {"minimum_version": "v0.11.0", "check": "true", "gates": "true"}
         (checkout / "epicycle.json").write_text(json.dumps(config))
-        env = dict(RELEASES, PATH=os.pathsep.join((str(EPC.parent), RELEASES["PATH"])))
+        env = dict(self.env, PATH=os.pathsep.join((str(EPC.parent), self.env["PATH"])))
         git("add", "-A", cwd=checkout)
 
         def state() -> tuple[str, str, dict[str, tuple[bool, bool, bytes]]]:

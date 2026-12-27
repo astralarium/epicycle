@@ -737,6 +737,9 @@ def held_main(payload: str) -> int:
     except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
         report.note(error=str(error))
         return 1
+    except OSError as error:
+        report.note(error=layout.os_reason(error))
+        return 1
     return 0
 
 

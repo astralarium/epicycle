@@ -210,14 +210,12 @@ REPOS = Field(
     fields=(Field("<repo>", "the repo's entry", fields=REPO_FIELDS),),
 )
 
+VERSION = Field("version", "main: run the workspace's checkout of the kit", OPTIONAL)
+
 # A workspace's `epicycle.json`.
 WORKSPACE_FIELDS = (
     REPOS,
-    Field(
-        "version",
-        "the workspace's pin; version main runs the kit's primary checkout in place",
-        OPTIONAL,
-    ),
+    VERSION,
     AGENT,
     MODELS,
 )
@@ -604,9 +602,10 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         for key in data
         if key not in known
     ]
-    for field in WORKSPACE_FIELDS:
-        if not field.fields:
-            out += field_problems(field.name, data.get(field.name), field.need == REQUIRED)
+    if data.get(VERSION.name, layout.MAIN) != layout.MAIN:
+        out.append(
+            f"version takes {layout.MAIN} alone; delete the field, or set it to {layout.MAIN}"
+        )
     if AGENT.name in data:
         out += agent_field_problems(data[AGENT.name])
     if MODELS.name in data:
@@ -655,8 +654,10 @@ def nesting(text: str, at: int) -> int:
     return depth
 
 
-def pinned_text(text: str, config: dict[str, Any], field: str, version: str) -> str:
-    """The config text with field set to version, keeping the project's layout where it can."""
+def minimum_text(text: str, config: dict[str, Any], version: str) -> str:
+    """The config text with version as its minimum_version,
+    keeping the project's layout where it can."""
+    field = MINIMUM.name
     want = {**config, field: version}
     edited = text
     pattern = re.compile(rf'("{field}"\s*:\s*)"[^"\\]*"')

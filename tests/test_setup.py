@@ -29,6 +29,7 @@ from test_epicycle import run
 
 from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
 from epicycle import doctor  # noqa: E402
+from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import setup  # noqa: E402
@@ -54,7 +55,7 @@ EPC: Path
 def setUpModule() -> None:
     global EPC
     test_epicycle.setUpModule()
-    EPC = release_epc(test_epicycle.KIT, "v0.9.0")
+    EPC = release_epc(test_epicycle.TMP, "v0.9.0")
 
 
 def tearDownModule() -> None:
@@ -91,7 +92,7 @@ class SetupTest(KitTest):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
         # setup.main in this process runs the release too.
-        for module in (launcher, doctor):
+        for module in (launcher, doctor, harness):
             running = mock.patch.object(module, "KIT", EPC.parent.parent)
             running.start()
             self.addCleanup(running.stop)
@@ -191,36 +192,20 @@ class FolderTest(SetupTest):
                 self.assertTrue(line.startswith("agent: once the user agrees"), line)
                 self.assertIn(command, line)
 
-    def test_the_commands_epc_names_lead_from_an_epc_that_cannot_pin_the_folder_to_a_workspace(
-        self,
-    ) -> None:
-        cache = self.dir / "cache" / "kit"
-        test_epicycle.copy_tree(EPC.parent.parent, cache / "v0.11.0")
-        (cache / "v0.11.0" / "releases.json").write_text(
-            json.dumps([{"version": "v0.11.0", "notes": ""}])
-        )
-        self.offline()
+    def test_the_commands_epc_names_lead_from_a_clone_to_a_workspace(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")
         env = dict(self.env, PYTHONPATH=str(test_epicycle.ROOT / "lib"))
         command, ran = "epc setup", []
         while not (clone / "epicycle.json").exists() or (clone / ".git").exists():
             self.assertNotIn(command, ran)
             ran.append(command)
-            args = shlex.split(command.replace("<version>", "v0.11.0"))[1:]
+            args = shlex.split(command)[1:]
             result = run(sys.executable, "-B", *INSTALLED, *args, cwd=clone, env=env, check=False)
             found = re.findall(r"run `(epc [^`]+)`", result.stdout + result.stderr)
             if found:
                 command = found[0]
-        self.assertEqual(
-            ran,
-            [
-                "epc setup",
-                "epc --kit <version> setup",
-                "epc convert --worktrees",
-                "epc --kit <version> convert --worktrees",
-            ],
-        )
-        self.assertEqual(config.load_workspace(clone).version, "v0.11.0")
+        self.assertEqual(ran, ["epc setup", "epc convert --worktrees"])
+        self.assertEqual(list(config.load_workspace(clone).repos), ["app"])
 
     def test_a_folder_convert_refuses_prints_the_refusal_with_its_fix_and_exits_0(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")

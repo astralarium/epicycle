@@ -67,8 +67,6 @@ class Login(unittest.TestCase):
     def test_finds_no_login(self):
         self.assertIsNone(os.environ.get("GH_TOKEN"))
         self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
-        self.assertIsNone(os.environ.get("EPICYCLE_INSTALLED"))
-        self.assertRegex(os.environ["EPICYCLE_INDEX"], "^file://.*/no-index$")
         self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
 """
 
@@ -329,8 +327,6 @@ class RunTestsTest(unittest.TestCase):
         env.update(
             GH_TOKEN="token",
             EPICYCLE_AGENT="1",
-            EPICYCLE_INSTALLED="v0.1.0",
-            EPICYCLE_INDEX="https://index.invalid/",
             PATH=f"{tools}{os.pathsep}{env['PATH']}",
         )
         result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)

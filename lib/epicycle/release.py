@@ -298,7 +298,7 @@ def build(tag: str, number: int) -> None:
 
 
 def trial(wheel: Path) -> None:
-    """Refuses a wheel that fails to install or to make a workspace that pins its version,
+    """Refuses a wheel that fails to install or to make a workspace,
     or whose kit lets a commit past a failing check.commit."""
     version = f"v{wheel.name.split('-')[1]}"
     with tempfile.TemporaryDirectory() as folder:
@@ -307,7 +307,6 @@ def trial(wheel: Path) -> None:
         env = {
             "PATH": os.pathsep.join((str(root / "venv" / "bin"), environment.PATH.read())),
             "HOME": folder,
-            environment.INDEX.name: (root / "no-index").as_uri(),
             **{
                 f"GIT_{role}_{field}": value
                 for role in ("AUTHOR", "COMMITTER")
@@ -328,12 +327,10 @@ def trial(wheel: Path) -> None:
             ("epc", "init", "workspace"),
         ):
             output(*command, cwd=root, env=env)
-        pinned = launcher.read_pin(root / "workspace")
-        if pinned != version:
-            raise Refusal(f"{wheel.name} makes a workspace that pins {pinned}, not {version}")
         for command in (("repo", "add", str(app)), ("feature", "start", "feat/trial")):
             output("epc", *command, cwd=root / "workspace", env=env)
         feature = root / "workspace" / "feat/trial" / "app"
+        output("epc", "install", cwd=feature, env=env)
         commit = ["git", "commit", "-q", "--allow-empty", "-m", "feat: unchecked"]
         run = subprocess.run(commit, cwd=feature, env=env, capture_output=True, text=True)
         if run.returncode == 0 or not (feature / "checked").exists():

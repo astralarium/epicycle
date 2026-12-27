@@ -32,7 +32,6 @@ from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import git
 
-from epicycle import launcher
 from epicycle import layout
 from epicycle import lock
 from epicycle import turn
@@ -365,7 +364,7 @@ class RequestTest(LockTest):
         self.assertEqual(self.finish(request), 0)
         self.assertFalse(self.held())
 
-    def test_the_cache_folder_is_epicycle_cache_else_xdg_cache_home_epicycle_else_home_cache_epicycle_for_the_lock_and_for_the_launchers_releases_alike(
+    def test_the_cache_folder_is_epicycle_cache_else_xdg_cache_home_epicycle_else_home_cache_epicycle(
         self,
     ) -> None:
         home, xdg, own = self.dir / "home", self.dir / "xdg", self.dir / "own"
@@ -383,7 +382,6 @@ class RequestTest(LockTest):
             with self.subTest(variables=sorted(variables)):
                 with mock.patch.dict(os.environ, env, clear=True):
                     self.assertEqual(layout.cache_folder(), expected)
-                    self.assertEqual(launcher.Releases().cache, expected)
                 self.check = expected / "lock" / "check"
                 request = self.start(self.probe(f"cache-{len(variables)}", release=False), env=env)
                 self.assertEqual(self.finish(request), 0, request.stderr())
@@ -421,7 +419,7 @@ class RequestTest(LockTest):
         self.assertEqual(sorted(p.name for p in self.check.parent.iterdir()), ["check", "holder"])
 
     def test_two_commands_in_two_workspaces_run_one_after_the_other(self) -> None:
-        first, second = workspace(self.dir / "one", "v0.9.0"), workspace(self.dir / "two", "v0.9.0")
+        first, second = workspace(self.dir / "one"), workspace(self.dir / "two")
         requests = [
             self.start(self.probe(name, release=False, sleep=0.5), cwd=ws / "main" / "app")
             for name, ws in (("one", first), ("two", second))
@@ -463,13 +461,13 @@ class RequestTest(LockTest):
     def test_a_waiting_request_prints_one_line_once_naming_the_holders_branch_workspace_start_and_pid(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
+        ws = workspace(self.dir / "ws")
         self.assert_waiting_line(f"feat/data in {ws}", cwd=ws / "feat/data" / "app" / "src")
 
     def test_a_waiting_request_names_a_detached_holder_by_its_checkouts_path_within_the_workspace(
         self,
     ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
+        ws = workspace(self.dir / "ws")
         git("checkout", "-q", "--detach", cwd=ws / "feat/data" / "app")
         self.assert_waiting_line(f"feat/data/app in {ws}", cwd=ws / "feat/data" / "app" / "src")
 

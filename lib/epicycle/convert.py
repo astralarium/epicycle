@@ -5,11 +5,9 @@ from __future__ import annotations
 import contextlib
 import os
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from collections.abc import Collection
 from collections.abc import Generator
@@ -19,7 +17,6 @@ from pathlib import Path
 
 from . import config
 from . import harness
-from . import launcher
 from . import layout
 from . import sync
 from . import worktree
@@ -36,9 +33,7 @@ from .workspace import drop_folder
 from .workspace import finish
 from .workspace import folder_clash
 from .workspace import is_relative_path
-from .workspace import load_pinned
 from .workspace import merged_config
-from .workspace import own_pin
 from .workspace import repo_name
 from .workspace import same_path
 from .workspace import setup
@@ -1216,26 +1211,6 @@ def moved_path(path: Path, moves: Iterable[Move]) -> Path:
 REPO_ONLY = ".mcp.json, a CLAUDE.md beside an AGENTS.md, and .claude/ but its skills and agents"
 
 
-def stage_version(root: Path, version: str) -> Path:
-    """A temporary folder beside root holding the version folder of the pinned version,
-    which proves the pin runs before anything moves."""
-    stage = None
-    try:
-        beside = next(folder for folder in root.parents if folder.is_dir())
-        stage = Path(tempfile.mkdtemp(dir=beside, prefix=f".{root.name}.epicycle-"))
-        launcher.version_folder(stage / version, version)
-    except BaseException as error:
-        if stage is not None:
-            shutil.rmtree(stage, ignore_errors=True)
-        if isinstance(error, OSError):
-            raise Failure(
-                f"cannot place the version folder of {version} beside {root}, and moved nothing: "
-                f"{error}"
-            ) from error
-        raise
-    return stage
-
-
 def repo_of(workspace: layout.Workspace, top: Path) -> str | None:
     """The repo of workspace the checkout at top is another clone of;
     None for none, and for a checkout of the repo itself."""
@@ -1299,7 +1274,7 @@ def joined(
     unfit = folder_refusals(root)
     refusals += unfit
     held = layout.find_workspace(root)
-    workspace = load_pinned(root) if held == root else None
+    workspace = config.load_workspace(root) if held == root else None
     if held and held != root:
         refusals.append(
             Refusal(
@@ -1386,7 +1361,6 @@ class Plan:
     bases      the suggested base of each feature a stray becomes
     peers      branch -> the repos whose peers the feature folder a stray fills takes
     updates    what the user updates by hand after the moves
-    pinned     the pin of a new workspace: the running release, None for a checkout
     relay      the folder is the workspace already
     """
 
@@ -1409,7 +1383,6 @@ class Plan:
         self.relay = relay
         held = workspace.repos if workspace else {}
         self.new = [move for move in moves if move.name not in held]
-        self.pinned = None if workspace else launcher.own_release()
         shared, twins = shared_refusals(self.new)
         self.refusals += shared + twins
         self.refusals += move_refusals(self.new)
@@ -1591,8 +1564,6 @@ class Plan:
         if self.remotes:
             assert self.root
             out.append(f"list {', '.join(self.remotes)} in {self.root / CONFIG}")
-        if self.pinned:
-            out.append(f"pin the workspace at {self.pinned}")
         for branch, repos in self.peers.items():
             assert self.root
             folder = layout.folder(layout.Workspace(self.root, {}), branch)
@@ -1603,33 +1574,22 @@ class Plan:
         out += [f"by hand: {line}" for line in self.bases + self.updates]
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
-    def move(self, root: Path) -> None:
-        """Places the version folder of the version a new workspace at root pins,
-        and moves the checkouts and the worktrees, as place does;
+    def move(self) -> None:
+        """Moves the checkouts and the worktrees, as place does;
         a signal while place holds rolls back,
         and one after raises KeyboardInterrupt as the moves end."""
         with interrupting():
-            stage = stage_version(root, self.pinned) if self.pinned else None
-            try:
-                leaving = [(move.source, move.target) for move in self.new if move.moves]
-                leaving += [(tree.path, tree.target) for tree in self.strays if tree.path.exists()]
-                for source, target in leaving:
-                    for pid, command in holders(source):
-                        print(
-                            f"epc: warning: process {pid} ({command}) works in {source}; it follows the checkout "
-                            f"to {target}",
-                            file=sys.stderr,
-                        )
-                place(self.moves, self.strays, self.linked)
-                self.placed = True
-                if stage is not None and self.pinned:
-                    placed = root / layout.VERSIONS / self.pinned
-                    if not placed.exists():
-                        placed.parent.mkdir(exist_ok=True)
-                        os.rename(stage / self.pinned, placed)
-            finally:
-                if stage is not None:
-                    shutil.rmtree(stage, ignore_errors=True)
+            leaving = [(move.source, move.target) for move in self.new if move.moves]
+            leaving += [(tree.path, tree.target) for tree in self.strays if tree.path.exists()]
+            for source, target in leaving:
+                for pid, command in holders(source):
+                    print(
+                        f"epc: warning: process {pid} ({command}) works in {source}; it follows the checkout "
+                        f"to {target}",
+                        file=sys.stderr,
+                    )
+            place(self.moves, self.strays, self.linked)
+            self.placed = True
 
     @contextlib.contextmanager
     def listing(self, root: Path) -> Generator[None]:
@@ -1652,7 +1612,7 @@ class Plan:
         self.placed = False
         with self.listing(root):
             try:
-                self.move(root)
+                self.move()
             except KeyboardInterrupt:
                 if not self.placed:
                     raise Failure("interrupted; moved none") from None
@@ -1666,14 +1626,14 @@ class Plan:
                 ) from None
             remove_emptied(root, self.strays, [move.target for move in self.moves])
             if self.workspace is None:
-                if write_config(root, self.remotes, self.pinned):
+                if write_config(root, self.remotes):
                     print(f"epc: wrote {root / CONFIG}")
             elif self.remotes:
                 add_to_config(root, self.remotes)
                 print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
         problems = []
         try:
-            finish(root, None)
+            finish(root)
         except (Failure, config.ConfigError, layout.LayoutError) as error:
             problems.append(str(error))
         workspace = config.load_workspace(root)
@@ -1723,7 +1683,7 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
 
 
 def relay(held: Path, target: Path, worktrees: bool, rerun: str) -> Plan:
-    workspace = load_pinned(held)
+    workspace = config.load_workspace(held)
     primaries = [(repo, layout.path(workspace, repo)) for repo in workspace.repos]
     moves = [Move(repo, primary, primary) for repo, primary in primaries if is_primary(primary)]
     return Plan(
@@ -1763,8 +1723,6 @@ def convert(
             plan = Plan(root, None, moves, refusals, worktrees=worktrees, rerun=rerun)
     else:
         plan = Plan(*joined(specs, directory, cwd), worktrees=worktrees, rerun=rerun)
-    if plan.workspace is None and not plan.pinned and not plan.refusals:
-        own_pin()
     if dry_run:
         for line in plan.lines():
             print(f"epc: {line}")

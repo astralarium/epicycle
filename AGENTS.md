@@ -2,12 +2,12 @@
 
 Shared agent workflow: skills, subagents, convention blocks,
 git hooks and the agent git guard.
-Releases are tags `vMAJOR.MINOR.PATCH` of `main`, which projects pin.
-A project's workspace holds the pinned release in `.epicycle/<version>/`.
+Releases are tags `vMAJOR.MINOR.PATCH` of `main`.
+A repo states the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
 
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
-- The kit's workspace pins `main`:
+- The kit's workspace runs its checkout, by `"version": "main"` in its `epicycle.json`:
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check --changed` on every commit;

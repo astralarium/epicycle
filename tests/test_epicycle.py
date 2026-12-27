@@ -4,24 +4,19 @@ from __future__ import annotations
 
 import atexit
 import contextlib
-import hashlib
 import io
 import json
 import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
-import zipfile
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 from hoststub import HOOKLESS
@@ -35,15 +30,13 @@ GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import check  # noqa: E402
 from epicycle import config as kit_config  # noqa: E402
+from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import install as kit_install  # noqa: E402
 from epicycle import launcher  # noqa: E402
-from epicycle import workspace as kit_workspace  # noqa: E402
 
-# setUpModule's folder and fixture kit, and the index page that has the kit's releases.
+# setUpModule's folder.
 TMP: Path
-KIT: Path
-INDEX: Path
 
 # The epc the fixture repos' git hooks reach: this checkout's.
 KIT_BIN = ROOT / "tests" / "bin"
@@ -65,8 +58,7 @@ def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in environ.items()
-        if k == "EPICYCLE_INDEX"
-        or not k.startswith(("GIT_", "EPICYCLE_"))
+        if not k.startswith(("GIT_", "EPICYCLE_"))
         and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR", *AGENT_SESSION)
     }
     env.update(
@@ -202,88 +194,38 @@ def merge_update(path: Path) -> None:
     git("merge", "-q", "--ff-only", "chore/update", cwd=path)
 
 
-def serve(kit: Path, folder: Path) -> Path:
-    """The page of an index, in folder, that has a wheel of each release tag of the kit checkout
-    kit."""
-    index = folder / f"{kit.name}-index"
-    index.mkdir()
-    releases, files = [], []
-    for tag in git("tag", "-l", "v*", "--sort=version:refname", cwd=kit).split():
-        notes = git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}", cwd=kit)
-        releases.insert(0, {"version": tag, "notes": notes})
-        held = subprocess.run(
-            ["git", "archive", tag], cwd=kit, env=ENV, capture_output=True, check=True
-        ).stdout
-        wheel = index / f"epicycle-{tag[1:]}-py3-none-any.whl"
-        with (
-            zipfile.ZipFile(wheel, "w") as packed,
-            tarfile.open(fileobj=io.BytesIO(held)) as archive,
-        ):
-            for member in archive:
-                content = archive.extractfile(member)
-                if content:
-                    info = zipfile.ZipInfo(f"epicycle_kit/{member.name}")
-                    info.external_attr = (stat.S_IFREG | member.mode) << 16
-                    packed.writestr(info, content.read())
-            packed.writestr("epicycle_kit/releases.json", json.dumps(releases))
-        files.append(index_entry(wheel))
-    page = index / "index.json"
-    page.write_text(json.dumps({"meta": {"api-version": "1.4"}, "files": files}))
-    return page
-
-
-def release_epc(kit: Path, version: str = "v0.10.0") -> Path:
-    """The bin/epc of this checkout's code as the release version of the fixture kit's checkout kit,
-    which serve has served: in a folder beside kit, made at the first call."""
-    release = kit.parent / f"{kit.name}-{version}"
+def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "kit") -> Path:
+    """The bin/epc of this checkout's code as the release version,
+    with the blocks, skills and agents of kit: in folder, made at the first call."""
+    release = folder / version
     if not release.is_dir():
-        wheel = kit.parent / f"{kit.name}-index" / f"epicycle-{version[1:]}-py3-none-any.whl"
-        with tempfile.TemporaryDirectory(dir=kit.parent) as folder:
-            with zipfile.ZipFile(wheel) as packed:
-                packed.extractall(folder)
-            (Path(folder) / "epicycle_kit").rename(release)
+        for name in ("blocks", "skills", "agents"):
+            copy_tree(kit / name, release / name)
         for name in ("bin", "lib"):
             copy_tree(ROOT / name, release / name)
-        (release / "blocks").mkdir(exist_ok=True)
         shutil.copy2(ROOT / "blocks" / "workspace.md", release / "blocks")
+        (release / launcher.RELEASES).write_text(json.dumps([{"version": version, "notes": ""}]))
     return release / "bin" / "epc"
 
 
-def index_entry(wheel: Path) -> dict[str, Any]:
-    """The entry of wheel in the index page beside it."""
-    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    return {
-        "filename": wheel.name,
-        "url": wheel.name,
-        "hashes": {"sha256": digest},
-        "yanked": False,
-    }
+def release_block(version: str, name: str) -> Path:
+    return release_epc(TMP, version).parent.parent / "blocks" / f"{name}.md"
 
 
-def served(page: Path, cache: str | Path) -> dict[str, str]:
-    return dict(ENV, EPICYCLE_CACHE=str(cache), EPICYCLE_INDEX=page.as_uri())
+def write_harness(ws: Path, epc: Path, env: Mapping[str, str]) -> str:
+    """Writes the harness of the workspace ws in this process, as epc under env does;
+    returns the output."""
+    with (
+        mock.patch.dict(os.environ, env, clear=True),
+        mock.patch.object(harness, "KIT", epc.resolve().parent.parent),
+        contextlib.redirect_stdout(io.StringIO()) as printed,
+    ):
+        harness.write(ws)
+    return printed.getvalue()
 
 
-def own_index(page: Path, folder: Path, changes: Mapping[str, dict[str, Any] | None]) -> Path:
-    """The page of a copy of page's index in folder.
-    changes: release -> the fields of its entry to set, or None to drop the entry."""
-    shutil.copytree(page.parent, folder)
-    own = folder / page.name
-    data = json.loads(own.read_text())
-    kept = []
-    for file in data["files"]:
-        fields = changes.get("v" + file["filename"].split("-")[1], {})
-        if fields is not None:
-            kept.append({**file, **fields})
-    own.write_text(json.dumps({**data, "files": kept}))
-    return own
-
-
-def workspace(folder: Path, name: str, pin: str | None = None) -> Path:
-    """pin is the version the workspace pins."""
+def workspace(folder: Path, name: str) -> Path:
     config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
-    if pin:
-        config["version"] = pin
     folder.mkdir(parents=True)
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
     main = folder / "main" / name
@@ -321,7 +263,7 @@ def template() -> Path:
         builder = KitTest()
         builder.dir = TMP.resolve() / "template"
         builder.dir.mkdir()
-        builder.env = served(INDEX, builder.dir / "cache")
+        builder.env = dict(ENV, EPICYCLE_CACHE=str(builder.dir / "cache"))
         ws = builder.consumer().parent.parent
         for item in ws.iterdir():
             if item.name in ("epicycle.json", "main", ".epicycle"):
@@ -335,29 +277,10 @@ def template() -> Path:
 
 
 def setUpModule() -> None:
-    global TMP, KIT, INDEX
+    global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-test."))
-    KIT = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
-    shutil.copytree(FIXTURES / "kit", KIT, dirs_exist_ok=True, symlinks=True)
-    (KIT / "bin").mkdir()
-    shutil.copy2(EPC, KIT / "bin" / "epc")
-    shutil.copytree(
-        ROOT / "lib" / "epicycle",
-        KIT / "lib" / "epicycle",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    shutil.copy2(ROOT / "blocks" / "workspace.md", KIT / "blocks")
-    git("add", "-A", cwd=KIT)
-    git("commit", "-qm", "feat: fixture kit", cwd=KIT)
-    git("tag", "-a", "v0.9.0", "-m", "First release", cwd=KIT)
-    shutil.copytree(FIXTURES / "kit-update", KIT, dirs_exist_ok=True, symlinks=True)
-    for path in (FIXTURES / "kit-update.remove").read_text().split():
-        git("rm", "-q", path, cwd=KIT)
-    git("add", "-A", cwd=KIT)
-    git("commit", "-qm", "feat: fixture kit update", cwd=KIT)
-    git("tag", "-a", "v0.10.0", "-m", "Second release", cwd=KIT)
-    INDEX = serve(KIT, TMP)
+    changed = release_block("v0.10.0", "block-one")
+    changed.write_text(changed.read_text().replace("first bullet", "first bullet, revised"))
 
 
 def tearDownModule() -> None:
@@ -370,21 +293,12 @@ class KitTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.env = served(INDEX, self.dir / "cache")
-
-    def index(self, changes: Mapping[str, dict[str, Any] | None]) -> Path:
-        """own_index of the fixture kit's, which self.env then names."""
-        page = own_index(INDEX, self.dir / "index", changes)
-        self.env["EPICYCLE_INDEX"] = page.as_uri()
-        return page
-
-    def offline(self) -> None:
-        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
+        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"))
 
     def epc(
         self, cwd: str | Path, *args: object, ok: bool | None = True
     ) -> subprocess.CompletedProcess[str]:
-        command = release_epc(KIT, self.release)
+        command = release_epc(TMP, self.release)
         result = run(command, *args, cwd=cwd, env=self.env, check=False)
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
@@ -395,39 +309,32 @@ class KitTest(unittest.TestCase):
         name: str = "consumer",
         install: bool = True,
         ws: str = "ws",
-        workspace_pin: str | None = "v0.9.0",
     ) -> Path:
-        """install takes the blocks of v0.9.0 and writes the harness of a pinned workspace."""
-        path = workspace(self.dir / ws, name, workspace_pin)
+        """install takes the blocks of v0.9.0 and writes the harness."""
+        path = workspace(self.dir / ws, name)
         shutil.copytree(FIXTURES / "consumers" / name, path, dirs_exist_ok=True, symlinks=True)
         commit(path, "chore: start")
         if install:
             text, config = kit_config.read(path)
-            texts = check.kit_blocks(release_epc(KIT, "v0.9.0").parent.parent)
+            texts = check.kit_blocks(release_epc(TMP, "v0.9.0").parent.parent)
             with contextlib.redirect_stdout(None):
                 kit_install.lay_out(path, text, config, "v0.9.0", texts)
             commit(path, "chore: take epicycle")
-            if workspace_pin:
-                self.harness(path)
+            self.harness(path)
         return path
 
-    def harness(self, path: Path) -> None:
-        self.epc(path.parent.parent, "install")
+    def harness(self, path: Path) -> str:
+        """Writes the harness of the workspace of the primary checkout path from the release's kit;
+        returns the output."""
+        return write_harness(path.parent.parent, release_epc(TMP, self.release), self.env)
 
     def edit_config(self, path: Path, **fields: object) -> None:
         config = json.loads((path / "epicycle.json").read_text())
         config.update(fields)
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
-    def pin(self, ws: Path) -> str:
-        return json.loads((ws / "epicycle.json").read_text())["version"]
-
     def minimum(self, path: Path) -> str | None:
         return json.loads((path / "epicycle.json").read_text()).get("minimum_version")
-
-    def versions(self, path: Path) -> list[str]:
-        folder = path.parent.parent / ".epicycle"
-        return sorted(p.name for p in folder.glob("v*"))
 
 
 class EpicycleTest(KitTest):
@@ -515,8 +422,7 @@ class EpicycleTest(KitTest):
                 self.assertEqual(
                     result.stderr,
                     f"epc install: {clone.resolve()} is no checkout of the workspace's repos: neither a primary "
-                    "checkout nor a linked worktree of one; run `epc` in a checkout of the workspace, or at the "
-                    "workspace root outside any checkout\n",
+                    "checkout nor a linked worktree of one; run `epc install` in a task worktree\n",
                 )
                 self.assertEqual(
                     ((ws / "epicycle.json").read_bytes(), (clone / "epicycle.json").read_bytes()),
@@ -551,31 +457,27 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.minimum(path), "v0.10.0")
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
-            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
+            "\n" + release_block("v0.10.0", "block-one").read_text() + "\n",
         )
         for name, text in outside.items():
             self.assertEqual(without_blocks((path / name).read_text()), text)
         self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md\n M epicycle.json")
 
-    def test_epc_install_in_a_primary_checkout_and_by_an_epc_that_is_no_release_changes_no_file(
+    def test_epc_install_at_the_root_in_a_primary_checkout_or_by_an_epc_that_is_no_release_changes_no_file(
         self,
     ) -> None:
         primary = self.consumer(install=False)
         path = update_worktree(primary)
         before = tree(primary.parent.parent)
+        refused = self.epc(primary.parent.parent, "install", ok=False)
+        self.assertIn("run `epc install` in a task worktree", refused.stderr)
         refused = self.epc(primary, "install", ok=False)
         for named in (str(primary.resolve()), "`epc install`", "task worktree of consumer"):
             self.assertIn(named, refused.stderr)
         refused = run(EPC, "install", cwd=path, env=self.env, check=False)
         self.assertEqual(refused.returncode, 1)
-        self.assertIn("in a workspace that runs a release", refused.stderr)
+        self.assertIn("run `epc install` with a release", refused.stderr)
         self.assertEqual(tree(primary.parent.parent), before)
-
-    def test_epc_install_in_a_checkout_takes_no_version(self) -> None:
-        path = update_worktree(self.consumer(install=False))
-        before = tree(path)
-        self.assertIn("run `epc install`\n", self.epc(path, "install", "v0.9.0", ok=False).stderr)
-        self.assertEqual(tree(path), before)
 
     def test_epc_install_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         path = self.dir / "plain"
@@ -592,13 +494,6 @@ class EpicycleTest(KitTest):
                 )
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
-    def test_epc_install_refuses_a_version_that_is_no_release(self) -> None:
-        ws = self.consumer(install=False).parent.parent
-        before = tree(ws)
-        result = self.epc(ws, "install", "main", ok=False)
-        self.assertIn("'main' is not a release version (vMAJOR.MINOR.PATCH)\n", result.stderr)
-        self.assertEqual(tree(ws), before)
-
     def test_install_into_a_config_with_an_inline_object_adds_only_the_minimum_version(
         self,
     ) -> None:
@@ -610,29 +505,6 @@ class EpicycleTest(KitTest):
             (path / "epicycle.json").read_text(),
             fixture.replace("{\n", '{\n  "minimum_version": "v0.9.0",\n', 1),
         )
-
-    def test_epc_install_places_the_version_folder_from_the_releases_wheel_and_caches_it(
-        self,
-    ) -> None:
-        ws = self.consumer(install=False).parent.parent
-        self.epc(ws, "install")
-        folder = ws / ".epicycle" / "v0.9.0"
-        for rel in ("blocks/block-one.md", "skills/skill-two/notes.md"):
-            self.assertEqual((folder / rel).read_bytes(), (FIXTURES / "kit" / rel).read_bytes())
-        self.assertEqual(tree(self.dir / "cache" / "kit" / "v0.9.0"), tree(folder))
-
-    def test_doctor_reads_the_version_folder_in_place_and_names_a_missing_one(self) -> None:
-        path = self.consumer()
-        self.offline()
-        result = self.epc(path, "doctor")
-        with self.subTest("passes with only the folder"):
-            self.assertIn("epc doctor: ok: v0.9.0\n", result.stdout)
-        shutil.rmtree(path.parent.parent / ".epicycle")
-        folder = (path.parent.parent / ".epicycle" / "v0.9.0").resolve()
-        result = self.epc(path, "doctor", ok=False)
-        with self.subTest("names the missing folder"):
-            (named,) = [line for line in result.stderr.splitlines() if str(folder) in line]
-            self.assertIn("`epc sync`", named)
 
     def test_install_passes_and_doctor_names_the_locks_refusal_with_a_cache_that_cannot_be_written(
         self,
@@ -694,6 +566,13 @@ class EpicycleTest(KitTest):
         )
         self.assertEqual(stderr.count("epc doctor: failed: "), 1)
 
+    def test_doctor_names_an_unpaired_marker_once_with_a_fix(self) -> None:
+        path = self.consumer()
+        with open(path / "AGENTS.md", "a") as f:
+            f.write("\n<!-- epicycle:verify -->\n")
+        stderr = self.epc(path, "doctor", ok=False).stderr
+        self.assertEqual(stderr.count("block verify has no closing marker; add it"), 1, stderr)
+
     def test_doctor_fails_naming_the_block_when_a_word_in_it_changes(self) -> None:
         path = self.consumer()
         agents = (path / "AGENTS.md").read_text()
@@ -729,7 +608,7 @@ class EpicycleTest(KitTest):
         self.assertEqual((path / "CLAUDE.md").read_bytes(), claude.encode())
         self.assertEqual(
             block((path / "AGENTS.md").read_text(), "block-one"),
-            "\n" + (FIXTURES / "kit-update/blocks/block-one.md").read_text() + "\n",
+            "\n" + release_block("v0.10.0", "block-one").read_text() + "\n",
         )
 
         (path / "CLAUDE.md").write_text(claude.replace("other command", "second command"))
@@ -857,20 +736,20 @@ class ConfigProblemsTest(unittest.TestCase):
                 (found,) = kit_config.problems(data)
                 self.assertIn(problem, found)
 
-    def test_pinned_text_writes_only_its_field_and_keeps_the_rest_as_it_is(self) -> None:
+    def test_minimum_text_writes_only_the_minimum_version_and_keeps_the_rest_as_it_is(self) -> None:
         for held, pinned in (
             (
-                '{ "version": "v1.0.0",\n\n "check": "true" }',
-                '{ "version": "v2.0.0",\n\n "check": "true" }',
+                '{ "minimum_version": "v1.0.0",\n\n "check": "true" }',
+                '{ "minimum_version": "v2.0.0",\n\n "check": "true" }',
             ),
-            ('{\n  "check": "true"\n}', '{\n  "version": "v2.0.0",\n  "check": "true"\n}'),
+            ('{\n  "check": "true"\n}', '{\n  "minimum_version": "v2.0.0",\n  "check": "true"\n}'),
             (
-                '{"repos": {"version": {}}, "version":"v1.0.0"}',
-                '{"repos": {"version": {}}, "version":"v2.0.0"}',
+                '{"repos": {"minimum_version": {}}, "minimum_version":"v1.0.0"}',
+                '{"repos": {"minimum_version": {}}, "minimum_version":"v2.0.0"}',
             ),
         ):
             with self.subTest(held=held):
-                written = kit_config.pinned_text(held, json.loads(held), "version", "v2.0.0")
+                written = kit_config.minimum_text(held, json.loads(held), "v2.0.0")
                 self.assertEqual(written, pinned)
 
     def test_a_minimum_version_newer_than_the_running_release_is_refused_with_the_upgrade(
@@ -901,37 +780,6 @@ class ConfigProblemsTest(unittest.TestCase):
                     ):
                         self.assertIn(named, found)
                     self.assertEqual(kit_config.problems({**data, "future": 1}), [found])
-
-
-class DefaultVersionTest(KitTest):
-    def test_doctor_names_an_unpaired_marker_once_with_a_fix(self) -> None:
-        path = self.consumer()
-        with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:verify -->\n")
-        stderr = self.epc(path, "doctor", ok=False).stderr
-        self.assertEqual(stderr.count("block verify has no closing marker; add it"), 1, stderr)
-
-    def test_a_pin_of_a_yanked_release_installs_with_the_reason(self) -> None:
-        ws = self.consumer().parent.parent
-        shutil.rmtree(self.dir / "cache")
-        self.index({"v0.10.0": {"yanked": "breaks\nhooks"}})
-        result = self.epc(ws, "install", "v0.10.0")
-        self.assertEqual(self.pin(ws), "v0.10.0")
-        self.assertIn("v0.10.0 is yanked: breaks hooks\n", result.stderr)
-
-    def test_place_versions_names_a_release_it_cannot_fetch_with_the_command_that_sets_another(
-        self,
-    ) -> None:
-        ws = self.consumer(install=False, workspace_pin="v7.7.7").parent.parent
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            (failed,) = kit_workspace.place_versions(kit_config.load_workspace(ws))
-        self.assertIn("v7.7.7", failed)
-        self.assertIn("epc --kit <version> install <version>", failed)
-
-    def test_a_version_without_its_v_pins_the_tag(self) -> None:
-        ws = self.consumer().parent.parent
-        self.epc(ws, "install", "0.10.0")
-        self.assertEqual(self.pin(ws), "v0.10.0")
 
 
 if __name__ == "__main__":

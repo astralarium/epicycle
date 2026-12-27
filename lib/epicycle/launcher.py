@@ -1,6 +1,6 @@
-"""The installed `epc` command: runs the `bin/epc` of the kit a command takes.
+"""The installed `epc` command: runs its own kit, or the kit's checkout where a workspace says so.
 
-Usage: epc [--kit <version>] <command> [<arguments>]
+Usage: epc <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
        epc --version
 
@@ -10,7 +10,6 @@ Environment: `epc -h` lists each variable.
 from __future__ import annotations
 
 import contextlib
-import functools
 import json
 import os
 import re
@@ -21,7 +20,6 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import environment
 from . import layout
 
 TYPE_CHECKING = False
@@ -35,14 +33,7 @@ KIT = Path(__file__).resolve().parents[2]
 # A release's file of [{"version", "notes"}] for each release up to its own, newest first.
 RELEASES = "releases.json"
 COMMAND = Path("bin") / "epc"
-# The folder of a release's wheel that holds the kit.
-PACKAGE = "epicycle_kit"
-WHEEL = re.compile(r"epicycle-(.+)-py3-none-any\.whl")
-# The form of the index page, and the bounds of a download's body: bytes and seconds.
-INDEX_FORM = "application/vnd.pypi.simple.v1+json"
-DOWNLOAD_BYTES = 16 * 1024 * 1024
-DOWNLOAD_SECONDS = 60
-# The folders a release is written in, beside its place; one older than an hour lost its process.
+# The folders that replace writes in, beside a folder; one older than an hour lost its process.
 PLACING = ".placing-"
 PLACING_SECONDS = 3600
 HOOK = "hook"
@@ -74,14 +65,9 @@ LOCK_UNKNOWN = (
 )
 LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
-GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
 # vMAJOR.MINOR.PATCH, or with rc<run number> the trial wheel of a release run, on no index.
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:rc([1-9][0-9]*))?")
 
-INSTALLER = environment.INSTALLER.name
-REPIN = (
-    "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
-)
 OUTSIDE = "runs inside a workspace; run `epc setup`"
 HOOK_OUTSIDE = (
     f"{OUTSIDE}, or remove the kit's hooks from this clone: "
@@ -94,22 +80,6 @@ REPAIR = "git records this worktree at another folder; run `git worktree repair`
 
 class Failure(Exception):
     """A refusal; the command exits 1."""
-
-
-class PinFailure(Failure):
-    """A pin naming no release that runs."""
-
-
-class HandOver(Exception):
-    """Ends a command that another release has to run, before the command changes anything.
-
-    version  that release
-    root     the workspace that pins it
-    """
-
-    def __init__(self, version: str, root: Path) -> None:
-        super().__init__(version)
-        self.version, self.root = version, root
 
 
 def short(commit: str) -> str:
@@ -125,194 +95,12 @@ def release_key(version: object) -> tuple[int, ...] | None:
     return (*map(int, numbers), *((0, int(trial)) if trial else (1,)))
 
 
-def release_order(version: object) -> tuple[int, ...]:
-    """The release_key of a version already known to be a release."""
-    key = release_key(version)
-    assert key is not None
-    return key
-
-
 def own_release(kit: Path | None = None) -> str | None:
     """The release that kit, by default this one, is; None for a checkout."""
     try:
         return json.loads(((kit or KIT) / RELEASES).read_text(encoding="utf-8"))[0]["version"]
     except FileNotFoundError:
         return None
-
-
-def newer_problem(version: str | None) -> str | None:
-    """The refusal of version as a release newer than the installed epc, else None.
-    The running kit may be older than that epc, so own_release does not tell."""
-    installed = environment.INSTALLED.read()
-    held, asked = release_key(installed), release_key(version)
-    if held and asked and asked > held:
-        return f"{version} is newer than the installed epc, {installed}; {UPGRADE}"
-    return None
-
-
-def refuse_newer(version: str | None) -> None:
-    problem = newer_problem(version)
-    if problem:
-        raise Failure(problem)
-
-
-class Releases:
-    """The kit's releases: the wheels that the index page lists, and the cache of unpacked ones.
-    index and cache default to their environment variables.
-    own: the release that a copy of this kit serves as, which only the installed command names."""
-
-    def __init__(
-        self,
-        index: str | None = None,
-        cache: str | Path | None = None,
-        own: str | None = None,
-    ) -> None:
-        self.index = index or environment.INDEX.read()
-        self.cache = Path(cache) if cache else layout.cache_folder()
-        self.own = own
-
-    def read(self, url: str) -> tuple[bytes, str]:
-        """(the body at url, the address that served it after any redirect)."""
-        import http.client
-        import urllib.error
-        import urllib.request
-
-        request = urllib.request.Request(url, headers={"Accept": INDEX_FORM})
-        end = time.monotonic() + DOWNLOAD_SECONDS
-        data = bytearray()
-        try:
-            with urllib.request.urlopen(request, timeout=DOWNLOAD_SECONDS) as response:
-                while chunk := response.read1(65536):
-                    data += chunk
-                    if len(data) > DOWNLOAD_BYTES:
-                        raise ValueError(f"it is larger than {DOWNLOAD_BYTES} bytes")
-                    if time.monotonic() > end:
-                        raise ValueError(f"it took longer than {DOWNLOAD_SECONDS} seconds")
-                return bytes(data), response.geturl()
-        # The text of these two can hold a password from a URL.
-        except http.client.InvalidURL:
-            raise Failure("a URL is not valid") from None
-        except urllib.error.HTTPError as error:
-            raise Failure(f"HTTP status {error.code}") from None
-        except (OSError, ValueError, http.client.HTTPException) as error:
-            raise Failure(layout.bare_text(" ".join(str(error).split()))) from None
-
-    @functools.cached_property
-    def wheels(self) -> dict[str, tuple[str, str | None, str | bool]]:
-        """version -> (URL, SHA-256, yanked: whether, or the reason) of each release's wheel."""
-        import urllib.parse
-
-        if "@" in self.index:
-            raise Failure(
-                f"{environment.INDEX.name} takes no user name or password; "
-                "set it to a URL without one, an `@` of its path as `%40`"
-            )
-        try:
-            page, address = self.read(self.index)
-        except Failure as error:
-            raise Failure(f"cannot read the index {self.index}: {error}") from None
-        try:
-            data = json.loads(page)
-            api = str(data["meta"]["api-version"])
-            if api.partition(".")[0] != "1":
-                raise Failure(f"the index {self.index} has API version {api}; epc reads version 1")
-            return {
-                f"v{found[1]}": (
-                    urllib.parse.urljoin(address, file["url"]),
-                    file["hashes"].get("sha256"),
-                    file.get("yanked", False),
-                )
-                for file in data["files"]
-                if (found := WHEEL.fullmatch(file["filename"])) and release_key(f"v{found[1]}")
-            }
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise Failure(
-                f"the index {self.index} is not a project's page in the Simple API's JSON form"
-            ) from None
-
-    def folder(self, version: str) -> Path:
-        """The release's place in the cache."""
-        return self.cache / "kit" / version
-
-    def listed(self, version: str) -> tuple[str, str | None, str | bool]:
-        """The release's entry in wheels."""
-        if version not in self.wheels:
-            raise PinFailure(f"the index {self.index} has no release {version}")
-        return self.wheels[version]
-
-    def wheel(self, version: str) -> bytes:
-        import hashlib
-
-        url, digest, yanked = self.listed(version)
-        if not digest:
-            raise Failure(f"the index {self.index} gives no SHA-256 of {version}")
-        try:
-            data, _ = self.read(url)
-        except Failure as error:
-            raise Failure(f"cannot fetch {version} from the index {self.index}: {error}") from None
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise Failure(
-                f"the wheel of {version} has another SHA-256 than the index {self.index} gives"
-            )
-        if yanked:
-            reason = f": {' '.join(yanked.split())}" if isinstance(yanked, str) else ""
-            print(f"epc: note: {version} is yanked{reason}", file=sys.stderr)
-        return data
-
-    def unpack(self, version: str, target: Path) -> None:
-        """Writes the release to target, with its lib/ compiled:
-        this kit where it is own, else the kit in the release's wheel."""
-        if version == self.own:
-            copy_kit(KIT, target, "__pycache__")
-            compile_library(target)
-            return
-
-        import io
-        import zipfile
-        import zlib
-
-        data = self.wheel(version)
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as wheel:
-                for info in wheel.infolist():
-                    package, _, inside = info.filename.partition("/")
-                    if package != PACKAGE or not inside:
-                        continue
-                    info.filename = inside
-                    path = Path(wheel.extract(info, target))
-                    if info.external_attr >> 16 & 0o100:
-                        mode = path.stat().st_mode
-                        path.chmod(mode | (mode & 0o444) >> 2)  # x for each that may read
-        # RuntimeError: an encrypted member, or a compression that zipfile lacks.
-        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as error:
-            raise PinFailure(
-                f"the wheel of {version} at the index {self.index} is damaged: {error}"
-            ) from None
-        if not (target / COMMAND).is_file():
-            raise PinFailure(
-                f"the wheel of {version} at the index {self.index} has no {PACKAGE}/{COMMAND}"
-            )
-        compile_library(target)
-
-    def cached(self, version: str) -> Path:
-        """The release's folder in the cache, placed where it is missing."""
-        return place(self.folder(version), lambda target: self.unpack(version, target))
-
-    def keep_own(self) -> None:
-        """Puts own into the cache, where a workspace that pins it
-        finds it after an upgrade of the package.
-        Silent where the cache cannot be written: a command may run without it."""
-        if self.own:
-            with contextlib.suppress(OSError):
-                self.cached(self.own)
-
-
-def copy_kit(source: Path, target: Path, *ignored: str) -> None:
-    """Copies the kit at source, less the names ignored, to target.
-    The owner may write each copy, whatever source's modes, and so may move and delete it."""
-    shutil.copytree(source, target, ignore=shutil.ignore_patterns(*ignored))
-    for path in (target, *target.rglob("*")):
-        path.chmod(path.stat().st_mode | 0o200)
 
 
 def compile_library(tree: Path) -> None:
@@ -324,18 +112,6 @@ def compile_library(tree: Path) -> None:
     command = [python, "-I", "-m", "compileall", "-q", "--invalidation-mode", "checked-hash"]
     with contextlib.suppress(OSError):
         subprocess.run([*command, str(tree / "lib")], capture_output=True)
-
-
-def place(folder: Path, write: Callable[[Path], None]) -> Path:
-    """Returns folder where it holds bin/epc, else has write make the release there:
-    of two processes that place one folder at once, one release stays, whole."""
-
-    def placed() -> bool:
-        return (folder / COMMAND).is_file()
-
-    if not placed():
-        replace(folder, write, placed)
-    return folder
 
 
 @contextlib.contextmanager
@@ -353,9 +129,7 @@ def beside(folder: Path) -> Generator[Path]:
         yield Path(made)
 
 
-def replace(
-    folder: Path, write: Callable[[Path], None], placed: Callable[[], bool] = lambda: False
-) -> None:
+def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bool]) -> None:
     """Has write make folder anew at a path beside it, then renames that into place.
     What was there, a file or a link too, goes,
     unless placed says that another process has put the wanted folder there meanwhile."""
@@ -375,133 +149,14 @@ def replace(
                 os.rename(folder, aside / "former")
 
 
-def version_folder(folder: str | Path, version: str, releases: Releases | None = None) -> Path:
-    """Returns folder, a copy of the cached release where it lacks bin/epc."""
-    releases = releases or Releases()
-
-    def write(target: Path) -> None:
-        try:
-            cached = releases.cached(version)
-        except OSError:  # a cache that cannot be written
-            releases.unpack(version, target)
-        else:
-            copy_kit(cached, target)
-
-    return place(Path(folder), write)
-
-
-def workspace_release(
-    workspace: layout.Workspace, version: str | None, releases: Releases | None = None
-) -> Path:
-    if not isinstance(version, str) or not RELEASE.fullmatch(version):
-        raise PinFailure(f"{version!r} is not a release version (vMAJOR.MINOR.PATCH)")
-    refuse_newer(version)
-    return version_folder(Path(workspace.root) / layout.VERSIONS / version, version, releases)
-
-
-def pinned_release(
-    workspace: layout.Workspace,
-    version: str | None,
-    releases: Releases | None = None,
-) -> Path:
-    """workspace_release of the version that the workspace pins;
-    refuses a pin that names no release that runs, with the command that sets another."""
-    try:
-        return workspace_release(workspace, version, releases)
-    except PinFailure as error:
-        raise PinFailure(f"{error}; {REPIN}") from None
-
-
-def read_pin(root: str | Path) -> str | None:
-    """The version that the config of the workspace at root pins.
-    None where the config fails to read, or its version is empty or no string."""
-    try:
-        data = layout.read_config(root) or {}
-    except layout.LayoutError:
-        data = {}
-    version = data.get("version")
-    return version if isinstance(version, str) and version else None
-
-
 def is_own_kit(root: Path) -> bool:
     return (root / COMMAND).is_file() and (root / layout.CONFIG).is_file()
 
 
-def same_kit(tree: str | Path, kit: str | Path) -> bool:
-    def sources(root: str | Path) -> dict[str, bytes]:
-        root = Path(root)
-        return {
-            path.relative_to(root).as_posix(): path.read_bytes()
-            for path in [root / COMMAND, *sorted((root / "lib" / "epicycle").glob("*.py"))]
-            if path.is_file()
-        }
-
-    return sources(tree) == sources(kit)
-
-
-def kit_primary(workspace: layout.Workspace) -> Path:
-    """The first listed primary checkout of the kit."""
-    for repo in workspace.repos:
-        root = layout.path(workspace, repo)
-        if is_own_kit(root):
-            return root
-    raise Failure(
-        f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds "
-        f"{COMMAND} and {layout.CONFIG}"
-    )
-
-
-def version_tree(root: str | Path, version: str) -> Path | None:
-    folder = Path(root) / layout.VERSIONS / version
-    return folder if RELEASE.fullmatch(version or "") and (folder / COMMAND).is_file() else None
-
-
-def pinned_tree(workspace: layout.Workspace) -> Path:
-    """Reads only from disk."""
-    if workspace.version == layout.MAIN:
-        return kit_primary(workspace)
-    if not workspace.version:
-        raise Failure(
-            f"{workspace.root / layout.CONFIG} pins no version; run `epc install` at the workspace root"
-        )
-    tree = version_tree(workspace.root, workspace.version)
-    if tree is None:
-        raise Failure(
-            f"the workspace's version folder {Path(workspace.root) / layout.VERSIONS / workspace.version} "
-            "is missing; run `epc install` at the workspace root"
-        )
-    return tree
-
-
-def guard_tree(directory: str | Path) -> Path | None:
-    """The workspace's pinned tree; outside a workspace, this kit.
-    Reads only from disk.
-    None where the guard passes: a workspace whose config or pin fails,
-    with a warning on stderr."""
-    try:
-        root = layout.find_workspace(Path(directory).resolve())
-        if root is None:
-            return KIT
-        return pinned_tree(layout.read_workspace(root))
-    except (Failure, layout.LayoutError) as error:
-        print(GUARD_WARNING.format(error=error), file=sys.stderr)
-        return None
-
-
-def checked_out_branch(checkout: str | Path) -> str | None:
-    """None where HEAD is detached or git fails."""
-    env = environment.copy(without=("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"))
-    try:
-        run = subprocess.run(
-            ["git", "symbolic-ref", "-q", "--short", "HEAD"],
-            cwd=checkout,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-    except OSError:
-        return None
-    return (run.stdout.strip() or None) if run.returncode == 0 else None
+def kit_primary(workspace: layout.Workspace) -> Path | None:
+    """The first listed primary checkout of the kit; None where none is there."""
+    primaries = (layout.path(workspace, repo) for repo in workspace.repos)
+    return next((root for root in primaries if is_own_kit(root)), None)
 
 
 def hook_place(directory: str | Path) -> layout.Place | None:
@@ -540,58 +195,29 @@ def epc_argv() -> list[str]:
     return [found] if found else [sys.executable, str(KIT / COMMAND)]
 
 
-def kit_tree(directory: str | Path, command: str | None, releases: Releases | None = None) -> Path:
-    """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder.
-    Outside a workspace, and in one that pins nothing, this kit.
-    In a workspace that pins main, a checkout of the kit's repo runs its hooks from its own tree."""
-    directory = Path(directory).resolve()
-    found = hook_place(directory) if command == HOOK else None
-    if command == HOOK and found is None:
-        raise Failure(HOOK_OUTSIDE)
-    root = found.workspace.root if found else layout.find_workspace(directory)
-    if root is None:
-        return KIT
-    workspace = layout.read_workspace(root)
-    if workspace.version == layout.MAIN:
-        primary = kit_primary(workspace)
-        own = found.root if found and found.repo == primary.name else None
-        return own if own and is_own_kit(own) else primary
-    if not workspace.version:
-        return KIT
-    return pinned_release(workspace, workspace.version, releases)
-
-
-def follow(version: str | None, root: Path) -> None:
-    """Has the release version, which the workspace at root pins,
-    run the command where the running kit is another: raises HandOver.
-    No release, as `main` or no pin, changes nothing."""
-    if version and release_key(version):
-        refuse_newer(version)
-        if version != own_release():
-            raise HandOver(version, root)
-
-
-def handing_over(run: Callable[[], int]) -> int:
-    """The result of run.
-    Where run raises HandOver, the release it names runs this process's command in its place:
-    that kit is the release pinned, so it hands over to no other."""
+def kit_tree(directory: Path, command: str | None) -> Path:
+    """The kit whose bin/epc runs command in directory: this one,
+    but in a workspace that runs main the kit's primary checkout,
+    and there for a hook in a checkout of the kit's repo that checkout.
+    This one also runs, and reports what is wrong, where the workspace's config cannot be read
+    or the checkout is missing."""
+    place = None
     try:
-        return run()
-    except HandOver as found:
-        pinned = found
-    version = pinned.version
-    try:
-        tree = version_tree(pinned.root, version) or Releases().cached(version)
-        if own_release(tree) != version:
-            raise PinFailure(f"the kit {tree} is not the release {version}")
-    except PinFailure as error:
-        raise PinFailure(f"{error}; {REPIN}") from None
-    except OSError as error:
-        raise Failure(
-            f"cannot place {version} in the cache: {error}; "
-            f"set {environment.CACHE.name} to a folder you can write"
-        ) from None
-    run_kit(tree, sys.argv[1:])
+        if command == HOOK:
+            place = hook_place(directory)
+            root = place.workspace.root if place else None
+        else:
+            root = layout.find_workspace(directory)
+        workspace = layout.read_workspace(root) if root else None
+    except (Failure, layout.LayoutError):
+        return KIT
+    if workspace is None or workspace.version != layout.MAIN:
+        return KIT
+    primary = kit_primary(workspace)
+    if primary is None:
+        return KIT
+    own = place.root if place and place.repo == primary.name else None
+    return own if own and is_own_kit(own) else primary
 
 
 def run_kit(tree: Path, arguments: list[str]) -> NoReturn:
@@ -631,24 +257,10 @@ def print_version() -> int:
         print(f"epc, from {Path(__file__).resolve().parent}")
     root = layout.find_workspace(Path.cwd())
     if root is not None:
-        print(f"{root} pins {layout.read_workspace(root).version or 'nothing'}")
+        workspace = layout.read_workspace(root)
+        if workspace.version == layout.MAIN:
+            print(f"{root} runs {kit_primary(workspace) or 'no kit: its checkout is missing'}")
     return 0
-
-
-def split_kit(argv: list[str]) -> tuple[str | None, list[str]]:
-    """Takes a leading --kit from argv."""
-    if argv[:1] == ["--kit"]:
-        if len(argv) < 2:
-            raise Failure("--kit takes a version")
-        version, rest = argv[1], argv[2:]
-    elif argv[:1] and argv[0].startswith("--kit="):
-        version, rest = argv[0][len("--kit=") :], argv[1:]
-    else:
-        return None, argv
-    version = version if version.startswith("v") else f"v{version}"
-    if not RELEASE.fullmatch(version):
-        raise Failure(f"--kit {version} is not a release version (MAJOR.MINOR.PATCH)")
-    return version, rest
 
 
 def run_guard(command: str | Path, arguments: list[str]) -> int:
@@ -663,38 +275,19 @@ def run_guard(command: str | Path, arguments: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     """The guard fails closed wherever its kit fails to run."""
     argv = sys.argv[1:] if argv is None else argv
-    guarding = False
+    guarding = argv[:1] == [GUARD] and argv[1:] not in (["-h"], ["--help"])
     try:
         if argv == ["--version"]:
             return print_version()
-        version, arguments = split_kit(argv)
-        if arguments[:1] == [LOCK]:
-            return serve_lock(arguments[1:])
-        guarding = arguments[:1] == [GUARD] and arguments[1:] not in (["-h"], ["--help"])
-        if guarding and not version:
-            tree = guard_tree(Path.cwd())
-            return 0 if tree is None else run_guard(tree / COMMAND, arguments)
-        releases = Releases(own=own_release())
-        environment.INSTALLED.write(releases.own or "")
-        if not guarding:
-            releases.keep_own()
-        if version:
-            refuse_newer(version)
-            tree = releases.cached(version)
-        else:
-            tree = kit_tree(Path.cwd(), arguments[0] if arguments else None, releases)
+        if argv[:1] == [LOCK]:
+            return serve_lock(argv[1:])
+        tree = kit_tree(Path.cwd(), argv[0] if argv else None)
         if guarding:
-            return run_guard(tree / COMMAND, arguments)
-        run_kit(tree, arguments)
-    except (Failure, layout.LayoutError) as error:
-        print(f"epc: {error}{' (the guard fails closed)' if guarding else ''}", file=sys.stderr)
-        return 2 if guarding else 1
-    except OSError as error:  # a version folder write failed
-        where = f": {error.filename}" if error.filename else ""
-        print(
-            f"epc: {error.strerror or error}{where}{' (the guard fails closed)' if guarding else ''}",
-            file=sys.stderr,
-        )
+            return run_guard(tree / COMMAND, argv)
+        run_kit(tree, argv)
+    except (Failure, layout.LayoutError, OSError) as error:
+        said = layout.os_reason(error) if isinstance(error, OSError) else error
+        print(f"epc: {said}{' (the guard fails closed)' if guarding else ''}", file=sys.stderr)
         return 2 if guarding else 1
     except KeyboardInterrupt:
         return 130

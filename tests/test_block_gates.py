@@ -104,7 +104,7 @@ class BlockCase(KitTest, HostedCase):
         self.line = line_of(self.agents, "block-one")
 
     def command(self) -> Path:
-        return release_epc(test_epicycle.KIT, self.release)
+        return release_epc(test_epicycle.TMP, self.release)
 
     def epc_at(self, cwd: Path, *args: object, ok: bool = True) -> subprocess.CompletedProcess[str]:
         result = run(
@@ -230,7 +230,6 @@ class SyncTest(BlockCase):
         (self.main / "epicycle.json").write_text(json.dumps(config))
         commit(self.main, "chore: drop the field")
         self.push(self.main, "main")
-        self.epc_at(self.ws, "install", "v0.10.0")
         self.release = "v0.10.0"
         # The blocks of consumer are still those of v0.9.0.
         failure = self.sync(ok=False).stderr.splitlines()[-1]

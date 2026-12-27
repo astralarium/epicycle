@@ -13,10 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import cli  # noqa: E402
 
-# `--kit <version>` before the command is the launcher's.
-SPAN = re.compile(r"`epc (?:--kit \S+ )?([^`]+)`")
+SPAN = re.compile(r"`epc ([^`]+)`")
 # A string of code that is a command as a whole, to be quoted later: prose holds a `:` or a `;`.
-BARE = re.compile(r"epc (?:--kit \S+ )?([^`:;]+)\Z")
+BARE = re.compile(r"epc ([^`:;]+)\Z")
 
 
 def spans() -> Iterator[tuple[Path, str]]:

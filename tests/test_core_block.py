@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
+from test_epicycle import ENV
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import block
@@ -22,11 +23,10 @@ from test_epicycle import git
 from test_epicycle import merge_update
 from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import serve
-from test_epicycle import served
 from test_epicycle import update_worktree
 from test_epicycle import without_blocks
 from test_epicycle import workspace
+from test_epicycle import write_harness
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import check  # noqa: E402
@@ -34,7 +34,6 @@ from epicycle import doctor  # noqa: E402
 
 PAIR = "<!-- epicycle:core -->\n<!-- epicycle:core -->\n"
 SHAPES = FIXTURES / "core-block"
-KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
@@ -42,23 +41,11 @@ CONFIG = {"check": "true"}
 
 
 TMP: Path
-KIT: Path
-RELEASES: dict[str, str]
 
 
 def setUpModule() -> None:
-    global TMP, KIT, RELEASES
+    global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-core-block."))
-    KIT = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
-    for name in KIT_PATHS:
-        shutil.copytree(
-            ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
-        )
-    git("add", "-A", cwd=KIT)
-    git("commit", "-qm", "feat: kit", cwd=KIT)
-    git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule() -> None:
@@ -178,6 +165,12 @@ class BlockFixTest(unittest.TestCase):
 
 
 class CoreBlockTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.env = dict(ENV, EPICYCLE_CACHE=str(TMP / "cache"))
+
+    def harness(self, path: Path) -> None:
+        write_harness(path.parent.parent, release_epc(TMP, "v0.1.0", ROOT), self.env)
+
     def consumer(self, shape: Path) -> Path:
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
@@ -186,13 +179,14 @@ class CoreBlockTest(unittest.TestCase):
         verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent.parent, "install", "v0.1.0")
+        self.harness(path)
         return path
 
     def epc(
         self, cwd: str | Path, *args: object, ok: bool = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = run(release_epc(KIT, "v0.1.0"), *args, cwd=cwd, env=env or RELEASES, check=False)
+        epc = release_epc(TMP, "v0.1.0", ROOT)
+        result = run(epc, *args, cwd=cwd, env=env or self.env, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
@@ -207,7 +201,7 @@ class CoreBlockTest(unittest.TestCase):
             merge_update(path)
         git("worktree", "remove", worktree, cwd=path)
         git("branch", "-q", "-D", "chore/update", cwd=path)
-        self.epc(path.parent.parent, "install")
+        self.harness(path)
         return result.stdout
 
     def installed(self, shape: str = "titled") -> Path:

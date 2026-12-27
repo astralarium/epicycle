@@ -72,7 +72,7 @@ class HostCase(unittest.TestCase):
             **{
                 k: v
                 for k, v in os.environ.items()
-                if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+                if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
             },
             **(env or {}),
         }
@@ -1307,9 +1307,7 @@ class BodyCheckTest(WriteCase):
     def ask_here(self) -> tuple[int, str]:
         """(epc's exit status, its stderr) of ask, in this process with its wait mocked."""
         env = {
-            k: v
-            for k, v in os.environ.items()
-            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
         argv = ["issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]

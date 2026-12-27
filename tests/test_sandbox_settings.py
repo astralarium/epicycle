@@ -51,14 +51,16 @@ class SandboxSettingsTest(KitTest):
     def allowed(self) -> list[str]:
         return json.loads(self.claude.read_text())["sandbox"]["filesystem"]["allowWrite"]
 
-    def install(self) -> subprocess.CompletedProcess[str]:
-        return self.epc(self.ws, "install")
+    def write(self, env: Mapping[str, str] | None = None) -> str:
+        """Writes the harness; returns the output."""
+        epc = release_epc(test_epicycle.TMP, self.release)
+        return test_epicycle.write_harness(self.ws, epc, env or self.env)
 
     def doctor(
         self, ok: bool | None = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         result = test_epicycle.run(
-            release_epc(test_epicycle.KIT, self.release),
+            release_epc(test_epicycle.TMP, self.release),
             "doctor",
             cwd=self.ws,
             env=env or self.env,
@@ -88,7 +90,7 @@ class SandboxSettingsTest(KitTest):
             "filesystem": {"allowWrite": ["/own/folder"], "denyRead": ["/own/secret"]},
         }
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
-        self.install()
+        self.write()
         data = json.loads(self.claude.read_text())
         self.assertEqual(data["model"], "own-model")
         self.assertEqual(
@@ -107,7 +109,7 @@ class SandboxSettingsTest(KitTest):
     ) -> None:
         own = '# sandbox_workspace_write\nmodel = "own"\n\n[profiles.fast]\nmodel = "fast"'
         self.codex.write_text(own)
-        self.install()
+        self.write()
         self.assertEqual(self.codex.read_text(), own + "\n\n" + roots_table(self.lock))
 
     def test_the_harness_leaves_a_codex_config_naming_the_table_and_names_the_folder_to_add(
@@ -140,10 +142,10 @@ class SandboxSettingsTest(KitTest):
         ):
             with self.subTest(shape):
                 self.codex.write_text(text)
-                result = self.install()
+                written = self.write()
                 self.assertEqual(self.codex.read_text(), text)
                 doctor = self.doctor()
-                for out in (result.stdout, doctor.stdout):
+                for out in (written, doctor.stdout):
                     said = [line for line in out.splitlines() if harness.CODEX_CONFIG in line]
                     self.assertEqual(len(said), int(reported), out)
                     if reported:
@@ -152,14 +154,9 @@ class SandboxSettingsTest(KitTest):
     def test_a_codex_config_holding_the_lock_folder_escaped_is_not_reported(self) -> None:
         env = dict(self.env, EPICYCLE_CACHE=str(self.dir / 'a"b'))
         self.codex.unlink()
-        test_epicycle.run(
-            release_epc(test_epicycle.KIT, self.release), "install", cwd=self.ws, env=env
-        )
+        self.write(env)
         self.assertIn('a\\"b', self.codex.read_text())
-        result = test_epicycle.run(
-            release_epc(test_epicycle.KIT, self.release), "install", cwd=self.ws, env=env
-        )
-        self.assertNotIn(harness.CODEX_CONFIG, result.stdout)
+        self.assertNotIn(harness.CODEX_CONFIG, self.write(env))
 
     def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self) -> None:
         cache = self.dir / "other-cache"
@@ -178,9 +175,7 @@ class SandboxSettingsTest(KitTest):
             with self.subTest(variable=label):
                 self.claude.write_text(json.dumps({}) + "\n")
                 self.codex.unlink()
-                test_epicycle.run(
-                    release_epc(test_epicycle.KIT, self.release), "install", cwd=self.ws, env=env
-                )
+                self.write(env)
                 self.assertEqual(self.allowed(), [str(folder)])
                 self.assertEqual(self.codex.read_text(), roots_table(folder))
                 self.assertTrue(folder.is_dir())
@@ -191,7 +186,7 @@ class SandboxSettingsTest(KitTest):
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
         self.codex.write_text('model = "own"\n')
         result = self.doctor(ok=False)
-        fix = "; run `epc install` at the workspace root\n"
+        fix = "; run `epc sync`\n"
         self.assertIn(
             f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
             f"entry {self.lock}{fix}",

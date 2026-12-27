@@ -84,7 +84,7 @@ COMPACTING = (
     "and the next step."
 )
 # The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
-KIT_COPY = f"{layout.VERSIONS}/kit"
+KIT_COPY = f"{layout.LOCAL}/kit"
 COPIED = ("skills", "agents", f"blocks/{check.CORE}.md", "lib")
 # The file of the copy that names its release, or NO_RELEASE for a kit that is none.
 RELEASE = "release"
@@ -555,14 +555,14 @@ class Harness:
 
     def owned(self, link: Path, rel: str, key: str | None) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
-        a link to the kit's entry key/<name> in a folder of .epicycle or a primary checkout,
+        a link to the entry key/<name> of the kit's copy or of a primary checkout,
         or to a primary's own rel/<name>."""
         if not link.is_symlink():
             return False
         parts, name = self.target(link), link.name
         if parts is None:
             return False
-        if key and len(parts) == 4 and parts[0] == layout.VERSIONS and parts[2:] == (key, name):
+        if key and parts == (*Path(KIT_COPY).parts, key, name):
             return True
         for _, primary in self.primaries():
             base = Path(os.path.relpath(primary, self.root)).parts
@@ -976,14 +976,20 @@ class Harness:
 
 
 def kit_tree(workspace: layout.Workspace) -> Path:
-    try:
-        return launcher.pinned_tree(workspace)
-    except launcher.Failure as error:
-        raise Failure(str(error)) from None
+    if workspace.version != layout.MAIN:
+        return KIT
+    primary = launcher.kit_primary(workspace)
+    if primary is None:
+        raise Failure(
+            f"{workspace.root / layout.CONFIG} sets version to {layout.MAIN}, "
+            f"and no primary checkout holds {launcher.COMMAND} and {layout.CONFIG}; "
+            "list the kit's repo, then run `epc sync`, or delete the field"
+        )
+    return primary
 
 
 def alone(root: str | Path) -> AbstractContextManager[None]:
-    """Keeps the machine's other commands off the config, the harness and the version folders
+    """Keeps the machine's other commands off the config and the harness
     of the workspace at root until the block ends."""
     return lock.alone("workspace", str(Path(root).resolve()))
 

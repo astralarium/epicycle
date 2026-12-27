@@ -1,6 +1,5 @@
 # The `epicycle` package: the kit, laid out as a checkout in its folder `epicycle_kit/`,
 # and the `epc` command, at the version of the release tag it builds from.
-# An installed epc places later releases, so `epicycle_kit/` and `bin/epc` in it keep their names.
 
 [build-system]
 requires = ["setuptools>=77", "setuptools-scm>=8"]

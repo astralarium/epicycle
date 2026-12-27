@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build and keep a workspace of checkouts pinned to a kit release, with its worktrees and hooks.
+"""Build and keep a workspace of checkouts, with its worktrees and hooks.
 
-Usage: epc [--kit <version>] <command> [<arguments>]
+Usage: epc <command> [<arguments>]
 Environment: epc -h lists each variable.
 """
 
@@ -10,8 +10,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 KIT = Path(__file__).resolve().parent.parent
+if (KIT / ".git").exists():
+    sys.dont_write_bytecode = True  # runs leave no __pycache__ in a checkout's lib/
 sys.path.insert(0, str(KIT / "lib"))
 from epicycle import python_refusal  # noqa: E402
 
@@ -45,16 +46,19 @@ if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
     sys.exit(guard.main(sys.argv[2:], sys.stdin.buffer))
 
 from epicycle import config as kit_config  # noqa: E402
+from epicycle import launcher  # noqa: E402
 from epicycle import layout  # noqa: E402
 
 
 def hook(arguments: list[str]) -> int:
-    """Runs the hook that git's config names; the launcher has refused outside a workspace.
+    """Runs the hook that git's config names; refused outside a workspace.
     A hook this kit lacks passes, since another release may have written the entry,
     and so does each hook in a checkout without epicycle.json.
     A push reads the config for the minimum version alone: a broken one leaves the push judged."""
     if not arguments:
         raise kit_config.ConfigError("takes a hook's name")
+    if launcher.hook_place(Path.cwd()) is None:
+        raise launcher.Failure(launcher.HOOK_OUTSIDE)
     name, args = arguments[0], arguments[1:]
     if name not in ("pre-commit", "pre-push"):
         return 0
@@ -76,10 +80,11 @@ def hook(arguments: list[str]) -> int:
 if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
     try:
         sys.exit(hook(sys.argv[2:]))
-    except (kit_config.ConfigError, layout.LayoutError) as error:
+    except (kit_config.ConfigError, launcher.Failure, layout.LayoutError, OSError) as error:
         from epicycle import style
 
-        style.error("epc hook", str(error))
+        said = layout.os_reason(error) if isinstance(error, OSError) else str(error)
+        style.error("epc hook", said)
         sys.exit(1)
 
 from epicycle import cli  # noqa: E402

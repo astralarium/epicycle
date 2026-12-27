@@ -36,8 +36,7 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if k == "EPICYCLE_INDEX"
-    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -578,6 +577,15 @@ class HookTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn(DEFAULT_MAIN, refused.stderr)
         git("push", "-q", "origin", "main:feat/x", cwd=checkout)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_a_hook_that_cannot_read_a_file_refuses_in_one_line_with_its_path(self) -> None:
+        checkout = app(self.dir, {"check": "true"})
+        (checkout / "epicycle.json").chmod(0)
+        refused = git(*COMMIT, cwd=checkout, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        path = checkout / "epicycle.json"
+        self.assertEqual(refused.stderr, f"epc hook: Permission denied: {path}\n")
 
     def test_a_clone_outside_a_workspace_commits_once_the_commands_named_have_run(self) -> None:
         checkout = app(self.dir, config()).rename(self.dir / "moved")

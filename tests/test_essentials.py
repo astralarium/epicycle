@@ -28,7 +28,6 @@ class EssentialsTest(KitTest):
         self.edit_config(worktree, bogus=1, check=5)
         refusals = {
             ("install",): (worktree, "install", 2),
-            ("install", "v0.9.0"): (self.dir, "install", 1),
             ("worktree", "list"): (self.dir, "worktree list", 1),
             ("hook",): (checkout, "hook", 1),
             ("clone",): (self.dir, "clone", 1),

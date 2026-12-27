@@ -23,7 +23,6 @@ from unittest import mock
 from hoststub import HostStub
 from hoststub import Json
 from test_clone import SETUP
-from test_clone import release_kit
 from test_clone import snapshot
 from test_convert import unstamped
 from test_epicycle import ENV
@@ -45,17 +44,15 @@ FORK = "https://github.com/alice/lib.git"
 USER_TOKEN = "usertoken"
 
 
-# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
+# setUpModule's folder, and release_epc's epc.
 TMP: Path
-INDEX: Path
 EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC
+    global TMP, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-repo-add-test.")).resolve()
-    INDEX = release_kit(TMP)
-    EPC = release_epc(TMP / "kit")
+    EPC = release_epc(TMP)
 
 
 def tearDownModule() -> None:
@@ -69,7 +66,6 @@ class RepoAddCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.outside = self.dir / "outside"
@@ -148,7 +144,6 @@ class RepoAddTest(RepoAddCase):
                         "app": {"remotes": {"origin": app_remote}},
                         "lib": {"remotes": {"origin": str(lib_remote)}},
                     },
-                    "version": "v0.10.0",
                 },
             )
         with self.subTest("a second add changes no file"):
@@ -320,7 +315,7 @@ class RepoAddTest(RepoAddCase):
     def test_epc_repo_add_to_an_empty_workspace_clones_the_repo_into_main(self) -> None:
         ws = self.outside / "empty"
         ws.mkdir()
-        (ws / "epicycle.json").write_text(json.dumps({"repos": {}, "version": "v0.10.0"}))
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
         remote = self.remote("lib")
         self.epc("repo", "add", remote, cwd=ws)
         self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
@@ -421,7 +416,7 @@ class RepoAddTest(RepoAddCase):
         self,
     ) -> None:
         app = os.path.relpath(self.remote("app"), self.outside)
-        theirs = {"repos": {}, "version": "v0.10.0"}
+        theirs = {"repos": {}}
         for name, *args in (("one", "init", "one"), ("two", "clone", app, "--dir", "two")):
             ws = self.outside / name
             with self.subTest(args[0]):

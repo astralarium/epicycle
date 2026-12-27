@@ -22,7 +22,6 @@ from . import hooks
 from . import items
 from . import launcher
 from . import layout
-from . import lock
 from . import provider
 from . import tracking
 from . import workspace
@@ -43,50 +42,6 @@ from .git import uncommitted_lines
 ORIGIN_TIMEOUT = 60
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
 WORK_NUMBER = re.compile(r"[1-9][0-9]*")
-
-
-def release_folder(entry: Path) -> bool:
-    return (
-        bool(launcher.RELEASE.fullmatch(entry.name))
-        and entry.is_dir()
-        and not entry.is_symlink()
-        and not os.path.lexists(entry / ".git")
-    )
-
-
-def unused_versions(ws: layout.Workspace) -> list[Path]:
-    """The version folders other than the one ws pins.
-    A version folder is a real folder named as a release and holding no .git."""
-    folder = Path(ws.root) / layout.VERSIONS
-    if not folder.is_dir() or folder.is_symlink():
-        return []
-    return [
-        entry
-        for entry in sorted(folder.iterdir())
-        if release_folder(entry) and entry.name != ws.version
-    ]
-
-
-def delete_unused_versions(ws: layout.Workspace) -> list[str]:
-    """Deletes none while the workspace takes no lock.
-    Reads the pin again, which another command may have moved since ws was read."""
-    failed = []
-    if not unused_versions(ws):
-        return []
-    try:
-        with harness.alone(ws.root):
-            for folder in unused_versions(layout.read_workspace(ws.root)):
-                try:
-                    # First, so a deletion cut short leaves no folder that passes for a release.
-                    (folder / launcher.COMMAND).unlink(missing_ok=True)
-                    shutil.rmtree(folder)
-                except OSError as error:
-                    failed.append(f"cannot delete the version folder {folder}: {error}")
-                    continue
-                print(f"epc: deleted {folder}, a version folder the workspace does not pin")
-    except lock.Refusal as refusal:
-        failed.append(f"kept every version folder: {refusal}")
-    return failed
 
 
 def shared_record(primary: Path) -> tuple[Path, Path, Path] | None:
@@ -619,9 +574,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     for repo in present_primaries(ws):
         failed += repair(ws, repo)
     failed += workspace.write_hooks(ws)
-    failed += workspace.place_versions(ws)
     failed += write_harness(ws)
-    failed += delete_unused_versions(ws)
     return failed
 
 
@@ -927,7 +880,6 @@ def sync(cwd: str | Path | None = None) -> int:
         steps = workspace.work_branch_line(primary, primary, several, defaults[repo])
         if steps:
             print(f"epc: {steps}")
-    failed += workspace.place_versions(ws)
     failed += write_harness(ws)
     sys.stdout.flush()
     # The steps from here on leave alone a repo that needs a newer epc,
@@ -968,8 +920,6 @@ def sync(cwd: str | Path | None = None) -> int:
     failed += host_steps(ws, features, elsewhere)
     print_kept(ws, todo, elsewhere)
     failed += task_lines(ws, primaries)
-    sys.stdout.flush()
-    failed += delete_unused_versions(ws)
     sys.stdout.flush()
     # After the removals: a primary lacking its origin uses its local branch this run.
     for repo, primary in primaries.items():

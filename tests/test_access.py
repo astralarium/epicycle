@@ -1139,7 +1139,7 @@ class DoctorFixTest(DoctorCase):
 
     def fix(self, *answers: str, args: tuple[str, ...] = ()) -> str:
         """What epc doctor --fix shows at a terminal, one of answers typed at each question."""
-        command = [str(release_epc(test_epicycle.KIT, self.release)), "doctor", "--fix", *args]
+        command = [str(release_epc(test_epicycle.TMP, self.release)), "doctor", "--fix", *args]
         env = dict(self.env, NO_COLOR="1")
         typed = [f"{answer}\n" for answer in answers]
         code, shown, errors = on_terminal(command, self.ws, env, typed)
@@ -1220,7 +1220,7 @@ class DoctorFixTest(DoctorCase):
                     arrange()
                     self.env = dict(env, EPICYCLE_AGENT="1") if agent_session else env
                     command = [
-                        str(release_epc(test_epicycle.KIT, self.release)),
+                        str(release_epc(test_epicycle.TMP, self.release)),
                         "doctor",
                         "--fix",
                         *args,

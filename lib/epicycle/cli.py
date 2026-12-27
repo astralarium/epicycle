@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 SETUP = """Print what holds in this folder and the next step, with who takes it.
 Setup changes nothing: run it again after each step.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
-INIT = """Build an empty workspace pinned at the release of this `epc`."""
+INIT = """Build an empty workspace."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
@@ -63,8 +63,7 @@ A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
 Refuses --fork in an agent session."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
-fast-forward each primary checkout, fetch the pinned release where it is missing,
-write the kit's git hooks and the harness,
+fast-forward each primary checkout, write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
@@ -82,13 +81,13 @@ INSTALL = """In a task or feature worktree: fill the marked blocks from this rel
 add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each.
 A task worktree of a repo new to the kit gains `epicycle.json`.
 `minimum_version` becomes this release where a block changes or the file has none.
-At the workspace's root: pin the workspace at <version>, write its harness.
+Refused at the workspace's root, where `epc sync` writes the harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
 Without --fix, doctor writes nothing in the workspace or on the host.
---fix runs `git worktree repair`, writes the harness and deletes unused version folders,
+--fix runs `git worktree repair`, writes the harness,
 asks which team approves where an organization's repos ask none, making a new one once agreed,
 asks each change of an organization and its required team's members, one question each,
 applies the repos' settings and roles after one question, then reports.
@@ -404,7 +403,8 @@ It passes unless its target is a checkout of a workspace's repo;
 a target the guard cannot resolve passes.
 The gh rules hold where the session's directory or the target is in a workspace;
 `gh pr checkout` is judged as a git command.
-A workspace whose epicycle.json or pin fails passes every command with a warning;
+In a workspace whose epicycle.json cannot be read,
+the rules of every checkout hold in each folder, with a warning;
 a guard that fails to run blocks."""
 
 
@@ -463,8 +463,6 @@ without a repo it is of the current checkout's repo, else of the workspace's onl
 Quote a `'#<n>.<k>'`: a shell drops a word that opens with `#`.
 Issues, PRs, comments and commit messages hold `#<n>.<k>`, from another repo
 `<owner>/<repo>#<n>.<k>`; `<repo>#<n>.<k>`, with the repo's folder, is for `epc` commands.
-A <version> is a release, vMAJOR.MINOR.PATCH; 1.2.3 means v1.2.3.
-In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",
         field_table(
             "A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):",
@@ -475,11 +473,10 @@ Commands that change a workspace need git @git@+.""",
     )
 ).replace("@git@", ".".join(map(str, config.GIT_FLOOR)))
 
-USAGE = "Usage: epc [--kit <version>] <command> [<arguments>]\n       epc --version"
+USAGE = "Usage: epc <command> [<arguments>]\n       epc --version"
 USAGE_NOTE = (
-    "  Bare epc lists the commands; epc <command> -h, its usage and description;"
-    " --kit runs that release;\n"
-    "  --version prints the installed version and the workspace's pin."
+    "  Bare epc lists the commands; epc <command> -h, its usage and description;\n"
+    "  --version prints the installed version."
 )
 
 
@@ -646,8 +643,7 @@ def run_doctor(args: argparse.Namespace) -> int:
     doctor = epicycle.doctor
     if args.fix:
         return doctor.fix(Path.cwd(), args.yes)
-    alone = environment.INSTALLER.read() == "1"  # a handed-off doctor
-    return doctor.report(*doctor.doctor(Path.cwd(), checkout_alone=alone))
+    return doctor.report(*doctor.doctor(Path.cwd()))
 
 
 def served_ahead(args: argparse.Namespace) -> int:
@@ -680,9 +676,7 @@ def parser() -> Root:
         "clone",
         "Clone git repos into a new workspace",
         CLONE,
-        run=lambda a: launcher.handing_over(
-            lambda: epicycle.workspace.clone(a.urls, a.dir, fork=a.fork)
-        ),
+        run=lambda a: epicycle.workspace.clone(a.urls, a.dir, fork=a.fork),
     )
     command.argument(
         "urls",
@@ -703,9 +697,7 @@ def parser() -> Root:
         "convert",
         "Convert a checkout, or several, into a workspace",
         CONVERT,
-        run=lambda a: launcher.handing_over(
-            lambda: epicycle.convert.convert(a.paths, a.dir, a.dry_run, a.worktrees)
-        ),
+        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run, a.worktrees),
     )
     command.argument(
         "paths",
@@ -740,18 +732,12 @@ def parser() -> Root:
         help="clone the user's fork of each URL as origin and list the URL as upstream",
     )
     add_command(top, "sync", "Sync the workspace", SYNC, run=lambda a: epicycle.sync.sync())
-    command = add_command(
+    add_command(
         top,
         "install",
         "Install the epicycle workflow",
         INSTALL,
-        run=lambda a: epicycle.install.install(Path.cwd(), a.version),
-    )
-    command.argument(
-        "version",
-        nargs="?",
-        metavar="<version>",
-        help="a release, at the workspace's root alone; default: the pin",
+        run=lambda a: epicycle.install.install(Path.cwd()),
     )
     command = add_command(
         top,
@@ -1374,6 +1360,9 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
         lock.Refusal,
     ) as error:
         style.error(f"epc {label}", str(error))
+        return 1
+    except OSError as error:
+        style.error(f"epc {label}", layout.os_reason(error))
         return 1
 
 
