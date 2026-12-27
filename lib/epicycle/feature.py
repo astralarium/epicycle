@@ -1395,8 +1395,8 @@ def finish_steps(
             raise Failure(
                 f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout} and "
                 "fix the failure there; if you resolved a conflict, have a `reviewer` read how and record "
-                f"that round; then run `{rerun}` again; `epc check` in {feature_at} shows whether the "
-                "failure is the feature's"
+                f"that round; then run `{rerun}` again; `epc check --pr` in {feature_at} shows whether "
+                "the failure is the feature's"
             ) from None
         report.note(commit=commit)
         git(
