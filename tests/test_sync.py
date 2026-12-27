@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -943,6 +944,81 @@ class SyncTest(WorktreeTestCase):
         )
         result = self.epc("doctor", cwd=ws, check=False)
         self.assertNotIn("run `epc sync`", result.stdout + result.stderr)
+
+
+class ClosedFolderTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+
+    def test_only_a_date_thirty_days_old_or_older_expires(self) -> None:
+        today = datetime.date(2026, 3, 15)
+        for name, expected in (
+            ("2026-02-13", True),
+            ("2025-01-01", True),
+            ("2026-02-14", False),
+            ("2026-03-15", False),
+            ("2027-01-01", False),
+            ("20250101", False),
+            ("2025-W01-1", False),
+            ("2025-02-30", False),
+            ("2025-1-1", False),
+            ("2025-01-01.2", False),
+            ("app-12", False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(sync.expired(name, today), expected)
+
+    def test_a_second_folder_of_an_item_on_one_day_keeps_both_their_files(self) -> None:
+        closed, today = self.dir / ".closed", datetime.date(2026, 3, 15)
+        moved = []
+        for text in ("first", "second"):
+            folder = self.dir / "app-12"
+            folder.mkdir()
+            (folder / "report.md").write_text(text)
+            moved.append(sync.set_aside(folder, closed, today))
+        self.assertEqual([path.name for path in moved], ["app-12", "app-12.2"])
+        self.assertEqual([(path / "report.md").read_text() for path in moved], ["first", "second"])
+
+    def test_no_folder_moves_through_a_link(self) -> None:
+        closed, today = self.dir / ".closed", datetime.date(2026, 3, 15)
+        folder, elsewhere = self.dir / "app-12", self.dir / "elsewhere"
+        folder.mkdir()
+        elsewhere.mkdir()
+        closed.symlink_to(elsewhere)
+        with self.assertRaises(OSError):
+            sync.set_aside(folder, closed, today)
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+
+class ClosedFolderSyncTest(WorktreeTestCase):
+    def dated(self, closed: Path, days: int) -> Path:
+        path = closed / (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+        (path / "app-1").mkdir(parents=True)
+        return path
+
+    def test_epc_sync_deletes_the_old_date_folders_and_follows_no_link(self) -> None:
+        ws = self.workspace("app")
+        notes, elsewhere = ws / ".notes", ws / "elsewhere"
+        closed, behind = notes / ".closed", self.dated(elsewhere / ".closed", 40)
+        old, recent = self.dated(closed, 31), self.dated(closed, 1)
+        link = closed / "2000-01-01"
+        link.symlink_to(behind)
+        out = self.epc("sync", cwd=ws).stdout
+        self.assertFalse(old.exists(), out)
+        self.assertIn(str(old), out)
+        self.assertTrue(recent.is_dir())
+        self.assertTrue((behind / "app-1").is_dir(), out)
+        shutil.rmtree(closed)
+        closed.symlink_to(elsewhere / ".closed")
+        self.epc("sync", cwd=ws)
+        self.assertTrue((behind / "app-1").is_dir())
+        shutil.rmtree(notes)
+        notes.symlink_to(elsewhere)
+        self.epc("sync", cwd=ws)
+        self.assertTrue((behind / "app-1").is_dir())
 
 
 if __name__ == "__main__":

@@ -14,7 +14,8 @@ These stay out of the record:
   Research and plans end with a summary in the record.
 - Files a later session needs: `<ws>/.notes/<repo>-<n>/`,
   `<n>` the issue or PR of the repo's origin they serve.
-  `epc sync` deletes the folder once `<n>` is closed.
+  `epc sync` moves the folder to `.notes/.closed/` once `<n>` is closed,
+  and deletes it 30 days later.
   Before `<n>` closes, put what is worth keeping on it as a summary.
 
 `<ws>` is the workspace folder.

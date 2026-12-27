@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import compileall
 import contextlib
 import io
 import json
@@ -196,7 +197,8 @@ def merge_update(path: Path) -> None:
 
 def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "kit") -> Path:
     """The bin/epc of this checkout's code as the release version,
-    with the blocks, skills and agents of kit: in folder, made at the first call."""
+    with the blocks, skills and agents of kit: in folder, made at the first call.
+    Its lib/ is compiled: each start of a test's epc then reads the bytecode."""
     release = folder / version
     if not release.is_dir():
         for name in ("blocks", "skills", "agents"):
@@ -205,6 +207,7 @@ def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "
             copy_tree(ROOT / name, release / name)
         shutil.copy2(ROOT / "blocks" / "workspace.md", release / "blocks")
         (release / launcher.RELEASES).write_text(json.dumps([{"version": version, "notes": ""}]))
+        compileall.compile_dir(str(release / "lib"), quiet=2)
     return release / "bin" / "epc"
 
 

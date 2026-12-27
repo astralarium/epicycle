@@ -1361,7 +1361,7 @@ class FeaturePullTest(HostCase):
             milestone="owner/repo 01",
         )
 
-    def test_the_first_finish_opens_a_draft_titled_by_its_issue_without_an_epic_line_or_milestone(
+    def test_the_first_finish_opens_a_draft_titled_by_its_issue_naming_its_epic_without_a_milestone(
         self,
     ) -> None:
         self.workspace("repo")
@@ -1373,22 +1373,25 @@ class FeaturePullTest(HostCase):
             (pull["title"], pull["body"], pull.get("milestone")),
             (
                 "feat: a feature",
-                "- Closes #12",
+                "- Closes #12\n- Epic: #33",
                 None,
             ),
         )
 
-    def test_epc_task_finish_opens_the_repos_draft_pr_its_closes_line_naming_the_repos_own_issue(
+    def test_epc_task_finish_opens_the_repos_draft_pr_its_closes_line_naming_the_repos_own_issue_and_its_epic_of_another_repo(
         self,
     ) -> None:
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
+        self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
+        self.host.sub_issues(REPO, 33, (LIB, 4))
         self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
         self.task("1", "lib", number=4)
         self.epc("task", "finish", "lib#4.1", "feat/x", "-m", "feat: add the first")
         pull = self.made(LIB)
-        self.assertEqual(pull["body"].split("\n")[0], "- Closes #4")
+        self.assertEqual(pull["body"], f"- Closes #4\n- Epic: {REPO}#33")
         self.assertTrue(pull["draft"])
         self.assertEqual(self.pulls(), {})
         self.assertEqual(
@@ -3627,7 +3630,7 @@ class WorkFolderTest(HostCase):
         (path / "report.md").write_text("report\n")
         return path
 
-    def test_epc_sync_deletes_the_folders_of_closed_issues_and_merged_prs_alone(self) -> None:
+    def test_epc_sync_moves_the_folders_of_closed_issues_and_merged_prs_alone(self) -> None:
         self.host.repo("owner/repo-2")
         self.workspace("repo", "repo-2")
         for number in (1, 2, 8, 9):
@@ -3665,6 +3668,9 @@ class WorkFolderTest(HostCase):
         for path, value in zip(gone, ("owner/repo#1", "owner/repo#3", "owner/repo-2#1")):
             line = next(line for line in run.stdout.splitlines() if str(path) in line)
             self.assertIn(value, line)
+            moved = next(notes.glob(f".closed/*/{path.name}"))
+            self.assertIn(str(moved), line)
+            self.assertEqual((moved / "report.md").read_text(), "report\n")
         self.assertIn("owner/repo#6", run.stderr)
         self.assertNotIn("Traceback", run.stderr)
 
@@ -3699,8 +3705,8 @@ class WorkFolderTest(HostCase):
                 self.assertIn(f"{notes}:", run.stderr)
                 self.assertIn("run `epc sync` again", run.stderr)
 
-    @unittest.skipIf(os.geteuid() == 0, "root deletes from a read-only folder")
-    def test_epc_sync_names_a_folder_it_cannot_delete_and_deletes_the_rest(self) -> None:
+    @unittest.skipIf(os.geteuid() == 0, "root moves a read-only folder")
+    def test_epc_sync_names_a_folder_it_cannot_move_and_moves_the_rest(self) -> None:
         self.workspace("repo")
         for number in (1, 2):
             self.host.issue("owner/repo", number, "alice", state="closed")

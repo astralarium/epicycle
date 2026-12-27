@@ -10,6 +10,7 @@ in a container with a quota, set KIT_TEST_JOBS to the quota's cores."""
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import shlex
@@ -33,6 +34,12 @@ sys.path.insert(0, str(HERE.parent / "lib"))
 from epicycle import lock  # noqa: E402
 
 JOB_SIZE = 8
+JOB_SECONDS = 600
+# What `python -m unittest` runs, in a process that ends itself at the limit:
+# a job whose runner was killed ends too.
+JOB = """import faulthandler, unittest
+faulthandler.dump_traceback_later({seconds}, exit=True)
+unittest.main(module=None)"""
 STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.MULTILINE)
@@ -46,9 +53,10 @@ class Interrupted(Exception):
 
 
 class Job:
-    def __init__(self, module: str, names: list[str]) -> None:
+    def __init__(self, module: str, names: list[str], limit: float = JOB_SECONDS) -> None:
         self.module = module
         self.names = names
+        self.limit = limit
         self.process: subprocess.Popen[bytes]
         self.file: IO[bytes]
         self.output = ""
@@ -67,8 +75,8 @@ class Job:
         return [
             sys.executable,
             "-B",
-            "-m",
-            "unittest",
+            "-c",
+            JOB.format(seconds=self.limit),
             *(["--durations", "0"] if self.profile else []),
             *self.names,
         ]
@@ -123,11 +131,26 @@ def has_class_fixture(cls: type[unittest.TestCase]) -> bool:
     )
 
 
+def unknown_names(unknown: set[str], known: set[str]) -> str:
+    """Returns the refusal of unknown, each name with the nearest of known
+    and of the test modules."""
+    known = known | {path.stem for path in HERE.glob("test_*.py")}
+    lines = []
+    for name in sorted(unknown):
+        near = difflib.get_close_matches(name, sorted(known))
+        lines.append(
+            f"run-tests: no tests named {name}" + (f"; nearest: {', '.join(near)}" if near else "")
+        )
+    return "\n".join(lines)
+
+
 def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
-    suite = unittest.defaultTestLoader.discover(
-        str(HERE), pattern="test_*.py", top_level_dir=str(HERE)
+    patterns = sorted({f"{name.split('.')[0]}.py" for name in selected}) or ["test_*.py"]
+    suite = unittest.TestSuite(
+        unittest.defaultTestLoader.discover(str(HERE), pattern=pattern, top_level_dir=str(HERE))
+        for pattern in patterns
     )
-    chosen, found = set(selected), set()
+    chosen, found, known = set(selected), set(), set()
     classes = OrderedDict()
     for test in tests_in(suite):
         cls = type(test)
@@ -135,13 +158,14 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
             module, name = test.id().rsplit(".", 1)[1], None
         else:
             module, name = cls.__module__, f"{cls.__module__}.{cls.__qualname__}"
+        known |= {module, name or module, test.id()}
         if selected and not {module, name, test.id()} & chosen:
             continue
         classes.setdefault((module, name), (cls, []))[1].append(test.id())
         found |= {module, name, test.id()}
     unknown = chosen - found
     if unknown:
-        sys.exit(f"run-tests: no tests named {', '.join(sorted(unknown))}")
+        sys.exit(unknown_names(unknown, known))
     modules = OrderedDict()
     for (module, name), (cls, ids) in classes.items():
         jobs = modules.setdefault(module, [])
@@ -154,21 +178,9 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
-# The variables of the person's login, of an agent session and of the installed epc;
+# The variables of the person's login, of git, of an agent session and of epc;
 # a test sets those it needs.
-OUTSIDE = (
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
-    "EPICYCLE_AGENT",
-    "EPICYCLE_MODELS",
-    "EPICYCLE_USER",
-    "EPICYCLE_APP",
-    "EPICYCLE_APP_KEY",
-    "CLAUDECODE",
-    "CODEX_SESSION_ID",
-    "CODEX_THREAD_ID",
-)
+OUTSIDE = ("GH_", "GITHUB_", "GIT_", "EPICYCLE_", "CLAUDECODE", "CLAUDE_", "CODEX_")
 
 
 def logged_out_gh(folder: str) -> str:
@@ -182,14 +194,14 @@ def logged_out_gh(folder: str) -> str:
     return folder
 
 
-def compile_bytecode(env: dict[str, str]) -> None:
-    """Writes the bytecode of lib/, the tests and the modules the tests import,
+def compile_bytecode(env: dict[str, str], modules: list[str]) -> None:
+    """Writes the bytecode of lib/, the test modules and the modules they import,
     into the PYTHONPYCACHEPREFIX of env.
     A failing compile leaves its module without bytecode."""
     env = {k: v for k, v in env.items() if k != "PYTHONDONTWRITEBYTECODE"}
     for command in (
         ["compileall", "-q", str(HERE.parent / "lib")],
-        ["unittest", "discover", "-k", "loads each test module and runs none"],
+        ["unittest", "-k", "loads each test module and runs none", *modules],
     ):
         subprocess.run(
             [sys.executable, "-m", *command],
@@ -201,14 +213,13 @@ def compile_bytecode(env: dict[str, str]) -> None:
 
 
 def start(job: Job, env: dict[str, str]) -> None:
-    env = {k: v for k, v in env.items() if k not in ("EPICYCLE_CACHE", lock.MARKER)}
-    env["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
+    cache = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
     job.file = tempfile.TemporaryFile()
     job.started = time.monotonic()
     job.process = subprocess.Popen(
         job.command(),
         cwd=HERE,
-        env=env,
+        env=dict(env, XDG_CACHE_HOME=cache),
         stdin=subprocess.DEVNULL,
         stdout=job.file,
         stderr=subprocess.STDOUT,
@@ -327,6 +338,7 @@ def main(args: list[str]) -> int:
         folders = {
             name: os.path.join(root, folder)
             for name, folder in (
+                ("HOME", "home"),
                 ("TMPDIR", "tmp"),
                 ("XDG_CONFIG_HOME", "config"),
                 ("XDG_CACHE_HOME", "cache"),
@@ -334,12 +346,13 @@ def main(args: list[str]) -> int:
         }
         for folder in folders.values():
             os.mkdir(folder)
-        env = dict(os.environ, **folders)
+        kept = {k: v for k, v in os.environ.items() if not k.startswith(OUTSIDE)}
+        env = dict(kept, **folders)
+        env["GIT_CONFIG_GLOBAL"] = str(HERE / "fixtures" / "gitconfig")
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["PYTHONPYCACHEPREFIX"] = os.path.join(root, "pycache")
-        for name in OUTSIDE:
-            env.pop(name, None)
         env["PATH"] = logged_out_gh(os.path.join(root, "bin")) + os.pathsep + env.get("PATH", "")
-        compile_bytecode(env)
+        compile_bytecode(env, [module for module, _ in modules])
         for _, jobs in modules:
             for job in jobs:
                 job.profile = count is not None

@@ -97,7 +97,7 @@ commit rules and expected host settings hold.
 Without that file, the workspace's entry for the repo holds its check and checkout commands,
 and the repo keeps its own conventions.
 Each clone's git config names the kit's hooks, which its checkouts share.
-They run only in a checkout that holds `epicycle.json`.
+`pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
 `agent` of the workspace's `epicycle.json` names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
@@ -251,7 +251,7 @@ v0.2.0's launcher holds one turn at a time per user and machine.
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit that neither `origin` nor `upstream` holds |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
 
 In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
@@ -262,8 +262,16 @@ Both hooks refuse in a checkout whose `minimum_version` is newer than the `epc` 
 write the hooks to each clone's git config, as `hook.epc-pre-commit` and `hook.epc-pre-push`.
 Each starts `epc hook <name>`.
 So a kit passes a hook name that it lacks.
-A checkout that holds an `epicycle.json` refuses each commit and push
-of a git that finds no `epc` on its `PATH`, such as a GUI client's.
+The scan for private terms leaves out what the repo pushed to holds:
+the commits under the tracking refs of each remote whose fetch URL or first push URL git pushes to,
+and under the hashes it reports for the refs pushed.
+`origin` and `upstream` count together.
+The private terms bind each clone of the workspace;
+the other rules bind a checkout that holds an `epicycle.json`.
+So where git finds no `epc` on its `PATH`, every push is refused,
+and each commit in a checkout that holds an `epicycle.json`.
+Another git older than 2.54, or a client without git, runs none of the hooks:
+commit and push with the git that `epc` uses.
 
 A repo's own hooks, `core.hooksPath` and Git LFS's hooks stay the repo's:
 git runs them after the kit's.
@@ -360,9 +368,13 @@ Fixture marker pairs stay empty;
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
 `--durations <n>` prints the slowest tests, on Python 3.12 and later.
-Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`
-and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`.
-The jobs share the bytecode of `lib/`, the tests and their imports,
+A job ends after ten minutes and names the line it stood on.
+Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`.
+The runner sets the tests' environment:
+it drops the caller's `GH_*`, `GITHUB_*`, `GIT_*` and `EPICYCLE_*` variables
+and those of an agent's session,
+and gives `HOME` an empty folder and git the config `tests/fixtures/gitconfig`.
+The jobs share the bytecode of `lib/`, the test modules they run and their imports,
 compiled once, through `PYTHONPYCACHEPREFIX`;
 a test that reads a tree's bytecode unsets the variable.
 The environments `tests/test_environments.py` reads resolve the check lock in a temporary folder:
