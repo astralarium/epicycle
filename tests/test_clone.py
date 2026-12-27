@@ -293,7 +293,8 @@ class CloneTest(CloneCase):
                 self.assertTrue((ws / harness).exists())
 
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
-        app, lib = self.configured(), self.remote(name="lib")
+        app = self.configured()
+        lib = self.remote({"checkout": {"setup": SETUP}}, name="lib")
         self.clone(app, f"tools={lib}", "--dir", "ws")
         ws = self.outside / "ws"
         self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "tools"])
@@ -308,8 +309,13 @@ class CloneTest(CloneCase):
             },
         )
         before = snapshot(ws)
-        self.clone(app, f"tools={lib}", "--dir", "ws")
+        self.log.unlink()
+        self.clone(app, "--dir", "ws")
         self.assertEqual(snapshot(ws), before)
+        self.assertEqual(
+            self.log.read_text().splitlines(),
+            [f"setup {ws / 'main' / 'app'}", f"setup {ws / 'main' / 'tools'}"],
+        )
 
     def test_epc_clone_stores_an_https_url_without_its_user_part_and_an_ssh_url_with_its_user(
         self,

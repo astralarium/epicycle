@@ -1305,7 +1305,7 @@ class Plan:
                 print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
         problems = []
         try:
-            finish(root)
+            finish(root, [move.name for move in self.moves])
         except (Failure, config.ConfigError, layout.LayoutError) as error:
             problems.append(str(error))
         if self.workspace is not None:

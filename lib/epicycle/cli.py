@@ -50,10 +50,12 @@ Setup changes nothing: run it again after each step.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Build an empty workspace."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
-A rerun keeps them.
+A rerun keeps them and runs `checkout.setup` in every repo of the workspace.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
-CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
+CONVERT = """Convert the checkout holding a path in place, or gather several into --dir.
+A rerun on a workspace runs `checkout.setup` in every repo."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
+A rerun keeps them and runs their `checkout.setup` again.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 --fork makes the user's fork where none exists,
 gives a listed upstream or fork both remotes,

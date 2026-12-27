@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -208,10 +209,11 @@ def write_hooks(workspace: layout.Workspace) -> list[str]:
     return failed
 
 
-def finish(root: str | Path) -> int:
+def finish(root: str | Path, repos: Collection[str]) -> int:
     """Completes the workspace at root around its primary checkouts:
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
-    then runs each present primary's setup and makes origin gh's default repo;
+    makes origin gh's default repo in each present primary,
+    and runs the setup of those in repos;
     a failing setup raises Failure once every setup has run."""
     workspace = config.load_workspace(Path(root).resolve())
     primaries = {
@@ -223,7 +225,8 @@ def finish(root: str | Path) -> int:
     harness.write(workspace.root)
     for repo, primary in primaries.items():
         try:
-            setup(workspace, repo, primary)
+            if repo in repos:
+                setup(workspace, repo, primary)
         except Failure as error:
             failed.append(str(error))
         try:
@@ -316,7 +319,7 @@ def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
     if not write_config(root, {}):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
     print(f"epc: wrote {root / CONFIG}")
-    return finish(root)
+    return finish(root, [])
 
 
 def clone(
@@ -370,7 +373,7 @@ def clone(
             )
             url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
             listed_repo(workspace, found.name, url, cwd, root)
-        return finish(root)
+        return finish(root, workspace.repos)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise Failure(
             f"{root} exists and is no empty folder; move it aside or name another with --dir"
@@ -398,7 +401,7 @@ def clone(
             f"`epc repo add {'--fork ' if fork else ''}{' '.join(found)}` in {root}"
         )
     print(f"epc: wrote {root / CONFIG}")
-    return finish(root)
+    return finish(root, added)
 
 
 def listed_repo(
@@ -1073,7 +1076,7 @@ def repo_add(
         print(f"epc: added {', '.join(added)} to {root / CONFIG}")
     failed = []
     try:
-        finish(root)
+        finish(root, [*listed, *added])
     except (Failure, config.ConfigError, layout.LayoutError) as error:
         failed.append(str(error))
     from . import worktree  # worktree imports this module

@@ -331,9 +331,18 @@ class ConvertTest(unittest.TestCase):
                 "lib": {"remotes": {"origin": str(lib_remote)}},
             },
         )
-        self.assertEqual(
-            sorted(self.log.read_text().splitlines()),
-            [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'lib'}"],
+        setups = [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'lib'}"]
+        self.assertEqual(sorted(self.log.read_text().splitlines()), setups)
+        self.log.unlink()
+        self.convert("project", cwd=self.outside)
+        self.assertEqual(sorted(self.log.read_text().splitlines()), setups)
+
+    def test_epc_convert_whose_repos_setup_fails_exits_1_naming_the_checkout_and_the_command(
+        self,
+    ) -> None:
+        app = self.checkout(self.remote({"checkout": {"setup": "exit 3"}}), self.outside / "app")
+        self.assertIn(
+            f"checkout.setup exited 3 in {app / 'main' / 'app'}: exit 3", self.refused(cwd=app)
         )
 
     def test_epc_convert_of_a_folder_holding_a_checkout_named_main_whose_tree_holds_a_sibling_s_name_places_both(
@@ -995,7 +1004,10 @@ class ConvertTest(unittest.TestCase):
                 },
             },
         )
-        self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
+        self.assertEqual(
+            self.log.read_text().splitlines(),
+            [f"setup {ws / 'main' / 'app'}", f"setup {ws / 'main' / 'lib'}"],
+        )
         before = snapshot(self.outside)
         self.convert("ws/main/lib", "--dir", "ws", cwd=self.outside)
         self.assertEqual(snapshot(self.outside), before)
