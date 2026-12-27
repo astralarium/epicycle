@@ -364,6 +364,8 @@ def lay_out(root: str | Path, releases: launcher.Releases | None = None) -> layo
 
 
 def finish(root: Path, releases: launcher.Releases | None) -> int:
+    if config.read_object(root).get(config.USER.name) is None:
+        print(f"epc: {config.no_user(root)}")
     workspace = lay_out(root, releases)
     print(f"epc: the workspace {root} runs {workspace.version}")
     return 0

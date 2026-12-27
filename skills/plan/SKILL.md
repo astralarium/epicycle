@@ -71,7 +71,7 @@ to write the issue files to a folder in the session scratchpad.
 3. At the user's word, run `epc epic refresh <epic> --take`: you lead the epic.
 4. Post the features in merge order with `epc plan add`.
 5. Post each question with `gh issue create`, from `templates/question.md.tmpl`,
-   as a sub-issue of its epic.
+   in the milestone of its epic.
    Raise what the user can answer now with `epc issue needs`.
 6. If you lead the epic, check the order of its open features
    when one is added, dropped or planned again.

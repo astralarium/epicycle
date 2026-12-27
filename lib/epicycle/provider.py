@@ -331,6 +331,10 @@ class HostError(Exception):
         return message if self.note in message else f"{message}: {self.note}"
 
 
+class NotAssigned(HostError):
+    """The host left the login out of an assignment, as it does for each issue of the repo."""
+
+
 @contextlib.contextmanager
 def item_lock(reference: str) -> Generator[None]:
     """lock.alone of the item; its lock.Refusal is a HostError,
@@ -442,9 +446,6 @@ class GitHub:
 
     def assignees_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/assignees"
-
-    def assignee_url(self, repo: str, login: str) -> str:
-        return f"{self.api(repo)}/assignees/{login}"
 
     def new_issue_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issues"
@@ -3164,16 +3165,6 @@ class Session:
     def set_title(self, repo: str, number: int, title: str) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
-    def assignable(self, repo: str, login: str) -> bool:
-        """Whether GitHub assigns the issues of repo, which the token reads, to login."""
-        try:
-            self.get(self.host.assignee_url(repo, login))
-        except HostError as error:
-            if error.status == 404:
-                return False
-            raise
-        return True
-
     def assign(self, repo: str, number: int, user: str) -> None:
         """Assigns the workspace's user.
         GitHub reports no error for a login without access: its answer lacks the login."""
@@ -3183,7 +3174,7 @@ class Session:
         answer = self.get(url, "POST", {"assignees": [user]})[0]
         if user.lower() not in (login(held).lower() for held in answer.get("assignees") or ()):
             assert self.tokens is not None and self.tokens.root is not None  # user's source
-            raise HostError(
+            raise NotAssigned(
                 f"{self.host.name} did not assign {user} to {repo}#{number}; give it access to "
                 f"{repo}, or correct `user` in {self.tokens.root / config.CONFIG}"
             )
@@ -3569,6 +3560,12 @@ class Session:
         """The login that takes assignments and review requests; None where none is named.
         Trust reads principal instead."""
         return None if self.tokens is None else self.tokens.user_login()
+
+    def no_user(self) -> str:
+        """The message where user is None."""
+        from epicycle import config
+
+        return config.no_user(None if self.tokens is None else self.tokens.root)
 
 
 PROVIDERS = (GitHub(),)

@@ -73,7 +73,8 @@ A branch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
 On each open issue by a core author that has a section Needs attention,
-it assigns the user where an item is unchecked and nobody is assigned,
+it assigns the user where an item is unchecked, nobody is assigned
+and the Owner line names no other orchestrator,
 and unassigns them where none is unchecked.
 Sync writes nothing else on the host: it names each task line, PR, PR base, issue
 or epic list that differs, with its fix.
@@ -233,8 +234,8 @@ Not shown again: lines a session ended without reading, and what changed in a re
 It prints a `can start` line only while no task is in progress.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
-core (the user, writers and bots of their apps;
-in a repo the workspace does not list, the user and the agents' app alone),
+core (who can write to the repo, and the bots of their apps;
+in a repo the workspace does not list, the owner of the agents' app and its bot alone),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{more}"""
 NEEDS = """Raise an item on an issue for the user, or check one off.

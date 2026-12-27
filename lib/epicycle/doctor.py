@@ -764,11 +764,10 @@ def show_change(change: provider.Change) -> None:
     print(style.color(style.render(f"  reaches {change.reach}", sys.stdout), style.DIM))
 
 
-def user_lines(
-    workspace: layout.Workspace, sessions: dict[str, provider.Session | str]
-) -> list[tuple[str, str]]:
-    """The notices of a workspace that names no user, or one whom a listed repo does not assign.
-    A broken field is left to the config's problem, an unread repo to its settings' notice."""
+def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
+    """The notices of a workspace that names no user, or one who is not core in a listed repo.
+    Trust is read as the agents' commands read it: the user's own token would make its login core.
+    A broken field or app is left to its own problem, an unread repo to its settings' notice."""
     from epicycle import provider
 
     try:
@@ -777,9 +776,9 @@ def user_lines(
         return []
     if kit_config.user_problems(data):
         return []
-    user, notices = data.get(kit_config.USER.name), []
+    user, sessions, notices = data.get(kit_config.USER.name), {}, []
     if user is None:
-        return [(style.NEEDS, kit_config.NO_USER)]
+        return [(style.NEEDS, kit_config.no_user(workspace.root))]
     for repo, entry in workspace.repos.items():
         if kit_config.repo_problems(repo, entry):
             continue
@@ -788,22 +787,24 @@ def user_lines(
             continue
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
-            session = user_session(host, sessions)
+            if host.name not in sessions:
+                sessions[host.name] = provider.session_of(host, workspace.root)
+            session = sessions[host.name]
             session.repo(name)
         except provider.HostError:
             continue
         try:
-            if not session.assignable(name, user):
+            if not session.trusted(name, user):
                 notices.append(
                     (
                         style.NEEDS,
-                        f"{rel}: {host.name} assigns no issue of {name} to {user}; give {user} "
-                        f"access to {name}, or correct `user` in the workspace's {CONFIG}",
+                        f"{rel}: {user} cannot write to {name}, so agents act on no answer of {user} "
+                        f"there; give {user} write access, or correct `user` in the workspace's {CONFIG}",
                     )
                 )
         except provider.HostError as error:
             notices.append(
-                (style.NOTE, f"{rel}: whether {name} takes {user} as assignee is unread: {error}")
+                (style.NOTE, f"{rel}: whether {user} can write to {name} is unread: {error}")
             )
     return notices
 
@@ -889,7 +890,7 @@ def workspace_doctor(
         )
         for login in strangers
     ]
-    notices += user_lines(workspace, sessions)
+    notices += user_lines(workspace)
     for org in organizations.values():
         found = org.judge(org.session)
         notices += judged_lines(org.login, found)

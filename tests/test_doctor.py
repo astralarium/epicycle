@@ -589,10 +589,15 @@ class DoctorTest(KitTest):
 
 
 class UserTest(HostCase):
-    def test_epc_doctor_names_a_missing_user_and_one_a_repo_does_not_assign(self) -> None:
+    def test_epc_doctor_names_a_missing_user_and_one_who_cannot_write_to_a_repo(self) -> None:
         path = self.ws / "epicycle.json"
         data = json.loads(path.read_text())
         self.host.permission(REPO, "alice", "write")
+        self.host.permission(REPO, "erin", "triage")
+        # The user's own token gives no trust beside the agents' app.
+        self.host.login = "erin"
+        self.host.app(installed=True)
+        self.env.update(self.host.app_env())
         for user, words in (
             (None, ('"user": ', "epicycle.json")),
             ("erin", ("main/consumer: ", "erin", REPO, "`user`", "epicycle.json")),

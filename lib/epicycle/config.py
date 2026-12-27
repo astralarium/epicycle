@@ -440,10 +440,11 @@ def agent_account(data: dict[str, Any]) -> str | None:
     return (data.get(AGENT.name) or {}).get(ACCOUNT.name)
 
 
-NO_USER = (
-    'no workspace here names its user; the user adds "user": "<their GitHub login>" '
-    f"to the workspace's {CONFIG}; without a workspace, `epc setup` names the steps to one"
-)
+def no_user(root: Path | None) -> str:
+    """The message on a missing user field; root: the workspace, None outside one."""
+    if root is None:
+        return "no workspace here names its user; `epc setup` names the steps to a workspace"
+    return f'{root / CONFIG} names no user; the user adds "user": "<their GitHub login>" there'
 
 
 def user_problems(data: dict[str, Any]) -> list[str]:

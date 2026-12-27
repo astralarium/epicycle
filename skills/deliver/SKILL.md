@@ -191,7 +191,7 @@ Raise it with `epc issue needs`, which assigns the user to the issue:
 - before a feature's issue exists: as the plan skill's User decisions says;
 - before the merge: on the feature issue;
 - after the merge, such as a release or a repository setting:
-  on an issue of its own, a sub-issue of the epic where there is one.
+  on an issue of its own, in the epic's milestone where an epic holds the work.
   Make the issue before you mark the PR ready,
   with the steps as plain text below `After #<n> merges:`, `<n>` the feature's issue;
   after the merge, raise the steps as items.
@@ -236,7 +236,7 @@ Without the agents' app no Owner line is written, and you lead each epic.
 - If an epic names your feature as quiet, go on with it.
 - Only the lead writes the epic's text: it plans the epic, keeps its order,
   and removes a Decision once its work has merged.
-  The others put a Decision or an item for the epic on a sub-issue of it,
+  The others put a Decision or an item for the epic on an issue in its milestone,
   and reach the lead through the user.
 
 Where a follow-up goes:
@@ -245,7 +245,7 @@ Where a follow-up goes:
 | -- | -- |
 | Your open feature needs it | a task there |
 | It belongs to the epic, and you lead | a feature in the epic |
-| It belongs to the epic, and another leads | a feature in the backlog, and a question issue, a sub-issue of the epic |
+| It belongs to the epic, and another leads | a feature in the backlog, and a question issue in the epic's milestone |
 | Anything else | a feature in the backlog |
 
 Use plain `gh` for what `epc` does not cover.

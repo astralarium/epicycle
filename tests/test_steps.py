@@ -1096,6 +1096,16 @@ class OwnerTest(StepsCase):
     ) -> None:
         self.assertEqual(self.ready_with_task("agents[bot]/00000000"), [])
 
+    def test_epc_next_names_epc_sync_for_no_unassigned_item_of_another_orchestrator(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        for number, owner in ((5, "other[bot]/00000000"), (6, NAME)):
+            text = f"- Owner: `{owner}`\n\n## Needs attention\n\n- [ ] A"
+            self.host.issue("owner/repo", number, "alice", body=text)
+        (line,) = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
+        self.assertTrue(line.startswith("owner/repo#6: "), line)
+        self.assertTrue(line.endswith("run `epc sync`"), line)
+
     def test_epc_next_names_no_draft_for_a_feature_without_a_worktree_in_the_workspace(
         self,
     ) -> None:
