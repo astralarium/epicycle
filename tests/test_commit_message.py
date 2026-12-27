@@ -155,6 +155,20 @@ class CommitMessageTest(unittest.TestCase):
             HOLDS_TRAILER.format("Task: 4"),
         )
 
+    def test_a_change_is_breaking_by_its_mark_or_a_footer_with_or_without_text(self) -> None:
+        for message, expected in (
+            ("feat: a", (False, [])),
+            ("feat!: a", (True, [])),
+            ("feat: a\n\nBREAKING CHANGE: b", (True, ["b"])),
+            ("feat: a\n\nBREAKING CHANGE:\n\nb", (True, [])),
+            ("feat: a\n\nBREAKING CHANGE:\n## b", (True, [])),
+            ("feat: a\n\n- BREAKING CHANGE: b", (False, [])),
+            ("", (False, [])),
+        ):
+            with self.subTest(message):
+                lines = commit_message.message_lines(message)
+                self.assertEqual(commit_message.breaking(lines), expected)
+
     def test_refuses_a_header_outside_the_format(self) -> None:
         self.assert_refuses("add a thing\n", "header must be `type(scope): summary`")
 

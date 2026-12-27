@@ -1433,7 +1433,7 @@ class SquashedParentTest(WaitingCase):
             git("commit", "-qm", "chore: move", cwd=scratch)
         git("push", "-q", "origin", "main", cwd=scratch)
         self.host.edit(REPO, 13, "2999-01-01T00:00:00Z", merged=True, merge_commit_sha=squash)
-        # The host closes the issue the squash commit's message closes.
+        # The host closes the issue the PR's description closes.
         self.host.edit(REPO, 12, state="closed")
 
     def pushed_b(self) -> None:

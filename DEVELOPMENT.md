@@ -332,7 +332,7 @@ and one naming the settings its token cannot read; the lines leave its result un
 | -- | -- |
 | Issues on | every feature has an issue, the home of its plan and its state |
 | Squash merging only: merge commits and rebase merging off | each PR is one commit on the default branch |
-| The default squash merge message: Pull request title and description | the squash commit holds the text `epc pr ready` checks |
+| Default commit message under Allow squash merging: Pull request title | each commit on the default branch is its PR's title and links the PR, which holds the text |
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
@@ -474,19 +474,22 @@ Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
    and commits there against a failing check.
    The run's page then shows both versions and the message of the tag.
 3. `tag` waits for your approval, which the environment `release` asks.
-   It then makes the tag again, refuses where it differs from the build's,
+   It then makes the tag again, refuses where the tag or its message differs from the build's,
    and pushes it with `RELEASE_KEY`.
 4. `publish` sends the wheel in `dist`, and no source archive,
    through PyPI trusted publishing, from the environment `pypi`.
 
 Each wheel holds `releases.json`, every release up to its own with the message of its tag;
 the build writes it, and git ignores it.
-The commits since the previous tag pick the bump.
+The commits since the previous tag pick the bump,
+each read as the title and description of the PR merged as it, its fenced blocks left out.
+A commit that no PR merged gives its own message.
 Where the released commit holds `releases/<tag>.md`, its text is the tag message,
 the release's notes; an empty file is refused.
-Else the tag message holds the commits' `BREAKING CHANGE:` footers,
-and the title of a breaking commit without a readable one.
+Else the tag message holds each `BREAKING CHANGE:` footer,
+and the title of a breaking change without a readable one.
 A footer opening with `none` is left out.
+A release refuses where a PR it needs goes unread.
 The bump rules and what it refuses:
 `release`, `changes` and `next_version` in `lib/epicycle/release.py`.
 
@@ -517,7 +520,8 @@ GitHub fails a run that waits 30 days, and a waiting run holds back the next one
 ### When a job fails
 
 - `check` or `build`: there is no tag. Fix the cause on `main` and start another run.
-- `tag`, where its tag differs from the build's: start another run.
+- `build` or `tag`, where a PR went unread: do what the job's last line says.
+- `tag`, where its tag or message differs from the build's: start another run.
 - `tag` for another reason, or `publish`: choose "Re-run failed jobs",
   which sends the same wheel, up to 30 days after the run started.
   A re-run of `tag` asks for your approval again.
