@@ -346,7 +346,7 @@ class ExitTest(PilotCase):
         self.assertEqual(run.ran(), ["epc pr draft 13"])
         self.assertTrue(self.host.pulls[REPO][13]["draft"])
         (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
-        self.assertIn("epc feature start feat/x --title", left)
+        self.assertIn("gh issue reopen 12 -R owner/repo", left)
 
     def test_epc_autopilot_leaves_a_ready_pr_ready_whose_title_the_user_made_no_commit_header(
         self,
@@ -375,7 +375,7 @@ class ExitTest(PilotCase):
         self.assertEqual(run.ran(), ["epc pr draft 13", "epc feature merge --clean-only feat/y"])
         self.assertTrue(self.contains("feat/y", base))
         (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
-        self.assertIn("close all but one", left)
+        self.assertIn("epc plan cancel <n> --reason <text>", left)
         self.assertIn("feat/x", self.epc("pr", "view", "13").stdout)
 
     def test_epc_autopilot_exits_0_after_another_orchestrator_takes_its_feature_printing_it_once(

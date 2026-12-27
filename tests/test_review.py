@@ -2205,6 +2205,7 @@ class ReadyCase(ReviewCase):
         self.host.commit(REPO, head, "2026-01-01T00:00:00Z")
 
     def ready(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        self.host.end_tasks(REPO, 12)
         run = self.epc("pr", "ready", "13", ok=ok, env={"PATH": self.path})
         self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
         return run
@@ -2569,15 +2570,13 @@ class ReadyChecksTest(ReadyCase):
         self.checked()
         self.assertIn(f"the head {start[:12]} holds none of round 1", self.ready_refused())
 
-    def test_epc_pr_ready_names_the_hosts_error_where_a_tasks_feature_issue_goes_unread(
+    def test_epc_pr_ready_names_the_hosts_error_where_the_issue_of_another_features_task_goes_unread(
         self,
     ) -> None:
         self.round()
-        self.finish_reviewed_task("2")
+        self.commit(self.ws / "feat/x/repo", "feat: more\n\nTask: #14.1", name="more.txt")
         self.checked()
-        self.host.edit(REPO, 13, body="A change.\n")
-        # The gate on the PR's issue reads it first.
-        self.host.deny(f"/repos/{REPO}/issues/12", 403, after=1)
+        self.host.deny(f"/repos/{REPO}/issues/14", 403)
         refused = self.ready_refused()
-        self.assertIn("repo#12.2", refused)
+        self.assertIn("repo#14.1", refused)
         self.assertIn("403 Forbidden", refused)

@@ -340,15 +340,16 @@ def add(
             )
         try:
             session = provider.session_of(host, ws.root)
-            issue = tracking.Issues(session, [own]).feature(feature, own)
+            issues = tracking.Issues(session, [own])
+            issue = issues.feature(feature, own)
+            fix = tracking.issue_fix(issues, own, feature) if issue is None else None
         except provider.HostError as error:
             raise Failure(
                 f"the feature issue of {feature} went unread: {error}; run `{add_command(feature, title, path, after)}` "
                 "again once the host answers"
             ) from None
         if issue is None:
-            start = tracking.add_command(ws, repo, feature, titled=tracking.UNTITLED)
-            raise Failure(f"{feature} has no feature issue in {own}; run `{start}`")
+            raise Failure(f"{feature} has no open feature issue in {own}; run `{fix}`")
     edit = Edit(None, added, issue.reference, repo, issue.number, title, section, after)
     write(session, issue, edit, add_command(feature, title, path, after))
     print(edit.result[0], file=out)

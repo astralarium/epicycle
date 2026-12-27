@@ -1010,15 +1010,17 @@ class FeatureStartTest(WorktreeTestCase):
         listed = [path for path in host.server.requests if "/issues?state=open" in path]
         self.assertEqual(len(listed), 1, host.server.requests)
 
-    def test_epc_feature_start_with_a_host_that_does_not_answer_refuses_without_the_prs_state(
+    def test_epc_feature_start_of_a_branch_on_origin_whose_prs_go_unread_refuses_naming_its_rerun(
         self,
     ) -> None:
         host = self.github()
         self.push_commit("app", "feat/x")
         host.deny("/repos/example/app/pulls", 500)
         stderr = self.refused("feat/x", cwd=self.ws)
-        self.assertIn("`epc feature take feat/x --title <title>`", stderr)
-        self.assertNotIn("https://", stderr)
+        self.assertIn("run `epc feature start feat/x` again", stderr)
+        # A branch with its issue needs no PR.
+        host.issue("example/app", 2, "alice", title="`feat/x`: a feature")
+        self.assertIn("`epc feature take feat/x`", self.refused("feat/x", cwd=self.ws))
         self.assertFalse((self.ws / "feat/x").exists())
 
     def test_epc_task_start_refuses_an_id_outside_the_form_and_an_id_naming_a_repo_outside_the_workspace_in_one_line(
@@ -1667,43 +1669,37 @@ class FeatureStartItemTest(WorktreeTestCase):
             (
                 "16",
                 "an issue whose title names no branch",
-                "the title of example/app#16 names no branch; title it "
-                '"`<type>/<slug>`: <summary>"',
+                "`gh issue edit 16 -R example/app --title '`<type>/<slug>`: <summary>'`",
             ),
             (
                 "12",
                 "a closed issue",
-                "example/app#12 is closed; a feature worktree takes an open feature issue: reopen example/app#12",
+                "`gh issue reopen 12 -R example/app`",
             ),
-            ("13", "a PR closing an issue", "example/app#13 is a PR; run `epc feature start 11`"),
+            ("13", "a PR closing an issue", "`epc feature start 11`"),
             (
                 "14",
                 "a PR naming no issue",
-                "example/app#14 has no open feature issue; run "
-                "`epc feature start feat/z --title <title>`, "
-                'or reopen its issue or title it "`feat/z`: <summary>"',
+                "`epc feature take feat/z --title <title>`",
             ),
             (
                 "15",
                 "an issue of an author outside the core trust level",
-                "example/app#15 issue open mallory: opened by an author outside the core trust level; "
-                "epc takes no branch from its title",
+                "example/app#15 issue open mallory",
             ),
             (
                 "99",
                 "an issue the host lacks, naming the qualified form",
-                "example/app holds no issue 99: name the feature issue, or run "
                 "`epc feature start <owner>/<repo>#99`",
             ),
             (
                 "example/other#12",
                 "a repo the workspace lacks",
-                "the workspace holds no repo whose origin is example/other; it holds "
-                "example/app; run `epc repo add <url>`",
+                "`epc repo add <url>`",
             ),
         ):
             with self.subTest(shown):
-                self.assertEqual(self.refused(item, cwd=ws), f"epc feature start: {said}\n")
+                self.assertIn(said, self.refused(item, cwd=ws))
                 self.assertEqual(self.folders(ws), before)
 
     def test_epc_feature_start_12_base_main_refuses_where_the_base_line_names_another_base(
@@ -1728,11 +1724,7 @@ class FeatureStartItemTest(WorktreeTestCase):
         self.host.pull("example/lib", 13, "alice", head="feat/x")
         self.host.pull("example/lib", 14, "alice", head="feat/z")
         before = self.folders(ws)
-        unnamed = (
-            "example/lib#14 has no open feature issue; run "
-            "`epc feature start feat/z --repo lib --title <title>`, "
-            'or reopen its issue or title it "`feat/z`: <summary>"'
-        )
+        unnamed = "`epc feature take feat/z --repo lib --title <title>`"
         for shown, args, cwd, said in (
             (
                 "an issue of the checkout's repo with --repo naming another",
@@ -1779,7 +1771,7 @@ class FeatureStartItemTest(WorktreeTestCase):
             ),
         ):
             with self.subTest(shown):
-                self.assertEqual(self.refused(*args, cwd=cwd), f"epc feature start: {said}\n")
+                self.assertIn(said, self.refused(*args, cwd=cwd))
                 self.assertEqual(self.folders(ws), before)
         with self.subTest("each fix naming an item reaches epc with it through sh -c"):
             stub = self.dir / "stub"

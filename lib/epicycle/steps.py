@@ -261,9 +261,10 @@ class Reading:
                     for issue in feature.doubled.issues
                 )
             elif feature.issue is None:
-                # Its newest closed issue may name another orchestrator.
+                # Its work's issue may name another orchestrator.
                 feature.owned = feature.pull is not None and (
-                    tracking.owned_body(session, feature.pull) is None
+                    tracking.owned_body(session, feature.pull, self.issues(session, feature.own))
+                    is None
                 )
             else:
                 feature.owned = orchestrator.same(
@@ -495,13 +496,14 @@ def merge_args(
     ]
 
 
-def drafts(ws: layout.Workspace, feature: Feature) -> list[Step]:
+def drafts(ws: layout.Workspace, reading: Reading, feature: Feature) -> list[Step]:
     """The step returning a ready PR to draft, where epc pr ready would refuse the PR."""
     session = feature.session
     with unread(session.host):
         pull = session.details(feature.own, feature.opened_pull.number)
         # The user may have merged the PR since the plan listed it.
-        reasons = items.held(session, pull, ws.root)[0] if pull.state == "open" else []
+        issues = reading.issues(session, feature.own)
+        reasons = items.held(issues, pull, ws.root)[0] if pull.state == "open" else []
     if not reasons:
         return []
     held = "; ".join(reasons).replace("`", "'")
@@ -593,7 +595,7 @@ def reorders(ws: layout.Workspace, epics: list[Epic]) -> list[Step]:
     return out
 
 
-def unissued(feature: Feature) -> Step:
+def unissued(reading: Reading, feature: Feature) -> Step:
     """The orchestrator's step for a feature without its one issue."""
     pull = feature.pull
     name = pull.reference if pull else feature.branch
@@ -601,11 +603,14 @@ def unissued(feature: Feature) -> Step:
     if feature.doubled:
         return Step(BROKEN, name, str(feature.doubled), [], True)
     with unread(feature.session.host):
-        why = tracking.no_feature(feature.session, feature.opened_pull, "")
-    return Step(BROKEN, name, why.removeprefix(f"{name} "), [], True)
+        issues = reading.issues(feature.session, feature.own)
+        why = tracking.no_feature(issues, feature.opened_pull, "")
+    return Step(BROKEN, name, why, [], True)
 
 
-def waits(ws: layout.Workspace, feature: Feature, issue: provider.Details) -> list[Step]:
+def waits(
+    ws: layout.Workspace, reading: Reading, feature: Feature, issue: provider.Details
+) -> list[Step]:
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
     judged on what holds now; none while it holds another open PR.
     The orchestrator takes one whose gate refuses or whose named PR closed without a merge.
@@ -619,7 +624,7 @@ def waits(ws: layout.Workspace, feature: Feature, issue: provider.Details) -> li
             for found in named
             if found.state == "closed"
         ]
-        reasons = closed + items.held(session, pull, ws.root)[0]
+        reasons = closed + items.held(reading.issues(session, own), pull, ws.root)[0]
         if not reasons and items.holders(session, pull, ws.root):
             return []
         # A base whose PR merged needs a retarget, and pr draft would drop the waiting line.
@@ -846,12 +851,12 @@ def plan(
     named = set()
     for feature in owned:
         if feature.ready() and has_commit(feature.primary, feature.opened_pull.sha):
-            found = drafts(ws, feature)
+            found = drafts(ws, reading, feature)
             steps += found
             if found:
                 named.add(feature.opened_pull.head)
     steps += [
-        unissued(feature)
+        unissued(reading, feature)
         for feature in owned
         if not feature.ready() and feature.issue is None and (feature.pull or feature.doubled)
     ]
@@ -863,7 +868,7 @@ def plan(
         if current and takes_base(ws, feature):
             behind.add(feature.branch + feature.repo)
             continue
-        found = waits(ws, feature, issue) if current else []
+        found = waits(ws, reading, feature, issue) if current else []
         steps += found
         if not any(step.for_orchestrator for step in found):
             kept.add(feature.branch + feature.repo)

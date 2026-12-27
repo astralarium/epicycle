@@ -59,7 +59,7 @@ SECTION = "## #N.<k> <title>"
 
 @dataclass
 class Plan:
-    path: str  # the file, or the branch
+    path: str  # the file, or the branch where no file holds the plan
     title: str
     body: str
     branch: str
@@ -69,6 +69,10 @@ class Plan:
     waits: list[tuple[int, str]] = dataclasses.field(default_factory=list)
     # branch -> the earlier plan `<branch>` task <k> names, set by with_siblings
     earlier: dict[str, Plan] = dataclasses.field(default_factory=dict)
+
+    @property
+    def from_file(self) -> bool:
+        return self.path != self.branch
 
 
 def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slug>") -> None:
@@ -414,7 +418,7 @@ def milestone_of(
     repo: str,
     ref: tuple[str, int],
     path: str,
-    other: str = ", or move the file's tasks to a repo of the epic",
+    other: str = "",
 ) -> provider.Milestone:
     """path: the item posting there; other: the refusal's fix besides opening the milestone."""
     found = [
@@ -465,7 +469,8 @@ def checked(
     place: tuple[str, int] | None,
     plans: list[Plan],
     before: tuple[str, int] | None,
-    made: Collection[tuple[str, int]] = (),
+    made: Collection[tuple[str, int]],
+    rerun: list[str],
 ) -> Checked:
     """Refuses a post the host or the plans rule out; place None: the backlog.
     made: the keys of the open feature issues that this run finishes, whatever they hold."""
@@ -474,7 +479,10 @@ def checked(
         epic.epic_issue(session, *place)
         for plan in plans:
             if plan.repo not in milestones:
-                milestones[plan.repo] = milestone_of(session, plan.repo, place, plan.path)
+                moving = ", or move the file's tasks to a repo of the epic"
+                milestones[plan.repo] = milestone_of(
+                    session, plan.repo, place, plan.path, moving if plan.from_file else ""
+                )
         subs = session.sub_issues(*place)
     else:
         milestones = dict.fromkeys(plan.repo for plan in plans)
@@ -516,9 +524,11 @@ def checked(
                 earlier[(plan.repo, plan.branch)] = issue
                 branches[(plan.repo, plan.branch)] = issue.number
             else:
+                held_by = f"{plan.branch} has the open feature issue {issue.reference}"
                 raise items.Failure(
-                    f"{plan.path}: {plan.branch} has the open feature issue {issue.reference}; "
-                    "drop the file, or name another branch in its title"
+                    f"{plan.path}: {held_by}; drop the file, or name another branch in its title"
+                    if plan.from_file
+                    else f"{held_by}, opened meanwhile; run `{shlex.join(rerun)}` again"
                 )
     # A --before item outside the sub-issues passes where each plan's issue is among them.
     if (
@@ -599,7 +609,7 @@ def post(
     tracking.Owned stops the post with its own message.
     The caller holds the plans' repos, so a second post finds this one's issues.
     Returns the issues posted."""
-    found = checked(session, place, plans, before, made)
+    found = checked(session, place, plans, before, made, rerun)
     epic_name = place and named(place)
     where = f"its place among {epic_name}'s sub-issues"
     posted, branches = [], {}
@@ -663,9 +673,11 @@ def post(
         parts = [
             f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps
         ]
-        left = [plan.path for plan in plans[len(posted) :]]
+        left = plans[len(posted) :]
         if left:
-            parts.append(f"files left {', '.join(left)}")
+            kind = "files" if left[0].from_file else "issues"
+            names = (plan.path if plan.from_file else f"{plan.repo}'s" for plan in left)
+            parts.append(f"{kind} left {', '.join(names)}")
         done = ", ".join(issue.reference for issue in posted) or "none"
         raise items.Failure(
             f"{failing} failed: {error}; posted {done}; still to do: {'; '.join(parts)}; "
@@ -680,7 +692,23 @@ def open_features(
     """Posts a feature issue of one task for the branch of based in each repo that lacks one,
     and gives it to based;
     an issue the branch has gains what a stopped run left out.
-    bases: repo -> the base branch, of each repo of the command."""
+    bases: repo -> the base branch, of each repo of the command.
+    A host failure refuses, naming the rerun."""
+    try:
+        opening_features(ws, based, titled, bases)
+    except provider.HostError as error:
+        # Of what a start names, the epic alone may be missing.
+        missing = titled.epic is not None and error.status in epic.GONE
+        raise items.Failure(
+            f"the feature issue of {based.branch} went unopened: {error}; run `{based.rerun}` again"
+            + (", with an epic that exists" if missing else "")
+        ) from None
+
+
+def opening_features(
+    ws: layout.Workspace, based: tracking.Based, titled: tracking.Titled, bases: Mapping[str, str]
+) -> None:
+    """The steps of open_features. Raises provider.HostError."""
     branch, title = based.branch, tasks.title_of(titled.title)
     section = tasks.section_text(titled.file) if titled.file is not None else []
     issues = {repo: based.lacking.get(repo) or based.found[repo][0] for repo in bases}
@@ -696,7 +724,7 @@ def open_features(
     for issue in made:
         if place is None:
             break
-        milestone = milestone_of(session, issue.repo, place, branch, "").title
+        milestone = milestone_of(session, issue.repo, place, branch).title
         if issue.milestone not in ("", milestone) or key(issue.parent or place) != key(place):
             raise items.Failure(
                 f"{issue.reference} has another place than {named(place)}; run "
@@ -796,10 +824,12 @@ def feature_of(
             "the core trust level; name a feature issue you or a writer opened"
         )
     if issue.kind != "issue":
-        held = tracking.pull_feature(session, issue)
+        issues = tracking.Issues(session, [issue.repo])
+        held = tracking.pull_feature(session, issue, issues)
         if held is None:
             again = [*rerun[:3], tracking.Placeholder("<issue>"), *rerun[4:]]
-            raise items.Failure(tracking.no_feature(session, issue, tracking.quoted(again)))
+            lacked = tracking.no_feature(issues, issue, tracking.quoted(again))
+            raise items.Failure(f"{issue.reference} {lacked}")
         raise items.Failure(
             f"{issue.reference} is a PR; name its feature issue: "
             + fix_ref(names, (held.repo, held.number))
@@ -807,7 +837,7 @@ def feature_of(
     branch = title_branch(issue.title)
     if branch is None:
         raise items.Failure(
-            f'the title of {issue.reference} names no branch; title it "`<type>/<slug>`: <summary>"'
+            f"the title of {issue.reference} names no branch; run `{tracking.retitle_command(issue)}`"
         )
     return issue, branch
 
@@ -841,13 +871,27 @@ def check_open_pull(session: provider.Session, issue: provider.Details, branch: 
         )
 
 
+def twin_of(
+    issues: tracking.Issues, issue: provider.Details, branch: str
+) -> provider.Details | None:
+    """Another open issue titled for branch, each read again: the list may lag behind a close."""
+    for listed in issues.features([issue.repo]):
+        if listed.key == issue.key or title_branch(listed.title) != branch:
+            continue
+        found = issues.session.details(listed.repo, listed.number)
+        if found.state == "open" and title_branch(found.title) == branch:
+            return found
+    return None
+
+
 def dependents_of(
-    session: provider.Session, issue: provider.Details, branch: str
+    issues: tracking.Issues, issue: provider.Details, branch: str | None
 ) -> list[provider.Details]:
     """Returns the open features whose Base line names the issue or the branch,
-    in the sub-issue order of the issue's epic, the rest after."""
-    found = []
-    for other in tracking.Issues(session, [issue.repo]).features():
+    in the sub-issue order of the issue's epic, the rest after.
+    branch: None for one that another issue holds."""
+    session, found = issues.session, []
+    for other in issues.features([issue.repo]):
         if other.key == issue.key or base_index(other.body) is None:
             continue
         text = base_branch(other.body)
@@ -910,7 +954,7 @@ def moving(
     if key(place) == issue.key:
         raise items.Failure(f"--epic {named(place)} names the feature it moves; name its epic")
     target = epic.epic_issue(session, *place)
-    milestone = milestone_of(session, issue.repo, place, issue.reference, "")
+    milestone = milestone_of(session, issue.repo, place, issue.reference)
     subs = session.sub_issues(*place)
     if not within:
         joined = {sub.key for sub in subs}
@@ -1123,10 +1167,11 @@ def move(
         if issue.state != "open":
             raise items.Failure(
                 f"{issue.reference} is closed; a move takes an open feature issue: run "
-                f"`gh issue reopen {issue.number} -R {issue.repo}`"
+                f"`{tracking.reopen_command(issue)}`"
             )
         tracking.check_owner(session, issue)
-        found = moving(session, issue, target, ahead, dependents_of(session, issue, branch), names)
+        dependents = dependents_of(tracking.Issues(session, [issue.repo]), issue, branch)
+        found = moving(session, issue, target, ahead, dependents, names)
         if found.base is not None:
             check_open_pull(session, issue, branch)
             name = held_repo(names, issue.repo)
@@ -1140,10 +1185,38 @@ def move(
     return 0
 
 
+def check_no_tasks(
+    ws: layout.Workspace,
+    repo: str,
+    branch: str,
+    issue: provider.Details,
+    twin: provider.Details,
+    rerun: str,
+) -> None:
+    """Refuses the cancel of issue while a task folder of it stands,
+    naming the cancel of twin, the branch's other open issue,
+    or, where a task folder of twin stands too, the cancel of each task of issue."""
+    tasks = tracking.tasks_here(ws, repo, branch)
+    own = [task for task in tasks if task.number == issue.number]
+    if not own:
+        return
+    if any(task.number == twin.number for task in tasks):
+        cancels = (f"`epc task cancel {task} --reason <text>`" for task in own)
+        fix = f"{', '.join(cancels)}, then `{rerun}` again"
+    else:
+        fix = f"`epc plan cancel {tracking.fix_item(ws, twin)} --reason <text>`"
+    raise items.Failure(
+        f"{', '.join(own)} of {issue.reference} stands on {branch}, "
+        f"which {twin.reference} names too: run {fix}"
+    )
+
+
 def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdout) -> int:
     """Comments the reason, removes the feature's local worktrees and branch with their work,
     then closes the issue as not planned.
-    Refuses a feature whose PR merged."""
+    Refuses a feature whose PR merged.
+    Where another open issue names the branch, the branch, its worktrees and its PR are that one's:
+    the command closes the issue alone, and refuses while a task folder of the issue stands."""
     held = items.one_line(reason, "--reason", "why the feature ends")
     host, repo, number = items.resolve(text, None, cwd)
     root = layout.find_workspace(Path(cwd))
@@ -1156,13 +1229,14 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
             print(f"{issue.reference} is closed, already", file=out)
             return 0
         tracking.check_owner(session, issue)
-        check_open_pull(session, issue, branch)
-        check_dependents(
-            session, issue, dependents_of(session, issue, branch), names, None, cancelling=True
-        )
-        merged = next(
-            (pull for pull in epic.feature_pulls(session, issue) if pull.state == "merged"), None
-        )
+        issues = tracking.Issues(session, [issue.repo])
+        twin = twin_of(issues, issue, branch)
+        if twin is None:
+            check_open_pull(session, issue, branch)
+        dependents = dependents_of(issues, issue, None if twin else branch)
+        check_dependents(session, issue, dependents, names, None, cancelling=True)
+        pulls = epic.feature_pulls(session, issue) if twin is None else []
+        merged = next((pull for pull in pulls if pull.state == "merged"), None)
         if merged is not None:
             fix = f"`gh issue close {issue.number} -R {issue.repo}`"
             if body.pending(issue.body):
@@ -1176,7 +1250,9 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         if name:
             assert root is not None  # names come from the workspace at root
             ws = config.load_workspace(root)
-            if (layout.path(ws, name) / ".git").exists():
+            if twin is not None:
+                check_no_tasks(ws, name, branch, issue, twin, shlex.join(rerun))
+            elif (layout.path(ws, name) / ".git").exists():
                 dropping = worktree.discarding(ws, name, branch, shlex.join(rerun))
         found = moving(session, issue, None, None)
     except provider.HostError as error:
@@ -1193,5 +1269,6 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         raise items.Failure(
             f"{issue.reference}: its close failed: {error}; run `{shlex.join(rerun)}` again"
         ) from None
-    print(f"{issue.reference} closed as not planned", file=out)
+    left = f"; {branch} stays with {twin.reference}" if twin else ""
+    print(f"{issue.reference} closed as not planned{left}", file=out)
     return 0

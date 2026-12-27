@@ -5,8 +5,8 @@ Agentic development with the human outside the loop.
 - epicycle is a workflow for Claude Code on GitHub repos.
 - Agents plan in issues, work each task in its own worktree and review it.
 - Hooks check each commit, and a guard blocks risky git and GitHub commands.
-- The pull requests are the status board.
-- You answer questions, approve and merge.
+- The issues are the status board.
+- You answer questions, and approve and merge the pull requests.
 
 ## Install
 

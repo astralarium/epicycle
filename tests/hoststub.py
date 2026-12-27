@@ -1473,9 +1473,21 @@ sys.exit(answer["status"])
         self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.sub_issues(repo, number, *subs)
 
+    def end_tasks(self, repo: str, number: int) -> None:
+        """Finishes each task line of the issue that is Planned or In progress."""
+        text = self.issues[repo][number]["body"]
+        ended = re.sub(
+            r"- \[ \] (`#[\d.]+` [^:\n]+): (?:Planned|In progress)", rf"- [x] \1: {'0' * 12}", text
+        )
+        if ended != text:
+            self.edit(repo, number, body=ended)
+
     def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
         """The record of review, the feature's or a task's, on issue number that lets
-        the review gates of epc pr ready pass on sha, in place of an earlier record."""
+        the review gates of epc pr ready pass on sha, in place of an earlier record.
+        The feature's comes once each task ended (end_tasks)."""
+        if review == "feature":
+            self.end_tasks(repo, number)
         data = {
             "review": review,
             "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],

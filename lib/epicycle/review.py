@@ -107,9 +107,7 @@ class Review:
     task: layout.Task | None = None
     branch: str | None = None  # the task's feature branch
     fix: str | None = None  # the feature issue as a fix names it
-    sources: list[provider.Details] = field(
-        default_factory=list
-    )  # items whose Decisions the review reads
+    comments: list[dict[str, Any]] | None = None  # the holder's, where one read serves; None reads
 
     @property
     def title(self) -> str:
@@ -312,12 +310,19 @@ def valid(data: object) -> bool:
     )
 
 
+def comments_of(session: provider.Session, holder: provider.Details) -> list[dict[str, Any]]:
+    return session.pages(session.host.comments_url(holder.repo, holder.number))
+
+
 def held_records(review: Review) -> list[Record]:
     """The records of review by core authors, oldest first: more than one
     where two machines each posted the first round."""
     session, holder = review.session, review.holder
     found = []
-    for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
+    comments = review.comments
+    if comments is None:
+        comments = comments_of(session, holder)
+    for comment in comments:
         match = RECORD.match(comment.get("body") or "")
         if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
@@ -536,7 +541,7 @@ def finished_refusal(ws: layout.Workspace, review: Review) -> str:
     merged = merged_pull(review.session, review.holder)
     if merged:
         return merged_refusal(ws, review.session, merged, review.holder, ws.root)
-    rounds = feature_rounds(review.session, review.holder)
+    rounds = held_record(Review(review.session, review.holder, "feature", "")).rounds
     return (
         f"{review.task} is finished without a task review round; its feature review covers the task: "
         f"run `epc review record {review.fix} {flags('feature', rounds)}`"
@@ -581,7 +586,6 @@ def task_review(
         task=task,
         branch=titled,
         fix=fix,
-        sources=[issue],
     )
     if not ranged:
         return review
@@ -614,7 +618,7 @@ def feature_review(
     ranged: bool,
 ) -> Review:
     """The Review of the feature of issue, whose title names branch."""
-    review = Review(session, issue, "feature", item, sources=[issue])
+    review = Review(session, issue, "feature", item)
     if not ranged:
         return review
     repo = repo_of(ws, issue.repo)
@@ -803,7 +807,7 @@ def item_review(
         return feature_review(ws, session, held, branch, item, ranged and not merged)
     if is_epic(session, ws, held, host):
         spans = epic_spans(ws, session, held) if ranged else []
-        return Review(session, held, "epic", item, spans, sources=[held])
+        return Review(session, held, "epic", item, spans)
     raise Failure(
         f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
         f"an open milestone's Epic line names; run `epc review {command} (<issue> | <epic>)`, "
@@ -1210,8 +1214,7 @@ def view(item: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
             lines.append(f"range{named}: {short(since(span, heads))}..{short(span.head)}")
         (count, *rounds), *others = record_lines(review.label, records)
         lines = [f"{review.holder.reference} {count}", *lines, *rounds, *itertools.chain(*others)]
-        for source in review.sources:
-            lines += decisions(review.session, source)
+        lines += decisions(review.session, review.holder)
         if review.key == "feature":
             lines += epic_decisions(review.session, review.holder)
     except provider.HostError as error:
@@ -1270,6 +1273,7 @@ def clean_merge(
 
 def finished_task(
     ws: layout.Workspace,
+    gated: Review,
     pull: provider.Details,
     task: layout.Task,
     primary: Path,
@@ -1277,20 +1281,22 @@ def finished_task(
     parent: str,
 ) -> str | None:
     """Why the finished task of pull's feature, committed as commit on parent in primary,
-    fails the gate of epc pr ready:
+    whose feature review is gated, fails the gate of epc pr ready:
     the task's line names another commit, its task review is unrecorded,
     the review's last round holds a defect ruled outside PASSING,
     or commit makes another change than that round read and no ruling on the round is in CHANGING;
     the reason names the fix.
     None where it passes."""
-    try:
-        review = task_review(ws, task, ranged=False)
-    except WorkspaceRefusal as error:
-        # The text of Unread names a rerun of epc review record.
-        reason = error.reason if isinstance(error, tracking.Unread) else error
-        return f"{task}, its task review unread: {reason}"
-    if review.branch != pull.head:
-        return f"{task}, a task of {review.branch}"
+    if task.number == gated.holder.number:
+        review = task_gate(ws, gated, task)
+    else:
+        try:
+            other = task_review(ws, task, ranged=False)
+        except WorkspaceRefusal as error:
+            # The text of Unread names a rerun of epc review record.
+            reason = error.reason if isinstance(error, tracking.Unread) else error
+            return f"{task}, its task review unread: {reason}"
+        return f"{task}, a task of {other.branch}"
     try:
         if held_line(review).status != short(commit):
             return f"{task}, not the finish its line on the issue names"
@@ -1327,7 +1333,7 @@ def finished_task(
 
 
 def unreviewed(
-    ws: layout.Workspace, pull: provider.Details, primary: Path, start: str
+    ws: layout.Workspace, gated: Review, pull: provider.Details, primary: Path, start: str
 ) -> list[str]:
     """A description of each first-parent commit of start..the head of pull,
     except the commit of a finished task of its feature that finished_task passes
@@ -1351,7 +1357,7 @@ def unreviewed(
             elif not replayed(ws, pull, primary, commit, parents):
                 out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
         elif len(named) == 1:
-            why = finished_task(ws, pull, named[0], primary, commit, parents[0])
+            why = finished_task(ws, gated, pull, named[0], primary, commit, parents[0])
             if why:
                 out.append(f"{short(commit)} ({why})")
         else:
@@ -1372,26 +1378,25 @@ def replayed(
         return clean_merge(primary, commit, parents, env)
 
 
-def feature_rounds(session: provider.Session, issue: provider.Details) -> list[dict[str, Any]]:
-    return held_record(Review(session, issue, "feature", issue.reference)).rounds
+def task_gate(ws: layout.Workspace, gated: Review, task: layout.Task) -> Review:
+    """The Review of task, on the issue and the comments that gated, its feature's, holds."""
+    fix = tracking.fix_item(ws, gated.holder)
+    return replace(gated, key=task.name, task=task, fix=fix)
 
 
 def feature_due(
-    session: provider.Session,
-    ws: layout.Workspace,
-    pull: provider.Details,
-    issue: provider.Details,
-    primary: Path,
+    ws: layout.Workspace, gated: Review, pull: provider.Details, primary: Path
 ) -> str | None:
-    """Why pull's feature, without a feature review round, needs one;
+    """Why pull's feature, whose review gated holds no round, needs one;
     None for a feature of one task, whose review counts for it.
     Only a draft needs a second reviewer for its title, which the user may edit once it is ready,
     and the commit that review read, which git prunes some time after the finish."""
+    issue = gated.holder
     lines = tracking.task_lines(body.lines_of(issue.body)[0], repo_of(ws, pull.repo))
     left = [task for task, (_, line) in lines.items() if line.rank != fields.CANCELLED]
     if len(left) != 1:
         return "no feature review round"
-    rounds = held_record(Review(session, issue, left[0].name, "", task=left[0])).rounds
+    rounds = held_record(task_gate(ws, gated, left[0])).rounds
     if not rounds:
         return None  # finished_task names the review the task lacks.
     found = breaking_commits(issue, ws, pull, primary)
@@ -1612,9 +1617,12 @@ def ready_gates(
         )
     if issue is None:
         return held
+    # The one read of the comments: a gate writes nothing.
+    comments = comments_of(session, issue)
+    gated = Review(session, issue, "feature", issue.reference, comments=comments)
     try:
-        rounds = feature_rounds(session, issue)
-        due = None if rounds else feature_due(session, ws, pull, issue, primary)
+        rounds = held_record(gated).rounds
+        due = None if rounds else feature_due(ws, gated, pull, primary)
     except Failure as error:
         return [*held, str(error)]
     item = items.fix_item(issue, cwd)
@@ -1653,7 +1661,7 @@ def ready_gates(
     elif reviewed is None or rounds and not is_ancestor(primary, reviewed, pull.sha):
         held.append(f"the head {short(pull.sha)} holds none of {last}'s range: run `{record}`")
     else:
-        found = unreviewed(ws, pull, primary, reviewed)
+        found = unreviewed(ws, gated, pull, primary, reviewed)
         if found:
             held.append(f"commits past {last}: {', '.join(found)}: run `{record}`")
     return held

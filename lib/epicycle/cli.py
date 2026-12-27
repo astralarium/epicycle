@@ -261,6 +261,7 @@ a head or base branch holding the commits of its own squash-merged PR,
 a base besides the default without an open PR,
 a failed check,
 a PR without its one open issue,
+a task of that issue neither finished nor cancelled,
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
@@ -347,6 +348,8 @@ With the agents' app it refuses another orchestrator's feature,
 and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
+Where another open issue names the branch, it closes this issue alone,
+and refuses while a task folder of this issue stands.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
 its Base then the default branch.
 It refuses an open PR and, with the agents' app, another orchestrator's feature."""

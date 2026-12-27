@@ -13,6 +13,7 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
+from epicycle import fields
 from epicycle import layout
 from epicycle import provider
 from epicycle.git import Failure as WorkspaceRefusal
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Mapping
     from collections.abc import Sequence
+
+    from epicycle import tracking
 
 NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -398,30 +401,23 @@ def opened(
     return details
 
 
-def feature_of(session: provider.Session, pull: provider.Details, again: str) -> provider.Details:
-    """The feature issue of pull, which holds its Decisions; refuses a PR without one.
-    again: as for tracking.no_feature."""
-    from epicycle import tracking
-
-    issue = tracking.pull_feature(session, pull)
-    if issue is None:
-        raise Failure(tracking.no_feature(session, pull, again))
-    return issue
-
-
 def takes_issue(
     session: provider.Session,
     pull: provider.Details,
     cwd: str | Path,
     command: str,
     rest: str = "",
+    issues: tracking.Issues | None = None,
 ) -> Failure:
-    """The refusal of a PR's number, naming command with the PR's feature issue, then rest."""
+    """The refusal of a PR's number, naming command with the PR's feature issue, then rest.
+    issues: as for tracking.pull_feature."""
     from epicycle import tracking
 
-    issue = tracking.pull_feature(session, pull)
+    issues = issues or tracking.Issues(session, [pull.repo])
+    issue = tracking.pull_feature(session, pull, issues)
     if issue is None:
-        return Failure(tracking.no_feature(session, pull, f"{command} <issue> {rest}".rstrip()))
+        lacked = tracking.no_feature(issues, pull, f"{command} <issue> {rest}".rstrip())
+        return Failure(f"{pull.reference} {lacked}")
     named = f"{command} {fix_item(issue, cwd)} {rest}".rstrip()
     return Failure(f"{pull.reference} is a PR; run `{named}`")
 
@@ -498,17 +494,16 @@ def needs(
     given = [shlex.join([flag, name])] if flag and name else []
     rest = " ".join([*given, *["<text>"] * bool(text), *["--assign"] * assign])
     host, repo, number = resolve(item, repo_option, cwd)
+
+    def on_pr(pull: provider.Details) -> Failure:
+        issues = tracking.Issues(session, [repo])
+        if session.trusted(repo, pull.author):
+            tracking.check_owner(session, pull, issues)
+        return takes_issue(session, pull, cwd, "epc issue needs", rest, issues)
+
     try:
         session = provider.session_of(host, cwd)
-        details = opened(
-            session,
-            "issue",
-            repo,
-            number,
-            "needs",
-            cwd,
-            lambda pull: takes_issue(session, pull, cwd, "epc issue needs", rest),
-        )
+        details = opened(session, "issue", repo, number, "needs", cwd, on_pr)
         if details.state != "open":
             raise Failure(
                 f"{details.reference} is {details.state}; epc lists items only on open ones"
@@ -656,7 +651,8 @@ def edit(
             moved,
         )
         if kind == "pr":
-            check_draft(session, details, cwd, shlex.join(["epc", "pr", "edit", item, *options]))
+            again = ["epc", "pr", "edit", fix_item(details, cwd), *options]
+            check_draft(session, details, cwd, shlex.join(again))
         if titles:
             retitle(session, details, old, new, cwd)
         else:
@@ -670,7 +666,11 @@ def edit(
 def check_draft(
     session: provider.Session, pull: provider.Details, cwd: str | Path, again: str
 ) -> None:
-    """Refuses a PR that is no draft or lacks its one open issue."""
+    """Refuses a PR of another orchestrator's feature, no draft, or without its one open issue."""
+    from epicycle import tracking
+
+    issues = tracking.Issues(session, [pull.repo])
+    tracking.check_owner(session, pull, issues)
     if pull.state == "open":
         raise Failure(
             f"{pull.reference} is ready; run `epc pr draft {fix_item(pull, cwd)}`, "
@@ -678,17 +678,16 @@ def check_draft(
         )
     if pull.state != "draft":
         raise Failure(f"{pull.reference} is {pull.state}; epc edits the text of a draft alone")
-    feature_of(session, pull, again)
+    if tracking.pull_feature(session, pull, issues) is None:
+        raise Failure(f"{pull.reference} {tracking.no_feature(issues, pull, again)}")
 
 
 def retitle(
     session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
 ) -> None:
-    """Gives pull the title new in place of old, each without DRAFT_PREFIX, which pull keeps.
+    """Gives pull, which check_draft passed, the title new in place of old,
+    each without DRAFT_PREFIX, which pull keeps.
     Reads the title last, and then the event of the write, which names the title it replaced."""
-    from epicycle import tracking
-
-    tracking.check_owner(session, pull)
     title = session.pull(pull.repo, pull.number).title
     held = title.removeprefix(provider.DRAFT_PREFIX)
     if held != old:
@@ -722,11 +721,12 @@ def base_pull(session: provider.Session, pull: provider.Details) -> provider.Det
     )
 
 
-def unopened_base(session: provider.Session, pull: provider.Details) -> str:
+def unopened_base(issues: tracking.Issues, pull: provider.Details) -> str:
     from epicycle import tracking
 
+    session = issues.session
     try:
-        feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
+        feature = issues.feature(pull.base, pull.repo)
     except tracking.Doubled as error:
         return f"its base {pull.base} has no open PR: {error}"
     if feature is None:
@@ -895,13 +895,26 @@ def settled(text: str, again: str) -> str:
     return put_waiting(text, [])
 
 
+def unfinished(text: str, repo: str) -> str:
+    """Each task line of an issue's text that is neither finished nor cancelled:
+    the task of the workspace's repo, then its status."""
+    from epicycle import tracking
+
+    lines = tracking.task_lines(body.lines_of(text)[0], repo)
+    ended = (fields.DONE, fields.CANCELLED)
+    left = (f"{task} {line.status}" for task, (_, line) in lines.items() if line.rank not in ended)
+    return ", ".join(left)
+
+
 def held(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
+    issues: tracking.Issues, pull: provider.Details, cwd: str | Path
 ) -> tuple[list[str], provider.Checks, provider.Details | None]:
     """(gates, checks, issue): the gates epc pr ready refuses pull on, each naming its fix,
     pull's head checks, and its feature issue, never None without a gate.
+    issues: as for tracking.pull_feature.
     The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
     one open feature issue (tracking.pull_feature);
+    each task of that issue finished or cancelled;
     review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default;
     no unchecked item on that issue;
@@ -912,6 +925,7 @@ def held(
     from epicycle import tracking
     from epicycle import worktree
 
+    session = issues.session
     checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
     if place := placed(pull, cwd):
         base = f"refs/remotes/origin/{pull.base}"
@@ -920,12 +934,17 @@ def held(
         if why := why or worktree.finished(*place, pull.base, base, fix):
             return [why], checks, None
     # A host failure raises: an issue left unread never passes.
-    issue = tracking.pull_feature(session, pull)
-    gates = [] if issue else [tracking.no_feature(session, pull, "")]
+    issue = tracking.pull_feature(session, pull, issues)
+    gates = [] if issue else [tracking.no_feature(issues, pull, "")]
+    if issue and place and (left := unfinished(issue.body, place[1])):
+        gates.append(
+            f"{issue.reference} holds unfinished tasks: {left}: finish each, "
+            "or run `epc task cancel <task> --reason <text>`"
+        )
     gates += review.ready_gates(session, pull, issue, cwd) + task_gates(pull, cwd)
     base = base_pull(session, pull)
     if base is None and default and pull.base != default:
-        gates.append(unopened_base(session, pull))
+        gates.append(unopened_base(issues, pull))
     if issue is not None and (found := unchecked(issue.body)):
         gates.append(
             f"unchecked under {body.NEEDS_ATTENTION} of {issue.reference}: {'; '.join(found)}"
@@ -1013,9 +1032,8 @@ def ready(
             )
         from epicycle import tracking
 
-        refusal = tracking.owned_body(session, details)
-        if refusal:
-            raise tracking.Owned(refusal)
+        issues = tracking.Issues(session, [repo])
+        tracking.check_owner(session, details, issues)
         held_in = placed(details, cwd)
         if held_in is not None:
             from epicycle import worktree
@@ -1038,7 +1056,7 @@ def ready(
                     f"{details.reference} stays as it is: {host.name} records a stale base for "
                     f"the PR; run {add}`epc sync`, then `{again}`"
                 )
-        gates, checks, issue = held(session, details, cwd)
+        gates, checks, issue = held(issues, details, cwd)
         if gates:
             raise Failure(
                 f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
@@ -1186,11 +1204,10 @@ def draft(
             )
         from epicycle import tracking
 
-        refusal = tracking.owned_body(session, details)
-        if refusal:
-            raise tracking.Owned(refusal)
+        issues = tracking.Issues(session, [repo])
+        tracking.check_owner(session, details, issues)
         drafted = details.state == "draft"
-        feature = tracking.pull_feature(session, details)
+        feature = tracking.pull_feature(session, details, issues)
         if feature is not None and awaited(feature.body):
             session.edit_body(repo, feature.number, Edit(feature.reference, put_waiting, []))
             print(f"{feature.reference} waits for no PR", file=out)
@@ -1230,14 +1247,13 @@ def draft(
     return 0
 
 
-def check_assignees(
-    session: provider.Session, repos: list[str], out: TextIO = sys.stdout
-) -> list[str]:
-    """Prints each open issue of repos, opened by a core author,
+def check_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list[str]:
+    """Prints each of issues, opened by a core author,
     whose Needs attention holds no unchecked item while the user is assigned, with its fix.
     An item without a list stays unnamed; so does one with an unchecked item and the user
     unassigned, which waits.
     Returns the host failures."""
+    session = issues.session
     try:
         user = session.user
     except provider.HostError as error:
@@ -1246,9 +1262,9 @@ def check_assignees(
         print(f"epc: left assignment unchecked: {NO_USER}", file=out, flush=True)
         return []
     failed = []
-    for repo in repos:
+    for repo in issues.repos:
         try:
-            found = session.open_issues(repo)
+            found = issues.opened(repo)
         except provider.HostError as error:
             failed.append(f"the open issues of {repo} went unread: {error}; run `epc sync` again")
             continue

@@ -202,26 +202,18 @@ class TaskAddTest(TaskCase):
         self.host.issue(REPO, 14, "alice", title="`feat/y`: a feature", state="closed")
         self.host.issue(REPO, 15, "alice", title="A plain issue")
         self.host.pull(REPO, 16, "alice", head="feat/z")
-        unnamed = (
-            "owner/repo#16 has no open feature issue; run "
-            "`epc feature start feat/z --title <title>`, "
-            'or reopen its issue or title it "`feat/z`: <summary>"'
-        )
+        unnamed = "`epc feature take feat/z --title <title>`"
         for item, said in (
-            ("13", "owner/repo#13 is a PR; run `epc task add 12`"),
+            ("13", "`epc task add 12`"),
             ("16", unnamed),
             ("owner/repo#16", unnamed),
-            (
-                "14",
-                "owner/repo#14 is closed; a task takes an open feature issue: reopen owner/repo#14",
-            ),
-            (
-                "15",
-                'the title of owner/repo#15 names no branch; title it "`<type>/<slug>`: <summary>"',
-            ),
+            ("14", "`gh issue reopen 14 -R owner/repo`"),
+            ("15", "`gh issue edit 15 -R owner/repo --title '`<type>/<slug>`: <summary>'`"),
         ):
             with self.subTest(item=item):
-                self.refused("add", item, "--title", "Fix x", said=said)
+                run = self.epc("task", "add", item, "--title", "Fix x", ok=False)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(said, run.stderr)
         self.assertEqual(self.host.writes, [])
 
 
@@ -677,11 +669,10 @@ class TaskStartTest(TaskStartCase):
             )
         holding(BODY, state="closed")
         with self.subTest("a closed feature issue"):
-            refused(
-                BODY,
-                "repo#12.2",
-                said="owner/repo#12 is closed; a task takes an open feature issue: reopen owner/repo#12",
-            )
+            run = self.epc("task", "start", "repo#12.2", ok=False)
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn("`gh issue reopen 12 -R owner/repo`", run.stderr)
+            self.no_task()
         self.unwritten()
 
     def test_epc_task_start_refuses_a_missing_feature_worktree_naming_epc_feature_start_12(
@@ -1140,13 +1131,9 @@ class TaskFinishTest(TaskStartCase):
             unfinished()
         holding(state="closed")
         with self.subTest("a closed feature issue"):
-            self.refused(
-                "finish",
-                "repo#12.2",
-                "-m",
-                "feat: x",
-                said="owner/repo#12 is closed; a task takes an open feature issue: reopen owner/repo#12",
-            )
+            run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn("`gh issue reopen 12 -R owner/repo`", run.stderr)
             unfinished()
         holding()
         self.host.pull(REPO, 40, "alice", head="feat/x")

@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -41,6 +42,7 @@ from epicycle import items  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
+from epicycle import tracking  # noqa: E402
 
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
@@ -891,7 +893,7 @@ class NeedsTest(WriteCase):
         args = ("--ask", "name", "Choose the name", "--assign")
         for number, said in (
             (8, "`epc issue needs owner/repo#7 --ask name <text> --assign`"),
-            (9, "epc feature start feat/y --repo repo --title"),
+            (9, "epc feature take feat/y --repo repo --title"),
             (10, "`epc issue needs <issue> --ask name <text> --assign`"),
         ):
             with self.subTest(number=number):
@@ -1576,7 +1578,7 @@ class DecideTest(WriteCase):
                 f"{REPO}#8",
                 "a",
                 "A",
-                "epc feature start feature --repo repo --title",
+                "epc feature take feature --repo repo --title",
             ),
             (f"{REPO}#7", "a", " \n", "is empty; write the Decision's text into"),
             (
@@ -1787,10 +1789,33 @@ class PrEditTest(WriteCase):
         self.host.edit(REPO, 7, body="- Owner: `other[bot]/22222222`\n\n## Tasks\n")
         self.host.writes.clear()
         title = ("--title", "feat: a parser", "fix: a slip")
-        run = self.epc("pr", "edit", "8", *title, env={"PATH": self.path, **self.host.app_env()})
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("epc feature take feat/x", run.stderr)
-        self.assertNotIn(PULL, [path for path, _ in self.host.writes])
+        for state, draft in (("open", True), ("open", False), ("closed", True)):
+            self.host.edit(REPO, 7, state=state)
+            self.host.edit(REPO, 8, draft=draft)
+            for args in (("pr", "edit", "8", *title), ("issue", "needs", "8", "--ask", "q", "t")):
+                with self.subTest(args[1], state=state, draft=draft):
+                    run = self.epc(*args, env={"PATH": self.path, **self.host.app_env()})
+                    self.assertEqual(run.returncode, 1, run.stdout)
+                    self.assertIn("epc feature take feat/x", run.stderr)
+                    writes = [path for path, _ in self.host.writes if path.startswith("/repos/")]
+                    self.assertEqual(writes, [])
+
+    def test_epc_pr_edit_of_a_ready_pr_names_commands_that_work_in_a_workspace_of_two_repos(
+        self,
+    ) -> None:
+        self.workspace("repo", "lib")
+        self.host.repo("owner/lib")
+        self.host.permission("owner/lib", "alice", "write")
+        self.host.feature("owner/lib", 5, "feat/y", pull=6, draft=False)
+        self.host.edit("owner/lib", 6, title="feat: a parser")
+        title = ("--title", "feat: a parser", "fix: a slip")
+        refused = self.refused(*title, "-R", "owner/lib", item="6")
+        commands = re.findall(r"`epc ([^`]+)`", refused)
+        self.assertEqual(len(commands), 2, refused)
+        for command in commands:
+            run = self.epc(*shlex.split(command), env={"PATH": self.path})
+            self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.host.pulls["owner/lib"][6]["title"], "fix: a slip")
 
     def test_epc_pr_edit_refuses_all_but_a_draft_with_its_issue_naming_the_fix(self) -> None:
         title = ("--title", "feat: a parser", "fix: a slip")
@@ -1804,7 +1829,7 @@ class PrEditTest(WriteCase):
             self.assertIn("run `epc pr draft 8`", self.refused(*args))
         self.host.edit(REPO, 8, draft=True)
         self.host.edit(REPO, 7, state="closed")
-        self.assertIn("epc feature start feat/x --title", self.refused(*title))
+        self.assertIn(f"gh issue reopen 7 -R {REPO}", self.refused(*title))
         self.host.edit(REPO, 8, merged=True)
         self.assertIn("merged", self.refused(*title))
         self.host.pull(REPO, 9, "mallory", draft=True, title="feat: a parser", body="Intro.")
@@ -1873,7 +1898,7 @@ class ReadyTest(WriteCase):
 
     def test_epc_pr_ready_refuses_a_pr_without_its_one_open_issue_naming_the_fix(self) -> None:
         issue = {"title": "`feat/a`: a feature", "body": f"{NEEDS}- [ ] **q.** Which?"}
-        start = "epc feature start feat/a --title"
+        take = "epc feature take feat/a --title"
 
         def refused(case: str, said: str) -> None:
             with self.subTest(case):
@@ -1885,14 +1910,31 @@ class ReadyTest(WriteCase):
         self.host.issue(REPO, 7, "alice", **issue)
         self.pull(8, head="feat/a", draft=True)
         self.host.edit(REPO, 7, state="closed")
-        refused("closed", start)
+        refused("closed", f"gh issue reopen 7 -R {REPO}")
         self.host.edit(REPO, 7, state="open", title="A parser")
-        refused("retitled", start)
+        refused("retitled", take)
         self.host.edit(REPO, 7, **issue)
         self.host.issue(REPO, 6, "alice", **issue)
-        refused("two issues", "close all but one")
+        refused("two issues", "epc plan cancel <n> --reason <text>")
         self.host.deny(f"/repos/{REPO}/issues", 500)
         refused("unread", "500")
+
+    def test_epc_pr_ready_refuses_while_a_task_is_neither_finished_nor_cancelled_naming_it(
+        self,
+    ) -> None:
+        done = (
+            f"## Tasks\n\n- [x] `#108.1` One: {self.sha[:12]}\n- ~~`#108.2` Two~~: Cancelled: x\n"
+        )
+        for left in ("Planned", "In progress"):
+            with self.subTest(left):
+                self.pull(8, draft=True)
+                self.host.edit(REPO, 108, body=f"{done}- [ ] `#108.3` Three: {left}\n")
+                run = self.ready("8", ok=False)
+                self.assertIn(f"repo#108.3 {left}", run.stderr)
+                self.assertNotRegex(run.stderr, r"#108\.[12]")
+                self.assertEqual(self.host.writes, [])
+        self.host.edit(REPO, 108, body=done)
+        self.ready("8")
 
     def test_epc_pr_ready_marks_ready_a_pr_whose_check_is_pending_naming_the_job(self) -> None:
         self.pull(8, draft=True)
@@ -2695,6 +2737,7 @@ class ReadyRecordsTest(ReviewCase):
         return head
 
     def ready(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        self.host.end_tasks(REPO, 12)
         run = self.epc("pr", "ready", "13", ok=ok, env={"PATH": self.path})
         self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
         self.assertNotIn("Traceback", run.stderr)
@@ -3105,8 +3148,12 @@ class ReadyRecordsTest(ReviewCase):
             self.file("rulings", "1. refuted: moot\n"),
         )
         self.checked()
+        del self.host.requests[:]
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
+        for once in ("/issues/12/comments", "/issues?state=open"):
+            read = [path for path in self.host.requests if f"/repos/{REPO}{once}" in path]
+            self.assertEqual(len(read), 1, read)
 
     def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_defect(
         self,
@@ -3289,7 +3336,9 @@ class ReadyRecordsTest(ReviewCase):
         details = self.host.pulls[REPO][13]
         with mock.patch.dict(os.environ, self.host.env()):
             session = provider.session_of(provider.PROVIDERS[0], self.ws)
-            gates, _, _ = items.held(session, session.details(REPO, 13), self.ws)
+            self.host.end_tasks(REPO, 12)
+            issues = tracking.Issues(session, [REPO])
+            gates, _, _ = items.held(issues, session.details(REPO, 13), self.ws)
         stderr = self.ready_refused()
         with self.subTest("the refusal holds the gates items.held names and no other"):
             self.assertEqual(len(gates), 2, gates)

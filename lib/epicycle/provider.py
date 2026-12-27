@@ -82,6 +82,7 @@ class Details:
     merge_commit_sha: str = ""  # a merged PR's merge or squash commit; else empty
     created: str = ""  # ISO 8601 UTC
     closed: str = ""  # when it closed or merged, ISO 8601 UTC; empty while open
+    dropped: bool = False  # an issue closed as not planned or as a duplicate
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
     node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
@@ -1663,6 +1664,7 @@ class GitHub:
             base_sha=((pull or {}).get("base") or {}).get("sha", ""),
             created=issue.get("created_at", ""),
             closed=issue.get("closed_at") or "",
+            dropped=issue.get("state_reason") in ("not_planned", "duplicate"),
             id=issue.get("id") or 0,
             status=self.status_name(issue) if "pull_request" not in issue else "",
             node=(pull or {}).get("node_id") or "",

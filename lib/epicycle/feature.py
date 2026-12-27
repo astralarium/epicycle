@@ -313,10 +313,9 @@ def taken_locally(ws: layout.Workspace, repo: str, branch: str, based: tracking.
         return refusal
     held = f"{branch} of {repo} is a local branch epc did not start"
     if origin_holds(primary, branch):
-        take = tracking.add_command(ws, repo, branch, take=True, titled=based.opening(repo))
         return (
             f"{held}, its commits all on origin; name another branch, or at the user's word run "
-            f"`{take}`"
+            f"{based.taking(repo)}"
         )
     own = git(
         *("rev-list", "--count", f"refs/heads/{branch}"),
@@ -336,8 +335,7 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
     primary = layout.path(ws, repo)
     if refusal := default_taken(primary, repo, branch):
         return refusal
-    command = tracking.add_command(ws, repo, branch, take=True, titled=based.opening(repo))
-    take = f"run `{command}`"
+    take = f"run {based.taking(repo)}"
     plain = f"{branch} exists on origin; name another branch, or at the user's word {take}"
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -464,6 +462,16 @@ def start(
     def claim(plans: Sequence[Plan] = ()) -> None:
         if based.lacking:
             check_feature_name(branch)
+        if based.work:
+            steps = [tracking.work_fix(issue, branch) for issue in based.work.values()]
+            for repo in chosen:
+                if opens := based.opening(repo):
+                    # A title goes with a repo that lacks its issue alone.
+                    away = take and has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}")
+                    steps.append(tracking.add_command(ws, repo, branch, away, base, peers, opens))
+            steps.append(tracking.add_command(ws, ",".join(chosen), typed, take, base, peers))
+            named = "`, then `".join(steps)
+            raise Failure(f"{branch} has no open feature issue; run `{named}`")
         if titled is not None:
             from . import plan  # plan imports this module
 
