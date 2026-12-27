@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import compileall
 import hashlib
 import io
 import json
@@ -233,7 +234,8 @@ def serve(kit: Path, folder: Path) -> Path:
 
 def release_epc(kit: Path) -> Path:
     """The bin/epc of this checkout's code as the release v0.10.0, in a folder beside kit
-    with the other files of the fixture kit's checkout kit, which serve has served."""
+    with the other files of the fixture kit's checkout kit, which serve has served.
+    Its lib/ is compiled: each start of a test's epc then reads the bytecode."""
     release = kit.parent / "release"
     copy_tree(kit, release)
     shutil.rmtree(release / ".git")
@@ -244,6 +246,7 @@ def release_epc(kit: Path) -> Path:
     wheel = kit.parent / f"{kit.name}-index" / "epicycle-0.10.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel) as packed:
         (release / "releases.json").write_bytes(packed.read("epicycle_kit/releases.json"))
+    compileall.compile_dir(str(release / "lib"), quiet=2)
     return release / "bin" / "epc"
 
 

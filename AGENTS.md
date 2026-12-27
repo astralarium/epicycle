@@ -10,8 +10,8 @@ A project's workspace holds the pinned release in `.epicycle/<version>/`.
 - The kit's workspace pins `main`:
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
-- Check: `./check --changed` on every commit;
-  `./check` at each finish and before a PR is marked ready; CI runs `./check --full`.
+- Check: `./check --changed` on every commit; `./check --task` at each finish;
+  `./check` before a PR is marked ready; CI runs `./check --full`.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
 ## Writing
@@ -77,7 +77,8 @@ These stay out of the record:
   Research and plans end with a summary in the record.
 - Files a later session needs: `<ws>/.notes/<repo>-<n>/`,
   `<n>` the issue or PR of the repo's origin they serve.
-  `epc sync` deletes the folder once `<n>` is closed.
+  `epc sync` moves the folder to `.notes/.closed/` once `<n>` is closed,
+  and deletes it 30 days later.
   Before `<n>` closes, put what is worth keeping on it as a summary.
 
 `<ws>` is the workspace folder.
