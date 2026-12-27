@@ -1335,6 +1335,8 @@ def rows(root: Parser) -> str:
 def main(argv: list[str]) -> int:
     """Runs the command argv names, or without one lists the commands."""
     root = parser()
+    if argv and " " in argv[0]:
+        root.error(f"{argv[0]!r} is one argument; run `epc {argv[0]}` without quotes")
     if not argv:
         print(rows(root))
         return 0

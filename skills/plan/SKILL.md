@@ -6,7 +6,7 @@ description: "Plan scope as Decisions, tasks, features or an epic in issues: siz
 # Plan
 
 You orchestrate planning; a `planner` researches and writes the plan and its issue files.
-The deliver skill's table gives the size and effort of each planner and reviewer.
+The deliver skill's table gives the size of each planner and reviewer.
 Plans follow the spec, increments and accepted designs `AGENTS.md` names.
 
 ## Sizing
