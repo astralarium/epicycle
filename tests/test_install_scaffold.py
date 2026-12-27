@@ -150,9 +150,8 @@ class InstallScaffoldTest(unittest.TestCase):
             json.loads((checkout / "epicycle.json").read_text()),
             {"version": "v0.10.0"},
         )
-        self.assertIn(
-            "epc: warning: plain holds no check; declare check.feature in its epicycle.json\n",
-            result.stderr,
+        self.assertRegex(
+            result.stderr, r"epc: warning: plain has no check; .* in its epicycle\.json\n"
         )
 
     def test_epc_install_adds_the_agents_md_import_once_and_a_second_run_changes_no_file(

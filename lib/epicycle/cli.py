@@ -373,7 +373,10 @@ its milestones hold no other open issue and its Needs attention no unchecked ite
 A close or reopen the host refuses exits 1.
 It refuses an issue no milestone names as its epic.
 With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
---take, at the user's word, writes this workspace's name into the line first."""
+--take, at the user's word, writes this workspace's name into the line first.
+The lead is an orchestrator that keeps running, on a person's machine where one exists,
+and its workspace lists each repo of the epic.
+The lead closes the epic's milestones after the epic and its review."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.

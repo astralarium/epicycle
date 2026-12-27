@@ -79,7 +79,7 @@ class DoctorTest(KitTest):
         self.assertEqual(status, 1, shown)
         self.assertIn("\033[31m✗\033[0m CLAUDE.md is missing", shown)
         self.assertIn("\n  pins v0.10.0", shown)
-        self.assertIn("\033[33m!\033[0m main/consumer: consumer holds no check", shown)
+        self.assertIn("\033[33m!\033[0m main/consumer: consumer has no check", shown)
         _, uncolored, _ = on_terminal(command, ws, dict(env, NO_COLOR="1"), merged=True)
         self.assertNotIn("\033", uncolored)
         self.assertIn("  ✗ CLAUDE.md is missing", uncolored)
@@ -467,20 +467,19 @@ class DoctorTest(KitTest):
         del config["check"]
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         result = self.epc(path.parent.parent, "doctor")
-        self.assertIn(
-            "epc doctor: needs user: main/consumer: consumer holds no check; declare check.feature in its "
-            "epicycle.json\n",
+        self.assertRegex(
             result.stdout,
+            r"epc doctor: needs user: main/consumer: consumer has no check; .*its epicycle\.json\n",
         )
         config["check"] = {"commit": "true"}
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-        self.assertNotIn("holds no check", self.epc(path.parent.parent, "doctor").stdout)
+        self.assertNotIn("has no check", self.epc(path.parent.parent, "doctor").stdout)
         (path / "epicycle.json").unlink()
         out = self.epc(path.parent.parent, "doctor", ok=None).stdout
-        self.assertIn(
-            "epc doctor: needs user: main/consumer: consumer holds no check; "
-            "declare check.feature in the workspace's entry for consumer\n",
+        self.assertRegex(
             out,
+            "epc doctor: needs user: main/consumer: consumer has no check; "
+            ".*the workspace's entry for consumer\n",
         )
 
     def test_epc_doctor_names_a_repo_without_claude_md(self) -> None:

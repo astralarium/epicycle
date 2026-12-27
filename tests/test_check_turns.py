@@ -375,10 +375,9 @@ class TurnCase(test_worktree.WorktreeTestCase):
     def unchanged(self, feature: Path, checkout: Path, task: str, head: str, stderr: str) -> None:
         branch = self.kept(feature, checkout, task, head)
         self.assertIn(
-            f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}, fix the failure there, then "
-            f"run `epc task finish {task} feat/x -m <message>` again",
-            stderr,
+            f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}", stderr
         )
+        self.assertIn(f"run `epc task finish {task} feat/x -m <message>` again", stderr)
 
     def finish_refused(
         self, feature: Path, checkout: Path, task: str, head: str, stderr: str

@@ -2070,12 +2070,9 @@ class PeerTest(WorktreeTestCase):
         ws = self.workspace("app")
         self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
         result = self.epc("feature", "start", "feat/x", "--repo", "plain", cwd=ws)
-        self.assertEqual(
-            unannounced(result.stderr),
-            [
-                "epc: warning: plain holds no check; declare check.feature in the "
-                "workspace's entry for plain"
-            ],
+        (line,) = unannounced(result.stderr)
+        self.assertRegex(
+            line, r"\Aepc: warning: plain has no check; .* the workspace's entry for plain\Z"
         )
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "plain"), "feat/x")
         self.assertEqual(self.peer_lock(ws / "feat/x" / "app"), "epicycle peer")

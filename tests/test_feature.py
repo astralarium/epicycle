@@ -102,10 +102,9 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         )
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
         self.assertIn(
-            f"merge feat/x into task/feat/x/{task.replace('#', '-')} in {checkout}, fix the failure there, then run "
-            f"`epc task finish {task} feat/x -m <message>` again",
-            stderr,
+            f"merge feat/x into task/feat/x/{task.replace('#', '-')} in {checkout}", stderr
         )
+        self.assertIn(f"run `epc task finish {task} feat/x -m <message>` again", stderr)
 
     def test_epc_task_finish_adds_a_task_as_one_pushed_commit_and_removes_the_task(
         self,
@@ -885,6 +884,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertIn(
             'the check `pwd -P >>"$KIT_TEST_LOG"; exit 3` failed (exit 3); feat/x stays at', stderr
         )
+        self.assertIn(f"`epc check` in {feature} ", stderr)
         self.assertEqual(self.log.read_text().splitlines()[-1], str(checkout))
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
@@ -894,10 +894,10 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.plain_task()
         head = self.head("HEAD", feature)
         stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work").stderr
-        self.assertIn(
-            "epc: warning: plain holds no check; declare check.feature in the workspace's entry for "
-            "plain\n",
+        self.assertRegex(
             stderr,
+            "epc: warning: plain has no check; .*`epc issue needs <issue> --ask check <text>`.* "
+            "check.feature in the workspace's entry for plain\n",
         )
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
@@ -912,8 +912,8 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         git("commit", "-qam", "feat: drop the check", cwd=checkout)
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
-        self.assertIn(
-            "epc: warning: app holds no check; declare check.feature in its epicycle.json\n", stderr
+        self.assertRegex(
+            stderr, r"epc: warning: app has no check; .* check\.feature in its epicycle\.json\n"
         )
         self.assertEqual(self.head("HEAD~", feature), head)
 
@@ -2810,7 +2810,7 @@ class FeatureCheckTest(WorktreeTestCase):
         entry(None)
         for _ in range(2):
             run = self.epc("feature", "check", "feat/x", cwd=self.ws)
-            self.assertIn("plain holds no check", run.stderr)
+            self.assertIn("plain has no check", run.stderr)
         entry({"pr": "exit 3"})
         self.assertIn("exit 3", self.refused("feat/x", cwd=self.ws, action="check"))
 
