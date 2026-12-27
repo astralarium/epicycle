@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import shlex
 import sys
 from pathlib import Path
@@ -39,6 +40,7 @@ from .git import merge_tree
 from .git import task_branch
 from .git import uncommitted_lines
 from .plan import short
+from .watch import shifted
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,6 +51,8 @@ if TYPE_CHECKING:
 SYNC, BROKEN, REFRESH, ORDER, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 11)
 READY = "open"
 UNDER_WAY = "Under way:"
+# Seconds until a plan reads again what the host refused.
+REFUSED_WAIT = 600
 NO_AUTOPILOT = "no autopilot runs in this workspace"
 Unread = worktree.Unread
 
@@ -219,25 +223,6 @@ class Reading:
 
     def issues(self, session: provider.Session, repo: str) -> tracking.Issues:
         return self.cache.setdefault(("issues", repo.lower()), tracking.Issues(session, [repo]))
-
-    def sent(self, feature: Feature) -> provider.Details | None:
-        """tracking.sent_pull of a feature with an issue; None where the host refuses the read,
-        which behind then says."""
-        assert feature.issue is not None
-        held = ("sent", feature.repo, feature.branch)
-        if held not in self.cache:
-            found = None
-            try:
-                found = tracking.sent_pull(feature.session, self.ws, feature.repo, feature.issue)
-            except provider.HostError as error:
-                if not error.lasting:
-                    raise
-                self.behind.append(
-                    f"{feature.repo}: the upstream PR of {feature.branch} went unread: "
-                    f"{worktree.one_line(error)}"
-                )
-            self.cache[held] = found
-        return self.cache[held]
 
     @functools.cached_property
     def features(self) -> list[Feature]:
@@ -563,7 +548,7 @@ def unsent(
 ) -> list[Step]:
     """The step of a feature whose issue asks the user to send it upstream,
     where epc feature ready would refuse the feature, its upstream PR has its files
-    or origin's commit is another.
+    or origin's commit is another; none where that PR went unread, so that the item stays.
     behind: upstream went unread, so none where the primary holds no copy to judge by."""
     session, issue = feature.session, feature.issue
     assert issue is not None
@@ -576,7 +561,9 @@ def unsent(
                 reasons = [f"asks to send {str(asked)[:12]}, and origin holds {held}"]
             else:
                 issues = reading.issues(session, feature.own)
-                sent = reading.sent(feature)
+                read, sent = tracking.read_sent(session, ws, feature.repo, issue)
+                if not read:
+                    return []
                 reasons = send.gates(issues, ws, feature.repo, issue, found, sent)
         except Unread:
             raise
@@ -836,27 +823,34 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
 def due(
     ws: layout.Workspace,
     unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
-    quiet_times: list[str] | None = None,
+    plan_times: list[str] | None = None,
     reading: Reading | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their kinds.
     Reads the host and origin, fetching the PR heads a squashed parent needs;
     a host or an origin left unread raises Failure.
-    unpassed_branches is broken's, quiet_times refreshes'.
+    unpassed_branches is broken's.
+    plan_times gets the host's times at which to plan again though nothing changed:
+    the quiet_times of refreshes, and when to read again an upstream PR that went unread.
     reading: one of ws for the caller to use again.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     provider.MERGED.clear()
+    reading = reading or Reading(ws)
+    times = [] if plan_times is None else plan_times
     try:
-        return plan(
-            reading or Reading(ws),
-            [] if unpassed_branches is None else unpassed_branches,
-            [] if quiet_times is None else quiet_times,
-        )
+        found = plan(reading, [] if unpassed_branches is None else unpassed_branches, times)
     except provider.HostError as error:
         raise Unread(
             f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
         ) from None
+    for session in reading.sessions.values():
+        for line, (error, at) in session.unread.items():
+            reading.behind.append(line)
+            if at is not None:
+                wait = error.wait or (REFUSED_WAIT if error.lasting else 0)
+                times.append(shifted(at, math.ceil(wait)))
+    return found
 
 
 def plan(

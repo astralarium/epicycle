@@ -295,11 +295,11 @@ def quiet_features(
     from epicycle import tracking
     from epicycle import watch
 
-    def sent(sub: provider.Details) -> Callable[[], provider.Details | None] | None:
+    def sent(sub: provider.Details) -> Callable[[], tuple[bool, provider.Details | None]] | None:
         held = tracking.repo_of(session, sub.repo)
         if held is None or tracking.upstream_of(*held) is None:
             return None
-        return functools.cache(lambda: tracking.sent_pull(session, *held, sub))
+        return functools.cache(lambda: tracking.read_sent(session, *held, sub))
 
     if not session.app() or session.now is None:
         return [], None
@@ -316,6 +316,12 @@ def quiet_features(
         functools.lru_cache(maxsize=None)(lambda ref: session.item(*ref)),
         written,
     )
+
+
+def note_unread(session: provider.Session) -> None:
+    for line in session.unread:
+        print(f"epc: {line}", file=sys.stderr, flush=True)
+    session.unread.clear()
 
 
 class Refresh:
@@ -518,6 +524,7 @@ def refresh(
 
         written = session.edit_body(repo, number, edit)
         print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
+        note_unread(session)
         try:
             advance(session, epic, lists.sub_items, lists.others, out)
         except items.Failure as error:
@@ -656,4 +663,5 @@ def sync_host(session: provider.Session, repos: list[str], out: TextIO) -> list[
             failed.append(f"{epic_repo}#{number}: {error}; run `{rerun}` again")
         except items.Failure as error:
             failed.append(str(error))
+    note_unread(session)
     return failed

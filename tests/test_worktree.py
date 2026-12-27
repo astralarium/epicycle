@@ -3183,6 +3183,24 @@ class WorktreeListTest(WorktreeTestCase):
                 self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
             )
 
+    def test_epc_worktree_list_shows_the_open_upstream_pr_of_a_feature_that_has_one(self) -> None:
+        host, env = self.hosted("feat/y")
+        ws, fork = self.ws, "example/app"
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        host.repo("up/app")
+        host.feature(fork, 1, "feat/x")
+        host.feature(fork, 2, "feat/y")
+        host.pull("up/app", 7, "alice", head="send/feat/x", head_repo=fork, draft=True)
+        host.pull("up/app", 8, "bob", head="send/feat/y", head_repo="bob/app")
+        bare = "no task finished, 0 ahead of main"
+        out = self.list(env=env)
+        self.assertEqual(self.row(out, "feat/x/app"), f"{bare}, PR up/app#7 draft into main")
+        self.assertEqual(self.row(out, "feat/y/app"), bare)
+        host.deny("/repos/up/app/pulls", 403)
+        self.assertEqual(self.row(self.list(env=env), "feat/x/app"), bare)
+
     def test_epc_worktree_list_reads_each_author_once_across_features(self) -> None:
         host, env = self.hosted("feat/y", "feat/z")
         bare = "no task finished, 0 ahead of main"

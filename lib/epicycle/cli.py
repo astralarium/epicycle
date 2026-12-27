@@ -221,7 +221,8 @@ TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
 range since its last review round, rulings and Decisions of its feature and epic.
 For a finished task, print its commit."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
-commits ahead of its base and open PR by a core author; then the checkouts in trouble.
+commits ahead of its base and open PR by a core author, in the repo or its upstream;
+then the checkouts in trouble.
 With the agents' app, the name this workspace takes in an Owner line comes first,
 and each open issue another orchestrator owns last, with its owner and the date of its last change."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
@@ -246,6 +247,7 @@ Print a line per change, each author labelled with its trust level,
 the checks that finish on a ready PR, and those that fail on a draft of this workspace;
 name a PR conflicting with its base, where its head holds no check,
 with the epc feature merge to run;
+report the opening, comments, reviews, checks and end of a PR that sends a feature upstream;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
 With the agents' app:

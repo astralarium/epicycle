@@ -1132,6 +1132,25 @@ class UpstreamStepTest(StepsCase):
             (line,) = self.next()
             self.assertTrue(line.startswith("repo: the upstream PR of feat/x went unread"), line)
 
+    def test_epc_next_leaves_a_feature_whose_upstream_pr_goes_unread_and_names_each_other_step(
+        self,
+    ) -> None:
+        self.ready()
+        self.make("feat/y", 14, name="feat-x.txt")
+        self.past_upstream("feat-x.txt")
+        self.assertEqual(self.commands(), ["epc feature ready feat/x", "epc feature merge feat/y"])
+        limited = {"Retry-After": "3000"}
+        for name, status, headers in (
+            ("limited", 403, limited),
+            ("failed", 502, {}),
+            ("refused", 403, {}),
+        ):
+            with self.subTest(name), mock.patch("time.sleep"):
+                self.host.deny("/repos/up/repo/pulls", status, headers=headers)
+                first, *others = self.next()
+                self.assertTrue(first.startswith("repo: the upstream PR of feat/x went unread"))
+                self.assertEqual(self.commands(others), ["epc feature merge feat/y"])
+
     def test_epc_next_names_epc_sync_where_the_primarys_copy_of_upstreams_branch_is_behind(
         self,
     ) -> None:

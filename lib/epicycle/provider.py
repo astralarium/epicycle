@@ -99,6 +99,8 @@ class Details:
     # None where the host has yet to judge it and in a list's entry.
     conflicts: bool | None = field(default=None, compare=False)
     updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
+    # The owner/repo of a PR's head; empty where head is, and for a deleted fork.
+    head_repo: str = field(default="", compare=False)
     # (owner/repo, number) of the issue whose sub-issue it is
     parent: tuple[str, int] | None = None
 
@@ -1748,6 +1750,7 @@ class GitHub:
             head=head.get("ref", ""),
             merge_commit_sha=merge_commit(pull),
             fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
+            head_repo=(head.get("repo") or {}).get("full_name", ""),
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
@@ -1944,6 +1947,8 @@ class Session:
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
         self.lookups = {}
+        # What tracking.read_sent left unread, a line each -> (its failure, now at the time).
+        self.unread: dict[str, tuple[HostError, str | None]] = {}
 
     def get(
         self,

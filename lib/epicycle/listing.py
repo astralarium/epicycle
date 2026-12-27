@@ -171,8 +171,31 @@ def pull_requests(rows: list[Row]) -> None:
         heads.append((primary, branch, base))
     for (row, _), pull in zip(asked, provider.open_pulls(heads)):
         if pull is not None:
-            ready = "draft" if pull.state == "draft" else "ready"
-            row.fields.append(f"PR #{pull.number} {ready} into {pull.base}")
+            row.fields.append(pull_field(pull, f"#{pull.number}"))
+
+
+def upstream_pulls(ws: layout.Workspace, rows: list[Row]) -> None:
+    """Appends the open upstream PR of each feature row to its fields;
+    one that goes unread stays out."""
+    for repo in ws.repos:
+        host, own = tracking.served(ws, repo)
+        asked = [(row, row.lookup[2]) for row in rows if row.lookup and row.lookup[1] == repo]
+        if not asked or host is None or tracking.upstream_of(ws, repo) is None:
+            continue
+        with contextlib.suppress(provider.HostError):
+            session = provider.session_of(host, ws.root)
+            issues = tracking.Issues(session, [own])
+            for row, branch in asked:
+                with contextlib.suppress(tracking.Doubled):
+                    issue = issues.feature(branch, own)
+                    pull = tracking.sent_pull(session, ws, repo, issue) if issue else None
+                    if pull is not None and pull.state in ("open", "draft"):
+                        row.fields.append(pull_field(pull, pull.reference))
+
+
+def pull_field(pull: provider.Details, name: str) -> str:
+    ready = "draft" if pull.state == "draft" else "ready"
+    return f"PR {name} {ready} into {pull.base}"
 
 
 def orchestrator_line(ws: layout.Workspace) -> str | None:
@@ -279,6 +302,7 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
         lines.insert(0, named)
     shown = [line for line in lines if not isinstance(line, str)]
     pull_requests([row for _, row in shown])
+    upstream_pulls(ws, [row for _, row in shown])
     width = max((len(indent + row.path) for indent, row in shown), default=0)
     for line in lines:
         if isinstance(line, str):

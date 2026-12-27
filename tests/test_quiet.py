@@ -162,16 +162,16 @@ class JudgeTest(unittest.TestCase):
                 self.assertEqual(self.judge(given["body"], *pulls, now=falls, **more), (True, None))
 
     def test_a_finished_feature_that_goes_upstream_is_quiet_without_an_open_pr_there(self) -> None:
-        cases: tuple[tuple[str, dict[str, Any], bool], ...] = (
-            ("nobody handed it over", {"return_value": None}, True),
-            ("closed", {"return_value": item(5, kind="pr", state="closed")}, True),
-            ("open", {"return_value": item(5, kind="pr")}, False),
-            ("a draft", {"return_value": item(5, kind="pr", state="draft")}, False),
-            ("refused", {"side_effect": provider.HostError("denied", 403)}, False),
+        cases = (
+            ("nobody handed it over", (True, None), True),
+            ("closed", (True, item(5, kind="pr", state="closed")), True),
+            ("open", (True, item(5, kind="pr")), False),
+            ("a draft", (True, item(5, kind="pr", state="draft")), False),
+            ("unread", (False, None), False),
         )
         for name, sent, found in cases:
             with self.subTest(name):
-                feature = quiet.Feature(item(12, text(DONE)), (), mock.Mock(**sent))
+                feature = quiet.Feature(item(12, text(DONE)), (), mock.Mock(return_value=sent))
                 held, _ = quiet.judge([feature], NAME, T0, {}, lambda key: None)
                 self.assertEqual(bool(held), found)
 
@@ -259,6 +259,26 @@ class TwoWorkspacesTest(PilotCase):
         self.host.pull("up/repo", 5, "alice", head="send/feat/x", head_repo=REPO)
         self.refresh()
         self.assertEqual(self.quiet_lines(), [])
+
+    def test_an_upstream_pr_left_unread_stops_no_command_of_the_lead(self) -> None:
+        add_upstream(self)
+        self.host.end_tasks(REPO, 12)
+        self.host.edit(REPO, 12, T0)
+        for name, status, headers in (
+            ("limited", 403, {"Retry-After": "3000"}),
+            ("failed", 502, {}),
+        ):
+            with self.subTest(name):
+                self.host.now = at(DAY)
+                self.host.deny("/repos/up/repo/pulls", status, headers=headers)
+                note = "repo: the upstream PR of feat/x went unread: "
+                self.assertIn(
+                    f"epc: {note}", self.run_in(self.lead, "epic", "refresh", "33").stderr
+                )
+                self.assertEqual(self.quiet_lines(), [])
+                self.assertEqual(sum(note in line for line in self.printed_next()), 1)
+                run = self.pilot(start=at(DAY))
+                self.assertEqual((run.status, set(run.waits)), (None, {30}), run.err)
 
     def test_a_refresh_replaces_an_earlier_quiet_line_and_keeps_the_text_beside_it(self) -> None:
         self.host.edit(REPO, 12, T0)

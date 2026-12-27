@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import datetime
 import functools
+import math
 import sys
 import time
 from dataclasses import dataclass
@@ -31,6 +33,7 @@ from epicycle.git import Failure as WorkspaceRefusal
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
+    from collections.abc import Mapping
 
 
 T = TypeVar("T")
@@ -187,8 +190,26 @@ class Target:
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
 
 
+@dataclass
+class Upstream:
+    """The PRs that send the workspace's features to one upstream.
+    A read reports what the host dates from bound on, and only a complete one moves bound:
+    whatever fails stays due, and no other repo waits for it."""
+
+    repo: str  # owner/repo
+    # The repos whose features go there: the workspace's name -> owner/repo.
+    forks: dict[str, str] = field(default_factory=dict)
+    bound: str = ""  # each change dated before it is reported
+    resume: str = ""  # the host's time before which it is not read again
+    refused: bool = False  # whether the host refused the last read for good
+    pulls: list[provider.Details] = field(default_factory=list)  # as last found
+    # (number, head commit) of each open PR -> whether its checks have finished, as last read
+    settled: dict[tuple[int, str], bool] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list)  # those no poll has returned yet
+
+
 class Watch:
-    """The watch of targets through one Session.
+    """The watch of targets, and of upstreams, through one Session.
 
     given   --since, or None
     cwd     where commands named in lines run
@@ -212,7 +233,135 @@ class Watch:
         self.lists = {}  # owner/repo, lowered -> listing(owner/repo); per lists
         self.feature_issues = {}  # PR key -> Details of its feature issue, None for none; per lists
         self.histories = {}  # issue key -> history(issue); per lists
+        self.upstreams: list[Upstream] = []
+        # (what went unread, the failure) of each failed read of an upstream yet to be noted.
+        self.unread: list[tuple[str, provider.HostError]] = []
         self.pushers = {}  # (owner/repo lowered, sha) -> login of the commit's author, None where unlinked
+
+    @functools.cached_property
+    def ws(self) -> layout.Workspace:
+        root = layout.find_workspace(Path(self.cwd))
+        assert root is not None  # only a workspace lists an upstream
+        return config.load_workspace(root)
+
+    def goes_upstream(self, details: provider.Details) -> bool:
+        """Whether an Upstream, read or not, and no Target reports details:
+        a PR there from a send branch of one of its forks."""
+        return details.head.startswith(tracking.sent_branch("")) and any(
+            details.repo.lower() == upstream.repo.lower()
+            and details.head_repo.lower() in map(str.lower, upstream.forks.values())
+            for upstream in self.upstreams
+        )
+
+    def read_upstreams(self, window: str) -> None:
+        """Reads each upstream that is due, up to window, the end of the window of the targets;
+        a failure leaves the upstream as it was."""
+        for upstream in self.upstreams:
+            now = self.host_time(self.session.now)
+            if now < upstream.resume:
+                continue
+            upper = max(upstream.bound, window)
+            try:
+                upstream.pulls = self.sent(upstream)
+                settled, lines = {}, []
+                for pull in upstream.pulls:
+                    whats = self.sent_changes(upstream, pull, upper)
+                    whats += self.sent_checks(upstream, pull, upper, settled)
+                    lines += [f"{pull.reference} pr (upstream) {pull.state}: {w}" for w in whats]
+            except provider.HostError as error:
+                self.unread.append(
+                    (f"{upstream.repo} unread since {upstream.bound}: {error}", error)
+                )
+                upstream.resume = shifted(now, math.ceil(error.wait))
+                upstream.refused = error.lasting
+                continue
+            upstream.bound, upstream.settled, upstream.refused = upper, settled, False
+            upstream.lines += lines
+
+    def sent(self, upstream: Upstream) -> list[provider.Details]:
+        """The PRs in upstream of the workspace's feature worktrees."""
+        found = {}
+        for place in layout.checkouts(self.ws):
+            # A place that names another repo of the workspace has no folder.
+            if place.kind != "feature" or place.folder is None or place.repo not in upstream.forks:
+                continue
+            assert place.repo is not None
+            own = upstream.forks[place.repo]
+            listed = cast("provider.Session", self.listing(own))
+            with contextlib.suppress(tracking.Doubled):
+                issue = tracking.Issues(listed, [own]).feature(place.folder, own)
+                pull = issue and tracking.sent_pull(self.session, self.ws, place.repo, issue)
+                if pull:
+                    found[pull.number] = pull
+        return list(found.values())
+
+    def sent_changes(self, upstream: Upstream, pull: provider.Details, upper: str) -> list[str]:
+        """The opening of pull, each change of its state,
+        and each comment and review by the user or a maintainer, dated from bound to upper."""
+        lower = upstream.bound
+        if pull.updated < lower:
+            return []
+        whats = []
+        if lower <= pull.created < upper:
+            whats.append(f"opened by {self.named(pull, pull.author, pull.association)}")
+        made = self.made(pull, lower, upper)
+        merged = any(what == "merged" for what, _, _ in made)
+        for what, actor, _ in made:
+            if what.startswith("assignees") or what == "closed" and merged or self.own(actor):
+                continue
+            if self.trusted(pull, actor):
+                whats.append(what)
+            elif is_bot(actor) or actor.lower() == pull.author.lower():
+                whats.append(f"{what} by {self.named(pull, actor, pull.association)}")
+            else:
+                # The host lets only the author and maintainers change a PR.
+                whats.append(f"{what} by {items.labelled(actor, provider.TEAM)}")
+        for part in self.session.parts(pull, lower):
+            level = self.session.trust_level(pull.repo, part.author, part.association)
+            if part.time < upper and level != provider.COMMUNITY and not self.own(part.author):
+                whats.append(f"{part.kind} by {items.labelled(part.author, level)}")
+        return list(dict.fromkeys(whats))
+
+    def sent_checks(
+        self,
+        upstream: Upstream,
+        pull: provider.Details,
+        upper: str,
+        settled: dict[tuple[int, str], bool],
+    ) -> list[str]:
+        """The checks of an open pull that finished since the last read; fills settled.
+        A conflict brings no line: epc next names the merge that ends it."""
+        if pull.state not in ("open", "draft"):
+            return []
+        head = pull.number, pull.sha
+        before = upstream.settled.get(head)
+        if before and pull.updated < upstream.bound:
+            settled[head] = True
+            return []
+        checks = self.session.checks(pull.repo, pull)
+        settled[head] = checks.verdict != "pending" and checks.finished < upper
+        if (
+            not settled[head]
+            or checks.verdict == "conflicting"
+            or before is not False
+            and checks.finished < upstream.bound
+        ):
+            return []
+        return [f"checks {checks.verdict} ({checks.described()})"]
+
+    def returned(self, lines: list[str]) -> list[str]:
+        """lines, then those the upstreams hold, which hold them no longer."""
+        for upstream in self.upstreams:
+            lines += upstream.lines
+            upstream.lines = []
+        return lines
+
+    def sent_stamps(self) -> set[tuple[str, int, str]]:
+        return {
+            (pull.repo, pull.number, pull.updated)
+            for upstream in self.upstreams
+            for pull in upstream.pulls
+        }
 
     def host_time(self, moment: str | None) -> str:
         """Refuses an answer without a time."""
@@ -282,7 +431,8 @@ class Watch:
         )
         self.name = tracking.own_name(self.session)
         upper = self.end([self.host_time(at) for _, _, at in listed] or [self.began])
-        self.seen = {
+        self.read_upstreams(upper)
+        self.seen = self.sent_stamps() | {
             (target.repo, details.number, stamp)
             for target, stamped, _ in listed
             for details, stamp in stamped
@@ -290,7 +440,11 @@ class Watch:
         for target in self.targets:
             target.advanced = dict.fromkeys(target.start, upper)
             for details in target.start.values():
-                if details.kind == "pr" and details.state in ("open", "draft"):
+                if (
+                    details.kind == "pr"
+                    and details.state in ("open", "draft")
+                    and not self.goes_upstream(details)
+                ):
                     target.latest[details.number] = details
                     found = session.checks(target.repo, details)
                     target.checks[details.number] = self.settle(
@@ -304,10 +458,13 @@ class Watch:
                     )
         for target, stamped, _ in listed:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
-                if target.scoped(details):
-                    lines += self.examine(target, self.completed(details), upper, events=True)
+                if not target.scoped(details):
+                    continue
+                details = self.completed(details)
+                if not self.goes_upstream(details):
+                    lines += self.examine(target, details, upper, events=True)
         self.window = upper
-        return lines
+        return self.returned(lines)
 
     def readied(self, details: provider.Details, checks: provider.Checks, lower: str) -> str:
         """The time, from lower on, a ready PR holding failed checks last turned ready;
@@ -327,7 +484,14 @@ class Watch:
         if details.kind != "pr":
             return details
         pull = self.session.pull(details.repo, details.number)
-        return replace(details, fork=pull.fork, sha=pull.sha, base=pull.base, head=pull.head)
+        return replace(
+            details,
+            fork=pull.fork,
+            sha=pull.sha,
+            base=pull.base,
+            head=pull.head,
+            head_repo=pull.head_repo,
+        )
 
     def examine(
         self,
@@ -724,7 +888,8 @@ class Watch:
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         self.name = tracking.own_name(self.session)
         upper = self.end([self.host_time(at) for _, _, at in listed])
-        lines, kept, seen = [], [], set()
+        self.read_upstreams(upper)
+        lines, kept, seen = [], [], self.sent_stamps()
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
@@ -733,8 +898,10 @@ class Watch:
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
                     continue
-                seen.add((target.repo, details.number, stamp))
                 details = self.completed(details)
+                if self.goes_upstream(details):
+                    continue
+                seen.add((target.repo, details.number, stamp))
                 late = self.late(target, details.number)
                 # The list may hold a change dated from upper on; the next lists hold the item.
                 ahead = stamp >= upper
@@ -788,7 +955,7 @@ class Watch:
         self.window, self.changed, self.seen = upper, bool(seen - self.seen), seen
         heads = {found.head for target in self.targets for found in target.checks.values()}
         self.pushers = {key: login for key, login in self.pushers.items() if key[1] in heads}
-        return lines
+        return self.returned(lines)
 
 
 def targets_of(
@@ -832,6 +999,28 @@ def targets_of(
     return out
 
 
+def upstreams_of(repo_option: str | None, cwd: str | Path) -> list[Upstream]:
+    """The upstreams of the workspace holding cwd, or the one that repo_option names."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return []
+    try:
+        ws = config.load_workspace(root)
+        named = [(repo, tracking.upstream_of(ws, repo)) for repo in ws.repos]
+        named = [
+            (repo, name, tracking.served(ws, repo)[1])
+            for repo, name in named
+            if name and tracking.served(ws, repo)[0]
+        ]
+    except config.ConfigError:
+        return []  # targets_of refuses it where the watch needs the workspace
+    out: dict[str, Upstream] = {}
+    for repo, name, own in named:
+        if repo_option is None or repo_option.lower() == name.lower():
+            out.setdefault(name.lower(), Upstream(name)).forks[repo] = own
+    return list(out.values())
+
+
 class Waiter:
     """Reads through one Watch, waiting out a host failure and reading again,
     after INTERVAL or the longer wait the host names; a refused token raises."""
@@ -863,7 +1052,7 @@ class Waiter:
     def attempt(self, action: Callable[..., T], *args: object) -> T:
         while True:
             try:
-                return action(*args)
+                result = action(*args)
             except provider.HostError as error:
                 if error.status == 200 or (
                     self.session is not None and self.session.host.refused(error)
@@ -871,9 +1060,20 @@ class Waiter:
                     raise
                 self.retrying(error, error)
                 self.pause(error.wait)
+                continue
+            while self.watch is not None and self.watch.unread:
+                self.retrying(*self.watch.unread.pop(0))
+            return result
 
-    def open(self, repo_option: str | None, since: str | None, cwd: str | Path) -> list[str]:
-        """The lines of the changes since the watch began, once its targets are read."""
+    def open(
+        self,
+        repo_option: str | None,
+        since: str | None,
+        cwd: str | Path,
+        bounds: Mapping[str, str] | None = None,
+    ) -> list[str]:
+        """The lines of the changes since the watch began, once its targets are read.
+        bounds: owner/repo of an upstream -> the bound it was last read to."""
         found = targets_of(repo_option, cwd, self.err, self.label)
         if not found:
             raise Failure(
@@ -892,6 +1092,10 @@ class Waiter:
             watch.targets.append(target)
         if not watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
+        assert watch.since is not None  # set by snapshot
+        watch.upstreams = upstreams_of(repo_option, cwd)
+        for upstream in watch.upstreams:
+            upstream.bound = min((bounds or {}).get(upstream.repo, watch.since), watch.since)
         return self.attempt(watch.begin)
 
 
@@ -917,5 +1121,9 @@ def main(
         return 1
     for line in lines:
         print(line, file=out)
-    print(f"since {watch.window}", file=out)
+    # The next watch passes over nothing that an unread upstream still holds.
+    # One that refuses for good would hold it back for ever; its note names the time.
+    assert watch.window is not None
+    bounds = [upstream.bound for upstream in watch.upstreams if not upstream.refused]
+    print(f"since {min([watch.window, *bounds])}", file=out)
     return 0

@@ -30,6 +30,7 @@ from .git import Failure
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
+    from collections.abc import Mapping
     from collections.abc import Sequence
     from types import FrameType
 
@@ -37,7 +38,8 @@ if TYPE_CHECKING:
     from .watch import Watch
 
 LOCK = "autopilot.lock"
-# The end of the window whose lines were printed, which the next run reads on from.
+# The end of the window whose lines were printed, which the next run reads on from,
+# then a line `<owner>/<repo> <time>` for each upstream, whose own end can be earlier.
 SINCE = "autopilot.since"
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
@@ -92,19 +94,28 @@ def running(root: str | Path) -> bool:
         return False
 
 
-def kept_since(root: str | Path) -> str | None:
-    """The time the last run read to; None without one."""
+def kept_since(root: str | Path) -> tuple[str | None, dict[str, str]]:
+    """(the time the last run read to, that of each upstream by owner/repo); None without one."""
     try:
-        return watch.stamp((Path(root) / layout.VERSIONS / SINCE).read_text(encoding="utf-8"))
+        text = (Path(root) / layout.VERSIONS / SINCE).read_text(encoding="utf-8")
+        first, *upstreams = text.strip().splitlines()
+        since = watch.stamp(first)
     except (FileNotFoundError, ValueError):
-        return None
+        return None, {}
+    bounds = {}
+    for line in upstreams:
+        with contextlib.suppress(ValueError):
+            repo, moment = line.split()
+            bounds[repo] = watch.stamp(moment)
+    return since, bounds
 
 
-def keep_since(root: str | Path, moment: str) -> None:
+def keep_since(root: str | Path, moment: str, upstreams: Mapping[str, str]) -> None:
     """Only the holder of the autopilot's lock calls it."""
     path = Path(root) / layout.VERSIONS / SINCE
     new = path.with_name(f"{SINCE}.new")
-    new.write_text(f"{moment}\n", encoding="utf-8")
+    lines = [moment, *(f"{repo} {bound}" for repo, bound in upstreams.items())]
+    new.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     os.replace(new, path)
 
 
@@ -136,8 +147,7 @@ class Autopilot:
     branch_tips        what read_branch_tips gave at the last plan; None where it went unread
     unpassed_branches  the default branches whose checks the last plan read as pending or failed
                        (steps.broken)
-    quiet_times        the host's times at which the last plan expects a feature to fall quiet
-                       (steps.refreshes)
+    plan_times         the host's times at which to plan again though nothing changed (steps.due)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
     process            the step's process while it runs, else None
     early_signal       a signal that came before the step's process stood, else None
@@ -158,7 +168,7 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.standing, self.last_reason, self.held_lines, self.relayed = {}, {}, [], set()
-        self.unpassed_branches, self.quiet_times = [], []
+        self.unpassed_branches, self.plan_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
         self.retry_wait = 0.0
         self.branch_tips = self.process = self.early_signal = None
@@ -187,7 +197,8 @@ class Autopilot:
         for line in lines:
             self.say(line)
         assert self.watch.window is not None
-        keep_since(self.ws.root, self.watch.window)
+        bounds = {upstream.repo: upstream.bound for upstream in self.watch.upstreams}
+        keep_since(self.ws.root, self.watch.window, bounds)
         self.has_news = self.has_news or bool(lines)
 
     def read_branch_tips(self) -> str:
@@ -224,10 +235,10 @@ class Autopilot:
         or where a refused token, a 403 without a limit or a refusal of the workspace
         went out as a line that ends the run."""
         self.branch_tips = self.read_branch_tips()
-        self.unpassed_branches, self.quiet_times = [], []
+        self.unpassed_branches, self.plan_times = [], []
         reading = steps.Reading(self.ws)
         try:
-            found = steps.due(self.ws, self.unpassed_branches, self.quiet_times, reading)
+            found = steps.due(self.ws, self.unpassed_branches, self.plan_times, reading)
         except Failure as error:
             host = error.error if isinstance(error, worktree.Unread) else None
             ends = host is not None and host.status in (401, 403) and not host.limited
@@ -386,12 +397,13 @@ class Autopilot:
                 return True
         return False
 
-    def feature_went_quiet(self) -> bool:
-        """Whether the host's time passed the next of quiet_times."""
-        return bool(self.quiet_times) and (self.watch.session.now or "") >= min(self.quiet_times)
+    def plan_due(self) -> bool:
+        """Whether the host's time passed the next of plan_times."""
+        return bool(self.plan_times) and (self.watch.session.now or "") >= min(self.plan_times)
 
     def run(self) -> None:
-        lines = self.waiter.open(None, kept_since(self.ws.root), str(self.ws.root))
+        since, bounds = kept_since(self.ws.root)
+        lines = self.waiter.open(None, since, str(self.ws.root), bounds)
         self.report(lines)
         self.run_due_steps()
         self.caught_up = True
@@ -402,7 +414,7 @@ class Autopilot:
             if (
                 lines
                 or self.watch.changed
-                or self.feature_went_quiet()
+                or self.plan_due()
                 or self.branches_moved()
                 or self.checks_changed()
             ):

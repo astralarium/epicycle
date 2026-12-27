@@ -190,6 +190,20 @@ def sent_pull(
     return pulls[-1] if pulls else None
 
 
+def read_sent(
+    session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
+) -> tuple[bool, provider.Details | None]:
+    """(whether the host answered, sent_pull), for work that goes on without an answer:
+    the PR is then unknown, and session.unread notes the failure."""
+    try:
+        return True, sent_pull(session, ws, repo, issue)
+    except provider.HostError as error:
+        why = " ".join(str(error).split())
+        line = f"{repo}: the upstream PR of {title_branch(issue.title)} went unread: {why}"
+        session.unread[line] = error, session.now
+        return False, None
+
+
 def app_bot(session: provider.Session) -> str:
     """The login of the agents' bot; only for a session whose app() holds."""
     assert session.tokens is not None

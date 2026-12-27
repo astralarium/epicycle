@@ -45,6 +45,8 @@ Each session:
 3. Start `epc autopilot` in the background, if the harness can.
 4. Read the epic's Decisions and open items,
    and each issue and open PR of the features `epc worktree list` names.
+   Read a PR upstream with `epc pr view <owner>/<repo>#<n>`,
+   and again when a line of the autopilot names it.
 
 Then take up the features `epc next` lists under `Under way:`.
 First see which agents still run, above all after a compaction:

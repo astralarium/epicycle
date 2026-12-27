@@ -31,8 +31,8 @@ DAY = 24 * 60 * 60
 class Feature(NamedTuple):
     issue: provider.Details
     pulls: Sequence[provider.Details]  # its open PRs
-    # Reads its upstream PR (tracking.sent_pull); None in a repo without an upstream.
-    sent: Callable[[], provider.Details | None] | None = None
+    # Reads its upstream PR (tracking.read_sent); None in a repo without an upstream.
+    sent: Callable[[], tuple[bool, provider.Details | None]] | None = None
 
 
 class Quiet(NamedTuple):
@@ -93,7 +93,8 @@ def changed(feature: Feature) -> str:
 
 def free_since(feature: Feature, find: Find) -> str | None:
     """When the last wait of the feature's work ended, empty for work that never waited;
-    None while all of it waits, where only a PR is missing and while its upstream PR is open."""
+    None while all of it waits, where only a PR is missing
+    and while its upstream PR is open or unknown."""
     issue, pulls, sent = feature
     lines = body.lines_of(issue.body)[0]
     # Only a task's name counts here, so any name serves as its repo's folder.
@@ -107,11 +108,8 @@ def free_since(feature: Feature, find: Find) -> str | None:
         if sent is None:
             waiting = not pulls
         else:
-            try:
-                upstream = sent()
-            except provider.HostError as error:
-                if not error.lasting:
-                    raise
+            read, upstream = sent()
+            if not read:
                 return None
             waiting = upstream is not None and upstream.state in ("open", "draft")
         awaited = [((issue.repo, number), "") for number in items.awaited(issue.body)]
