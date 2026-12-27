@@ -25,8 +25,11 @@ from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import commit_message  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import release  # noqa: E402
+
+TOKEN = environment.Secret("token", "the test")
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 REPO = "owner/kit"
@@ -396,7 +399,7 @@ class ReleaseTest(unittest.TestCase):
         )
         host = provider.GitHub()
         with mock.patch.dict(os.environ, self.host.env()):
-            pull = provider.Session(host, "token").pull(REPO, 7)
+            pull = provider.Session(host, TOKEN).pull(REPO, 7)
         self.assertEqual(pull.message, ["feat: a[1m b (#7)", "", "c\td", "é\u200f!"])
 
     def test_a_commit_that_no_pr_of_the_repo_merged_as_gives_its_own_footer(self) -> None:

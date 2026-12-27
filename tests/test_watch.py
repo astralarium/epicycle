@@ -31,9 +31,12 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import watch  # noqa: E402
+
+TOKEN = environment.Secret("token", "the test")
 
 REPO, LIB = "owner/repo", "owner/lib"
 # A body whose Needs attention leaves the user nothing to do.
@@ -2649,7 +2652,7 @@ class WatchTest(unittest.TestCase):
         self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
         self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
         with mock.patch.dict(os.environ, self.host.env()):
-            body, edits = provider.Session(provider.GitHub(), "token").body_edits(REPO, 3)
+            body, edits = provider.Session(provider.GitHub(), TOKEN).body_edits(REPO, 3)
         self.assertEqual(
             [(edit.time, edit.editor, edit.body) for edit in edits],
             [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")],

@@ -24,6 +24,52 @@ class Variable:
         os.environ[self.name] = value
 
 
+class Secret:
+    """A token whose text only reveal() gives; elsewhere it shows as its source.
+    source: where the token comes from, such as a variable's name.
+    fix: what the refusal of a malformed text tells its reader to do."""
+
+    __slots__ = ("_text", "source")
+
+    def __init__(
+        self, text: str, source: str, fix: str = "set the token anew, as it was issued"
+    ) -> None:
+        self._text, self.source = text.strip(), source
+        if not (self._text.isascii() and self._text.isprintable()) or " " in self._text:
+            problem = "holds a space, a control character or one outside ASCII"
+        elif not self._text:
+            problem = "is empty"
+        else:
+            return
+        raise ValueError(f"the token of {source} {problem}; {fix}")
+
+    def reveal(self) -> str:
+        return self._text
+
+    def __repr__(self) -> str:
+        return f"<token of {self.source}>"
+
+    def __eq__(self, other: object) -> bool:
+        return self._text == other._text if isinstance(other, Secret) else NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self._text)
+
+
+class TokenVariable:
+    """A variable that holds a token, which only token() reads."""
+
+    default = ""
+
+    def __init__(self, name: str, help: str, listed: bool = True) -> None:
+        self.name, self.help, self.listed = name, help, listed
+
+    def token(self) -> Secret | None:
+        """None where the variable is unset or blank; raises Secret's ValueError."""
+        text = os.environ.get(self.name, "")
+        return Secret(text, self.name) if text.strip() else None
+
+
 INDEX = Variable(
     "EPICYCLE_INDEX",
     "the index page that lists the kit's releases, in the Simple API's JSON form; "
@@ -47,7 +93,7 @@ APP = Variable(
     "else the user's agent.json; unused where the workspace names an account",
 )
 APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app key's text")
-GH_TOKEN = Variable(
+GH_TOKEN = TokenVariable(
     "GH_TOKEN", "the user's token; default, and in an agent session: `gh auth token`"
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)

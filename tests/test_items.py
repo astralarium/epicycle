@@ -38,11 +38,14 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import cli  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import tracking  # noqa: E402
+
+TOKEN = environment.Secret("token", "the test")
 
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
@@ -74,9 +77,10 @@ class HostCase(unittest.TestCase):
                 for k, v in os.environ.items()
                 if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
             },
+            **self.host.env(),
             **(env or {}),
         }
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1")
         return subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
             cwd=cwd or self.scratch,
@@ -1245,7 +1249,7 @@ class BodyCheckTest(WriteCase):
     ) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.\nMore.")
         with mock.patch.dict(os.environ, self.host.env()):
-            session = provider.Session(provider.GitHub(), "token")
+            session = provider.Session(provider.GitHub(), TOKEN)
             wrote = session.edit_body(REPO, 7, lambda held: held.replace("\n", "  \r\n") + " \r\n")
         self.assertFalse(wrote)
         self.assertEqual(self.patches(), [])
@@ -1374,7 +1378,7 @@ class BodyCheckTest(WriteCase):
             mock.patch.dict(os.environ, self.host.env()),
             mock.patch.object(provider.time, "sleep"),
         ):
-            session = provider.Session(provider.GitHub(), "token")
+            session = provider.Session(provider.GitHub(), TOKEN)
             with self.assertRaises(provider.HostError):
                 session.get(session.host.item_url(REPO, 7), "PATCH", {"body": "New."})
             with self.assertRaises(provider.HostError):
@@ -1386,7 +1390,7 @@ class BodyCheckTest(WriteCase):
         self.host.issue(REPO, 7, "alice", body="Text.")
         self.host.deny(ISSUE, 503, headers={"Retry-After": "90"})
         with mock.patch.dict(os.environ, self.host.env()):
-            session = provider.Session(provider.GitHub(), "token")
+            session = provider.Session(provider.GitHub(), TOKEN)
             with self.assertRaises(provider.HostError):
                 session.get(session.host.item_url(REPO, 7))
         self.assertEqual(self.host.server.requests, [ISSUE])
@@ -3549,6 +3553,44 @@ class AppTest(WriteCase):
         self.host.issue(REPO, 7, "alice", title="The title")
         self.run_epc("issue", "view", f"{REPO}#7", session=True)
         self.assertEqual(set(self.tokens()), {"Bearer gho_stored"})
+
+    def test_epc_sends_gh_token_without_the_space_around_it(self) -> None:
+        self.host.issue(REPO, 7, "alice", title="The title")
+        self.run_epc("issue", "view", f"{REPO}#7", app=False, GH_TOKEN=" gho_padded\r\n")
+        self.assertEqual(set(self.tokens()), {"Bearer gho_padded"})
+
+    def test_epc_takes_ghs_stored_login_where_gh_token_is_blank(self) -> None:
+        self.host.issue(REPO, 7, "alice", title="The title")
+        self.run_epc("issue", "view", f"{REPO}#7", app=False, GH_TOKEN=" ")
+        self.assertEqual(set(self.tokens()), {"Bearer gho_stored"})
+
+    def test_epc_refuses_a_malformed_gh_token_by_name_before_any_request(self) -> None:
+        run = self.run_epc("issue", "view", f"{REPO}#7", app=False, ok=False, GH_TOKEN="two words")
+        self.refused_alone(run, "GH_TOKEN")
+        self.assertNotIn("two words", run.stderr)
+        self.assertEqual(self.host.requests, [])
+
+    def test_epc_refuses_a_malformed_login_of_gh_in_one_line_before_any_request(self) -> None:
+        self.host.stored = "two words"
+        folder = self.scratch / "bytes"
+        folder.mkdir()
+        (folder / "gh").write_text("#!/bin/sh\nprintf 'gho\\377made\\n'\n")
+        (folder / "gh").chmod(0o755)
+        for path in (self.path, f"{folder}:{self.path}"):
+            with self.subTest(path=path):
+                run = self.run_epc(
+                    "issue", "view", f"{REPO}#7", app=False, session=True, ok=False, PATH=path
+                )
+                self.refused_alone(run, "`gh auth token`")
+                self.assertIn("run `gh auth login`", run.stderr)
+                self.assertNotRegex(run.stderr, "two words|gho|made")
+                self.assertEqual(self.host.requests, [])
+
+    def test_epc_finds_no_token_where_gh_holds_a_login_of_another_host_alone(self) -> None:
+        self.host.stored_host = "github.example.com"
+        run = self.run_epc("issue", "view", f"{REPO}#7", app=False, session=True, ok=False)
+        self.refused_alone(run, "gh auth login")
+        self.assertEqual(self.host.requests, [])
 
     def test_epc_issue_needs_refuses_a_write_to_a_repo_the_installation_leaves_out_naming_the_install_page(
         self,

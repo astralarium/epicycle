@@ -893,7 +893,7 @@ class Writer:
         self,
         author: list[str] | None = None,
         url: str | None = None,
-        token: Callable[[], str] | None = None,
+        token: Callable[[], environment.Secret] | None = None,
         waiting: str | None = None,
         outside: bool = False,
     ) -> None:
@@ -946,7 +946,9 @@ class Writer:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
             raise Unpushed(f"the app's token for the push went unread: {error}") from None
-        return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
+        return dict(
+            config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token.reveal()}
+        )
 
 
 class Unpushed(Failure):

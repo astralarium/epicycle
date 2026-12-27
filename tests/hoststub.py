@@ -359,8 +359,8 @@ class HostStub:
         self.bot, self.acting = None, None
         # The app's installations by account; whether the app is installed on each repo added.
         self.installations, self.everywhere = {}, False
-        # The token of gh's stored login, None for none; tokens answered 401.
-        self.stored, self.revoked = None, set()
+        # The token of gh's stored login, None for none, and its host; tokens answered 401.
+        self.stored, self.stored_host, self.revoked = None, "github.com", set()
         # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
         self.nodes, self.repo_ids = {}, {}
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
@@ -584,10 +584,10 @@ sys.exit(answer["status"])
 
     def gh(self, data: Json) -> Json:
         args = data["args"]
-        token = data["token"] or self.stored
-        if args == ["auth", "token"] and token:
-            return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
-        if args == ["auth", "token"]:
+        if args[:3] == ["auth", "token", "--hostname"]:
+            token = data["token"] or (self.stored if args[3] == self.stored_host else None)
+            if token:
+                return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
             return {"status": 1, "stdout": "", "stderr": "no oauth token found for github.com\n"}
         return {
             "status": 1,

@@ -26,8 +26,11 @@ from test_epicycle import KitTest
 from test_epicycle import git
 
 from epicycle import doctor
+from epicycle import environment
 from epicycle import hooks
 from epicycle import provider
+
+TOKEN = environment.Secret("token", "the test")
 
 REPO = "owner/consumer"
 SHA = "f" * 40
@@ -92,7 +95,7 @@ class SessionCase(unittest.TestCase):
     @property
     def session(self) -> provider.Session:
         """A Session that has read nothing."""
-        return provider.Session(provider.GitHub(), "token")
+        return provider.Session(provider.GitHub(), TOKEN)
 
     def differs(self) -> list[str]:
         """The settings that differ, then the line naming the unread ones; asserts no write."""

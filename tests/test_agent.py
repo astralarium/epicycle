@@ -21,6 +21,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -134,7 +135,7 @@ class AgentCase(unittest.TestCase):
         """agent.token of repo in cwd, else in a workspace of repo."""
         cwd = cwd or self.workspace(repo, folder="listing")
         with mock.patch.dict(os.environ, dict(self.env, **(env or {})), clear=True):
-            return agent.token(repo, cwd)
+            return agent.token(repo, cwd).reveal()
 
     def default_repo(self, cwd: Path) -> str:
         with mock.patch.dict(os.environ, self.env, clear=True):
@@ -218,6 +219,18 @@ class TokenTest(AgentCase):
         self.host.app(installed=[REPO], expires=290)
         self.assertEqual(self.token(REPO), "ghs_minted1")
         self.assertEqual(self.token(REPO), "ghs_minted2")
+
+    def test_agent_token_mints_a_new_token_over_a_malformed_cache(self) -> None:
+        self.configure()
+        self.host.app(installed=[REPO])
+        self.token(REPO)
+        path = next(self.cache.iterdir())
+        held = json.loads(path.read_text())
+        cases = ({"token": "two words"}, {"token": ""}, {"token": 7}, {"expires_at": "never"})
+        for count, fields in enumerate(cases, 2):
+            with self.subTest(fields=fields):
+                path.write_text(json.dumps({**held, **fields}))
+                self.assertEqual(self.token(REPO), f"ghs_minted{count}")
 
     def test_agent_token_keeps_its_cache_in_a_folder_of_mode_700_each_file_of_mode_600(
         self,
@@ -443,7 +456,7 @@ class RefusalTest(AgentCase):
     def test_agent_token_refuses_a_mint_answer_holding_no_token_and_caches_none(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
-        for minted in (None, "", 7):
+        for minted in (None, "", 7, "two words"):
             with self.subTest(token=minted):
                 self.host.server.posts[MINT.format(100)] = lambda data, minted=minted: (
                     201,
@@ -695,7 +708,7 @@ class ListedTest(AgentCase):
         tokens = self.session()[1]
         for repo in (self.OTHER, self.UPSTREAM):
             with self.subTest(repo=repo):
-                self.assertEqual(tokens.token(repo, False), self.env["GH_TOKEN"])
+                self.assertEqual(tokens.token(repo, False).reveal(), self.env["GH_TOKEN"])
                 fix = f"{repo}; run `epc repo add "
                 self.assertIn(fix, self.refusal(tokens, repo))
                 self.assertFalse(tokens.renew(repo))
@@ -704,7 +717,7 @@ class ListedTest(AgentCase):
 
     def test_outside_a_workspace_the_checkouts_origin_alone_takes_the_apps_token(self) -> None:
         tokens = self.session(self.checkout(self.OTHER))[1]
-        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True)), "other")
+        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True).reveal()), "other")
         refusal = self.refusal(tokens, self.LISTED)
         self.assertIn(f"{self.LISTED}'s workspace or checkout", refusal)
         self.assertNotIn("epc repo add", refusal)
@@ -714,7 +727,7 @@ class ListedTest(AgentCase):
         tokens = self.session()[1]
         self.refusal(tokens, self.OTHER)
         self.list_repos({"repo": self.LISTED, "tools": self.OTHER})
-        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True)), "other")
+        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True).reveal()), "other")
 
     def test_only_the_user_and_the_apps_bot_are_core_in_an_unlisted_repo(self) -> None:
         self.host.bot_app("helper", "carol")
@@ -1784,9 +1797,11 @@ class SetupTest(AgentCase):
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         sent = Handler.answer
 
-        def answer(handler: Handler, status: int, data: object) -> None:
+        def answer(
+            handler: Handler, status: int, data: object, headers: dict[str, str] | None = None
+        ) -> None:
             if handler.path.partition("?")[0] != CONVERSION:
-                return sent(handler, status, data)
+                return sent(handler, status, data, headers)
             handler.send_response(201)
             handler.send_header("Content-Length", "6")
             handler.end_headers()
@@ -1794,13 +1809,62 @@ class SetupTest(AgentCase):
 
         with mock.patch.object(Handler, "answer", answer):
             _, err, _, _ = self.setup(ok=False)
-        self.assertIn("the host's answer to the conversion went unread: ", err)
+        self.assertIn("the host's answer to the conversion went unread", err)
         self.assertIn(
             "; delete the app GitHub created, if any, at https://github.com/settings/apps, then run `epc "
             "agent setup` again",
             err,
         )
         self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setup_names_the_failed_conversion_without_its_url(self) -> None:
+        sent = Handler.answer
+
+        def refuse(handler: Handler) -> None:
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+
+        def end(handler: Handler) -> None:
+            handler.close_connection = True
+
+        for case, reply, said in (
+            ("refused", refuse, "the host converted no app: 404; run"),
+            ("ended", end, "the host's answer to the conversion went unread; delete"),
+        ):
+
+            def answer(
+                handler: Handler,
+                status: int,
+                data: object,
+                headers: dict[str, str] | None = None,
+                reply: Callable[[Handler], None] = reply,
+            ) -> None:
+                if handler.path.partition("?")[0] == CONVERSION:
+                    reply(handler)
+                else:
+                    sent(handler, status, data, headers)
+
+            self.host.conversion("code1", 9, "carol-epicycle", PEM)
+            with self.subTest(case), mock.patch.object(Handler, "answer", answer):
+                _, err, _, _ = self.setup(ok=False)
+                self.assertIn(said, err)
+                for part in (self.host.url, "app-manifests", "code1", "conversions"):
+                    self.assertNotIn(part, err)
+
+    def test_epc_agent_setup_refuses_a_malformed_gh_token_naming_it(self) -> None:
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup"],
+            cwd=self.scratch,
+            env={**self.env, "GH_TOKEN": "two words"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stderr, r"\Aepc agent setup: .*GH_TOKEN.*\n\Z")
+        self.assertNotIn("two words", run.stderr)
+        self.assertEqual(self.host.authorizations, [])
 
     def test_epc_agent_setup_opens_the_apps_install_page_and_prints_its_url(self) -> None:
         self.host.conversion("code1", 9, "carol-epicycle", PEM)

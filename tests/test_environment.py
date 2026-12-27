@@ -43,6 +43,54 @@ class VariableTest(unittest.TestCase):
             self.assertIsNot(environment.copy(), os.environ)
 
 
+class SecretTest(unittest.TestCase):
+    def test_a_secret_shows_its_source_and_only_reveal_gives_its_text(self) -> None:
+        secret = environment.Secret(" ghp_made\n", "GH_TOKEN")
+        self.assertEqual(secret.reveal(), "ghp_made")
+        for shown in (
+            str(secret),
+            repr(secret),
+            f"{secret}",
+            str([secret]),
+            str(ValueError(secret)),
+        ):
+            with self.subTest(shown):
+                self.assertIn("<token of GH_TOKEN>", shown)
+                self.assertNotIn("ghp_made", shown)
+
+    def test_secrets_of_one_text_are_equal_and_share_a_hash(self) -> None:
+        first, second = (environment.Secret("ghp_made", source) for source in ("one", "two"))
+        self.assertEqual(first, second)
+        self.assertEqual({first: 1}[second], 1)
+        self.assertNotEqual(first, environment.Secret("ghp_other", "one"))
+        self.assertNotEqual(first, "ghp_made")
+
+    def test_a_malformed_text_is_refused_by_its_source_and_not_shown(self) -> None:
+        for text in (
+            "",
+            " \n",
+            "ghp made",
+            "ghp\nmade",
+            "ghp\x00made",
+            "ghp\x7fmade",
+            "ghp_mad\u00e9",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError) as caught:
+                    environment.Secret(text, "GH_TOKEN")
+                self.assertIn("GH_TOKEN", str(caught.exception))
+                self.assertNotIn("ghp", str(caught.exception))
+
+    def test_a_token_variable_unset_or_blank_gives_no_token(self) -> None:
+        for held, text in ((None, None), ("", None), (" \n", None), (" ghp_made\r\n", "ghp_made")):
+            with self.subTest(held=held), mock.patch.dict(os.environ):
+                os.environ.pop("GH_TOKEN", None)
+                if held is not None:
+                    os.environ["GH_TOKEN"] = held
+                token = environment.GH_TOKEN.token()
+                self.assertEqual(token and token.reveal(), text)
+
+
 class TableTest(unittest.TestCase):
     def test_the_module_imports_os_alone(self) -> None:
         source = (ROOT / "lib" / "epicycle" / "environment.py").read_text()

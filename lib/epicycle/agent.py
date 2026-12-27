@@ -53,6 +53,8 @@ NO_ACCOUNT_TOKEN = "the workspace's agents write as {}, for which epc holds no t
 READS = "or run `gh auth login` for host reads"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
+# What reading a token and its expiry out of malformed data raises.
+MALFORMED = (ValueError, KeyError, TypeError, AttributeError)
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
 # The gh groups whose writes hold text for people, and their options for it or for its file.
@@ -292,7 +294,7 @@ def encoded(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def jwt(app: App) -> str:
+def jwt(app: App) -> environment.Secret:
     """Signs with the key file;
     the environment's key text goes through a mode 600 file removed after signing."""
     check_key(app)
@@ -326,7 +328,7 @@ def jwt(app: App) -> str:
             f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or the user "
             "runs `epc agent setup` for a new app"
         )
-    return f"{signed}.{encoded(run.stdout)}"
+    return environment.Secret(f"{signed}.{encoded(run.stdout)}", "the agents' app's key")
 
 
 def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProcess[bytes]:
@@ -335,15 +337,18 @@ def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProces
     )
 
 
-def answer(error: provider.HostError) -> str:
-    """The host's own message with its status and the error's note."""
+def answer(error: provider.HostError, url: bool = True) -> str:
+    """The host's own message with its status and the error's note.
+    Where the host gave no message: the error's text, which names the URL, or without url,
+    the status and the note."""
     try:
         message = json.loads(error.detail).get("message")
     except (ValueError, AttributeError):
         message = None
-    if not error.status or not message:
+    if url and not (error.status and message):
         return str(error)
-    return f"{error.status} {message}" + (f": {error.note}" if error.note else "")
+    said = f"{error.status} {message}" if message else str(error.status)
+    return said + (f": {error.note}" if error.note else "")
 
 
 def failed(error: provider.HostError, what: str) -> Failure:
@@ -389,13 +394,20 @@ def cache_file(app: App, repo: str) -> Path:
     return cache_folder() / f"{app.id}.{owner}.{name}.json"
 
 
-def cached(app: App, repo: str, now: float) -> dict[str, Any] | None:
+def app_token(data: dict[str, Any]) -> tuple[environment.Secret, str]:
+    """(token, expires_at) of a mint's answer or a cache; raises MALFORMED for any other data."""
+    token = environment.Secret(data["token"], "the agents' app")
+    expiry(data["expires_at"])
+    return token, data["expires_at"]
+
+
+def cached(app: App, repo: str, now: float) -> tuple[environment.Secret, str] | None:
+    """(token, expires_at)."""
     try:
-        data = json.loads(cache_file(app, repo).read_text(encoding="utf-8"))
-        expires = expiry(data["expires_at"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        held = app_token(json.loads(cache_file(app, repo).read_text(encoding="utf-8")))
+    except (OSError, *MALFORMED):
         return None
-    return data if expires - now > RENEW and isinstance(data.get("token"), str) else None
+    return held if expiry(held[1]) - now > RENEW else None
 
 
 def expiry(text: str) -> float:
@@ -403,8 +415,8 @@ def expiry(text: str) -> float:
     return stamp.timestamp()
 
 
-def store(app: App, repo: str, token: str, expires_at: str) -> None:
-    write_cache(cache_file(app, repo), {"token": token, "expires_at": expires_at})
+def store(app: App, repo: str, token: environment.Secret, expires_at: str) -> None:
+    write_cache(cache_file(app, repo), {"token": token.reveal(), "expires_at": expires_at})
 
 
 def write_cache(path: Path, data: dict[str, object]) -> None:
@@ -423,7 +435,7 @@ def write_cache(path: Path, data: dict[str, object]) -> None:
                 os.unlink(scratch)
 
 
-def mint(app: App, repo: str) -> tuple[str, str]:
+def mint(app: App, repo: str) -> tuple[environment.Secret, str]:
     """(token, expires_at) of the installation on the repo's owner."""
     session = app_session(app)
     base = session.host.base()
@@ -438,20 +450,17 @@ def mint(app: App, repo: str) -> tuple[str, str]:
             f"{install_page(slug)}"
         ) from None
     try:
-        data = session.get(
-            f"{base}/app/installations/{installation['id']}/access_tokens", method="POST"
-        )[0]
-        minted, expires_at = data["token"], data["expires_at"]
-        expiry(expires_at)
+        return app_token(
+            session.get(
+                f"{base}/app/installations/{installation['id']}/access_tokens", method="POST"
+            )[0]
+        )
     except provider.HostError as error:
         raise Failure(
             f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers
         ) from None
-    except (KeyError, TypeError, ValueError):
-        minted = None
-    if not isinstance(minted, str) or not minted:
-        raise Failure(f"the host minted no token for {repo}: malformed answer")
-    return minted, expires_at
+    except MALFORMED:
+        raise Failure(f"the host minted no token for {repo}: malformed answer") from None
 
 
 def install_page(slug: str) -> str:
@@ -471,7 +480,7 @@ def author_file(app: App) -> Path:
     return cache_folder() / f"{app.id}.json"
 
 
-def author(cwd: str | Path, token: str | None = None) -> list[str]:
+def author(cwd: str | Path, token: environment.Secret | None = None) -> list[str]:
     """Raises NoApp where no source names the app."""
     app = find_app(*workspace_config(cwd))
     try:
@@ -485,7 +494,7 @@ def author(cwd: str | Path, token: str | None = None) -> list[str]:
     return named
 
 
-def bot_author(app: App, token: str | None = None) -> list[str]:
+def bot_author(app: App, token: environment.Secret | None = None) -> list[str]:
     """[name, email] of the agents' bot as a commit's author, with token where given."""
     login = f"{app_entry(app)['slug']}[bot]"
     session = provider.Session(provider.PROVIDERS[0], token, of_app=True)
@@ -510,11 +519,11 @@ def is_author(entry: object) -> TypeGuard[list[str]]:
     )
 
 
-def installation_token(app: App, repo: str, renew: bool = False) -> tuple[str, str]:
+def installation_token(app: App, repo: str, renew: bool = False) -> tuple[environment.Secret, str]:
     """(token, expires_at) of repo; renew mints a new token despite the cache."""
     held = None if renew else cached(app, repo, time.time())
     if held:
-        return held["token"], held["expires_at"]
+        return held
     minted, expires_at = mint(app, repo)
     store(app, repo, minted, expires_at)
     return minted, expires_at
@@ -563,7 +572,9 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     return Unlisted(f"the workspace lists no repo {repo}; run `epc repo add {added}`")
 
 
-def listed_token(app: App, repo: str, cwd: str | Path, renew: bool = False) -> tuple[str, str]:
+def listed_token(
+    app: App, repo: str, cwd: str | Path, renew: bool = False
+) -> tuple[environment.Secret, str]:
     """installation_token of a repo the workspace holding cwd lists; raises Unlisted for another."""
     if not lists(cwd, repo):
         raise unlisted(cwd, repo)
@@ -594,7 +605,7 @@ class Tokens:
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
         self.no_app = NO_APP
-        self.refusals: dict[str | None, provider.HostError] | None = None
+        self.refusals: dict[environment.Secret | str | None, provider.HostError] | None = None
         try:
             self.root, data = workspace_agent(self.cwd)
             self.app = find_app(self.root, data)
@@ -606,8 +617,8 @@ class Tokens:
         if self.app is None:
             self.user_token()
 
-    def user_token(self, repo: str | None = None) -> str:
-        """The user's token, read once; refuses without one.
+    def user_token(self, repo: str | None = None) -> environment.Secret:
+        """The user's token, read once; refuses without one or for a malformed one.
         In an agent session the refusal names the app's setup, or why repo takes no app's token,
         ahead of gh's login."""
         if self.user is None:
@@ -634,20 +645,20 @@ class Tokens:
         REFUSED.append(message)
         return provider.HostError(message, 403)
 
-    def refuse(self, token: str | None, error: provider.HostError) -> None:
+    def refuse(self, token: environment.Secret | str | None, error: provider.HostError) -> None:
         if self.refusals is not None and (error.status == 401 or error.limited):
             self.refusals[token] = error
 
-    def check(self, token: str) -> None:
+    def check(self, token: environment.Secret | str) -> None:
         if self.refusals and token in self.refusals:
             raise self.refusals[token]
 
-    def token(self, repo: str | None, write: bool) -> str:
+    def token(self, repo: str | None, write: bool) -> environment.Secret:
         token = self.resolve(repo, write)
         self.check(token)
         return token
 
-    def resolve(self, repo: str | None, write: bool) -> str:
+    def resolve(self, repo: str | None, write: bool) -> environment.Secret:
         if self.app is None:
             if write and environment.agent_session():
                 raise self.refused(f"writes nothing to {repo or 'the host'}: {self.no_app}")
@@ -669,7 +680,9 @@ class Tokens:
             return self.user_token(repo)
         return held[0]
 
-    def mint(self, repo: str, renew: bool = False) -> tuple[str, float] | NotInstalled:
+    def mint(
+        self, repo: str, renew: bool = False
+    ) -> tuple[environment.Secret, float] | NotInstalled:
         assert self.app is not None
         if renew or not cached(self.app, repo, time.time()):
             self.check(JWT)
@@ -722,7 +735,7 @@ class Tokens:
         return names[1] if names is not None else None
 
 
-def token(repo: str, cwd: str | Path) -> str:
+def token(repo: str, cwd: str | Path) -> environment.Secret:
     """Raises NoApp where no source names the app."""
     app = find_app(*workspace_config(cwd))
     check_key(app)
@@ -1056,7 +1069,10 @@ def setup(name: str | None) -> int:
     if none exists, agent.json, then opens the install page."""
     harness.user_only("epc agent setup" + (f" {name}" if name else ""))
     host = provider.PROVIDERS[0]
-    user = host.token()
+    try:
+        user = host.token()
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
     if user is None:
         raise Failure(host.no_token())
     session = provider.Session(host, user)
@@ -1075,9 +1091,11 @@ def setup(name: str | None) -> int:
         )[0]
     except provider.HostError as error:
         if error.status:
-            raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
+            raise Failure(
+                f"the host converted no app: {answer(error, url=False)}; {again()}"
+            ) from None
         raise Failure(
-            f"the host's answer to the conversion went unread: {error}; {again(possibly=True)}"
+            f"the host's answer to the conversion went unread; {again(possibly=True)}"
         ) from None
     number, slug, pem = (
         (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
@@ -1155,7 +1173,7 @@ def command_repo(args: list[str]) -> str | None:
     return repo
 
 
-def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> str:
+def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> environment.Secret:
     """The token the gh shim of the workspace root gives `gh <args>` run in cwd:
     of the repo the command names, else of the checkout's origin, else of the first listed repo.
     A read of a repo the workspace does not list or the installation leaves out
@@ -1276,7 +1294,7 @@ def gh(args: list[str], shim: str | Path) -> int:
             find_app(*workspace_config(root))
             env["GH_TOKEN"] = NO_TOKEN
         else:
-            env["GH_TOKEN"] = shim_token(args, os.getcwd(), root)
+            env["GH_TOKEN"] = shim_token(args, os.getcwd(), root).reveal()
     except (config.ConfigError, layout.LayoutError) as error:
         write = None if here else guard.gh_write(args)
         if write or not isinstance(error, NoApp):
