@@ -398,9 +398,13 @@ Fixture marker pairs stay empty;
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
 `--durations <n>` prints the slowest tests, on Python 3.12 and later.
-Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`
-and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`.
-The jobs share the bytecode of `lib/`, the tests and their imports,
+A job ends after ten minutes and names the line it stood on.
+Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`.
+The runner sets the tests' environment:
+it drops the caller's `GH_*`, `GITHUB_*`, `GIT_*` and `EPICYCLE_*` variables
+and those of an agent's session,
+and gives `HOME` an empty folder and git the config `tests/fixtures/gitconfig`.
+The jobs share the bytecode of `lib/`, the test modules they run and their imports,
 compiled once, through `PYTHONPYCACHEPREFIX`;
 a test that reads a tree's bytecode unsets the variable.
 The environments `tests/test_environments.py` reads resolve the check lock in a temporary folder:

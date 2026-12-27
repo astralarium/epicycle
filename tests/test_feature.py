@@ -884,7 +884,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertIn(
             'the check `pwd -P >>"$KIT_TEST_LOG"; exit 3` failed (exit 3); feat/x stays at', stderr
         )
-        self.assertIn(f"`epc check` in {feature} ", stderr)
+        self.assertIn(f"`epc check --pr` in {feature} ", stderr)
         self.assertEqual(self.log.read_text().splitlines()[-1], str(checkout))
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
