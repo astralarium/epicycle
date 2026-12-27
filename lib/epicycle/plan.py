@@ -27,6 +27,7 @@ from epicycle import tracking
 from epicycle import worktree
 from epicycle.git import task_branch
 from epicycle.membership import key
+from epicycle.tracking import short
 from epicycle.tracking import title_branch
 
 if TYPE_CHECKING:
@@ -436,11 +437,6 @@ def milestone_of(
 
 def named(ref: tuple[str, int]) -> str:
     return f"{ref[0]}#{ref[1]}"
-
-
-def short(repo: str, number: int, where: str) -> str:
-    """Returns #<n> where repo is where, else owner/repo#<n>."""
-    return f"#{number}" if repo == where else f"{repo}#{number}"
 
 
 def fix_ref(names: dict[str, str | None] | None, ref: tuple[str, int]) -> str:
