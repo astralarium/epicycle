@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
     from epicycle import tracking
 
-NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # The Needs attention line of a feature whose draft waits for another PR, which epc autopilot reads.
 WAITS = "- Ready once #{} merges"
@@ -454,12 +453,13 @@ def needs(
     ask: lists text as the item named ask, unchecked, under Needs attention of the issue item:
     the first line after the bold name, each further line a sub-bullet.
     Keeps the assignment; refuses while the issue's PR is ready, naming epc pr draft.
-    Refuses before any write where the token names no user, as assign does.
+    With assign, refuses before any write where the workspace names no user.
     A rerun with the same text writes nothing and redoes the rest.
     assign: alone or with ask, assigns the user to an item whose Needs attention holds an
     unchecked item; refuses an item holding none.
     done: writes text, the answer, as the Decision of that name,
-    then checks the item named done and unassigns the user once no item is unchecked."""
+    then checks the item named done and unassigns the user once no item is unchecked;
+    where the workspace names no user, says so in place of the last step."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
     if assign and done is not None:
@@ -520,10 +520,8 @@ def needs(
                 f"`epc issue needs {fix_item(details, cwd)} {rest}` again"
             )
         if done is not None:
-            probe = Edit(details.reference, body.check_need, name)
-            probe(details.body)
-            if probe.result[1] == 0:
-                needed_user(session)
+            Edit(details.reference, body.check_need, name)(details.body)
+            user = session.user
             if text is not None:
                 assert name is not None
                 write_decision(session, details, name, text, out)
@@ -531,11 +529,13 @@ def needs(
             session.edit_body(repo, number, edit)
             before, left = edit.result
             print(f"{details.reference} {'already done' if before else 'done'}: {name}", file=out)
-            if left == 0:
-                user = needed_user(session)
-                if assigned(details, user):
-                    session.unassign(repo, number, user)
-                    print(f"{details.reference} unassigned {user}", file=out)
+            if left:
+                return 0
+            if user is None:
+                print(f"{details.reference} left assignment alone: {config.NO_USER}", file=out)
+            elif assigned(details, user):
+                session.unassign(repo, number, user)
+                print(f"{details.reference} unassigned {user}", file=out)
         elif ask is None:
             if not body.pending(details.body):
                 raise Failure(
@@ -562,10 +562,10 @@ def needs(
 
 
 def needed_user(session: provider.Session) -> str:
-    """The user's login; refuses where the token names none."""
+    """The user's login; refuses where the workspace names none."""
     user = session.user
     if user is None:
-        raise Failure(NO_USER)
+        raise Failure(config.NO_USER)
     return user
 
 
@@ -1085,7 +1085,8 @@ def ready(
         user = session.user
         if user is None:
             print(
-                f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
+                f"{details.reference} left assignment and review request alone: {config.NO_USER}",
+                file=out,
             )
         try:
             if user is not None and assigned(issue, user):
@@ -1216,7 +1217,7 @@ def draft(
             return 0
         user = session.user
         if user is None:
-            print(f"{details.reference} left the review request alone: {NO_USER}", file=out)
+            print(f"{details.reference} left the review request alone: {config.NO_USER}", file=out)
         elif user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
             # GitHub refuses to withdraw a review request
             # where the PR also asks a team that the app cannot see.
@@ -1254,12 +1255,9 @@ def check_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list[s
     unassigned, which waits.
     Returns the host failures."""
     session = issues.session
-    try:
-        user = session.user
-    except provider.HostError as error:
-        return [f"the user's login went unread: {error}; run `epc sync` again"]
+    user = session.user
     if user is None:
-        print(f"epc: left assignment unchecked: {NO_USER}", file=out, flush=True)
+        print(f"epc: left assignment unchecked: {config.NO_USER}", file=out, flush=True)
         return []
     failed = []
     for repo in issues.repos:

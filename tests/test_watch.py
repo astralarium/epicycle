@@ -96,7 +96,8 @@ class WatchTest(unittest.TestCase):
                             }
                         }
                         for name, repo in origins.items()
-                    }
+                    },
+                    "user": "alice",
                 }
             )
         )
@@ -1212,8 +1213,6 @@ class WatchTest(unittest.TestCase):
                     contextlib.redirect_stdout(out),
                 ):
                     failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
-                # A refused user read names no missing login.
-                self.assertNotIn("EPICYCLE_USER", out.getvalue())
                 self.assertEqual(len(failed), 1, failed)
                 self.assertEqual(failed[0].count(said), 1, failed)
                 self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)

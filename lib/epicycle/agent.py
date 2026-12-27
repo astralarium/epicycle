@@ -596,8 +596,8 @@ class Tokens:
         self.no_app = NO_APP
         self.refusals: dict[str | None, provider.HostError] | None = None
         try:
-            self.root, data = workspace_agent(self.cwd)
-            self.app = find_app(self.root, data)
+            self.root, self.data = workspace_agent(self.cwd)
+            self.app = find_app(self.root, self.data)
             check_key(self.app)
         except NoApp as error:
             self.app, self.no_app = None, str(error)
@@ -716,6 +716,14 @@ class Tokens:
         names = self.identity()
         assert names is not None
         return names[0]
+
+    def user_login(self) -> str | None:
+        """The login the workspace's user field gives; refuses a broken one."""
+        problems = config.user_problems(self.data)
+        if problems:
+            assert self.root is not None
+            raise provider.HostError(f"{self.root / config.CONFIG}: {'; '.join(problems)}")
+        return self.data.get(config.USER.name)
 
     def owner(self) -> str | None:
         names = self.identity()

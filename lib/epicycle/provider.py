@@ -443,6 +443,9 @@ class GitHub:
     def assignees_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/assignees"
 
+    def assignee_url(self, repo: str, login: str) -> str:
+        return f"{self.api(repo)}/assignees/{login}"
+
     def new_issue_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issues"
 
@@ -3157,6 +3160,16 @@ class Session:
     def set_title(self, repo: str, number: int, title: str) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
+    def assignable(self, repo: str, login: str) -> bool:
+        """Whether GitHub assigns the issues of repo, which the token reads, to login."""
+        try:
+            self.get(self.host.assignee_url(repo, login))
+        except HostError as error:
+            if error.status == 404:
+                return False
+            raise
+        return True
+
     def assign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
 
@@ -3433,9 +3446,10 @@ class Session:
     def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        only the user and the token's login are core.
+        only the app's owner and the token's login are core.
         With tokens, in a repo the workspace does not list,
-        only the user and the agents' bot are core, and the host is not asked."""
+        only the app's owner and the agents' bot are core, and the host is not asked.
+        The workspace's user field gives no trust."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
@@ -3476,7 +3490,9 @@ class Session:
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
         return (
-            self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
+            self.host.writes(data)
+            or name == self.own_login()
+            or name == (self.principal or "").lower()
         )
 
     def unpushed(self, repo: str, error: HostError) -> bool:
@@ -3522,10 +3538,16 @@ class Session:
         return data
 
     @functools.cached_property
+    def principal(self) -> str | None:
+        """The login the credentials act for: the agents' app's owner, else the token's person."""
+        owner = None if self.tokens is None else self.tokens.owner()
+        return owner or self.host.person(self.token_user)
+
+    @property
     def user(self) -> str | None:
-        held = environment.USER.read().strip()
-        owner = None if held or self.tokens is None else self.tokens.owner()
-        return held or owner or self.host.person(self.token_user)
+        """The login that takes assignments and review requests; None where none is named.
+        Trust reads principal instead."""
+        return None if self.tokens is None else self.tokens.user_login()
 
 
 PROVIDERS = (GitHub(),)

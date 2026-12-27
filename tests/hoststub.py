@@ -1982,7 +1982,7 @@ sys.exit(answer["status"])
         return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo: str, login: str, role: str) -> None:
-        """role: admin, maintain, write, triage, read or none.
+        """role: admin, maintain, write, triage, read or none; from triage on, issues take login.
         A PUT of the collaborator sets it."""
         self.server.puts[f"/repos/{repo}/collaborators/{login}"] = lambda data: self.set_role(
             repo, login, pushed(data)
@@ -1992,6 +1992,11 @@ sys.exit(answer["status"])
             "permission": legacy,
             "role_name": role,
         }
+        assignee = f"/repos/{repo}/assignees/{login}"
+        if role in ("none", "read"):
+            self.answers.pop(assignee, None)
+        else:
+            self.answers[assignee] = None
 
     def set_role(self, repo: str, login: str, role: str) -> Reply:
         """422 for a role below the base permission of an organization login is a member of."""

@@ -40,6 +40,8 @@ Use `epc setup` to set up this folder
 The agent takes the steps and tells you each one that is yours.
 
 The folder becomes a workspace.
+Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
+`epc` assigns you what needs you and requests your review.
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.

@@ -37,9 +37,6 @@ CACHE = Variable(
 )
 GITHUB_API = Variable("EPICYCLE_GITHUB_API", "API base URL", "https://api.github.com")
 GITHUB_GIT = Variable("EPICYCLE_GITHUB_GIT", "push base URL", "https://github.com")
-USER = Variable(
-    "EPICYCLE_USER", "the user's login; default: the agents' app's owner, else the token's"
-)
 AGENT = Variable("EPICYCLE_AGENT", "set in an agent session by `epc agent env`")
 MODELS = Variable(
     "EPICYCLE_MODELS",
@@ -108,7 +105,6 @@ VARIABLES = (
     CACHE,
     GITHUB_API,
     GITHUB_GIT,
-    USER,
     AGENT,
     MODELS,
     APP,

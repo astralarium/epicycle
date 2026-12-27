@@ -91,8 +91,9 @@ class HostCase(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
-    def workspace(self, *repos: str) -> None:
-        """Makes scratch a workspace of repos, each an owner/repo, or a name of owner's."""
+    def workspace(self, *repos: str, user: str | None = "alice") -> None:
+        """Makes scratch a workspace of repos, each an owner/repo, or a name of owner's;
+        user: the login it names, None for none."""
         (self.scratch / "epicycle.json").write_text(
             json.dumps(
                 {
@@ -103,7 +104,8 @@ class HostCase(unittest.TestCase):
                             }
                         }
                         for repo in repos
-                    }
+                    },
+                    **({"user": user} if user else {}),
                 }
             )
         )
@@ -824,24 +826,18 @@ class NeedsTest(WriteCase):
             run.stdout.splitlines(), ["owner/repo#7 done: name", "owner/repo#7 unassigned alice"]
         )
 
-    def test_epc_issue_needs_done_with_a_bots_token_and_no_epicycle_user_refuses_the_last_item_writing_nothing_and_checks_another(
+    def test_epc_issue_needs_done_without_a_user_records_the_answer_and_checks_the_last_item(
         self,
     ) -> None:
-        self.host.login = "ci[bot]"
-        held = (
-            f"{NEEDS}- [ ] **a.** First\n- [ ] **b.** Second\n\n## Decisions\n\n- **Kept.** As is."
+        self.workspace("repo", user=None)
+        self.host.issue(REPO, 7, "alice", assignees=["alice"], body=f"{NEEDS}- [ ] **a.** First\n")
+        run = self.needs(f"{REPO}#7", "--done", "a", "Pick two")
+        self.assertEqual(
+            self.body(ISSUE),
+            f"{NEEDS}- [x] **a.** First\n\n## Decisions\n\n- **a.** Pick two\n",
         )
-        self.host.issue(REPO, 7, "alice", assignees=["alice"], body=held)
-        self.needs(f"{REPO}#7", "--done", "a")
-        checked = held.replace("- [ ] **a.**", "- [x] **a.**")
-        self.assertEqual(self.body(ISSUE), checked)
-        self.host.writes.clear()
-        run = self.needs(f"{REPO}#7", "--done", "b", "Pick two", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
-        self.assertEqual(self.body(ISSUE), checked)
         self.assertEqual(self.assignees(ISSUE), ["alice"])
-        self.assertEqual(self.host.writes, [])
+        self.names_the_field(run.stdout)
 
     def test_epc_issue_needs_done_rerun_on_a_checked_item_unassigns_the_user(self) -> None:
         held = f"{NEEDS}- [x] **name.** Choose the name"
@@ -946,49 +942,60 @@ class NeedsTest(WriteCase):
         self.assertIn("owner/repo#7 is closed", run.stderr)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_issue_needs_assign_outside_a_workspace_names_the_way_to_one(self) -> None:
+        (self.scratch / "epicycle.json").unlink()
+        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] **a.** First")
+        run = self.needs(f"{REPO}#7", "--assign", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("`epc setup`", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_issue_needs_assign_refuses_a_user_that_is_the_agents_account(self) -> None:
+        path = self.scratch / "epicycle.json"
+        account = {"agent": {"account": "alice"}}
+        path.write_text(json.dumps({**json.loads(path.read_text()), **account}))
+        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] **a.** First")
+        run = self.needs(f"{REPO}#7", "--assign", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("agent.account", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_issue_needs_lists_an_item_on_an_issue_the_tokens_own_bot_login_opened(
         self,
     ) -> None:
         self.host.login = "epc[bot]"
         self.host.issue(REPO, 7, "epc[bot]")
-        self.ask("Choose the name", "--assign", EPICYCLE_USER="carol")
+        self.ask("Choose the name", "--assign")
         self.assertEqual(self.body(ISSUE), f"{NEEDS}- [ ] **name.** Choose the name")
-        self.assertEqual(self.assignees(ISSUE), ["carol"])
+        self.assertEqual(self.assignees(ISSUE), ["alice"])
 
-    def test_epc_issue_needs_assign_refuses_with_a_bots_token_and_no_epicycle_user(self) -> None:
-        self.host.login = "ci[bot]"
-        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] **a.** First")
-        run = self.needs(f"{REPO}#7", "--assign", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
-        self.assertEqual(self.host.writes, [])
+    def names_the_field(self, said: str) -> None:
+        for named in ('"user": ', "epicycle.json"):
+            self.assertIn(named, said)
 
-    def test_epc_issue_needs_ask_assign_with_a_bots_token_and_no_user_named_refuses_writing_nothing(
-        self,
-    ) -> None:
-        self.host.login = "ci[bot]"
-        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}Nothing open.")
-        run = self.ask("Choose the name", "--assign", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
-        self.assertEqual(self.body(ISSUE), f"{NEEDS}Nothing open.")
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_issue_needs_ask_lists_the_item_with_a_bots_token_and_no_epicycle_user(
-        self,
-    ) -> None:
-        self.host.login = "ci[bot]"
+    def test_epc_issue_needs_ask_alone_lists_the_item_without_a_user(self) -> None:
+        self.workspace("repo", user=None)
         self.host.issue(REPO, 7, "alice")
-        run = self.ask("Choose the name")
+        self.ask("Choose the name")
         self.assertEqual(self.body(ISSUE), f"{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(self.assignees(ISSUE), [])
-        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#7 needs attention: name")
 
-    def test_epc_issue_needs_assigns_epicycle_users_login_where_it_is_set_under_a_persons_token_too(
+    def test_epc_issue_needs_assign_without_a_user_writes_nothing_and_names_the_field(
         self,
     ) -> None:
+        self.workspace("repo", user=None)
+        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] **a.** First")
+        for args in (("--ask", "name", "Choose the name", "--assign"), ("--assign",)):
+            with self.subTest(args=args):
+                run = self.needs(f"{REPO}#7", *args, ok=False)
+                self.assertEqual(run.returncode, 1)
+                self.names_the_field(run.stderr)
+                self.assertEqual(self.host.writes, [])
+
+    def test_epc_issue_needs_assigns_the_workspaces_user_under_another_persons_token(self) -> None:
+        self.workspace("repo", user="carol")
         self.host.issue(REPO, 7, "alice")
-        self.ask("Choose the name", "--assign", EPICYCLE_USER="carol")
+        self.ask("Choose the name", "--assign")
         self.assertEqual(self.assignees(ISSUE), ["carol"])
         self.assertNotIn("/user", self.host.requests)
 
@@ -1002,7 +1009,7 @@ class NeedsTest(WriteCase):
         self.assertNotIn("Secret", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def sync_workspace(self) -> None:
+    def sync_workspace(self, user: str | None = "alice") -> None:
         (self.scratch / "epicycle.json").write_text(
             json.dumps(
                 {
@@ -1011,7 +1018,8 @@ class NeedsTest(WriteCase):
                             "remotes": {"origin": "https://github.com/owner/repo.git"},
                             "check": "true",
                         }
-                    }
+                    },
+                    **({"user": user} if user else {}),
                 }
             )
         )
@@ -1078,13 +1086,12 @@ class NeedsTest(WriteCase):
         run = self.sync()
         self.assertNotIn("#7", run.stdout)
 
-    def test_epc_sync_warns_and_leaves_assignment_unchecked_with_a_bots_token(self) -> None:
-        self.sync_workspace()
-        self.host.login = "ci[bot]"
+    def test_epc_sync_warns_and_leaves_assignment_unchecked_without_a_user(self) -> None:
+        self.sync_workspace(user=None)
         self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] B")
         run = self.sync()
         self.assertIn("epc: left assignment unchecked: ", run.stdout)
-        self.assertIn("EPICYCLE_USER=<login>", run.stdout)
+        self.names_the_field(run.stdout)
         self.assertNotIn("#7", run.stdout)
 
 
@@ -2255,10 +2262,10 @@ class ReadyTest(WriteCase):
         self.assertIn((f"/repos/{REPO}/issues/19", {"status": "In review"}), self.host.writes)
         self.assertEqual(self.host.status_name(REPO, 19), "In progress")
 
-    def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_leaves_the_assignment_and_the_review_request_alone(
+    def test_epc_pr_ready_without_a_user_leaves_the_assignment_and_the_review_request_alone(
         self,
     ) -> None:
-        self.host.login = "ci[bot]"
+        self.workspace("repo", user=None)
         self.pull(8, author="bob", draft=True, issue={"assignees": ["alice"]})
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
@@ -2266,7 +2273,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.reviewers(REPO, 8), [])
         self.assertNotIn(f"/repos/{REPO}/pulls/8/requested_reviewers", self.host.requests)
         self.assertIn("owner/repo#8 left assignment and review request alone", run.stdout)
-        self.assertIn("EPICYCLE_USER=<login>", run.stdout)
+        self.assertIn('"user": ', run.stdout)
 
     def test_epc_pr_ready_requests_the_users_review_once_the_pr_is_ready(self) -> None:
         self.pull(8, author="bob", draft=True, issue={"assignees": ["alice"]})
@@ -2644,11 +2651,11 @@ class DraftTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_draft_with_no_user_named_leaves_the_review_request_alone(self) -> None:
-        self.host.login = "ci[bot]"
+        self.workspace("repo", user=None)
         self.ready_pull()
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertIn("set EPICYCLE_USER=<login>", run.stdout)
+        self.assertIn('"user": ', run.stdout)
         self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
 
     def test_epc_pr_draft_leaves_the_status_of_a_closed_feature_issue(self) -> None:
@@ -3482,16 +3489,11 @@ class AppTest(WriteCase):
         ]
         self.assertEqual({self.host.minted_for.get(token) for token in graphql}, {"other"})
 
-    def test_epc_issue_needs_assigns_the_apps_owner_where_epicycle_user_is_unset(self) -> None:
+    def test_epc_issue_needs_assigns_the_workspaces_user_whoever_owns_the_app(self) -> None:
+        self.workspace("repo", user="erin")
         self.host.app(owner="dana", installed=[REPO])
         self.host.issue(REPO, 7, "alice")
-        self.assertIn("owner/repo#7 assigned dana", self.ask(f"{REPO}#7", "--assign").stdout)
-        self.assertEqual(self.assignees(ISSUE), ["dana"])
-
-    def test_epc_issue_needs_assigns_the_user_epicycle_user_names_over_the_apps_owner(self) -> None:
-        self.host.app(owner="dana", installed=[REPO])
-        self.host.issue(REPO, 7, "alice")
-        self.ask(f"{REPO}#7", "--assign", EPICYCLE_USER="erin")
+        self.ask(f"{REPO}#7", "--assign")
         self.assertEqual(self.assignees(ISSUE), ["erin"])
         self.assertEqual(
             [auth for _, path, auth in self.host.authorizations if path.endswith("/assignees")],

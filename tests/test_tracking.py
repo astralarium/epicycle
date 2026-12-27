@@ -257,7 +257,8 @@ class HostCase(unittest.TestCase):
                             "check": "true",
                         }
                         for name in names
-                    }
+                    },
+                    "user": "alice",
                 }
             )
         )
