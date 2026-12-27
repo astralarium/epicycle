@@ -100,10 +100,6 @@ with an alias that Claude Code takes:
 
 The field takes effect in the next session.
 
-The kit's rules for writing prose and comments are opt-in.
-To adopt them, ask an agent to put two `<!-- epicycle:style -->` lines, one below the other,
-in a repo's `AGENTS.md` and run `epc install`.
-
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.

@@ -58,7 +58,7 @@ def setUpModule() -> None:
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for block in ("core.md", "style.md", "workspace.md"):
+    for block in ("core.md", "workspace.md"):
         shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
     for version in ("v0.9.0", "v0.10.0"):
@@ -82,11 +82,7 @@ HOLDS_CORE = (
     + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
     + "<!-- epicycle:core -->\n"
 )
-HOLDS_STYLE = (
-    "# app\n\n<!-- epicycle:style -->\n"
-    + (ROOT / "blocks" / "style.md").read_text(encoding="utf-8")
-    + "<!-- epicycle:style -->\n"
-)
+HOLDS_VERIFY = "# app\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n"
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
 
@@ -729,7 +725,7 @@ class HarnessTest(unittest.TestCase):
     def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_the_core_block(
         self,
     ) -> None:
-        ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
+        ws = self.workspace(files={"AGENTS.md": HOLDS_VERIFY})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         with self.subTest(
             "asks before an edit of the kit's files and the agent settings, and before the command that adds a repo"
@@ -757,7 +753,6 @@ class HarnessTest(unittest.TestCase):
         with self.subTest("AGENTS.md imports the core block"):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
-            self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
 
     def test_epc_doctor_names_a_removed_ask_entry_and_a_stale_exclude_which_epc_install_repairs(
         self,

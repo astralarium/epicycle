@@ -36,7 +36,6 @@ SHAPES = FIXTURES / "core-block"
 KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
-STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "check": "true"}
 
@@ -283,16 +282,6 @@ class CoreBlockTest(unittest.TestCase):
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
-    def test_epc_update_on_the_newest_release_fills_a_style_block_placed_since_the_last_update(
-        self,
-    ) -> None:
-        path = self.installed()
-        with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
-        result = self.epc(path, "update")
-        self.assertIn("already on the newest release v0.1.0\n", result.stdout)
-        self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
-
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
@@ -337,22 +326,19 @@ class CoreBlockTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_core_block_and_a_style_block_outside_agents_md(self) -> None:
+    def test_epc_doctor_names_a_core_block_outside_agents_md(self) -> None:
         path = self.installed("models-in-claude-md")
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(
             f"{claude}\n<!-- epicycle:core -->\n{CORE}<!-- epicycle:core -->\n"
-            f"<!-- epicycle:style -->\n{STYLE}<!-- epicycle:style -->\n"
         )
         core = len(claude.splitlines()) + 2
-        style = core + len(CORE.splitlines()) + 2
         result = self.epc(path, "doctor", ok=False)
-        for line, name in ((core, "core"), (style, "style")):
-            self.assertIn(
-                f"CLAUDE.md:{line}: block {name} belongs only in AGENTS.md, which every agent loads",
-                result.stderr,
-            )
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
+        self.assertIn(
+            f"CLAUDE.md:{core}: block core belongs only in AGENTS.md, which every agent loads",
+            result.stderr,
+        )
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()
