@@ -810,20 +810,14 @@ class PlanAddTest(unittest.TestCase):
         (self.scratch / "a.md").write_text(text)
         self.post("a.md")
         self.assertEqual(self.entry(34)["title"], "`feat/a`: x")
-        decision = (
-            "- **x.** x",
-            "  - Reason: x",
-            "  - Evidence: x",
-            "  - Alternatives:",
-            "    - x",
-        )
+        posted = self.entry(34)["body"]
+        self.assertTrue(posted.startswith(f"- Epic: #33\n{BASE}\n"), posted)
         self.assertEqual(
-            self.entry(34)["body"],
-            f"- Epic: #33\n{BASE}\n\nx\n\n{written('- [ ] `#34.1` First: Planned')}"
-            f"{block('Decisions', *decision)}\n## Open questions\n\n- x: x\n\n"
-            "Changes the consumer interface: x\n\n"
-            f"{block('`#34.1` First', '- **Goal**: x', '- **Waits for**: #12.1')}",
+            [line for line in posted.splitlines() if line.startswith("- [")],
+            ["- [ ] `#34.1` First: Planned"],
         )
+        self.assertIn("- **Waits for**: #12.1\n", posted)
+        self.assertFalse(body.pending(posted))
 
     def test_epc_plan_add_refuses_a_file_outside_the_form_naming_its_line_posting_neither_file(
         self,

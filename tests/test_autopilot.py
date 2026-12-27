@@ -565,7 +565,9 @@ class ExitTest(PilotCase):
 
         run = self.pilot(merged)
         self.assertEqual(run.status, 0)
-        self.assertIn("owner/repo#33 closed: its features merged", run.lines)
+        self.assertTrue(
+            any(line.startswith("owner/repo#33 closed") for line in run.lines), run.lines
+        )
 
     def test_epc_autopilot_prints_each_change_on_the_host_after_since_once(self) -> None:
         self.make("feat/x", 12, pull=13)

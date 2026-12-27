@@ -1073,7 +1073,10 @@ def recorded(
     )
     if found:
         ruling = ruling_command(review.item, len(rounds))
-        style.next_step(f"settle each finding, then rule on it: run `{ruling}`")
+        style.next_step(
+            "settle the findings, then rule on each defect and each suggestion you take: "
+            f"run `{ruling}`"
+        )
     return 0
 
 
@@ -1330,6 +1333,7 @@ def item_view(ws: layout.Workspace, item: str, cwd: Path) -> list[str]:
 
 def plan_lines(ws: layout.Workspace, named: Sequence[str], cwd: Path) -> list[str]:
     """The title and body of each issue named, a feature issue or an epic,
+    an epic's open sub-issues below its body,
     then the Decisions of each epic they belong to that is not named."""
     reviews = [item_review(ws, item, cwd, "view --plan", ranged=False) for item in named]
     held = {review.holder.key: review for review in reviews}
@@ -1338,12 +1342,30 @@ def plan_lines(ws: layout.Workspace, named: Sequence[str], cwd: Path) -> list[st
         issue = review.holder
         text = body.trimmed(body.lines_of(issue.body)[0])
         lines += [f"{issue.reference} {issue.title}", "", *text, ""]
+        if review.key == "epic":
+            lines += sub_issue_lines(review.session, issue)
         found = tracking.epic_of(review.session, issue)
         if found and membership.key(found) not in held:
             epics.setdefault(membership.key(found), (review.session, issue))
     for session, issue in epics.values():
         lines += epic_decisions(session, issue)[1:] + [""]
     return lines[:-1]
+
+
+def sub_issue_lines(session: provider.Session, held: provider.Details) -> list[str]:
+    """The epic held's open sub-issues in their order, each with its title,
+    one by an author outside the core trust level with that author instead."""
+    lines = [
+        f"- {sub.reference} "
+        + (
+            sub.title
+            if session.trusted(sub.repo, sub.author)
+            else f"by {sub.author}, outside the core trust level"
+        )
+        for sub in session.sub_issues(held.repo, held.number)
+        if sub.state == "open"
+    ]
+    return [f"Open sub-issues of {held.reference}, in order:", *lines, ""] if lines else []
 
 
 def defects_left(rounds: list[dict[str, Any]]) -> list[tuple[int, str | None]]:

@@ -514,11 +514,29 @@ class EpicTest(unittest.TestCase):
 
     def test_an_epic_whose_features_all_merged_is_closed_as_completed(self) -> None:
         self.statused((12, "Done"), (13, "Done"))
-        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertIn("owner/repo#33 closed: its features merged", self.refresh())
         self.assertIn((EPIC, {"state": "closed", "state_reason": "completed"}), self.host.writes)
         self.assertNotIn((EPIC, {"status": "Done"}), self.host.writes)
         self.assertEqual(self.host.answers[EPIC]["state"], "closed")
         self.assertEqual(self.statuses(33, 12, 13), ["Done", "Done", "Done"])
+
+    def test_the_refresh_that_closes_an_epic_names_its_review_until_one_is_recorded(self) -> None:
+        for recorded in (False, True):
+            with self.subTest(recorded=recorded):
+                self.statused((12, "Done"))
+                if recorded:
+                    self.host.review_record(REPO, 33, "ab" * 20, review="epic")
+                (line,) = [line for line in self.refresh().splitlines() if " closed: " in line]
+                self.assertEqual(f"`epc review view {REPO}#33`" in line, not recorded)
+                self.assertEqual("epc review" in line, not recorded)
+
+    def test_an_epic_whose_comments_go_unread_stays_open(self) -> None:
+        self.statused((12, "Done"))
+        self.host.deny(f"{EPIC}/comments", 403)
+        run = self.epc("epic", "refresh", f"{REPO}#33", ok=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("403", run.stderr)
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
 
     def test_an_epic_closes_once_its_milestone_holds_no_other_open_issue_and_it_no_unchecked_item(
         self,
@@ -533,7 +551,7 @@ class EpicTest(unittest.TestCase):
         self.host.edit(REPO, 20, state="closed")
         self.assertNotIn("closed", self.refresh())
         self.host.edit(REPO, 33, body=self.body().replace("[ ]", "[x]"))
-        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertIn("owner/repo#33 closed: its features merged", self.refresh())
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
         self.assertNotIn("reopened", self.refresh())
         self.assertEqual(self.host.answers[EPIC]["state"], "closed")
@@ -556,7 +574,7 @@ class EpicTest(unittest.TestCase):
         self.host.set_status(REPO, 12, "Done")
         refused("close")
         self.assertEqual(self.host.answers[EPIC]["state"], "open")
-        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertIn("owner/repo#33 closed: its features merged", self.refresh())
         self.host.set_status(REPO, 12, "In review")
         refused("reopen")
         self.assertEqual(self.host.answers[EPIC]["state"], "closed")

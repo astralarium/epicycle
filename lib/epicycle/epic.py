@@ -138,6 +138,7 @@ def advance(
     """Closes an epic once its features are over, others,
     the open issues of its milestones beside them, is empty
     and the epic holds no unchecked item; else starts it.
+    The printed close names the epic review where no round of it is recorded.
     Raises items.Failure for a refused close or reopen."""
     if not epic.status:
         return
@@ -147,11 +148,17 @@ def advance(
         if keeps_open(epic, others):
             start(session, epic, subs, out)
             return
+        # review imports this module.
+        from epicycle import review
+
+        # Read first: a host that fails here leaves the epic open for the next refresh.
+        reviewed = review.held_records(review.Review(session, epic, "epic", epic.reference))
         try:
             session.close_issue(epic.repo, epic.number)
         except provider.HostError as error:
             raise refused(epic, "close", error) from None
-        print(f"{epic.reference} closed: its features merged", file=out)
+        due = "" if reviewed else f"; run `epc review view {epic.reference}`"
+        print(f"{epic.reference} closed: its features merged{due}", file=out)
     elif any(sub.status in STARTED for sub in subs):
         start(session, epic, subs, out)
 
