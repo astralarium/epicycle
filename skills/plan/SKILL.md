@@ -68,13 +68,12 @@ to write the issue files to a folder in the session scratchpad.
    Its type is Epic; where the host offers no types, its title opens with `Epic <nn>:`.
 2. Make a milestone for the epic in each repo it changes,
    whose description holds `Epic: <owner>/<repo>#<n>`.
-3. At the user's word, run `epc epic refresh <epic> --take`: you lead the epic.
-4. Post the features in merge order with `epc plan add`.
-5. Post each question with `gh issue create`, from `templates/question.md.tmpl`,
+3. Post the features in merge order with `epc plan add`.
+4. Post each question with `gh issue create`, from `templates/question.md.tmpl`,
    as a sub-issue of its epic.
    Raise what the user can answer now with `epc issue needs`.
-6. If you lead the epic, check the order of its open features
-   when one is added, dropped or planned again.
+5. Check the order of an epic's open features
+   when you add one, drop one or plan one again.
    What makes later work cheaper comes first.
    Give the reason for a new order in the epic's Decision on its order,
    and edit the epic's prose that names the feature, with `epc issue edit`.
@@ -85,7 +84,7 @@ A host limits the features of an epic, the finished ones included.
 Once `epc` says that an epic has no room, new features go into the next epic,
 and the full one closes after its last feature.
 
-1. If the full epic names no next epic, open one by steps 1 to 3 of Posting,
+1. If the full epic names no next epic, open one by steps 1 and 2 of Posting,
    and name each of the two in the other's text.
 2. Give the next epic each Decision that its features need:
    an agent reads only the Decisions of its feature's own epic.

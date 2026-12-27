@@ -119,12 +119,6 @@ class PilotCase(StepsCase):
     ) -> tuple[Path, str]:
         return super().make(branch, number, pull, draft, repo, name, owner)
 
-    def epic_led(self, *subs: tuple[str, int]) -> None:
-        """An open epic of REPO that this workspace leads, its sub-issues subs."""
-        self.host.epic(REPO, 33, *subs)
-        text = self.host.answers[f"/repos/{REPO}/issues/33"]["body"]
-        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n{text}")
-
     def pilot(
         self,
         *moves: Callable[[], object],
@@ -217,14 +211,14 @@ class RunTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
+        self.epic(("repo", 12))
         sha = self.advance(fetch=False)
         run = self.pilot()
         head = git("rev-parse", "feat/x", cwd=self.primary)
         with self.subTest("each due step, one line each"):
             self.assertEqual(
                 run.ran(),
-                ["epc sync", "epc epic refresh 33", "epc feature merge --clean-only feat/x"],
+                ["epc sync", "epc feature merge --clean-only feat/x"],
             )
             self.assertEqual(self.said(run), [])
             self.assertTrue(self.contains("feat/x", sha))
@@ -295,8 +289,7 @@ class StartableTaskTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12)
-        self.epic_led((REPO, 12))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.epic(("repo", 12))
 
         with self.subTest("a task that can start at the start"):
             run = self.pilot()
@@ -321,27 +314,22 @@ class StartableTaskTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.epic(("repo", 12))
         self.lines("Planned")()
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertIn("repo#12.1: can start", run.lines)
 
-    def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epics_order(self) -> None:
+    def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epic_that_is_over(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.host.feature(REPO, 14, "feat/y", owner=NAME)
-        section = "\n\n## `#12.1` T\n\n- **Waits for**: #14.1"
-        for number, held in ((12, section), (14, "")):
-            text = f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#{number}.1` T: Planned{held}"
-            self.host.edit(REPO, number, body=text)
-        self.epic_led((REPO, 12), (REPO, 14))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.host.edit(REPO, 14, state="closed")
+        self.epic(("repo", 14))
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
-        self.assertIn("reorder them with `epc plan move`", "\n".join(run.lines))
+        self.assertTrue(any(line.startswith("owner/repo#33: ") for line in run.lines), run.lines)
 
 
 class ExitTest(PilotCase):
@@ -542,43 +530,21 @@ class ExitTest(PilotCase):
         self.assertEqual(len(mismatch), 1, run.lines)
         self.assertEqual(run.ran()[0], "epc sync")
 
-    def test_epc_autopilot_prints_no_line_of_its_epc_sync_naming_the_epc_epic_refresh_its_next_plan_runs(
+    def test_epc_autopilot_exits_once_an_epic_is_over_and_leaves_it_open(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.advance(fetch=False)
-        run = self.pilot()
-        self.assertIn("epc epic refresh 33", run.ran())
-        self.assertEqual(
-            [
-                line
-                for line in run.lines
-                if "epc epic refresh" in line and not line.startswith("ran `")
-            ],
-            [],
-        )
-
-    def test_epc_autopilot_prints_the_close_of_an_epic_its_epc_epic_refresh_makes_and_exits(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.host.set_status(REPO, 33, "In progress")
-        self.host.set_status(REPO, 12, "In progress")
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.epic(("repo", 12))
 
         def merged() -> None:
             self.merged_origin()
             self.host.edit(REPO, 13, merged=True)
             self.host.edit(REPO, 12, state="closed")
-            self.host.set_status(REPO, 12, "Done")
 
         run = self.pilot(merged)
         self.assertEqual(run.status, 0)
-        self.assertTrue(
-            any(line.startswith("owner/repo#33 closed") for line in run.lines), run.lines
-        )
+        self.assertTrue(any(line.startswith("owner/repo#33: ") for line in run.lines), run.lines)
+        self.assertEqual(self.host.issues[REPO][33]["state"], "open")
 
     def test_epc_autopilot_prints_each_change_on_the_host_after_since_once(self) -> None:
         self.make("feat/x", 12, pull=13)
@@ -924,20 +890,16 @@ class StateTest(PilotCase):
     def test_epc_autopilot_plans_again_after_a_change_by_the_workspaces_own_bot_printing_no_watch_line_for_it(
         self,
     ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        asks = "## Needs attention\n\n- [ ] **question.** Which one?"
 
         def own() -> None:
-            self.host.feature(REPO, 14, "feat/y", pull=15, owner=NAME, author=BOT)
-            self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
+            self.host.issue(REPO, 14, BOT, body=f"- Owner: `{NAME}`\n\n{asks}")
 
         def another() -> None:
-            self.host.feature(REPO, 16, "feat/z", pull=17, owner=BOT, author=BOT)
-            self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
+            self.host.issue(REPO, 16, BOT, body=f"- Owner: `{BOT}`\n\n{asks}")
 
         run = self.pilot(own, lambda: None, another, polls=2)
-        self.assertEqual((run.status, run.ran()), (None, ["epc epic refresh 33"] * 2))
+        self.assertEqual((run.status, run.ran()), (None, ["epc sync"] * 2))
         self.assertEqual(self.said(run), [])
 
     def test_epc_autopilot_plans_once_for_a_change_in_the_poll_that_first_lists_it(self) -> None:
@@ -1398,7 +1360,7 @@ class WaitingTest(WaitingCase):
     ) -> None:
         self.waiting()
         self.make("feat/c", 16, pull=17)
-        self.epic_led((REPO, 12), (REPO, 14), (REPO, 16))
+        self.epic(("repo", 12), ("repo", 14), ("repo", 16))
         self.epc("pr", "ready", "15")
         self.advance()
         self.epc("sync")
@@ -1486,7 +1448,7 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         # An ordinary draft ahead in the merge order holds the taking of the base back no longer.
         self.make("feat/c", 16, pull=17)
-        self.epic_led((REPO, 16), (REPO, 12), (REPO, 14))
+        self.epic(("repo", 16), ("repo", 12), ("repo", 14))
         self.squash_first()
         run = self.pilot(self.pushed_b)
         self.assertIn("epc feature merge --clean-only feat/b", run.ran(), run.err)

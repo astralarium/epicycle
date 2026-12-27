@@ -885,25 +885,25 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
 
-    def test_epc_review_record_33_refuses_where_another_orchestrator_led_or_took_the_epic(
+    def test_epc_review_record_33_refuses_where_another_orchestrator_owned_or_took_the_issue(
         self,
     ) -> None:
         self.epic()
         self.host.app(installed=True)
         path = self.file("f", FINDINGS)
-        own, led = (f"- Owner: `{name}`\n\n{EPIC}" for name in ("agents[bot]/22222222", NAME))
+        own, other = (f"- Owner: `{name}`\n\n{EPIC}" for name in ("agents[bot]/22222222", NAME))
         orchestrator(self.ws, "22222222")
-        for when, text in (("before the command", led), ("after its first read", own)):
+        for when, text in (("before the command", other), ("after its first read", own)):
             with self.subTest(when):
                 self.host.edit(REPO, 33, body=text)
                 if text == own:
                     self.host.after_read(
-                        f"/repos/{REPO}/issues/33", lambda: self.host.edit(REPO, 33, body=led)
+                        f"/repos/{REPO}/issues/33", lambda: self.host.edit(REPO, 33, body=other)
                     )
                 env = self.host.app_env()
                 run = self.epc("review", "record", "33", "--md", path, ok=False, env=env)
                 self.assertEqual(run.returncode, 1)
-                self.assertIn(f"led by {NAME},", run.stderr)
+                self.assertIn(f"owned by {NAME},", run.stderr)
                 self.assertEqual(self.comments(33), [])
 
     def test_epc_review_record_refuses_an_epic_without_a_merged_pr_naming_epc_sync(self) -> None:

@@ -461,8 +461,8 @@ Before the first run, the repo's owner makes these settings on GitHub:
 Before each release, check the GitHub previews the kit uses:
 a preview that reached general availability leaves this list; a changed one is fixed first.
 
-- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`,
-  `Session.set_status` and `Session.reopen` of `lib/epicycle/provider.py` write.
+- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
+  and `Session.set_status` of `lib/epicycle/provider.py` write.
 
 Check also the `core` block's rules that work around a habit of current models:
 

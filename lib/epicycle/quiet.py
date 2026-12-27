@@ -1,11 +1,13 @@
-"""An epic's quiet features: no write of the orchestrator for a day, and nothing to wait for."""
+"""The quiet features: no write of the orchestrator for a day, and nothing to wait for."""
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 from typing import NamedTuple
 
 from . import body
+from . import epic
 from . import fields
 from . import items
 from . import membership
@@ -17,6 +19,7 @@ from .watch import shifted
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
 
@@ -45,15 +48,13 @@ def judge(
     now: str,
     known: Mapping[tuple[str, int], provider.Details],
     read: Find,
-    written: Mapping[str, str] | None = None,
 ) -> tuple[list[Quiet], str | None]:
     """(the quiet features at now, the next time one falls quiet if nothing changes, else None).
-    features: the open features of one epic.
+    features: the open features of the workspace's repos.
     own: the name of the orchestrator that judges, whose features are never quiet.
     known: the items read already, by key.
-    read: finds any other item; called only for a feature otherwise quiet.
-    written: orchestrator in lower case -> the time of another write of its."""
-    last = dict(written or {})
+    read: finds any other item; called only for a feature otherwise quiet."""
+    last = {}
     for feature in features:
         owner = owner_of(feature)
         last[owner.lower()] = max(last.get(owner.lower(), ""), changed(feature))
@@ -79,6 +80,28 @@ def judge(
         else:
             quiet.append(Quiet(feature.issue, owner, changed(feature)))
     return quiet, min(later, default=None)
+
+
+def quiet_features(
+    session: provider.Session,
+    issues: Iterable[provider.Details],
+    pulls: Callable[[str], Iterable[provider.Details]],
+    known: Iterable[provider.Details],
+) -> tuple[list[Quiet], str | None]:
+    """judge of the open feature issues at the host's time.
+    Without the agents' app no feature has an owner, and none is quiet.
+    pulls: the open PRs of an owner/repo; known: other items read already."""
+    if not session.app() or session.now is None:
+        return [], None
+    features = [Feature(issue, epic.claims(session, issue, pulls(issue.repo))) for issue in issues]
+    read = (*known, *(item for feature in features for item in (feature.issue, *feature.pulls)))
+    return judge(
+        features,
+        tracking.own_name(session),
+        session.now,
+        {item.key: item for item in read},
+        functools.lru_cache(maxsize=None)(lambda ref: session.item(*ref)),
+    )
 
 
 def owner_of(feature: Feature) -> str:

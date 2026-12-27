@@ -762,19 +762,6 @@ class WatchTest(unittest.TestCase):
             )
         )
 
-    def test_epc_watch_stays_waiting_through_a_refresh_of_the_epics_lists(self) -> None:
-        body = (
-            "The epic.\n\n<!-- epc-lists -->\n## Open PRs\n\n- owner/repo#1\n<!-- epc-lists -->\n"
-        )
-        self.host.issue(REPO, 2, "alice", title="An epic", body=body, created=at(-60))
-        self.assertWaits(
-            lambda: self.host.edit(
-                REPO,
-                2,
-                body=body.replace("- owner/repo#1\n", "- owner/repo#1\n- owner/repo#3\n"),
-            )
-        )
-
     def test_epc_watch_stays_waiting_through_a_comment_a_review_and_a_new_pr_by_an_author_outside_the_core_trust_level(
         self,
     ) -> None:
@@ -1206,7 +1193,7 @@ class WatchTest(unittest.TestCase):
         ):
             with self.subTest(status=status):
                 for repo in (REPO, LIB):
-                    self.host.deny(f"/repos/{repo}/milestones", status, headers=headers)
+                    self.host.deny(f"/repos/{repo}/issues", status, headers=headers)
                 out = io.StringIO()
                 with (
                     mock.patch.dict(os.environ, self.host.env()),
@@ -1243,7 +1230,7 @@ class WatchTest(unittest.TestCase):
         self.workspace(repo=REPO, lib=LIB)
         self.host.app(installed=[REPO, LIB], expires=10**8)
         for repo in (REPO, LIB):
-            self.host.deny(f"/repos/{repo}/milestones", headers={"Retry-After": "600"})
+            self.host.deny(f"/repos/{repo}/issues", headers={"Retry-After": "600"})
         failed, _ = self.sync_steps()
         self.assertEqual(len(failed), 1, failed)
         self.assertIn("rate limit reached until", failed[0])
@@ -1262,7 +1249,7 @@ class WatchTest(unittest.TestCase):
         old, head = self.feature_checkout("repo", "feat/b")
         self.host.pull(REPO, 3, "alice", head="feat/b", sha=head)
         self.host.pulls[REPO][3]["base"]["sha"] = old
-        for listed in ("milestones", "issues", "pulls"):
+        for listed in ("issues", "pulls"):
             self.host.deny(f"/repos/{LIB}/{listed}", 401)
         failed, out = self.sync_steps()
         self.assertEqual(len(failed), 1, failed)
@@ -2316,7 +2303,7 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(self.changes(end), lines)
             self.assertEqual(self.changes(since=T0, ws=third), lines)
 
-    def test_epc_watch_leaves_out_the_users_comment_on_an_epic_another_orchestrator_leads(
+    def test_epc_watch_leaves_out_the_users_comment_on_an_issue_another_orchestrator_owns(
         self,
     ) -> None:
         self.host.issue(REPO, 2, "alice", title="An epic", body=owned(SECOND), created=at(-60))

@@ -389,14 +389,7 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
 
 def progress(session: provider.Session, issue: provider.Details) -> None:
     """Fails silently."""
-    if not session.advance(issue, "In progress"):
-        return
-    try:
-        found = epic_of(session, issue)
-        if found:
-            epic.start(session, epic.epic_issue(session, *found), session.sub_issues(*found))
-    except (provider.HostError, items.Failure):
-        pass
+    session.advance(issue, "In progress")
 
 
 def finish(
@@ -661,16 +654,8 @@ def owned_issue(session: provider.Session, held: str, branch: str, issue: provid
     )
 
 
-def lead_command(session: provider.Session, issue: provider.Details) -> str:
-    """The take of the epic issue."""
-    root = session.tokens.root if session.tokens is not None else None
-    item = items.fix_item(issue, root) if root is not None else issue.reference
-    return shlex.join(["epc", "epic", "refresh", item, "--take"])
-
-
 class Owned(items.Failure):
-    """Refuses a write to a body another orchestrator owns (owned_body),
-    or to the text of an epic this one does not lead (epic.unled)."""
+    """Refuses a write to a body another orchestrator owns (owned_body)."""
 
 
 def owned_after(failed: Iterable[str]) -> None:
@@ -702,8 +687,8 @@ def owned_body(
     if branch is not None:
         return owned_issue(session, held, branch, item)
     return (
-        f"{item.reference} is led by {held}, its Owner line says; leave its text to the lead, or "
-        f"at the user's word run `{lead_command(session, item)}`"
+        f"{item.reference} is owned by {held}, its Owner line says; "
+        "leave its text to that orchestrator"
     )
 
 

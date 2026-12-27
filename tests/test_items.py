@@ -1457,14 +1457,14 @@ class BodyCheckTest(WriteCase):
 
 
 class DecideTest(WriteCase):
-    def test_epc_issue_decide_on_an_epic_another_orchestrator_leads_refuses_naming_the_lead(
+    def test_epc_issue_decide_on_an_issue_that_is_no_feature_refuses_naming_its_other_owner(
         self,
     ) -> None:
         self.host.app(installed=[REPO])
         self.workspace("repo")
         orchestrator(self.scratch, "22222222")
-        led = f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim."
-        self.host.issue(REPO, 33, "alice", title="The epic", body=led)
+        owned = f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim."
+        self.host.issue(REPO, 33, "alice", title="A question", body=owned)
         path = self.scratch / "decision.md"
         path.write_text("An outcome.")
         run = self.epc(
@@ -1477,9 +1477,8 @@ class DecideTest(WriteCase):
             env={"PATH": self.path, **self.host.app_env()},
         )
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"led by {NAME},", run.stderr)
-        self.assertIn("`epc epic refresh 33 --take`", run.stderr)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), led)
+        self.assertIn(f"owned by {NAME},", run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), owned)
 
     def decide(
         self, item: str, name: str, text: str, *args: str, ok: bool = True

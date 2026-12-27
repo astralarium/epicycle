@@ -40,9 +40,10 @@ Each session:
 1. Run `epc sync`, then the fix each line names.
    If a line offers a choice, ask the user.
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
-   What to work on covers a failed check and a task that can start.
+   What to work on covers a failed check and a task that can start,
+   A feature's end covers an epic that is over, and Owners covers a quiet feature.
 3. Start `epc autopilot` in the background, if the harness can.
-4. Read the epic's Decisions and open items, the open questions of your features,
+4. Read the epic's Decisions and open sub-issues, the open questions of your features,
    the open issues that say `After #<n> merges:`,
    and each issue and open PR of the features `epc worktree list` names.
    Raise each step for the user whose wait is over, as The user says.
@@ -91,8 +92,7 @@ The plan skill sizes and plans each piece of work.
 If the next feature is an outline, follow its section An outline that is next.
 
 1. A failed check of a default branch comes first.
-   The epic's lead repairs it; where no epic has a lead, you do.
-   If another orchestrator leads, name the failure to the user once and go on.
+   Unless an open issue repairs it already, start a patch for it.
 2. A PR's checks, reviews and fixes come before a new task.
 3. Then start tasks of the next few features, in the epic's order: `epc next` names one that can start.
    Outside an epic, start the first Planned task whose Waits for is over.
@@ -179,9 +179,10 @@ One fix review of the feature then covers every fix that needs one.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once.
 
-Once each feature of an epic is merged or dropped, its lead runs the epic review, before any release.
-Its defects become patches or features.
-Once the epic is closed too, the lead closes its milestones.
+Once `epc next` tells you that an epic is over, have the epic reviewed, before any release.
+Its defects become patches or features of the epic.
+Raise an item on each question that is left, or close it.
+Close the epic once no sub-issue is open.
 
 ## The user
 
@@ -221,31 +222,26 @@ If another open feature relies on a Decision you changed, run the plan skill's P
 
 ## Owners
 
-One orchestrator leads an epic; the epic's Owner line names it.
-Without the agents' app no Owner line is written, and you lead each epic.
+With the agents' app, a feature's Owner line names the orchestrator that owns it; an epic has none.
 `epc worktree list` opens with your orchestrator's name; tell it to the user.
 
-- Take over a feature, or the lead of an epic, only at the user's word.
+- Take over a feature only at the user's word.
   After `epc feature take <branch>`, run `epc sync`,
   then `epc task start <task> --take` for each task in progress.
-- If an epic has no lead, ask the user which orchestrator leads it.
 - If your feature's Owner line names another orchestrator, stop work on the feature,
   and tell the user what your workspace alone holds.
 - If all your remaining work waits on another orchestrator's feature,
   tell the user the feature, its owner and its last change.
-- If an epic names your feature as quiet, go on with it.
-- Only the lead writes the epic's text: it plans the epic, keeps its order,
+- If `epc next` names a quiet feature, tell the user, and take it over at their word.
+- Any orchestrator adds a feature or a Decision to an epic, changes its order,
   and removes a Decision once its work has merged.
-  The others put a Decision or an item for the epic on a sub-issue of it,
-  and reach the lead through the user.
 
 Where a follow-up goes:
 
 | Follow-up | Home |
 | -- | -- |
 | Your open feature needs it | a task there |
-| It belongs to the epic, and you lead | a feature in the epic |
-| It belongs to the epic, and another leads | a feature in the backlog, and a question issue, a sub-issue of the epic |
+| It belongs to an epic | a feature in the epic |
 | Anything else | a feature in the backlog |
 
 Use plain `gh` for what `epc` does not cover.

@@ -75,8 +75,6 @@ class LifecycleTest(HostCase):
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
         self.epc("feature", "check", "feat/x")
-        self.epc("epic", "refresh", "33")
-        self.assertIn(f"## Open PRs\n\n- #{pull}\n", self.body(f"/repos/{REPO}/issues/33"))
         self.epc("pr", "ready", str(pull), env={"PATH": self.host.cli(stubs)})
         self.assertFalse(held["draft"])
 

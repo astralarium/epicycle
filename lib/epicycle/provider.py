@@ -1504,9 +1504,6 @@ class GitHub:
     def open_issues_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issues?state=open&per_page=100"
 
-    def milestone_issues_url(self, repo: str, number: int) -> str:
-        return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
-
     def head_pulls_url(
         self, repo: str, branch: str, state: str = "all", fork: str | None = None
     ) -> str:
@@ -3294,20 +3291,6 @@ class Session:
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
-    def reopen(self, issue: Details, status: str) -> bool:
-        """Best effort for the status: a refused write passes.
-        Whether the status wrote."""
-        self.get(
-            self.host.item_url(issue.repo, issue.number),
-            "PATCH",
-            {"state": "open", "state_reason": "reopened"},
-        )
-        try:
-            self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
-        except HostError:
-            return False
-        return True
-
     def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
@@ -3322,13 +3305,6 @@ class Session:
     def milestones(self, repo: str, state: str = "all") -> list[Milestone]:
         return [
             self.host.milestone(data) for data in self.pages(self.host.milestones_url(repo, state))
-        ]
-
-    def milestone_issues(self, repo: str, number: int) -> list[Details]:
-        return [
-            self.host.details(repo, data, None)
-            for data in self.pages(self.host.milestone_issues_url(repo, number))
-            if "pull_request" not in data
         ]
 
     def open_issues(self, repo: str) -> list[Details]:

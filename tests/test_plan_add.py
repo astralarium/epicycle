@@ -16,9 +16,7 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
 from test_epic import main_here  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -34,7 +32,6 @@ from epicycle import tracking  # noqa: E402
 REPO = "owner/repo"
 OTHER = "owner/other"
 EPIC = f"{REPO}#33"
-MARK = "<!-- epc-lists -->"
 BASE = "- Base: `main`"
 
 
@@ -222,8 +219,6 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(f"{REPO}#34", run.stderr)
         self.assertEqual(self.subs(), [12, 13, 34, 35])
-        epic = self.entry(33)["body"]
-        self.assertIn(MARK, epic)
 
     def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(
         self,
@@ -261,6 +256,13 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(f"{EPIC} has room for 0 more features", run.stderr)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_plan_add_to_a_closed_epic_is_refused_naming_its_reopening_and_posts_nothing(
+        self,
+    ) -> None:
+        self.host.edit(REPO, 33, state="closed")
+        run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
+        self.assert_refused(run, f"`gh issue reopen 33 -R {REPO}`")
 
     def test_a_rerun_into_an_epic_filled_meanwhile_names_the_move_of_the_issue_posted_earlier(
         self,
@@ -403,7 +405,6 @@ class PlanAddTest(unittest.TestCase):
         self.assertIsNone(self.entry(34)["milestone"])
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
         self.assertEqual(self.subs(), [12, 13])
-        self.assertNotIn(MARK, self.entry(33)["body"])
         self.assertEqual(out, f"{REPO}#34 posted: `feat/a`: one\n")
 
     def test_epc_plan_add_backlog_names_a_status_left_unwritten_and_its_rerun_exiting_0(
@@ -507,43 +508,6 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(self.entry(35)["body"].startswith("- Epic: #33\n- Base: #34\n"))
         self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
 
-    def test_epc_plan_add_refreshes_the_epics_lists(self) -> None:
-        out = self.post(self.file("a.md", "`feat/a`: one")).stdout
-        self.assertIn(MARK, self.entry(33)["body"])
-        self.assertIn(f"{EPIC} refreshed", out)
-
-    def test_epc_plan_add_leaves_the_lists_of_an_epic_it_does_not_lead_naming_the_lead_or_the_take(
-        self,
-    ) -> None:
-        self.host.app(installed=True)
-        orchestrator(self.scratch, "22222222")
-        for number, line, said in (
-            (34, f"- Owner: `{NAME}`\n\n", NAME),
-            (35, "", "`epc epic refresh 33 --take`"),
-        ):
-            with self.subTest(line=line):
-                held = f"{line}## Aim\n\nThe aim."
-                self.host.edit(REPO, 33, body=held)
-                file = self.file("a.md", f"`feat/{number}`: one")
-                out = self.epc("plan", "add", EPIC, file, env=self.host.app_env()).stdout
-                self.assertIn(f"{REPO}#{number} posted", out)
-                self.assertIn(number, self.subs())
-                self.assertEqual(self.entry(33)["body"], held)
-                self.assertIn(said, out)
-
-    def test_epc_plan_add_by_another_than_the_lead_passes_where_the_reads_of_its_lists_fail(
-        self,
-    ) -> None:
-        self.host.app(installed=True)
-        orchestrator(self.scratch, "22222222")
-        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim.")
-        self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
-        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
-        file = self.file("a.md", "`feat/a`: one")
-        run = self.epc("plan", "add", EPIC, file, env=self.host.app_env())
-        self.assertIn(34, self.subs())
-        self.assertIn(NAME, run.stdout)
-
     def test_epc_plan_add_stops_at_a_failed_host_step_naming_the_issues_posted_and_the_files_left(
         self,
     ) -> None:
@@ -571,7 +535,6 @@ class PlanAddTest(unittest.TestCase):
         )
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.subs(), [12, 13, 34])
-        self.assertNotIn(MARK, self.entry(33)["body"])
 
     def test_a_rerun_after_a_failed_post_links_the_base_of_a_feature_posted_earlier(self) -> None:
         create = self.host.server.posts[f"/repos/{REPO}/issues"]

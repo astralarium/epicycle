@@ -1346,9 +1346,6 @@ class FeaturePullTest(HostCase):
         )
         self.host.set_status(REPO, 18, "Todo")
         self.finish_task()
-        self.assertEqual(
-            [self.host.status_name(REPO, number) for number in (30, 33)], ["Backlog", "In progress"]
-        )
         brief = self.epc("review", "view", "18").stdout
         self.assertIn(f"Decisions of {REPO}#33:\n- The parent.", brief)
         self.assertNotIn("The first.", brief)
@@ -2475,24 +2472,6 @@ class BaseRuleTest(HostCase):
 
 
 class StatusTest(HostCase):
-    def epic(self, *features: tuple[int, str]) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(
-            REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit"
-        )
-        self.host.set_status(REPO, 33)
-        for number, branch in features:
-            self.host.issue(
-                REPO,
-                number,
-                "alice",
-                title=f"`{branch}`: a feature",
-                body=f"## Tasks\n\n- [ ] `#{number}.1` First: Planned",
-                milestone="01 Kit",
-            )
-            self.host.set_status(REPO, number)
-        self.host.sub_issues(REPO, 33, *((REPO, number) for number, _ in features))
-
     def test_a_feature_issue_turns_in_progress_at_its_first_task(self) -> None:
         self.workspace("repo")
         self.feature_issue()
@@ -2511,19 +2490,6 @@ class StatusTest(HostCase):
         self.epc("feature", "start", "feat/x")
         self.epc("task", "start", "repo#18.2", "feat/x")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
-
-    def test_an_epic_turns_in_progress_at_its_first_features_first_task_and_its_backlog_features_turn_todo(
-        self,
-    ) -> None:
-        self.workspace("repo")
-        self.epic((18, "feat/x"), (19, "feat/y"), (20, "feat/z"))
-        self.host.set_status(REPO, 20, "Done")
-        self.epc("feature", "start", "feat/x")
-        self.epc("task", "start", "repo#18.1", "feat/x")
-        self.assertEqual(
-            [self.host.status_name(REPO, number) for number in (33, 18, 19, 20)],
-            ["In progress", "In progress", "Todo", "Done"],
-        )
 
     def test_a_refused_status_write_leaves_the_commands_output_and_result_unchanged(self) -> None:
         self.workspace("repo")
