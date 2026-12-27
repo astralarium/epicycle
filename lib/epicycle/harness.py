@@ -29,10 +29,11 @@ if TYPE_CHECKING:
     from typing import TypeVar
 
     T = TypeVar("T")
-    Excludes = tuple[list[str], re.Pattern[str]]  # (wanted, kit) of instruction_excludes
 
 KIT = Path(__file__).resolve().parent.parent.parent
 BLOCK = "workspace"
+MARKER = f"<!-- epicycle:{BLOCK} -->"
+IMPORT = re.compile(r" {0,3}@(?:\./)?AGENTS\.md\s*")
 AGENTS_MD = check.AGENTS_MD
 CLAUDE_MD = check.CLAUDE_MD
 # How the kit's guard hook opens in each release: `epc sync` finds a hook of another form by it.
@@ -74,7 +75,7 @@ COMPACTING = (
 )
 # The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
 KIT_COPY = f"{layout.LOCAL}/kit"
-COPIED = ("skills", "agents", f"blocks/{check.CORE}.md", "lib")
+COPIED = ("skills", "agents", "lib")
 # The file of the copy that names its release, or NO_RELEASE for a kit that is none.
 RELEASE = "release"
 NO_RELEASE = "none"
@@ -158,52 +159,31 @@ def one_file(folder: Path) -> bool:
     return (folder / CLAUDE_MD).resolve() == (folder / AGENTS_MD).resolve()
 
 
-def own_text(claude: Path) -> bool:
-    """Whether the file claude holds more than an import of AGENTS.md."""
-    return bool(check.AGENTS_IMPORT.sub("", claude.read_text(errors="replace")).strip())
+def newline_of(lines: list[str]) -> str:
+    return "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
 
 
-def instruction_excludes(workspace: layout.Workspace) -> Excludes:
-    """(wanted, kit): the globs that drop second copies, and the form of any the kit writes."""
-    root = re.sub(r"([*?\[\]{}()])", r"\\\1", Path(workspace.root).as_posix())
-    homes = (layout.PRIMARY, f"{layout.TASKS}/*/*/*")
-    wanted = []
-    top = Path(workspace.root)
-    # The harness writes no import through a link, so an exclude could hide the only copy.
-    unimported = (
-        (top / AGENTS_MD).is_symlink() or (top / CLAUDE_MD).is_symlink() and not one_file(top)
-    )
-    for repo in () if unimported else workspace.repos:
-        primary = layout.path(workspace, repo)
-        claude, agents = primary / CLAUDE_MD, primary / AGENTS_MD
-        copy = claude if claude.is_file() else agents
-        linked = one_file(primary)
-        own = copy == claude and agents.is_file() and not linked and own_text(claude)
-        if copy.is_file() and not own:
-            # No exclude of the primary's file that is the import, by name or by a link.
-            imported = linked or copy == guide(primary)
-            wanted += [f"{root}/{home}/{repo}/{copy.name}" for home in homes[imported:]]
-    main, tasks = map(re.escape, homes)
-    forms = f"(?:(?:{main}|{tasks})/{layout.REPO_PATTERN}/{CLAUDE_MD}|{tasks}/{layout.REPO_PATTERN}/{AGENTS_MD})"
-    return wanted, re.compile(f"{re.escape(root)}/{forms}")
+def imports_agents_md(lines: list[str]) -> bool:
+    return any(IMPORT.fullmatch(line) for _, line in check.outside_code(lines))
 
 
-def exclude_changes(data: dict[str, Any], excludes: Excludes) -> tuple[list[str], list[str]]:
-    """(missing, stale) entries of the claudeMdExcludes of the settings data."""
-    wanted, kit = excludes
-    held = data.get("claudeMdExcludes")
-    held = held if isinstance(held, list) else []
-    stale = [p for p in held if isinstance(p, str) and p not in wanted and kit.fullmatch(p)]
-    return [p for p in wanted if p not in held], stale
-
-
-def guide(primary: Path) -> Path:
-    """The file of the checkout primary with the repo's guidelines: its AGENTS.md, present or not,
-    unless only a CLAUDE.md that does more than import it is there."""
+def guides(primary: Path) -> list[Path]:
+    """The files of the checkout primary that bring a session the repo's instructions, each once;
+    its AGENTS.md where it has none."""
     agents, claude = primary / AGENTS_MD, primary / CLAUDE_MD
-    if not agents.exists() and claude.is_file() and own_text(claude):
-        return claude
-    return agents
+    if not claude.is_file():
+        return [agents]
+    lines = claude.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not agents.is_file() or one_file(primary) or imports_agents_md(lines):
+        return [claude]
+    return [claude, agents]
+
+
+def task_excludes(root: Path) -> list[str]:
+    """The globs of the instructions in all task worktrees:
+    the workspace imports those of the primary checkouts."""
+    escaped = re.sub(r"([*?\[\]{}()])", r"\\\1", root.as_posix())
+    return [f"{escaped}/{layout.TASKS}/*/*/*/*/{name}" for name in (CLAUDE_MD, AGENTS_MD)]
 
 
 def command_hooks(
@@ -252,11 +232,10 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
     return value
 
 
-def with_guard(data: dict[str, Any], excludes: Excludes) -> dict[str, Any]:
+def with_guard(data: dict[str, Any], excludes: list[str]) -> dict[str, Any]:
     """data, Claude's settings object, with the guard hook beside the user's hooks,
     in place of the kit's guard hooks of another form,
-    with the session hooks, the ask entries and the claudeMdExcludes of excludes,
-    and without the kit's stale excludes."""
+    with the session hooks, the ask entries and the claudeMdExcludes of excludes."""
     hooks = member(data, "hooks", dict, CLAUDE_SETTINGS, {})
     entries = member(hooks, "PreToolUse", list, f"{CLAUDE_SETTINGS}: hooks", [])
     # Bash matcher only: the guard reads Bash payloads.
@@ -278,15 +257,13 @@ def with_guard(data: dict[str, Any], excludes: Excludes) -> dict[str, Any]:
     allowed = member(data, "permissions", dict, CLAUDE_SETTINGS, {})
     present = member(allowed, "ask", list, f"{CLAUDE_SETTINGS}: permissions", [])
     present += [entry for entry in ASK if entry not in present]
-    missing, stale = exclude_changes(data, excludes)
-    if missing or stale:
-        excluded = member(data, "claudeMdExcludes", list, CLAUDE_SETTINGS, [])
-        excluded[:] = [p for p in excluded if p not in stale] + missing
+    excluded = member(data, "claudeMdExcludes", list, CLAUDE_SETTINGS, [])
+    excluded += [entry for entry in excludes if entry not in excluded]
     return data
 
 
-def settings_gaps(data: dict[str, Any], excludes: Excludes) -> list[str]:
-    """Each thing with_guard would add to the settings data, change in them or remove."""
+def settings_gaps(data: dict[str, Any], excludes: list[str]) -> list[str]:
+    """Each thing with_guard would add to the settings data or change in them."""
     gaps = []
     if other_guards(data):
         gaps.append("holds the guard hook `epc guard` in another form")
@@ -300,9 +277,8 @@ def settings_gaps(data: dict[str, Any], excludes: Excludes) -> list[str]:
     allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
     present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
     gaps += [f"lacks the permissions.ask entry {entry}" for entry in ASK if entry not in present]
-    missing, stale = exclude_changes(data, excludes)
-    gaps += [f"lacks the claudeMdExcludes entry {p}" for p in missing]
-    gaps += [f"holds the stale claudeMdExcludes entry {p}" for p in stale]
+    held = data["claudeMdExcludes"] if isinstance(data.get("claudeMdExcludes"), list) else []
+    gaps += [f"lacks the claudeMdExcludes entry {entry}" for entry in excludes if entry not in held]
     return gaps
 
 
@@ -377,6 +353,7 @@ class Harness:
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
+    refused  why AGENTS.md or CLAUDE.md of the root could not be written
     """
 
     def __init__(self, workspace: layout.Workspace, source: str | Path, dry: bool = False) -> None:
@@ -384,7 +361,7 @@ class Harness:
         self.root = Path(workspace.root)
         self.copies = workspace.version != layout.MAIN
         self.tree = self.root / KIT_COPY if self.copies else self.source
-        self.changed, self.stale, self.notes = [], [], []
+        self.changed, self.stale, self.notes, self.refused = [], [], [], []
 
     def remove(self, path: Path) -> None:
         rel = self.rel(path)
@@ -605,87 +582,54 @@ class Harness:
             self.repo_entries(rel, wanted, kit)
             self.place(rel, key, wanted)
 
-    def holds_core(self) -> bool:
-        for _, primary in self.primaries():
-            if not (primary / layout.CONFIG).is_file():
-                continue
-            try:
-                found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
-            except config.ConfigError:
-                continue
-            if any(block.name == check.CORE for block in found):
-                return True
-        return False
-
-    def block_text(self, held: set[str], current: set[str]) -> str:
-        """The workspace block: the kit's text,
-        then an import of the kit's core block
-        where the AGENTS.md of no primary holding epicycle.json has it,
-        then an import of each repo's primary guide,
-        followed for a repo without epicycle.json by one of its conventions note, present or not.
-        A repo whose primary checkout is missing keeps the imports that current holds,
-        the lines of the block now.
-        Imports held, those the user's text has, are left out."""
-        source = self.source / "blocks" / f"{BLOCK}.md"
-        text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(
-            encoding="utf-8"
-        )
-        core = f"blocks/{check.CORE}.md"
-        held_core = (self.source / core).is_file()
-        imports = [f"@{self.rel(self.tree / core)}"] if held_core and not self.holds_core() else []
+    def block_text(self) -> str:
+        """The layout and the rules, then the imports of each repo's instructions,
+        and of the conventions note, present or not, of each repo without epicycle.json."""
+        parts = [
+            (self.source / "blocks" / f"{name}.md").read_text(encoding="utf-8").rstrip("\n")
+            for name in (BLOCK, check.CORE)
+        ]
+        imports, notes = [], []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
-            note = conventions_note(self.workspace, repo)
-            kit = (primary / layout.CONFIG).is_file()
-            wanted = [f"@{self.rel(path)}" for path in (guide(primary), *([] if kit else [note]))]
-            if not (primary / ".git").exists():
-                every = (primary / AGENTS_MD, primary / CLAUDE_MD, note)
-                kept = [f"@{self.rel(path)}" for path in every]
-                wanted = [line for line in kept if line in current] or wanted
-            imports += wanted
-        imports = [line for line in imports if line not in held]
-        return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
+            imports += guides(primary)
+            if not (primary / layout.CONFIG).is_file():
+                notes.append(conventions_note(self.workspace, repo))
+        lines = [f"@{self.rel(path)}" for path in imports + notes]
+        return "\n\n".join([*parts, *(["\n".join(lines)] if lines else [])])
 
     def agents_md(self) -> None:
         path = self.root / AGENTS_MD
-        if not self.writable(path):
-            return
+        if path.is_symlink():
+            raise Failure(f"the workspace's {AGENTS_MD} is a link; put a file in its place")
         lines = check.read_lines(self.root, AGENTS_MD)
-        found = [b for b in check.find_blocks(AGENTS_MD, lines) if b.name == BLOCK]
-        inside = {i for b in found for i in range(b.start, b.end + 1)}
-        held = {
-            word
-            for i, line in check.outside_code(lines)
-            if i not in inside
-            for word in line.split()
-        }
-        text = self.block_text(held, {lines[i].strip() for i in inside})
-        if not found:
-            lines = check.with_block(lines, BLOCK, text)
+        newline = newline_of(lines)
+        found = [index for index, line in enumerate(lines) if line.rstrip() == MARKER]
+        if len(found) not in (0, 2):
+            raise Failure(
+                f"the workspace's {AGENTS_MD} needs two lines `{MARKER}` or none and has {len(found)}; "
+                "put one at each end of the text that epc wrote and indent or delete any other, "
+                "or delete that text and all of them"
+            )
+        content = check.block_body(self.block_text(), newline)
+        if found:
+            lines[found[0] + 1 : found[1]] = content
         else:
-            newline = "\r\n" if lines[found[0].start].endswith("\r\n") else "\n"
-            content = check.block_body(text, newline)
-            for block in reversed(found):
-                lines = lines[: block.start + 1] + content + lines[block.end :]
+            marker = MARKER + newline
+            lines[:0] = [marker, *content, marker, *([newline] if lines else [])]
         self.write_file(path, "".join(lines))
 
     def claude_md(self) -> None:
         path = self.root / CLAUDE_MD
-        if not path.exists() and not path.is_symlink():
-            return self.write_file(path, f"@{AGENTS_MD}\n")
-        if one_file(self.root) or not self.writable(path):
+        if one_file(self.root):
             return
+        if path.is_symlink():
+            raise Failure(f"the workspace's {CLAUDE_MD} is a link; put a file in its place")
         lines = check.read_lines(self.root, CLAUDE_MD)
-        if any(check.AGENTS_IMPORT.search(line) for _, line in check.outside_code(lines)):
-            return
-        text = "".join(lines)
-        self.write_file(
-            path,
-            text
-            + ("" if not text or text.endswith("\n") else "\n")
-            + ("\n" if text.strip() else "")
-            + f"@{AGENTS_MD}\n",
-        )
+        if not imports_agents_md(lines):
+            newline = newline_of(lines)
+            lines[:0] = [f"@{AGENTS_MD}{newline}", *([newline] if lines else [])]
+            self.write_file(path, "".join(lines))
 
     def gh_shim(self) -> None:
         if self.folder(str(Path(GH_SHIM).parent)) is not None:
@@ -700,7 +644,7 @@ class Harness:
         if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is None or not self.writable(path):
             return
         text, data = read_json(path, CLAUDE_SETTINGS)
-        excludes = instruction_excludes(self.workspace)
+        excludes = task_excludes(self.root)
         data = with_guard(data, excludes)
         if self.dry and text:
             gaps = settings_gaps(json.loads(text), excludes)
@@ -771,13 +715,16 @@ class Harness:
     def write(self) -> Harness:
         self.kit_copy()
         self.links()
-        self.agents_md()
-        self.claude_md()
         self.settings()
         self.sandbox()
         self.gh_shim()
         self.ignores()
         self.vscode()
+        for write_instructions in (self.agents_md, self.claude_md):
+            try:
+                write_instructions()
+            except (config.ConfigError, layout.LayoutError) as error:
+                self.refused.append(str(error))
         return self
 
 
@@ -815,7 +762,8 @@ def alone_where_possible(root: str | Path) -> Generator[None]:
 def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
-    Nothing is written through a link; a link in a file's place is reported.
+    Nothing is written through a link; a link in a file's place is reported,
+    and one in place of AGENTS.md or CLAUDE.md is refused once all else is written.
     """
     root = Path(root).resolve()
     with alone_where_possible(root):
@@ -826,4 +774,6 @@ def write(root: str | Path) -> Harness:
     shown = {next((f for f in LINKS if rel.startswith(f"{f}/")), rel) for rel in done.changed}
     if shown:
         print(f"epc: wrote the harness at {done.root}: {', '.join(sorted(shown))}")
+    if done.refused:
+        raise Failure("; ".join(done.refused))
     return done

@@ -87,9 +87,9 @@ A workspace holds a project's repos.
 The installed `epc` runs each command and hook there, and one serves every workspace of the machine.
 The user decides which repos the workspace holds, and each repo's own setup is in use.
 The workspace links each repo's skills and agents.
-`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents, `core` block and `lib/`,
+`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents and `lib/`,
 and its file `release` names the release.
-The harness's links, the import of `core` and the `gh` shim lead there.
+The harness's links and the `gh` shim lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
 A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
 Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
@@ -104,16 +104,23 @@ an app, as `app` and `key`, over the machine's `agent.json`,
 or `account`, the GitHub login of a machine account.
 With an `account` the workspace uses no app.
 `epc` holds no token for the account: in an agent session its writes wait for the user.
-In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
-from loading a second copy of an imported repo's instructions from a checkout,
-a `SessionStart` hook of `compact` runs `epc agent compacted`,
+In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep Claude Code
+from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
+an agent there works by the primary checkout's instructions.
+A `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
-The harness removes its own stale excludes and keeps every other entry of the settings.
-The workspace's `AGENTS.md`, written by the harness,
-imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
-then each repo's `AGENTS.md`, else its `CLAUDE.md`.
-The conventions note of a repo without `epicycle.json`, `<ws>/.notes/conventions/<repo>.md`,
-which the deliver skill writes, follows them.
+`epc sync` adds a missing entry of the settings and keeps every other one.
+The workspace's `AGENTS.md` holds the kit's rules in full.
+`epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:
+the layout, the rules, then an import of each repo's instructions from its primary checkout:
+its `CLAUDE.md`, and its `AGENTS.md` unless that `CLAUDE.md` imports it or the two are one file.
+An import of the conventions note of each repo without `epicycle.json`,
+`<ws>/.notes/conventions/<repo>.md`, which the deliver skill writes, follows them.
+The text above and below the two lines is the user's.
+A file without them gets them at its top.
+`epc sync` refuses a file with one such line or more than two,
+and a link in place of the workspace's `AGENTS.md` or `CLAUDE.md`,
+unless the `CLAUDE.md` leads to the `AGENTS.md`.
 With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
 which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.

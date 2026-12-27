@@ -1,8 +1,8 @@
 ## Workspace
 
 This folder is a workspace: plain files holding a collection of repos, itself no git repository.
-Sessions open here;
-run git and the project's commands inside a checkout (`cd <folder> && …` or `git -C <folder> …`).
+Open sessions in this folder: one opened in a checkout may lack these rules.
+Run git and the project's commands inside a checkout (`cd <folder> && …` or `git -C <folder> …`).
 
 | Checkout | Path |
 | -- | -- |
@@ -14,8 +14,6 @@ run git and the project's commands inside a checkout (`cd <folder> && …` or `g
 - `.epicycle/` holds the kit's skills and `private-terms`;
   `.notes/` holds local notes, untracked.
 - `epc` works the same from anywhere here.
-- The kit's `core` block follows while no repo that uses the kit
-  holds it in its `AGENTS.md`.
-- Each repo's own `AGENTS.md`, else its `CLAUDE.md`, follows, imported from its primary checkout.
-- The conventions note of a repo without `epicycle.json`, `.notes/conventions/<repo>.md`,
-  follows its guidelines.
+- `epc sync` rewrites the text between the two `epicycle:workspace` lines;
+  write your own above or below them.
+- The instructions of each repo follow, from its primary checkout; they hold in all its checkouts.

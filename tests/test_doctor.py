@@ -352,22 +352,19 @@ class DoctorTest(KitTest):
         note.write_text("# consumer\n")
         self.assertNotIn("conventions note", self.epc(ws, "doctor", ok=None).stdout)
 
-    def test_epc_doctor_of_a_repo_without_epicycle_json_whose_primary_checkout_is_missing_names_the_missing_checkout_and_no_stale_harness(
+    def test_epc_doctor_of_a_repo_without_epicycle_json_whose_primary_checkout_is_missing_names_the_missing_checkout(
         self,
     ) -> None:
         path = self.consumer()
         ws = path.parent.parent
         git("rm", "-q", "epicycle.json", cwd=path)
         git("commit", "-qm", "chore: leave epicycle", cwd=path)
-        self.harness(path)
-        self.assertIn("\n@.notes/conventions/consumer.md\n", (ws / "AGENTS.md").read_text())
         shutil.rmtree(path)
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn(
             "epc doctor: failed: main/consumer: the primary checkout of the repo consumer is missing",
             result.stderr,
         )
-        self.assertNotIn("the harness", result.stdout + result.stderr)
 
     def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self) -> None:
         result = self.epc(self.consumer().parent.parent, "doctor")

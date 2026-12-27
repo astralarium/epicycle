@@ -42,20 +42,14 @@ def setUpModule() -> None:
     global TMP, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
     EPC = release_epc(TMP, "v0.9.0")
-    shutil.copy2(ROOT / "blocks" / "core.md", EPC.parent.parent / "blocks")
 
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-CORE_IMPORT = "@.epicycle/kit/blocks/core.md"
-HOLDS_CORE = (
-    "# app\n\n<!-- epicycle:core -->\n"
-    + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
-    + "<!-- epicycle:core -->\n"
-)
-HOLDS_VERIFY = "# app\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n"
+MARKER = "<!-- epicycle:workspace -->"
+RULES = "\n".join((ROOT / "blocks" / f"{name}.md").read_text() for name in ("workspace", "core"))
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".claude/agents/own.md": "# Own agent\n"}
 
@@ -303,7 +297,7 @@ class HarnessTest(unittest.TestCase):
         wanted = {
             path: held
             for path, held in kit.items()
-            if path.startswith(("skills/", "agents/", "lib/")) or path == "blocks/core.md"
+            if path.startswith(("skills/", "agents/", "lib/"))
         }
         wanted["release"] = (False, False, b"v0.9.0\n")
         self.assertEqual(tree(copy), wanted)
@@ -536,7 +530,6 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace(files=OWN_SKILL)
         repo_config = (ws / "main" / "app" / "epicycle.json").read_bytes()
         newer = release_epc(self.dir)
-        shutil.copy2(ROOT / "blocks" / "core.md", newer.parent.parent / "blocks")
         shutil.rmtree(newer.parent.parent / "skills" / "skill-three")
         run(newer, "sync", cwd=ws, env=self.env)
         self.assertEqual((ws / ".epicycle/kit/release").read_text(), "v0.10.0\n")
@@ -551,6 +544,8 @@ class HarnessTest(unittest.TestCase):
             "bin/epc": "#!/bin/sh\n",
             "skills/kit-skill/SKILL.md": "# Kit skill\n",
             "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
+            "blocks/workspace.md": "The kit's layout.\n",
+            "blocks/core.md": "The kit's rules.\n",
             "docs/verify/SKILL.md": "# Verify\n",
             ".claude/skills/verify": "->../../docs/verify",
         }
@@ -573,42 +568,12 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(
             (ws / harness.GH_SHIM).read_text(), harness.GH_SHIM_TEXT.format(lib="main/kit/lib")
         )
+        self.assertIn("\nThe kit's layout.\n\nThe kit's rules.\n", (ws / "AGENTS.md").read_text())
         self.assertFalse((ws / ".epicycle/kit").exists())
         with self.subTest("the gh shim where the checkout holds no code"):
             self.assert_no_gh(ws)
 
-    def test_the_workspace_agents_md_imports_each_repos_agents_md_whether_its_primary_holds_one_or_not(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        main = ws / "main" / "app"
-        git("rm", "-q", "AGENTS.md", cwd=main)
-        git("commit", "-qm", "chore: drop AGENTS.md", cwd=main)
-        self.write(ws)
-        self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
-        git("revert", "--no-edit", "HEAD", cwd=main)
-        workspace = config.load_workspace(ws)
-        with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
-            stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
-        # The settings gain the returned file's exclude; AGENTS.md stays as it is.
-        self.assertEqual([line for line in stale if "claudeMdExcludes" not in line], [])
-
-    def test_the_workspaces_agents_md_imports_no_core_block_beside_a_repo_whose_agents_md_holds_it(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CORE}), cwd=ws)
-        agents = (ws / "AGENTS.md").read_text()
-        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
-        self.assertNotIn("core.md", agents)
-
-    def test_the_workspace_keeps_its_core_block(self) -> None:
-        ws = self.workspace()
-        files = {"AGENTS.md": HOLDS_CORE, "epicycle.json": None}
-        self.epc("repo", "add", self.remote("lib", files=files), cwd=ws)
-        self.assertIn(CORE_IMPORT, (ws / "AGENTS.md").read_text())
-
-    def test_the_workspaces_agents_md_imports_the_guide_and_note_of_a_repo_without_epicycle_json(
+    def test_the_workspaces_agents_md_has_the_rules_then_each_repos_instructions_then_the_notes_of_repos_without_epicycle_json(
         self,
     ) -> None:
         ws = self.workspace()
@@ -619,32 +584,17 @@ class HarnessTest(unittest.TestCase):
         ):
             files = {"epicycle.json": None, **files}
             self.epc("repo", "add", self.remote(name, files=files), cwd=ws)
-        self.assertIn(
-            "\n@main/app/AGENTS.md\n"
-            "@main/lib/AGENTS.md\n@.notes/conventions/lib.md\n"
-            "@main/web/CLAUDE.md\n@.notes/conventions/web.md\n"
-            "@main/docs/AGENTS.md\n@.notes/conventions/docs.md\n",
+        self.assertEqual(
             (ws / "AGENTS.md").read_text(),
+            f"{MARKER}\n\n{RULES}\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n"
+            "@main/web/CLAUDE.md\n@main/docs/CLAUDE.md\n@.notes/conventions/lib.md\n"
+            f"@.notes/conventions/web.md\n@.notes/conventions/docs.md\n\n{MARKER}\n",
         )
         workspace = config.load_workspace(ws)
         with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
             self.assertEqual(
                 harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, []
             )
-
-    def test_the_workspaces_agents_md_imports_no_note_for_a_repo_holding_epicycle_json(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        self.epc("repo", "add", self.remote("lib"), cwd=ws)
-        added = (ws / "AGENTS.md").read_text()
-        shutil.rmtree(ws / "main" / "lib")
-        self.write(ws)
-        installed = (ws / "AGENTS.md").read_text()
-        for state, agents in (("added", added), ("its primary checkout missing", installed)):
-            with self.subTest(state):
-                self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
-                self.assertNotIn("@.notes/", agents)
 
     def test_epc_sync_puts_a_repo_to_use_once_its_default_branch_holds_epicycle_json(
         self,
@@ -666,22 +616,6 @@ class HarnessTest(unittest.TestCase):
         agents = (ws / "AGENTS.md").read_text()
         self.assertIn("\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("@.notes/", agents)
-
-    def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self) -> None:
-        ws = self.workspace()
-        self.assertIn(CORE_IMPORT, (ws / "AGENTS.md").read_text())
-        source = self.dir / "app-source"
-        (source / "AGENTS.md").write_text(HOLDS_CORE)
-        git(
-            "commit",
-            "-qam",
-            "docs: take the core block",
-            cwd=source,
-        )
-        git("push", "-q", self.dir / "app.git", "main", cwd=source)
-        self.epc("sync", cwd=ws)
-        self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CORE)
-        self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
 
     def test_a_second_write_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
         self,
@@ -795,8 +729,6 @@ class HarnessTest(unittest.TestCase):
         (ws / "mine").mkdir()
         shutil.rmtree(ws / ".claude/skills")
         (ws / ".claude/skills").symlink_to("../mine")
-        (ws / "AGENTS.md").unlink()
-        (ws / "AGENTS.md").symlink_to("main/app/AGENTS.md")
         (ws / ".gitignore").unlink()
         (ws / ".gitignore").symlink_to("main/app/.gitignore")
         out = self.write(ws)
@@ -816,10 +748,76 @@ class HarnessTest(unittest.TestCase):
         with self.subTest("nothing written through a link"):
             self.assertEqual(snapshot(main), before)
             self.assertEqual(git("status", "--porcelain", cwd=main), "")
-        for rel in ("AGENTS.md", ".gitignore", ".claude"):
+        for rel in (".gitignore", ".claude"):
             with self.subTest(f"{rel} is a link"):
                 self.assertTrue((ws / rel).is_symlink())
                 self.assertIn(f"epc: {rel} is a link", out)
+
+    def test_epc_sync_refuses_a_file_of_instructions_by_name_leaves_it_and_does_all_else(
+        self,
+    ) -> None:
+        ws = self.workspace()
+        mine = ws / "mine.md"
+        settings = ws / harness.CLAUDE_SETTINGS
+        skill = ws / ".claude/skills/skill-one"
+        for rel, target in (
+            ("AGENTS.md", None),
+            ("AGENTS.md", "mine.md"),
+            ("CLAUDE.md", "mine.md"),
+        ):
+            with self.subTest(rel, target=target):
+                path = ws / rel
+                held = path.read_bytes()
+                mine.write_text(f"# Mine\n{MARKER}\n")
+                path.unlink()
+                if target:
+                    path.symlink_to(target)
+                else:
+                    path.write_bytes(mine.read_bytes())
+                settings.unlink()
+                skill.unlink()
+                refused = {}
+                for command in ("doctor", "sync"):
+                    result = run(
+                        sys.executable, "-B", EPC, command, cwd=ws, env=self.env, check=False
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"the harness: the workspace's {rel} ", result.stderr)
+                    refused[command] = result
+                for lacking in (".claude/settings.json", ".claude/skills/skill-one"):
+                    self.assertIn(f"the harness's {lacking} is missing", refused["doctor"].stderr)
+                self.assertIn(
+                    f"wrote the harness at {ws}: .claude/settings.json, .claude/skills\n",
+                    refused["sync"].stdout,
+                )
+                self.assertTrue(skill.is_symlink())
+                self.assertEqual(path.is_symlink(), target is not None)
+                self.assertEqual(path.read_text(), f"# Mine\n{MARKER}\n")
+                self.assertTrue(
+                    harness.has_hook(
+                        json.loads(settings.read_text()), "PreToolUse", harness.GUARD, "Bash"
+                    )
+                )
+                path.unlink()
+                path.write_bytes(held)
+        with self.subTest("a CLAUDE.md that links to the AGENTS.md"):
+            (ws / "CLAUDE.md").unlink()
+            (ws / "CLAUDE.md").symlink_to("AGENTS.md")
+            self.epc("sync", cwd=ws)
+            self.assertEqual(os.readlink(ws / "CLAUDE.md"), "AGENTS.md")
+
+    def test_epc_sync_imports_the_agents_md_that_a_repo_gains_beside_its_claude_md(self) -> None:
+        ws = self.workspace(files={"AGENTS.md": None, "CLAUDE.md": "# app\n"})
+        self.assertIn("\n\n@main/app/CLAUDE.md\n\n", (ws / "AGENTS.md").read_text())
+        source = self.dir / "app-source"
+        (source / "AGENTS.md").write_text("# More\n")
+        git("add", "AGENTS.md", cwd=source)
+        git("commit", "-qm", "docs: add AGENTS.md", cwd=source)
+        git("push", "-q", self.dir / "app.git", "main", cwd=source)
+        self.epc("sync", cwd=ws)
+        self.assertIn(
+            "\n\n@main/app/CLAUDE.md\n@main/app/AGENTS.md\n\n", (ws / "AGENTS.md").read_text()
+        )
 
     def test_epc_sync_replaces_the_kits_guard_hook_of_another_form(
         self,
@@ -867,21 +865,10 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         self.assertEqual((ws / "AGENTS.md").read_text(), agents)
 
-    def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self) -> None:
-        ws = self.workspace()
-        agents = (ws / "AGENTS.md").read_text()
-        (ws / "AGENTS.md").write_text("# Mine\n\n@main/app/AGENTS.md\n\n" + agents)
-        self.write(ws)
-        text = (ws / "AGENTS.md").read_text()
-        self.assertEqual(text.count("@main/app/AGENTS.md"), 1)
-        self.assertTrue(
-            text.startswith("# Mine\n\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->")
-        )
-
-    def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_the_core_block(
+    def test_a_fresh_workspace_asks_before_config_edits_and_hides_tasks(
         self,
     ) -> None:
-        ws = self.workspace(files={"AGENTS.md": HOLDS_VERIFY})
+        ws = self.workspace()
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         with self.subTest(
             "asks before an edit of the kit's files and the agent settings, and before the command that adds a repo"
@@ -905,11 +892,8 @@ class HarnessTest(unittest.TestCase):
             vscode = json.loads((ws / ".vscode/settings.json").read_text())
             self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
             self.assertEqual(vscode["git.repositoryScanMaxDepth"], 3)
-        with self.subTest("AGENTS.md imports the core block"):
-            self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
-            self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
 
-    def test_epc_doctor_names_a_removed_ask_entry_and_a_stale_exclude_which_epc_sync_repairs(
+    def test_epc_doctor_names_a_removed_ask_entry_and_exclude_which_epc_sync_adds_beside_the_users_own(
         self,
     ) -> None:
         ws = self.workspace()
@@ -918,23 +902,19 @@ class HarnessTest(unittest.TestCase):
         entry = "Edit(/**/epicycle.json)"
         settings["permissions"]["ask"].remove(entry)
         excludes = settings["claudeMdExcludes"]
-        stale = f"{ws}/main/gone/CLAUDE.md"
-        # The kit writes neither form.
-        mine = [f"{ws}/main/*/CLAUDE.md", f"{ws}/main/app/AGENTS.md"]
-        settings["claudeMdExcludes"] = [stale, *mine, *excludes]
+        mine = [f"{ws}/main/app/CLAUDE.md", "/elsewhere/CLAUDE.md"]
+        settings["claudeMdExcludes"] = [*mine, excludes[1]]
         path.write_text(json.dumps(settings))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(
             f".claude/settings.json lacks the permissions.ask entry {entry}; run `epc sync`",
             doctor.stderr,
         )
-        self.assertIn(f"claudeMdExcludes entry {stale}; ", doctor.stderr)
-        for path_kept in mine:
-            self.assertNotIn(f"{path_kept}; ", doctor.stderr)
+        self.assertIn(f"lacks the claudeMdExcludes entry {excludes[0]}; ", doctor.stderr)
         self.write(ws)
         settings = json.loads(path.read_text())
         self.assertIn(entry, settings["permissions"]["ask"])
-        self.assertEqual(settings["claudeMdExcludes"], [*mine, *excludes])
+        self.assertEqual(settings["claudeMdExcludes"], [*mine, excludes[1], excludes[0]])
 
     def test_the_harness_writes_the_gh_shim_and_the_session_hooks_and_instruction_excludes(
         self,
@@ -960,7 +940,7 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertEqual(
             settings["claudeMdExcludes"],
-            harness.instruction_excludes(layout.read_workspace(ws))[0],
+            harness.task_excludes(ws),
         )
         exports = self.dir / "session.env"
         for app in ({}, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
@@ -1039,74 +1019,127 @@ def matches(pattern: str, path: str) -> bool:
     return re.fullmatch(regex, path) is not None
 
 
-class InstructionExcludesTest(unittest.TestCase):
-    def test_the_excludes_name_each_second_copy_of_an_imported_repos_instructions(self) -> None:
-        # A root holding a glob's characters.
-        root = Path(tempfile.mkdtemp(dir=TMP, prefix="ws (1) [a]*."))
-        primaries = {
-            "app": {"AGENTS.md": "# app\n", "CLAUDE.md": "@AGENTS.md\n"},
-            "lone": {"AGENTS.md": "# lone\n"},
-            "old": {"CLAUDE.md": "# old\n"},
-            "own": {"AGENTS.md": "# own\n", "CLAUDE.md": "@AGENTS.md\nMore.\n"},
-        }
-        for repo, files in primaries.items():
-            (root / "main" / repo).mkdir(parents=True)
-            for name, text in files.items():
-                (root / "main" / repo / name).write_text(text)
-        (root / "main/linked").mkdir()
-        (root / "main/linked/AGENTS.md").write_text("# linked\n")
-        (root / "main/linked/CLAUDE.md").symlink_to("AGENTS.md")
-        workspace = layout.Workspace(root, dict.fromkeys([*primaries, "linked", "absent"], {}))
-        excludes, _ = harness.instruction_excludes(workspace)
-        cases = {
-            "main/app/CLAUDE.md": True,
-            ".tasks/feat/topic/app-7.2/app/CLAUDE.md": True,
-            ".tasks/fix/later-branch/app-7.2/app/CLAUDE.md": True,
-            ".tasks/feat/topic/lone-7.2/app/CLAUDE.md": True,  # a peer beside another repo's task
-            ".tasks/feat/topic/lone-7.2/lone/AGENTS.md": True,
-            ".tasks/feat/topic/old-7.2/old/CLAUDE.md": True,
-            # A link to AGENTS.md is a copy, but in the primary it leads to the import.
-            ".tasks/feat/topic/linked-7.2/linked/CLAUDE.md": True,
-            "main/linked/CLAUDE.md": False,
-            # The workspace's AGENTS.md imports these.
-            "main/app/AGENTS.md": False,
-            "main/lone/AGENTS.md": False,
-            "main/old/CLAUDE.md": False,
-            # A CLAUDE.md with text of its own is no copy.
-            "main/own/CLAUDE.md": False,
-            ".tasks/feat/topic/own-7.2/own/CLAUDE.md": False,
-            "feat/topic/app/CLAUDE.md": False,
-            ".tasks/feat/topic/app-7.2/app/AGENTS.md": False,
-            "CLAUDE.md": False,
-            "AGENTS.md": False,
-            "main/app/packages/x/CLAUDE.md": False,
-            "main/app/app/CLAUDE.md": False,
-            "main/app/packages/app/CLAUDE.md": False,
-            ".tasks/feat/topic/app-7.2/app/app/CLAUDE.md": False,
-            ".tasks/feat/topic/app-7.2/app/packages/app/CLAUDE.md": False,
-            "main/other/CLAUDE.md": False,
-            "main/absent/CLAUDE.md": False,
-        }
-        for rel, excluded in cases.items():
-            with self.subTest(rel):
-                path = f"{root.as_posix()}/{rel}"
-                self.assertEqual(any(matches(p, path) for p in excludes), excluded)
+class InstructionsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(dir=TMP))
+        self.agents = self.root / "AGENTS.md"
 
-    def test_no_exclude_is_wanted_where_a_link_keeps_the_imports_out_of_the_workspaces_files(
+    def sync(self) -> list[str]:
+        """Writes the AGENTS.md of a workspace of the repo app; returns the paths changed."""
+        made = harness.Harness(layout.Workspace(self.root, {"app": {}}), ROOT)
+        made.agents_md()
+        return made.changed
+
+    def test_the_generated_text_goes_between_the_markers_and_the_users_text_stays(self) -> None:
+        self.sync()
+        text = self.agents.read_text()
+        former = f"{MARKER}\nformer\n{MARKER}"
+        quoted = f"Between `{MARKER}` lines:\n\n    {MARKER}\n"
+        listed = "- ```sh\n  make test\n  ```\n"
+        for name, before, after in (
+            ("an empty file", "", text),
+            ("no newline at the end", "# Mine", f"{text}\n# Mine"),
+            ("CRLF", "# Mine\r\n", text.replace("\n", "\r\n") + "\r\n# Mine\r\n"),
+            ("quoted markers", quoted, f"{text}\n{quoted}"),
+            ("an open code block", "```\nx", f"{text}\n```\nx"),
+            (
+                "a pair below a code block of a list and quoted markers",
+                f"{listed}{quoted}{former}\n\n\n- mine \n{quoted}~~~\n",
+                f"{listed}{quoted}{text}\n\n- mine \n{quoted}~~~\n",
+            ),
+            ("a pair at the end", f"mine\n{former}", f"mine\n{text.removesuffix(chr(10))}"),
+        ):
+            with self.subTest(name):
+                self.agents.write_bytes(before.encode())
+                self.sync()
+                self.assertEqual(self.agents.read_bytes().decode(), after)
+                self.assertEqual(self.sync(), [])
+
+    def test_another_count_of_markers_is_refused_by_the_files_name_and_the_file_stays(
         self,
     ) -> None:
-        for name, target, wanted in (
-            ("AGENTS.md", "mine.md", False),
-            ("CLAUDE.md", "mine.md", False),
-            ("CLAUDE.md", "AGENTS.md", True),
+        line = f"{MARKER}\n"
+        for count, text in (
+            (1, f"# Mine\n{line}rules\n"),
+            (3, f"{line}rules\n{line}```\n{line}```\n"),
         ):
-            with self.subTest(f"{name} -> {target}"):
-                root = Path(tempfile.mkdtemp(dir=TMP))
-                (root / "main/app").mkdir(parents=True)
-                (root / "main/app/AGENTS.md").write_text("# app\n")
-                (root / name).symlink_to(target)
-                excludes, _ = harness.instruction_excludes(layout.Workspace(root, {"app": {}}))
-                self.assertEqual(bool(excludes), wanted)
+            with self.subTest(text):
+                self.agents.write_text(text)
+                with self.assertRaisesRegex(
+                    harness.Failure, rf"workspace's AGENTS\.md .*has {count};"
+                ):
+                    self.sync()
+                self.assertEqual(self.agents.read_text(), text)
+
+    def test_the_workspaces_claude_md_gets_its_import_once_at_its_top(self) -> None:
+        claude = self.root / "CLAUDE.md"
+        for name, before, after in (
+            ("no file", None, "@AGENTS.md\n"),
+            ("an import", "# Mine\n@./AGENTS.md\n", "# Mine\n@./AGENTS.md\n"),
+            ("an open code block", "# Mine\n```\nx", "@AGENTS.md\n\n# Mine\n```\nx"),
+            ("CRLF", "# Mine\r\n", "@AGENTS.md\r\n\r\n# Mine\r\n"),
+            ("a code span", "`cat @AGENTS.md x`\n", "@AGENTS.md\n\n`cat @AGENTS.md x`\n"),
+        ):
+            with self.subTest(name):
+                claude.unlink(missing_ok=True)
+                if before is not None:
+                    claude.write_bytes(before.encode())
+                for _ in range(2):
+                    harness.Harness(layout.Workspace(self.root, {}), ROOT).claude_md()
+                    self.assertEqual(claude.read_bytes().decode(), after)
+
+    def test_a_repos_instructions_are_imported_once_each(self) -> None:
+        own, imports = "# Own\n", "Read this.\n@AGENTS.md\n"
+        for name, files, wanted in (
+            ("only CLAUDE.md", {"CLAUDE.md": own}, ["CLAUDE.md"]),
+            ("only AGENTS.md", {"AGENTS.md": own}, ["AGENTS.md"]),
+            ("both", {"CLAUDE.md": own, "AGENTS.md": own}, ["CLAUDE.md", "AGENTS.md"]),
+            ("an import", {"CLAUDE.md": imports, "AGENTS.md": own}, ["CLAUDE.md"]),
+            (
+                "an import in a code block",
+                {"CLAUDE.md": f"```\n{imports}```\n", "AGENTS.md": own},
+                ["CLAUDE.md", "AGENTS.md"],
+            ),
+            (
+                "a mention in a code span",
+                {"CLAUDE.md": "No `cat @AGENTS.md now`.\n", "AGENTS.md": own},
+                ["CLAUDE.md", "AGENTS.md"],
+            ),
+            (
+                "an import commented out",
+                {"CLAUDE.md": "<!-- @AGENTS.md -->\n", "AGENTS.md": own},
+                ["CLAUDE.md", "AGENTS.md"],
+            ),
+            ("CLAUDE.md a link", {"CLAUDE.md": "->AGENTS.md", "AGENTS.md": own}, ["CLAUDE.md"]),
+            ("AGENTS.md a link", {"CLAUDE.md": own, "AGENTS.md": "->CLAUDE.md"}, ["CLAUDE.md"]),
+            ("neither", {}, ["AGENTS.md"]),
+        ):
+            with self.subTest(name):
+                primary = Path(tempfile.mkdtemp(dir=TMP))
+                for rel, text in files.items():
+                    if text.startswith("->"):
+                        (primary / rel).symlink_to(text[2:])
+                    else:
+                        (primary / rel).write_text(text)
+                self.assertEqual(harness.guides(primary), [primary / rel for rel in wanted])
+        self.assertEqual(harness.guides(self.root / "gone"), [self.root / "gone/AGENTS.md"])
+
+    def test_the_excludes_match_both_files_at_the_root_of_a_task_worktree_alone(self) -> None:
+        root = Path("/work/ws (1) [a]*.{b}?")
+        excludes = harness.task_excludes(root)
+        for folder, excluded in (
+            (".tasks/feat/topic/app-7.2/app", True),
+            (".tasks/feat/topic/app-7.2/peer", True),
+            (".tasks/feat/topic/app-7.2/app/packages/x", False),
+            ("main/app", False),
+            ("main/app/packages/x", False),
+            ("feat/topic/app", False),
+            (".", False),
+        ):
+            for name in ("CLAUDE.md", "AGENTS.md"):
+                with self.subTest(folder=folder, name=name):
+                    path = (root / folder / name).as_posix()
+                    self.assertEqual(any(matches(p, path) for p in excludes), excluded)
 
 
 if __name__ == "__main__":

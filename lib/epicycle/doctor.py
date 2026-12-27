@@ -636,6 +636,7 @@ def workspace_doctor(
     try:
         dry = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write()
         problems += [f"the harness's {stale}; run `epc sync`" for stale in dry.stale]
+        problems += [f"the harness: {refusal}" for refusal in dry.refused]
         notices += [
             (getattr(note, "kind", style.NOTE), f"the harness: {note}") for note in dry.notes
         ]

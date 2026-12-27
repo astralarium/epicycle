@@ -287,11 +287,7 @@ class CoreBlockTest(unittest.TestCase):
             f"run `epc install` in a task worktree of {path.name}",
             result.stderr,
         )
-        self.assertIn(
-            "epc doctor: failed: the harness's AGENTS.md differs from what the harness writes",
-            result.stderr,
-        )
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
         (path / "AGENTS.md").unlink()
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(

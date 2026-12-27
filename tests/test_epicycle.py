@@ -203,7 +203,8 @@ def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "
             copy_tree(kit / name, release / name)
         for name in ("bin", "lib"):
             copy_tree(ROOT / name, release / name)
-        shutil.copy2(ROOT / "blocks" / "workspace.md", release / "blocks")
+        for name in ("workspace.md", "core.md"):
+            shutil.copy2(ROOT / "blocks" / name, release / "blocks")
         (release / launcher.RELEASES).write_text(json.dumps([{"version": version, "notes": ""}]))
     return release / "bin" / "epc"
 
@@ -352,7 +353,8 @@ class EpicycleTest(KitTest):
             block(agents, "block-one"),
             "\n" + (FIXTURES / "kit/blocks/block-one.md").read_text() + "\n",
         )
-        self.assertEqual(without_blocks(agents), before)
+        core = "<!-- epicycle:core -->\n"
+        self.assertEqual(without_blocks(agents).replace(f"{core}{core}\n", ""), before)
         self.assertEqual((self.minimum(path), self.minimum(primary)), ("v0.9.0", None))
         self.assertEqual((path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
         self.assertEqual(

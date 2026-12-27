@@ -213,7 +213,7 @@ def finish(root: str | Path) -> int:
     """Completes the workspace at root around its primary checkouts:
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
     then runs each present primary's setup and makes origin gh's default repo;
-    a failing setup raises Failure once every setup has run."""
+    what failed raises Failure once every setup has run."""
     workspace = config.load_workspace(Path(root).resolve())
     primaries = {
         repo: layout.path(workspace, repo)
@@ -221,7 +221,10 @@ def finish(root: str | Path) -> int:
         if (layout.path(workspace, repo) / ".git").exists()
     }
     failed = write_hooks(workspace)
-    harness.write(workspace.root)
+    try:
+        harness.write(workspace.root)
+    except (config.ConfigError, layout.LayoutError) as error:
+        failed.append(f"the harness: {error}")
     for repo, primary in primaries.items():
         try:
             setup(workspace, repo, primary)
