@@ -2103,7 +2103,7 @@ def commit_merge(
     git_in = f"git -C {shlex.quote(str(checkout))}"
     fix = (
         f"take it out of the files in {checkout}, or out of the message, then run "
-        f"`{git_in} add -A && {git_in} commit --amend -m {tracking.MESSAGE}`"
+        f"`{git_in} add -A && {git_in} commit --amend --reset-author -m {tracking.MESSAGE}`"
     )
     # The merge sits on the head a rewrite replaces, so it is dropped and made again.
     check_private(
