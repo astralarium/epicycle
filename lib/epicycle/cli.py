@@ -77,7 +77,7 @@ write the kit's git hooks and the harness,
 remove merged feature folders.
 It deletes `<ws>/.notes/<repo>-<n>/` once issue or PR `<n>` is closed or merged.
 A fork's refused sync prints one note.
-A feature or patch whose base merged moves to that base's own base,
+A branch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
 Sync writes nothing else on the host: it names each task line, PR, PR base, issue,
@@ -115,6 +115,9 @@ FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joini
 A local branch that start or take began in this workspace resumes.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
+A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"
+with the task `#<n>.1`, in each repo named.
+A rerun completes the issue; start refuses a branch whose issue has another title.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
 With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
 the sessions of one workspace, as `<login>/<id>`.
@@ -127,6 +130,7 @@ other repos joining as peers.
 Take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
 It takes a local branch whose commits origin's holds, and refuses one diverged from origin's.
 It refuses a branch no origin holds, unless an orchestrator owns it.
+A branch without a feature issue takes --title, as in epc feature start.
 With the agents' app, take writes this workspace's orchestrator into the feature issue's Owner line,
 another orchestrator's line included.
 Where the line goes unread or unwritten, it refuses and names the rerun."""
@@ -137,7 +141,7 @@ Where a check.feature is named, the merge holds the check turn from its build to
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so --continue works after the base's branch goes.
-A held base whose feature merged gives way to that feature's base.
+A held base whose PR merged gives way to that PR's base.
 So does a base that holds the commits of its own squash-merged PR, to the default branch.
 A branch holding the commits of its own squash-merged PR refuses, as <branch> or as <base>:
 new work takes a new branch, and reverted work the Revert button of the PR that reverted it.
@@ -150,7 +154,6 @@ Where the repo's own epicycle.json names that check, a head holding the files of
 from this command, a finish or epc feature merge --continue, runs nothing and is recorded."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
 A <task> here holds `#`: `<n>.<k>` alone names a branch, and so does an existing branch's name.
-A patch's `<repo>#0.1` takes its <branch>.
 A task not yet finished has its line set back to Planned.
 Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
 TASK_ADD = """Add a Planned task after the --after task, else last.
@@ -167,8 +170,7 @@ A Planned task waits until each task its section's `- **Waits for**:` names is f
 and its feature branch holds each one's work, where a branch of its stack holds it.
 With the agents' app, start refuses a feature whose Owner line names another orchestrator,
 one whose issue holds no Owner line
-and a task In progress whose task branch the workspace lacks.
-A patch's `<repo>#0.1` takes its <branch>."""
+and a task In progress whose task branch the workspace lacks."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
 as one checked commit with `Task: #<n>.<k>`.
 Where the task's checkout names a check.feature, finish holds the check turn from its build to its push.
@@ -182,19 +184,12 @@ or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS.
 In an agent session (EPICYCLE_AGENT) without the app,
-finish commits locally, leaves the push and host steps for a rerun, and exits 1.
-A patch's `<repo>#0.1` takes its <branch>.
-The first finish opens the PR with --file's sections, as pr body writes them,
-and --epic's Epic line."""
+finish commits locally, leaves the push and host steps for a rerun, and exits 1."""
 TASK_CANCEL = """Drop the task folder and branch with their work, strike the task's line,
-`Cancelled: <reason>`, and drop its section.
-A patch's `<repo>#0.1` takes its <branch>.
-Cancelling a patch drops it and comments the reason on its PR, closed unmerged."""
+`Cancelled: <reason>`, and drop its section."""
 TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
 range since its last review round, rulings and Decisions of its feature and epic.
-For a finished task, print its commit.
-For a patch, print its PR and the Decisions of the epic the PR names.
-A patch's `<repo>#0.1` takes its <branch>."""
+For a finished task, print its commit."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble.
 With the agents' app, the name this workspace takes in an Owner line comes first,
@@ -208,20 +203,20 @@ epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 Last, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
 It writes nothing.
 A host or an origin left unread refuses."""
-WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
-or to the --pr PRs.
+WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues.
 Print a line per change, each author labelled with its trust level,
 the checks that finish on a ready PR, and those that fail on a draft of this workspace;
 name a PR conflicting with its base, where its head holds no check,
 with the epc feature merge to run;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
-With the agents' app, and --pr PRs aside:
+With the agents' app:
 This workspace's issues and PRs show what others change.
 What one of its features builds on shows every change.
 Another orchestrator's shows only a PR's merge or close.
-A patch held elsewhere shows its merge or close and the user's comments and reviews.
-`owner <name>` says an Owner line stopped naming this workspace.
+`owner <name>` says an Owner line stopped naming this workspace,
+`title edited` and `description edited` that a person of the core level
+edited the text of a PR or of a core author's issue.
 It writes nothing: no epc sync, no checkout."""
 AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
 Polls as epc watch does and plans again after each step and each change on the host or a branch.
@@ -241,69 +236,71 @@ VIEW = """Print {noun} with its comments{reviews}, each author labelled with its
 core (the user, writers and bots of their apps;
 in a repo the workspace does not list, the user and the agents' app alone),
 team (the repo's other members and collaborators) or community (everyone else).
-Team and community text is fenced.{ids}"""
-NEEDS = """Raise an item on {noun} for the user, or check one off.
+Team and community text is fenced.{more}"""
+NEEDS = """Raise an item on an issue for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text>.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
-and leaves the assignment; a ready PR refuses: run epc pr draft first.
+and leaves the assignment; it refuses while the issue's PR is ready: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
 --done checks the item and unassigns the user at the last one.
-An <answer> first writes the Decision <name> on a feature PR's issue."""
+An <answer> first writes the Decision <name>."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last."""
 READY = """Mark the PR ready to merge while its checks run,
 its issue In review, and request the user's review where another opened it.
 Ready fetches origin first.
 A draft holding another open PR's commits, or whose base is its branch, stays a draft:
-Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
-A ready PR has no Needs attention: ready removes the section with all text in it.
+its issue's Needs attention gets `Ready once #<n> merges`,
+and epc autopilot marks the PR after the merge.
 Ready refuses
-in a repo holding epicycle.json, a title with ` (#<n>)` and description
+for a draft in a repo holding epicycle.json, a title with ` (#<n>)` and description
 that fail the commit-message check,
 there, a title without `!` where a commit of the feature is breaking,
 there, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own squash-merged PR,
 a base besides the default without an open PR,
 a failed check,
+a PR without its one open issue,
+a task of that issue neither finished nor cancelled,
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
 a head lacking the squash commit of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
-an unchecked item,
+an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
 a head commit with a marked block that differs from the pinned kit's,
-no feature review,
+no feature review, for which a feature of one task takes its task's review:
+by two reviewers for a breaking commit and, in a draft, for a breaking title;
+for a draft, this checkout holds the commit read,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
 and a commit, other than a clean base merge, that no recorded round read
-and no ruling of its round names;
-a task whose reviewed commit this checkout lacks passes.
+and no ruling of its round names.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
-Needs attention returns, ending with `- Nothing: agents are working`,
-the user is unassigned, the user's review request is removed where the host allows it,
-and the feature issue's status turns In progress.
+the user's review request is removed where the host allows it,
+and the feature issue's status turns In progress and loses its `Ready once` lines.
 A host refusing drafts gets the draft prefix on the title.
-A draft PR loses its `Ready once` lines;
-a merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
+A merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
 REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
 and print the reply's URL.
 Takes the reply's <text> or --file <file>.
 The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
 A reply to a reply goes to the thread's first comment."""
-EDIT = """Replace one passage of the issue's body: the text of --old with that of --new.
-Read the body with `gh issue view <issue> --json body --jq .body` and copy --old from it.
-The body must hold --old once.
-Where --new contains --old, a body already holding --new refuses, a rerun included.
-An empty --old gives --new to an issue without text.
+EDIT = """Replace one passage of {text}: the text of --old with that of --new.
+Read it with `{read}` and copy --old from it.
+It must hold --old once.
+Where --new contains --old, a text already holding --new refuses, a rerun included.
+An empty --old gives --new to an empty body.
 An empty --new drops the passage.
 Each file's final newline is left out.
-Files differing only in trailing whitespace refuse.
-A PR takes `epc pr body`."""
-BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
-`- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
+Files differing only in trailing whitespace refuse."""
+EDIT_PULL = """
+--title replaces the whole title in place of a passage; <old> is the title as it is.
+Edit takes a draft with its one open issue: a ready PR takes `epc pr draft` first.
+A `Draft: ` that opens the title of a draft stays."""
 REVIEW_RECORD = """Record a round in one comment.
-A feature's goes on its PR; an epic's on its issue.
+A feature's or an epic's goes on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
@@ -327,7 +324,7 @@ as the epic's last sub-issue or ahead of --before.
 A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
 the issue gains the Epic line, Needs attention and a Planned task line for each section,
 and collapses its Decisions and each task section.
-Takes an <epic> or --backlog, and files or --pr.
+Takes an <epic> or --backlog, and files.
 The issue's number fills its task ids #N.<k> and the Base of a later file naming its branch
 in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
@@ -336,9 +333,6 @@ a branch is `<type>/<slug>`.
 Where another orchestrator leads the epic, or none does, add names the lead
 and leaves the epic's lists as they are.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
---pr opens the feature issue of a patch's open PR,
-its task `#<n>.1` finished at the PR's commit, holding the PR's Decisions;
-the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
 its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins
@@ -354,6 +348,8 @@ With the agents' app it refuses another orchestrator's feature,
 and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
+Where another open issue names the branch, it closes this issue alone,
+and refuses while a task folder of this issue stands.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
 its Base then the default branch.
 It refuses an open PR and, with the agents' app, another orchestrator's feature."""
@@ -363,7 +359,7 @@ and its status.
 Needs attention names a quiet feature with its owner and the date of its last change:
 another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
 Status: In progress at a first task, Backlog features Todo.
-Done, closing it, once each feature is done or dropped, one merged and no patch open,
+Done, closing it, once each feature is done or dropped, one of them merged,
 its milestones hold no other open issue and its Needs attention no unchecked item.
 A close or reopen the host refuses exits 1.
 It refuses an issue no milestone names as its epic.
@@ -543,7 +539,8 @@ class Command:
 
     def __init__(self, parser: Parser) -> None:
         self._parser = parser
-        # The destinations of the arguments holding host text -> (name in a message, kind).
+        # The destinations of the arguments holding host text -> (name in a message, kind):
+        # text, file or held as below, titles for the title as it is and the one in its place.
         self.given: dict[str, tuple[str, str]] = {}
 
     def argument(self, *names: str, help: str, given: str = "", **options: Any) -> None:
@@ -634,6 +631,15 @@ def since_time(text: str) -> str:
 
 def repo_option(command: Command, help: str) -> None:
     command.argument("-R", "--repo", metavar="<owner>/<repo>", help=help)
+
+
+def passage_options(command: Command, required: bool) -> None:
+    command.held(
+        "--old", required=required, metavar="<file>", help="a file with the passage as it is"
+    )
+    command.file(
+        "--new", required=required, metavar="<file>", help="a file with the text in its place"
+    )
 
 
 def run_doctor(args: argparse.Namespace) -> int:
@@ -802,7 +808,14 @@ def parser() -> Root:
             summary,
             description,
             run=lambda a, take=take: epicycle.feature.start(
-                a.branch, a.repos, a.base, a.peers, take=take
+                a.branch,
+                a.repos,
+                a.base,
+                a.peers,
+                take=take,
+                title=a.title,
+                epic=a.epic,
+                section=a.file,
             ),
         )
         command.argument(
@@ -827,6 +840,17 @@ def parser() -> Root:
         )
         command.argument(
             "--peers", metavar="<name>,…|none", help="the repos joining as peers; default: all"
+        )
+        command.text(
+            "--title", metavar="<title>", help="open the branch's feature issue, of one task"
+        )
+        command.argument(
+            "--epic",
+            metavar="<epic>",
+            help="with --title: the epic the issue joins last; default: the backlog",
+        )
+        command.file(
+            "--file", metavar="<section>", help="with --title: a file with the task's section"
         )
     command = add_command(
         actions,
@@ -892,7 +916,7 @@ def parser() -> Root:
         "names",
         nargs="+",
         metavar="<branch>|<task>",
-        help="feature branches, or a task and, for a patch's task, its branch",
+        help="feature branches, or a task",
     )
     add_command(
         actions,
@@ -904,7 +928,6 @@ def parser() -> Root:
     )
     actions = add_group(top, "task", "Tasks of a feature issue")
     task_help = "the task, `<repo>#<n>.<k>`"
-    branch_help = "the patch's branch, for a task `<repo>#0.1`"
     command = add_command(
         actions,
         "add",
@@ -964,33 +987,34 @@ def parser() -> Root:
         "finish",
         "Commit a task to the feature",
         TASK_FINISH,
-        run=lambda a: epicycle.tasks.finish(a.task, a.message, a.branch, a.file, a.epic),
+        run=lambda a: epicycle.tasks.finish(a.task, a.message, a.branch),
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    command.argument(
+        "branch",
+        nargs="?",
+        metavar="<branch>",
+        help="the feature branch, for an issue that goes unread",
+    )
     command.argument("-m", "--message", metavar="<message>", help="the commit's message")
-    command.file("--file", metavar="<sections>", help="a file with the sections of a patch's PR")
-    command.argument("--epic", metavar="<epic>", help="the epic named by a patch's Epic line")
     command = add_command(
         actions,
         "cancel",
         "Cancel a task",
         TASK_CANCEL,
-        run=lambda a: epicycle.tasks.cancel(a.task, a.reason, a.branch),
+        run=lambda a: epicycle.tasks.cancel(a.task, a.reason),
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command.text("--reason", required=True, metavar="<text>", help="why the task is cancelled")
     command = add_command(
         actions,
         "view",
         "View a task's context",
         TASK_VIEW,
-        run=lambda a: epicycle.tasks.view(a.task, a.branch),
+        run=lambda a: epicycle.tasks.view(a.task),
         writes=False,
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     add_command(
         top,
         "next",
@@ -1004,17 +1028,8 @@ def parser() -> Root:
         "watch",
         "Wait for changes on the git host",
         WATCH,
-        run=lambda a: epicycle.watch.main(a.prs, a.repo, a.since, Path.cwd()),
+        run=lambda a: epicycle.watch.main(a.repo, a.since, Path.cwd()),
         writes=False,
-    )
-    command.argument(
-        "--pr",
-        dest="prs",
-        nargs="+",
-        action="extend",
-        default=[],
-        metavar="<pr>",
-        help="a PR to watch in place of the workspace's repos",
     )
     repo_option(command, "the repo to watch")
     command.argument(
@@ -1046,33 +1061,35 @@ def parser() -> Root:
             VIEW.format(
                 noun=noun,
                 reviews=" and reviews" if kind == "PR" else "",
-                ids="\nA review comment's heading holds its id, for `epc pr reply`;"
-                " a reply follows its thread's first comment."
-                if kind == "PR"
-                else "",
+                more="\nIt names the last editor of the title and of the description,"
+                " the agents' app aside;\ntext that a login outside core edited last is fenced."
+                + (
+                    "\nA review comment's heading holds its id, for `epc pr reply`;"
+                    " a reply follows its thread's first comment."
+                    if kind == "PR"
+                    else ""
+                ),
             ),
             run=lambda a: epicycle.items.view(a.command, a.item, a.repo),
             writes=False,
         )
         command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
-        command = add_command(
-            actions,
-            "needs",
-            "Raise an item for the user",
-            NEEDS.format(noun=noun),
-            run=lambda a: epicycle.items.needs(
-                a.command, a.item, a.ask, a.done, a.text, a.repo, a.assign
-            ),
-        )
-        command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
-        command.text(
-            "text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done"
-        )
-        command.text("--ask", metavar="<name>", help="the item to list under Needs attention")
-        command.argument("--done", metavar="<name>", help="the item to check")
-        command.argument("--assign", action="store_true", help="assign the user")
-        repo_option(command, f"the {kind}'s repo")
+    command = add_command(
+        issue,
+        "needs",
+        "Raise an item for the user",
+        NEEDS,
+        run=lambda a: epicycle.items.needs(a.item, a.ask, a.done, a.text, a.repo, a.assign),
+    )
+    command.argument("item", metavar="<issue>", help="the issue")
+    command.text(
+        "text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done"
+    )
+    command.text("--ask", metavar="<name>", help="the item to list under Needs attention")
+    command.argument("--done", metavar="<name>", help="the item to check")
+    command.argument("--assign", action="store_true", help="assign the user")
+    repo_option(command, "the issue's repo")
     command = add_command(
         issue,
         "decide",
@@ -1088,23 +1105,27 @@ def parser() -> Root:
         issue,
         "edit",
         "Replace a passage of an issue's body",
-        EDIT,
-        run=lambda a: epicycle.items.edit(a.item, a.old, a.new, a.repo),
+        EDIT.format(text="an issue's body", read="gh issue view <issue> --json body --jq .body"),
+        run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
     )
     command.argument("item", metavar="<issue>", help="the issue")
-    command.held("--old", required=True, metavar="<file>", help="a file with the passage as it is")
-    command.file("--new", required=True, metavar="<file>", help="a file with the text in its place")
+    passage_options(command, required=True)
     repo_option(command, "the issue's repo")
     command = add_command(
         pr,
-        "body",
-        "Write a PR's sections",
-        BODY,
-        run=lambda a: epicycle.items.pr_body(a.item, a.file, a.repo),
+        "edit",
+        "Replace a PR's title or a passage of its description",
+        EDIT.format(text="a PR's description", read="epc pr view <pr>") + EDIT_PULL,
+        run=lambda a: epicycle.items.edit("pr", a.item, a.old, a.new, a.title, a.repo),
     )
     command.argument("item", metavar="<pr>", help="the PR")
-    command.file(
-        "--file", required=True, metavar="<sections>", help="a file with the PR's sections"
+    passage_options(command, required=False)
+    command.argument(
+        "--title",
+        nargs=2,
+        metavar=("<old>", "<new>"),
+        given="titles",
+        help="the title as it is, and the title in its place",
     )
     repo_option(command, "the PR's repo")
     command = add_command(
@@ -1144,14 +1165,11 @@ def parser() -> Root:
         "Record a review round",
         REVIEW_RECORD,
         run=lambda a: epicycle.review.record(
-            a.item, a.outputs, a.files, a.branch, a.round, commits=a.commits
+            a.item, a.outputs, a.files, a.round, commits=a.commits
         ),
     )
     command.argument(
-        "item", metavar="<pr>|<epic>|<task>", help="the PR, epic or feature issue, or a task"
-    )
-    command.argument(
-        "branch", nargs="?", metavar="<branch>", help="the patch's branch, for a task `<repo>#0.1`"
+        "item", metavar="<issue>|<epic>|<task>", help="the feature issue, the epic, or a task"
     )
     for size in ("xl", "lg", "md"):
         command.file(
@@ -1187,22 +1205,19 @@ def parser() -> Root:
         REVIEW_VIEW,
         run=lambda a: epicycle.review.view(a.item),
         writes=False,
-    ).argument("item", metavar="<pr>|<epic>", help="the PR, epic or feature issue")
+    ).argument("item", metavar="<issue>|<epic>", help="the feature issue or the epic")
     actions = add_group(top, "plan", "Plan feature issues")
     command = add_command(
         actions,
         "add",
         "Post a plan's feature issues",
         PLAN_ADD,
-        run=lambda a: epicycle.plan.main(
-            a.epic, a.before, a.files, a.backlog, a.pr, out=sys.stdout
-        ),
+        run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
     command.file("epic", nargs="?", metavar="<epic>", help="the epic the features join")
     command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
     command.argument("--before", metavar="<issue>", help="the feature the new ones precede")
     command.argument("--backlog", action="store_true", help="post to the backlog")
-    command.argument("--pr", metavar="<pr>", help="a patch's open PR")
     command = add_command(
         actions,
         "move",
@@ -1350,11 +1365,12 @@ def private_refusal(args: argparse.Namespace) -> str | None:
         for word in value if isinstance(value, list) else filter(None, [value]):
             # A reviewer output comes with the size its option names.
             option, word = (f"--{word[0]}", word[1]) if isinstance(word, tuple) else (name, word)
-            found = privacy.found(terms, word if kind == "text" else privacy.file_text(word))
-            if kind == "held":
+            text = kind in ("text", "titles")
+            found = privacy.found(terms, word if text else privacy.file_text(word))
+            if kind == "held" or kind == "titles" and word is value[0]:
                 terms = [term for term in terms if term not in found]
             elif found:
-                place = option if kind == "text" else f"{option} {word}"
+                place = option if text else f"{option} {word}"
                 out.append(f"{place} holds {privacy.named(found)}")
     return f"{', '.join(out)}; leave that out" if out else None
 

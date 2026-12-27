@@ -242,9 +242,5 @@ def epic_line(item: str) -> str:
     return f"- Epic: {item}"
 
 
-def epic_in(line: str) -> str | None:
-    return value_of(EPIC, line)
-
-
 def milestone_epic_in(line: str) -> str | None:
     return value_of(MILESTONE_EPIC, line)

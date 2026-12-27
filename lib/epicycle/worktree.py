@@ -1102,12 +1102,9 @@ def task_fixes(task: str, feature: str) -> str:
         return (
             f"run `epc feature merge --continue {shlex.quote(feature)}`, or `{abort_fix(feature)}`"
         )
-    found = layout.task(task)
-    patch = found is not None and found.patch
-    named = f"{task} {shlex.quote(feature)}" if patch else task
     return (
-        f"run `{tracking.finish_command(task, feature if patch else None, tracking.MESSAGE)}`, or "
-        f"`epc task cancel {named} --reason <text>`"
+        f"run `{tracking.finish_command(task, message=tracking.MESSAGE)}`, or "
+        f"`epc task cancel {task} --reason <text>`"
     )
 
 
@@ -1469,15 +1466,10 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
     A task not yet finished has its line set back to Planned (replan)."""
     ws = load(cwd)
     task = task_named(ws, names[0], cwd) if removes_task(ws, names[0]) else None
-    patch = task is not None and task.patch
-    if (
-        any(removes_task(ws, name) for name in names[1:])
-        or task is not None
-        and len(names) > (2 if patch else 1)
-    ):
+    if any(removes_task(ws, name) for name in names[1:]) or task is not None and len(names) > 1:
         raise Failure(
             "a call names feature branches or one task: run `epc worktree remove <branch>...`, or "
-            "`epc worktree remove <task>`, a patch's <repo>#0.1 followed by its branch"
+            "`epc worktree remove <task>`"
         )
     if task is None:
         for name in names:
@@ -1489,19 +1481,6 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
         return remove_folders(ws, names, closed=True)
     repo = task.repo
     rerun = shlex.join(["epc", "worktree", "remove", *names])
-    if len(names) > 1:
-        return remove_folders(ws, names[1:], rerun, task)
-    if patch:
-        return remove_folders(
-            ws,
-            [
-                task_feature(
-                    ws, repo, task, f"epc worktree remove {task} <branch>", "nothing to remove"
-                )
-            ],
-            rerun,
-            task,
-        )
     found = task_features(ws, repo, task)
     if not found:
         raise Failure(f"no task folder holds {task}; nothing to remove")
@@ -1510,7 +1489,7 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
             f"task folders of {task} sit on the branches {', '.join(found)}; run "
             f"`git -C {shlex.quote(str(layout.path(ws, repo)))} worktree remove <folder>` on each stale one"
         )
-    commit = task_commit(ws, repo, found[0], task, rerun)
+    commit = task_commit(ws, repo, found[0], task)
     judged = check_late(ws, repo, found[0], task, commit) if commit is not None else ()
     remove_folders(ws, found, rerun, task, squashed=judged)
     if commit is None:
@@ -1793,7 +1772,7 @@ def check_late(
     and a feature that lacks commit, which origin's holds."""
     primary, checkout = layout.path(ws, repo), layout.path(ws, repo, feature, task)
     branch, kept = task_branch(feature, task), f"refs/heads/{feature}"
-    finish = tracking.finish_command(task, feature, sections=None)
+    finish = tracking.finish_command(task, feature)
     if not is_ancestor(primary, commit, kept):
         raise Failure(
             f"{feature} lacks {commit[:12]}, the commit of {task} on origin; run `{finish}`"
@@ -1843,15 +1822,9 @@ def check_late(
     if not late:
         return heads
     named = shlex.quote(feature)
-    if task.patch:
-        new = (
-            f"`epc feature start <branch> --repo {repo} --base {named}`, "
-            f"then `epc task start {task} <branch>`"
-        )
-    else:
-        host, own = tracking.served(ws, repo)
-        add = f"`epc task add {own}#{task.number} --title <title>`, then " if host else ""
-        new = f"{add}`epc task start {repo}#{task.number}.<k> {named}`"
+    host, own = tracking.served(ws, repo)
+    add = f"`epc task add {own}#{task.number} --title <title>`, then " if host else ""
+    new = f"{add}`epc task start {repo}#{task.number}.<k> {named}`"
     merges = ", then ".join(f"`git merge {head[:12]}`" for head in late)
     starts = [(start, head) for head in late if (start := since(head))]
     shows = ", ".join(f"`git diff {start[:12]} {head[:12]}`" for start, head in starts)
@@ -1952,12 +1925,9 @@ def one_line(text: object) -> str:
     return "; ".join(line.strip() for line in str(text).splitlines() if line.strip())
 
 
-def task_commit(
-    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, rerun: str
-) -> str | None:
+def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
-    past the branch it merges into and its base (holding_refs), holding task's Task: trailer,
-    a squash-merged PR's commits left out; unread merged PRs refuse, naming rerun.
+    past the branch it merges into and its base (holding_refs), holding task's Task: trailer.
     Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
     (is_own): this workspace's task commit whose local move failed.
     None where none is found or the repo lacks the branch."""
@@ -1967,12 +1937,7 @@ def task_commit(
     refs = holding_refs(primary, repo, feature, None)[0]
 
     def held(remote: str | None = None) -> list[str]:
-        try:
-            commits = tracking.task_commits(ws, repo, refs, feature, remote, task)
-        except provider.HostError as error:
-            raise Failure(
-                f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
-            ) from None
+        commits = tracking.task_commits(ws, repo, refs, feature, remote, task)
         return [commit for _, commit, _ in commits]
 
     found = held()
@@ -2122,7 +2087,7 @@ def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squas
 
 NEW_BRANCH = (
     "bring reverted work back with the Revert button of the PR that reverted it, "
-    "and put other work on a new branch: run `epc feature start <branch>`"
+    "and put other work on a new branch: run `epc feature start <branch> --title <title>`"
 )
 
 

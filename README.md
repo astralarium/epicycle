@@ -5,8 +5,8 @@ Agentic development with the human outside the loop.
 - epicycle is a workflow for Claude Code on GitHub repos.
 - Agents plan in issues, work each task in its own worktree and review it.
 - Hooks check each commit, and a guard blocks risky git and GitHub commands.
-- The pull requests are the status board.
-- You answer questions, approve and merge.
+- The issues are the status board.
+- You answer questions, and approve and merge the pull requests.
 
 ## Install
 
@@ -64,7 +64,7 @@ Fix the typo on the login page
 
 - A plan becomes issues, each a feature with its decisions and tasks.
 - Agents implement, check and review one task at a time, on a draft pull request.
-- A question for you stands under Needs attention, at the top of the issue or the pull request.
+- A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
@@ -109,7 +109,8 @@ one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
 A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
 A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
-is refused for a term; `epc issue edit` passes one that the replaced passage holds.
+is refused for a term;
+`epc issue edit` and `epc pr edit` pass one that the replaced text holds.
 
 ## Codex
 

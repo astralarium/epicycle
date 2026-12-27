@@ -347,8 +347,8 @@ class Autopilot:
         """Whether the host's time passed the next of quiet_times."""
         return bool(self.quiet_times) and (self.watch.session.now or "") >= min(self.quiet_times)
 
-    def run(self, prs: Sequence[str], since: str | None) -> None:
-        lines = self.waiter.open(prs, None, since, str(self.ws.root))
+    def run(self, since: str | None) -> None:
+        lines = self.waiter.open(None, since, str(self.ws.root))
         self.report(lines)
         self.run_due_steps()
         self.caught_up = True
@@ -397,7 +397,7 @@ def main(
         try:
             try:
                 with alone(root):
-                    pilot.run((), since)
+                    pilot.run(since)
             finally:
                 pilot.ignore_signals = True
         finally:

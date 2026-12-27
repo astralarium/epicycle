@@ -64,7 +64,7 @@ def judge(
             not orchestrator.names(owner)
             or orchestrator.same(owner, own)
             or any(pull.state != "draft" for pull in feature.pulls)
-            or any(body.pending(item.body) for item in (feature.issue, *feature.pulls))
+            or body.pending(feature.issue.body)
         ):
             continue
         # The known items come first: they can spare each read.
@@ -102,9 +102,7 @@ def free_since(feature: Feature, find: Find) -> str | None:
         if line.rank in (fields.PLANNED, fields.STARTED)
     }
     if not unfinished:
-        awaited = [
-            ((pull.repo, number), "") for pull in pulls for number in items.awaited(pull.body)
-        ]
+        awaited = [((issue.repo, number), "") for number in items.awaited(issue.body)]
         return ended(awaited, find) if pulls else None
     found = []
     for task, line in unfinished.values():
@@ -133,9 +131,8 @@ def waits_of(
         out.append((ref, ""))
     for named in tasks.waits_for(lines, task):
         entry = fields.WAIT.fullmatch(named)
-        number = int(entry["name"][1:].split(".")[0]) if entry else 0
-        # A patch's task, #0.<k>, has no issue.
-        if entry and number:
+        if entry:
+            number = int(entry["name"][1:].split(".")[0])
             out.append(((entry["own"] or issue.repo, number), entry["name"]))
     return out
 

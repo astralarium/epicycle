@@ -20,7 +20,6 @@ from epicycle import layout
 from epicycle import orchestrator
 from epicycle import provider
 from epicycle.membership import belongs
-from epicycle.membership import feature_named
 from epicycle.membership import key
 from epicycle.membership import reference
 
@@ -57,16 +56,6 @@ def epics_named(description: str) -> list[tuple[str, int]]:
     return [(repo, number) for repo, number in filter(None, refs) if repo]
 
 
-def pull_lines(session: provider.Session, pull: provider.Details) -> list[tuple[str, int]]:
-    """Returns (owner/repo, number) per Epic line.
-    Empty unless a core author opened the PR from a branch of its own repo."""
-    if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
-        return []
-    lines = body.lines_of(pull.body)[0]
-    found = (fields.epic_in(lines[index]) for index in body.preamble(lines))
-    return [ref for ref in (reference(named, pull.repo) for named in found if named) if ref]
-
-
 def milestone_epics(session: provider.Session, repos: Iterable[str]) -> Iterator[tuple[str, int]]:
     """Yields lazily, repo by repo, so a lookup stops at the first repo naming the key.
     A repo the host cannot find names no epic."""
@@ -79,18 +68,6 @@ def milestone_epics(session: provider.Session, repos: Iterable[str]) -> Iterator
             continue
         for milestone in milestones:
             yield from map(key, epics_named(milestone.description))
-
-
-def pull_epics(session: provider.Session, pull: provider.Details) -> list[tuple[str, int]]:
-    refs = pull_lines(session, pull)
-    if not refs:
-        return []
-    named = set(milestone_epics(session, [pull.repo, *(ref[0] for ref in refs)]))
-    return [ref for ref in refs if key(ref) in named]
-
-
-def names_epic(session: provider.Session, pull: provider.Details, epic: provider.Details) -> bool:
-    return epic.key in map(key, pull_lines(session, pull))
 
 
 def refused(epic: provider.Details, verb: str, error: provider.HostError) -> items.Failure:
@@ -123,11 +100,10 @@ def start(
                 session.advance(sub, "Todo")
 
 
-def ended(subs: list[provider.Details], patches: Sequence[object]) -> bool:
-    """Whether the features are over: each sub-issue ended, one merged and no patch is open."""
+def ended(subs: list[provider.Details]) -> bool:
+    """Whether the features are over: each sub-issue ended and one merged."""
     return (
         bool(subs)
-        and not patches
         and all(sub.status in ENDED for sub in subs)
         and any(sub.status == "Done" for sub in subs)
     )
@@ -141,15 +117,14 @@ def keeps_open(epic: provider.Details, others: Sequence[provider.Details]) -> bo
 def state_due(
     epic: provider.Details,
     subs: list[provider.Details],
-    patches: Sequence[object],
     others: Sequence[provider.Details],
 ) -> bool:
     """Whether advance closes or reopens the epic. others: as for advance."""
     if not epic.status:
         return False
-    if ended(subs, patches):
+    if ended(subs):
         return epic.state == "open" and not keeps_open(epic, others)
-    started = bool(patches) or any(sub.status in STARTED for sub in subs)
+    started = any(sub.status in STARTED for sub in subs)
     return started and epic.status == "Done" and epic.state == "closed"
 
 
@@ -157,7 +132,6 @@ def advance(
     session: provider.Session,
     epic: provider.Details,
     subs: list[provider.Details],
-    patches: Sequence[object],
     others: Sequence[provider.Details],
     out: TextIO = sys.stdout,
 ) -> None:
@@ -167,7 +141,7 @@ def advance(
     Raises items.Failure for a refused close or reopen."""
     if not epic.status:
         return
-    if ended(subs, patches):
+    if ended(subs):
         if epic.state != "open":
             return
         if keeps_open(epic, others):
@@ -178,7 +152,7 @@ def advance(
         except provider.HostError as error:
             raise refused(epic, "close", error) from None
         print(f"{epic.reference} closed: its features merged", file=out)
-    elif patches or any(sub.status in STARTED for sub in subs):
+    elif any(sub.status in STARTED for sub in subs):
         start(session, epic, subs, out)
 
 
@@ -200,10 +174,7 @@ def claims(
         (
             pull
             for pull in pulls
-            if head is not None
-            and pull.head == head
-            and not pull.fork
-            and belongs(session, pull, issue)
+            if head is not None and pull.head == head and belongs(session, pull, issue)
         ),
         key=lambda pull: pull.number,
     )
@@ -214,73 +185,16 @@ def feature_pulls(session: provider.Session, issue: provider.Details) -> list[pr
     return [] if head is None else claims(session, issue, session.head_pulls(issue.repo, head))
 
 
-def patches_of(
-    session: provider.Session,
-    epic: provider.Details,
-    pulls: Iterable[provider.Details],
-    claimed: set[tuple[str, int]],
-) -> list[provider.Details]:
-    """The PRs among pulls that no feature claimed and an Epic line names the epic for."""
-    return [
-        pull
-        for pull in pulls
-        if pull.key not in claimed
-        and feature_named(pull) is None
-        and names_epic(session, pull, epic)
-    ]
-
-
 def item_name(item: provider.Details, repo: str) -> str:
     return f"#{item.number}" if item.repo.lower() == repo.lower() else item.reference
 
 
 def gather(
-    session: provider.Session, epic: provider.Details, repos: Iterable[str]
-) -> tuple[
-    list[provider.Details], dict[tuple[str, int], list[provider.Details]], list[provider.Details]
-]:
-    """Returns (sub-issues, {sub key: its feature's PRs}, patch PRs).
-    Patches: open PRs by a core author with an `Epic:` line naming the epic,
-    belonging to no sub-issue."""
+    session: provider.Session, epic: provider.Details
+) -> tuple[list[provider.Details], dict[tuple[str, int], list[provider.Details]]]:
+    """Returns (sub-issues, {sub key: its feature's PRs})."""
     subs = [sub for sub in session.sub_issues(epic.repo, epic.number) if sub.key != epic.key]
-    pulls = {sub.key: feature_pulls(session, sub) for sub in subs}
-    claimed = {pull.key for found in pulls.values() for pull in found}
-    patches = []
-    for repo in repos:
-        patches += patches_of(session, epic, session.open_pulls(repo), claimed)
-    return subs, pulls, patches
-
-
-def ordered(
-    session: provider.Session,
-    pulls: dict[tuple[str, int], list[provider.Details]],
-    subs: list[provider.Details],
-    patches: list[provider.Details],
-) -> list[provider.Details]:
-    """The epic's open PRs and patches in merge order: the patches ahead of every feature,
-    then for each sub-issue the open PRs of its feature and the patches that follow them.
-    A patch follows a feature where its base, or that of the patches it stacks on,
-    is the branch of a sub-issue that is open or holds an open PR.
-    Patches sort by the numbers of their chains of bases, so each comes after the one it stacks on,
-    except in a loop of bases."""
-    opened = [[pull for pull in pulls[sub.key] if pull.state in OPEN] for sub in subs]
-    features = {}
-    for place, (sub, found) in enumerate(zip(subs, opened), 1):
-        branch = feature_head(session, sub)
-        if branch and (found or sub.state == "open"):
-            features.setdefault((sub.repo.lower(), branch), place)
-    stacked = {(patch.repo.lower(), patch.head): patch for patch in patches}
-    chains = []
-    for patch in patches:
-        repo, base, chain = patch.repo.lower(), patch.base, [patch.number]
-        while (below := stacked.get((repo, base))) and below.number not in chain:
-            chain.insert(0, below.number)
-            base = below.base
-        chains.append((chain, features.get((repo, base), 0), patch))
-    parts = [[], *opened]
-    for _, place, patch in sorted(chains, key=lambda found: found[0]):
-        parts[place].append(patch)
-    return [pull for part in parts for pull in part]
+    return subs, {sub.key: feature_pulls(session, sub) for sub in subs}
 
 
 def counted(repo: str, repos: Iterable[str]) -> list[str]:
@@ -393,10 +307,9 @@ def quiet_features(
 
 class Refresh:
     """The epic's Open PRs, Needs attention and Open items lists.
-    Patches: open PRs by a core author with an `Epic:` line naming the epic,
-    belonging to no sub-issue. others: as other_issues gives them.
-    Needs attention: the epic's own lines, then each open sub-issue, other issue
-    and draft PR that holds an unchecked item, and each quiet feature."""
+    others: as other_issues gives them.
+    Needs attention: the epic's own lines, then each open sub-issue and other issue
+    that holds an unchecked item, and each quiet feature."""
 
     def __init__(
         self,
@@ -404,12 +317,14 @@ class Refresh:
         epic: provider.Details,
         subs: list[provider.Details],
         found: dict[tuple[str, int], list[provider.Details]],
-        patches: list[provider.Details],
         others: list[provider.Details],
     ) -> None:
         self.session, self.epic, self.found = session, epic, found
-        self.sub_items, self.patches, self.others = subs, patches, others
-        self.open_prs = ordered(session, found, subs, patches)
+        self.sub_items, self.others = subs, others
+        # In merge order: that of the sub-issues.
+        # Two sub-issues of one branch may both hold a PR.
+        opened = (pull for sub in subs for pull in found[sub.key] if pull.state in OPEN)
+        self.open_prs = list({pull.key: pull for pull in opened}.values())
 
     @functools.cached_property
     def judged(self) -> tuple[list[quiet.Quiet], str | None]:
@@ -423,14 +338,14 @@ class Refresh:
         Refuses an issue no milestone of them names as its epic."""
         repos = counted(epic.repo, repos)
         milestones = own_milestones(session, epic, repos)
-        subs, found, patches = gather(session, epic, repos)
+        subs, found = gather(session, epic)
         others = other_issues(
             epic,
             subs,
             milestones,
             lambda repo, milestone: session.milestone_issues(repo, milestone.number),
         )
-        return cls(session, epic, subs, found, patches, others)
+        return cls(session, epic, subs, found, others)
 
     def differs(self) -> bool:
         """Whether a refresh would change the epic's text."""
@@ -443,11 +358,7 @@ class Refresh:
         """The listed lines of Needs attention."""
         held = {found.issue.key: found for found in self.judged[0]}
         out = []
-        for item in (
-            *(sub for sub in self.sub_items if sub.state == "open"),
-            *self.others,
-            *(pull for pull in self.open_prs if pull.state == "draft"),
-        ):
+        for item in (*(sub for sub in self.sub_items if sub.state == "open"), *self.others):
             if item.key in held or body.pending(item.body):
                 out += self.lines([item])
             if item.key in held:
@@ -595,7 +506,7 @@ def refresh(
         written = session.edit_body(repo, number, edit)
         print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
         try:
-            advance(session, epic, lists.sub_items, lists.patches, lists.others, out)
+            advance(session, epic, lists.sub_items, lists.others, out)
         except items.Failure as error:
             print(error, file=sys.stderr, flush=True)
             return False

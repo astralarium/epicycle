@@ -270,7 +270,7 @@ class StartableTaskTest(PilotCase):
         body = f"- Owner: `{NAME}`\n\n## Tasks\n\n{listed}"
 
         def move() -> None:
-            self.host.edit(REPO, 12, body=body)
+            self.host.edit(REPO, 12, body=body, editor=BOT)
             git("branch", "-f", f"moved-{len(status)}", "main", cwd=self.primary)
 
         return move
@@ -285,13 +285,13 @@ class StartableTaskTest(PilotCase):
         with self.subTest("a task that can start at the start"):
             run = self.pilot()
             self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start"]))
-        with self.subTest("none beside the running task of a patch without an issue"):
-            self.epc("feature", "start", "fix/p", "--peers", "none")
-            self.epc("task", "start", "repo#0.1", "fix/p")
+        with self.subTest("none beside the running task of a feature outside the epic"):
+            self.make("fix/p", 20)
+            self.epc("task", "start", "repo#20.1")
             run = self.pilot(self.lines("Blocked by #9", "Planned"))
             self.assertEqual((run.status, run.lines), (None, []))
         with self.subTest("once the running task ends"):
-            tree = str(self.ws / ".tasks/fix/p/repo-0.1/repo")
+            tree = str(self.ws / ".tasks/fix/p/repo-20.1/repo")
             run = self.pilot(lambda: git("worktree", "remove", tree, cwd=self.primary))
             self.assertEqual((run.status, run.lines[0]), (0, "repo#12.2: can start"))
         with self.subTest("a new line with none in progress, a blocked task's worktree aside"):
@@ -336,6 +336,47 @@ class ExitTest(PilotCase):
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
         self.assertRegex(run.lines[-1], r"^since \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_epc_autopilot_returns_a_ready_pr_whose_issue_closed_to_draft_once_and_leaves_the_fix(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.host.edit(REPO, 12, state="closed")
+        run = self.pilot(polls=3)
+        self.assertEqual(run.ran(), ["epc pr draft 13"])
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
+        self.assertIn("gh issue reopen 12 -R owner/repo", left)
+
+    def test_epc_autopilot_leaves_a_ready_pr_ready_whose_title_the_user_made_no_commit_header(
+        self,
+    ) -> None:
+        checkout, _ = self.make("feat/x", 12)
+        (checkout / "epicycle.json").write_text('{"check": "true"}')
+        sha = self.commit(checkout, "chore: name the check")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        self.pr("feat/x", 12, 13, False, sha, owner=NAME)
+        self.host.edit(REPO, 13, title="My parser.")
+        run = self.pilot()
+        self.assertEqual(run.ran(), [])
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+        self.host.edit(REPO, 13, draft=True)
+        refused = self.epc("pr", "ready", "13", ok=False).stderr
+        self.assertIn("`epc pr edit 13 --title <old> <new>`", refused)
+
+    def test_epc_autopilot_goes_on_beside_a_branch_two_issues_name_drafting_its_ready_pr_once(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.make("feat/y", 14, pull=15)
+        self.host.issue(REPO, 20, "alice", title="`feat/x`: again")
+        base = self.advance()
+        run = self.pilot(polls=3)
+        self.assertEqual(run.ran(), ["epc pr draft 13", "epc feature merge --clean-only feat/y"])
+        self.assertTrue(self.contains("feat/y", base))
+        (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
+        self.assertIn("epc plan cancel <n> --reason <text>", left)
+        self.assertIn("feat/x", self.epc("pr", "view", "13").stdout)
 
     def test_epc_autopilot_exits_0_after_another_orchestrator_takes_its_feature_printing_it_once(
         self,
@@ -560,19 +601,11 @@ class LinesTest(PilotCase):
         self.assertIn("FAIL tests/test_a.py: detail", run.err)
 
     def test_epc_autopilot_prints_a_refusal_no_retry_clears_as_a_line_and_exits(self) -> None:
-        self.make("feat/x", 12, pull=13)
-
-        def twin() -> None:
-            self.host.issue(REPO, 40, "alice", title="`feat/x`: a twin", body="## Tasks\n")
-            self.advance(fetch=False)
-
-        run = self.pilot(twin, polls=3)
-        refusal = self.epc("next", ok=False)
-        self.assertEqual(refusal.returncode, 1)
+        refusal = steps.Failure("repo: the workspace refuses; run `epc sync`")
+        with mock.patch("epicycle.steps.due", side_effect=refusal):
+            run = self.pilot(polls=3)
         self.assertEqual(run.status, 0)
-        self.assertIn(
-            f"epc autopilot: {refusal.stderr.strip().removeprefix('epc next: ')}", run.lines
-        )
+        self.assertIn(f"epc autopilot: {refusal}", run.lines)
         self.assertNotIn("retrying", run.err)
 
     def test_epc_autopilot_prints_no_failure_of_a_sync_its_next_plan_lacks(self) -> None:
@@ -772,12 +805,12 @@ class StateTest(PilotCase):
         # Dated 10 seconds before the first poll, which the next poll lists again.
         with mock.patch.object(autopilot.Autopilot, "plan", counted):
             self.pilot(
-                lambda: self.host.edit(REPO, 13, at(50 / 60), body="- Closes #12\n\nEdited.\n")
+                lambda: self.host.edit(REPO, 13, at(50 / 60), BOT, body="- Closes #12\n\nEdited.\n")
             )
             self.assertEqual(planned, [T0, at(1)])
             # With --since, the watch's first lists hold the change.
             planned.clear()
-            self.host.edit(REPO, 13, at(-10 / 60), body="- Closes #12\n\nAgain.\n")
+            self.host.edit(REPO, 13, at(-10 / 60), BOT, body="- Closes #12\n\nAgain.\n")
             self.pilot(since=at(-30))
         self.assertEqual(planned, [T0])
 
@@ -985,20 +1018,23 @@ class TwoRepoTest(PilotCase):
 
 
 class WaitingCase(PilotCase):
-    def waiting(self, merged: bool = True, number: int = 15) -> tuple[Path, str]:
+    def waiting(
+        self, merged: bool = True, number: int = 15, message: str = "feat: b"
+    ) -> tuple[Path, str]:
         """feat/a's ready PR 13 and feat/b's draft PR number, checked and reviewed,
-        whose branch merged feat/a's head or, with merged False, started from feat/a's head.
+        whose branch merged feat/a's head or, with merged False, started from feat/a's head;
+        message is its own commit's.
         Returns (feat/b's worktree, its head)."""
         self.host.feature(REPO, 14, "feat/b", owner=NAME)
         _, first = self.make("feat/a", 12, pull=13, draft=False)
         self.epc("feature", "start", "feat/b", "--repo", "repo", "--peers", "none")
         checkout = self.ws / "feat/b" / "repo"
         if merged:
-            self.commit(checkout, "feat: b", name="b.txt")
+            self.commit(checkout, message, name="b.txt")
             git("merge", "-q", "--no-ff", "-m", "Merge", first, cwd=checkout)
         else:
             git("merge", "-q", "--ff-only", first, cwd=checkout)
-            self.commit(checkout, "feat: b", name="b.txt")
+            self.commit(checkout, message, name="b.txt")
         git("push", "-q", "-u", "origin", "feat/b", cwd=checkout)
         head = git("rev-parse", "HEAD", cwd=checkout)
         self.host.pull(
@@ -1008,14 +1044,14 @@ class WaitingCase(PilotCase):
             head="feat/b",
             draft=True,
             sha=head,
-            body="- Closes #14\n\n## Needs attention\n\n- Nothing: agents are working",
+            body="- Closes #14",
         )
         git("config", "branch.feat/b.epc-checked", head, cwd=self.primary)
-        self.host.review_record(REPO, number, head)
+        self.host.review_record(REPO, 14, head)
         return checkout, head
 
     def waiting_body(self) -> str:
-        return self.host.answers["/repos/owner/repo/pulls/15"]["body"]
+        return self.host.answers["/repos/owner/repo/issues/14"]["body"]
 
     def draft(self, number: int = 15) -> bool:
         return self.host.pulls[REPO][number]["draft"]
@@ -1063,9 +1099,9 @@ class WaitingTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.merge_first()
         self.epc("sync")
-        self.host.edit(REPO, 15, assignees=["alice"])
+        self.host.edit(REPO, 14, assignees=["alice"])
         for write, path in (
-            ("the unassignment", f"/repos/{REPO}/issues/15/assignees"),
+            ("the unassignment", f"/repos/{REPO}/issues/14/assignees"),
             ("the mark", "/graphql"),
         ):
             with self.subTest(write):
@@ -1152,7 +1188,7 @@ class WaitingTest(WaitingCase):
         self.waiting()
         self.make("feat/c", 16, pull=17)
         self.epc("pr", "ready", "15")
-        self.host.edit(REPO, 15, body=self.waiting_body().replace("#13 merges", "#17 merges"))
+        self.host.edit(REPO, 14, body=self.waiting_body().replace("#13 merges", "#17 merges"))
         with self.subTest("it holds #13"):
             self.assertNotIn("epc pr ready 15", self.commands())
         run = self.pilot(self.merge_first)
@@ -1190,7 +1226,7 @@ class WaitingTest(WaitingCase):
         self.host.pulls[REPO][13]["draft"] = True
         self.host.commit(REPO, moved, BEFORE)
         git("config", "branch.feat/a.epc-checked", moved, cwd=self.primary)
-        self.host.review_record(REPO, 13, moved)
+        self.host.review_record(REPO, 12, moved)
         self.epc("pr", "ready", "15")
         self.epc("pr", "ready", "13")
         self.assertEqual((self.draft(13), self.draft()), (False, True))
@@ -1238,11 +1274,11 @@ class WaitingTest(WaitingCase):
         checkout, head = self.waiting()
         self.epc("pr", "ready", "15")
         waiting = self.waiting_body()
-        question = waiting + "\n- [ ] **q.** Which?"
+        question = waiting.replace("- Ready once", "- [ ] **q.** Which?\n\n- Ready once")
         with self.subTest("a gate refuses before the merge"):
-            self.host.edit(REPO, 15, body=question)
+            self.host.edit(REPO, 14, body=question)
             self.assertIn("epc pr draft 15", self.commands())
-            self.host.edit(REPO, 15, body=waiting)
+            self.host.edit(REPO, 14, body=waiting)
             self.assertNotIn("epc pr draft 15", self.commands())
         self.merge_first()
         self.epc("sync")
@@ -1254,12 +1290,12 @@ class WaitingTest(WaitingCase):
         )
         for name, text in cases:
             with self.subTest(name):
-                self.host.edit(REPO, 15, body=text)
+                self.host.edit(REPO, 14, body=text)
                 commands = self.commands()
                 self.assertNotIn(ready, commands)
                 self.assertEqual("epc pr draft 15" in commands, name == "a gate refuses")
         with self.subTest("the head changed"):
-            self.host.edit(REPO, 15, body=waiting)
+            self.host.edit(REPO, 14, body=waiting)
             moved = self.commit(checkout, "feat: more", name="more.txt")
             git("push", "-q", "origin", "feat/b", cwd=checkout)
             self.host.pulls[REPO][15]["head"]["sha"] = moved
@@ -1315,6 +1351,51 @@ class SquashedParentTest(WaitingCase):
             git("diff", "--name-only", "origin/main...feat/b", cwd=self.primary), "b.txt"
         )
 
+    def retarget(self) -> None:
+        """The host sets PR 15's base to main, as where the merge deleted feat/a's branch."""
+        self.host.pulls[REPO][15]["base"].update(ref="main", sha=self.host.base_head(REPO, "main"))
+
+    def one_task(self) -> tuple[Path, str]:
+        """waiting, feat/b started from feat/a's head, its PR on feat/a
+        and its one commit the finish of a reviewed task, without a feature review."""
+        checkout, head = self.waiting(merged=False, message="feat: b\n\nTask: #14.1")
+        self.host.edit(
+            REPO, 14, body=f"- Owner: `{NAME}`\n\n## Tasks\n\n- [x] `#14.1` Only: {head[:12]}\n"
+        )
+        self.host.review_record(REPO, 14, head, review="#14.1")
+        first = git("rev-parse", "origin/feat/a", cwd=self.primary)
+        self.host.pulls[REPO][15]["base"].update(ref="feat/a", sha=first)
+        return checkout, head
+
+    def test_epc_autopilot_marks_a_waiting_one_task_feature_after_its_parents_squash_merge(
+        self,
+    ) -> None:
+        self.one_task()
+        self.epc("pr", "ready", "15")
+        self.assertIn("- Ready once #13 merges", self.waiting_body())
+        self.squash_first()
+        self.retarget()
+        run = self.pilot(self.pushed_b)
+        self.assertIn("epc pr ready 15", run.ran(), run.err)
+        self.assertFalse(self.draft())
+
+    def test_a_one_task_feature_on_a_squashed_parent_is_refused_for_a_commit_of_its_own_no_review_read(
+        self,
+    ) -> None:
+        checkout, _ = self.one_task()
+        self.squash_first()
+        self.retarget()
+        self.epc("sync")
+        self.epc("feature", "merge", "--clean-only", "feat/b")
+        later = self.commit(checkout, "feat: later", name="later.txt")
+        self.epc("feature", "check", "feat/b")
+        git("push", "-q", "origin", "feat/b", cwd=checkout)
+        self.pushed_b()
+        run = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(later[:12], run.stderr)
+        self.assertTrue(self.draft())
+
     def test_epc_autopilot_leaves_a_waiting_pr_a_draft_where_taking_its_base_changed_its_files(
         self,
     ) -> None:
@@ -1363,7 +1444,7 @@ class SquashedParentTest(WaitingCase):
         head = git("rev-parse", "HEAD", cwd=checkout)
         self.host.commit(REPO, head, BEFORE)
         self.host.pull(REPO, 19, "alice", head="feat/a", draft=True, sha=head, body="- Closes #12")
-        self.host.review_record(REPO, 19, head)
+        self.host.review_record(REPO, 12, head)
         self.forwarded()
 
     def forwarded(self) -> None:
@@ -1394,7 +1475,7 @@ class SquashedParentTest(WaitingCase):
                 self.make("feat/c", 16, pull=17)
                 self.on_reused()
                 for number, fix in (
-                    (19, "`epc feature start <branch>`"),
+                    (19, "`epc feature start <branch> --title <title>`"),
                     (17, "`gh pr edit 17 -R owner/repo --base main`"),
                 ):
                     refused = self.epc("pr", "ready", str(number), ok=False)
@@ -1485,7 +1566,7 @@ class SquashedParentTest(WaitingCase):
         checkout, _ = self.make("feat/again", 16, pull=17)
         git("revert", "--no-edit", "origin/main", cwd=checkout)
         git("push", "-q", "origin", "feat/again", cwd=checkout)
-        self.host.review_record(REPO, 17, git("rev-parse", "HEAD", cwd=checkout))
+        self.host.review_record(REPO, 16, git("rev-parse", "HEAD", cwd=checkout))
         self.advance()
         self.marked("feat/again", 17)
         self.assertTrue((checkout / "feat-a.txt").is_file())
@@ -1496,7 +1577,7 @@ class SquashedParentTest(WaitingCase):
         self.epc("sync")
         git("push", "-q", "origin", ":feat/a", cwd=self.primary)
         _, head = self.make("feat/a", 18, pull=19, name="new.txt")
-        self.host.review_record(REPO, 19, head)
+        self.host.review_record(REPO, 18, head)
         self.advance()
         self.marked("feat/a", 19)
 
