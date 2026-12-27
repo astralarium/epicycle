@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import body
+from . import commit_message
 from . import feature
 from . import items
 from . import layout
@@ -100,7 +101,15 @@ def message_gates(
     if not review.head_uses_kit(primary, change):
         return []
     name = f"the message under {SECTION}"
-    return review.commit_gates(ws, change, issue, primary, message, name, (fix, fix, fix))
+    out = []
+    if errors := commit_message.check(message):
+        out.append(f"{name}: {', '.join(errors)}: {fix}")
+    # A header that fails the strict form holds its `!` all the same.
+    held = commit_message.LOOSE_HEADER.fullmatch(commit_message.message_lines(message)[0])
+    found = review.breaking_commits(issue, ws, change, primary)
+    if found and not (held and held["breaking"]):
+        out.append(f"the title of {name} lacks `!`, {', '.join(found)} being breaking: {fix}")
+    return out
 
 
 def item(ws: layout.Workspace, repo: str, change: provider.Details, host: provider.GitHub) -> str:

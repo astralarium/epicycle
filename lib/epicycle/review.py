@@ -1609,7 +1609,7 @@ def breaking_commits(
         message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
         lines = commit_message.message_lines(message)
         header = lines[0] if lines else ""
-        if commit_message.breaking_change(lines)[0] or commit_message.marks_breaking(header):
+        if commit_message.breaking(lines)[0]:
             found.append(f"{short(commit)} `{header}`")
     return found
 
@@ -1626,38 +1626,9 @@ def marked(title: str) -> str:
 
 
 def closing_words(text: str) -> list[str]:
-    """Each closing word with the issue after it in text, code spans and fenced blocks included:
-    a squash commit's message is plain text."""
+    """Each closing word with the issue after it in text,
+    code included: GitHub's docs do not say that it is left out."""
     return [" ".join(found[0].split()) for found in CLOSING.finditer(text)]
-
-
-def commit_gates(
-    ws: layout.Workspace,
-    pull: provider.Details,
-    issue: provider.Details | None,
-    primary: Path,
-    message: str,
-    name: str,
-    fixes: tuple[str, str, str],
-) -> list[str]:
-    """Why message, that of the commit pull becomes on its base, fails the commit-message check,
-    or its title lacks the `!` of a breaking commit.
-    name: what holds the message.
-    fixes: the edits of its title, of the rest and of a missing `!`."""
-    errors, lines = commit_message.check(message), commit_message.message_lines(message)
-    header = lines[0] if lines else ""
-    described = commit_message.breaking_change(lines)[1]
-    out = []
-    if titled := [error for error in errors if error not in described]:
-        out.append(f"the title of {name}, `{header}`: {', '.join(titled)}: {fixes[0]}")
-    if described := [error for error in errors if error in described]:
-        out.append(f"{name}: {', '.join(described)}: {fixes[1]}")
-    # A header that fails the strict form holds its `!` all the same.
-    held = commit_message.LOOSE_HEADER.fullmatch(header)
-    found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if found and not (held and held["breaking"]):
-        out.append(f"the title of {name} lacks `!`, {', '.join(found)} being breaking: {fixes[2]}")
-    return out
 
 
 def message_gates(
@@ -1667,33 +1638,46 @@ def message_gates(
     primary: Path,
     item: str,
 ) -> list[str]:
-    """Why the squash commit of pull, its title with ` (#<n>)` and its description,
-    fails commit_gates or closes an issue by words outside a Closes line; each names the edit.
+    """Why pull's title, with ` (#<n>)`, is no commit header,
+    its title or description closes an issue by words outside a Closes line,
+    or a breaking pull lacks its `!` or its `BREAKING CHANGE:` text; each names the edit.
+    A commit, the title or the description makes pull breaking.
     None for a head without epicycle.json, whose repo's titles are its own."""
     if not head_uses_kit(primary, pull):
         return []
-    named = pull.title.removeprefix(provider.DRAFT_PREFIX)
+    header = pull.message[0]
+    breaking, texts = commit_message.breaking(pull.message)
+    errors = [e for e in commit_message.check(header) if e != commit_message.NEEDS_FOOTER]
     edit = f"run `epc pr edit {item} --title"
     title = f"{edit} <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
-    out = commit_gates(
-        ws,
-        pull,
-        issue,
-        primary,
-        f"{named} (#{pull.number})\n\n{pull.body}",
-        "the squash commit",
-        (title, description, f"{edit} {marked(pull.title)}`"),
-    )
+    out = []
+    if errors:
+        out.append(f"the squash commit's title `{header}`: {', '.join(errors)}: {title}")
     held_lines = body.lines_of(pull.body)[0]
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
-    for place, text, fix in (("title", named, title), ("description", rest, description)):
+    for place, text, fix in (
+        ("title", pull.title.removeprefix(provider.DRAFT_PREFIX), title),
+        ("description", rest, description),
+    ):
         if words := closing_words(text):
-            quoted = ", ".join(f'"{word}"' for word in words)
+            named = ", ".join(f'"{word}"' for word in words)
             out.append(
-                f"the {place} holds {quoted}, which closes an issue at the merge; reword it: {fix}"
+                f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
             )
+    # A header that fails the strict form holds its `!` all the same.
+    held = commit_message.LOOSE_HEADER.fullmatch(header)
+    titled = bool(held and held["breaking"])
+    found = breaking_commits(issue, ws, pull, primary) if issue else []
+    if (breaking or titled or found) and not texts:
+        out.append(f"the description: {commit_message.NEEDS_FOOTER}: {description}")
+    if breaking:
+        found.append("the description's `BREAKING CHANGE:` line")
+    if found and not titled:
+        out.append(
+            f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
+        )
     return out
 
 
@@ -1707,7 +1691,7 @@ def ready_gates(
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
     marked blocks as the kit holds them (block_gate);
-    the title and description of a draft PR as a commit message (message_gates),
+    a draft's title and description (message_gates),
     which the user may edit once it is ready;
     check.pr passed on the head's files;
     the feature review's last round holds no defect ruled outside PASSING;

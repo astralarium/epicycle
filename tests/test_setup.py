@@ -39,7 +39,7 @@ SETTINGS = {
     "allow_merge_commit": False,
     "allow_squash_merge": True,
     "squash_merge_commit_title": "PR_TITLE",
-    "squash_merge_commit_message": "PR_BODY",
+    "squash_merge_commit_message": "BLANK",
     "allow_rebase_merge": False,
     "delete_branch_on_merge": True,
     "has_issues": True,

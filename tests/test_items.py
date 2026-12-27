@@ -2804,22 +2804,32 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pulls[REPO][number].update(held)
         self.host.issues[REPO][number].update(held)
 
-    def test_epc_pr_ready_takes_a_breaking_title_with_its_footer_alone(
-        self,
-    ) -> None:
+    def test_epc_pr_ready_takes_a_breaking_pr_once_it_has_its_mark_and_its_text(self) -> None:
         self.own_check()
-        self.titled(
-            "feat!: a thing",
-            "A thing.\n\n- Closes #12\n",
-        )
         self.round()
         self.checked()
-        self.assertIn("run `epc pr edit 13 --old <file> --new <file>`", self.ready_refused())
-        self.titled(
-            "feat!: a thing",
-            self.host.pulls[REPO][13]["body"] + "\nBREAKING CHANGE: the field goes.\n",
-        )
-        self.ready()
+        gone = "BREAKING CHANGE: the field goes.\nConsumers: edit it.\n"
+        text = f"- Closes #12\n\n{gone}"
+        mark = "`epc pr edit 13 --title 'feat: a thing' 'feat!: a thing'`"
+        edit = "`epc pr edit 13 --old <file> --new <file>`"
+        for name, title, described, fixes in (
+            ("no text", "feat!: a thing", "- Closes #12\n", (edit,)),
+            ("no mark", "feat: a thing", text, (mark,)),
+            ("a line without text", "feat: a thing", "BREAKING CHANGE:\n\nIt goes.", (mark, edit)),
+            ("text in a fence", "feat!: a thing", f"```\n{gone}```\n", (edit,)),
+        ):
+            with self.subTest(name):
+                self.titled(title, described)
+                refused = self.ready_refused()
+                self.assertEqual([fix for fix in (mark, edit) if fix in refused], list(fixes))
+        for name, title, described in (
+            ("both", "feat!: a thing", text),
+            ("an example in a fence", "docs: a thing", f"- Closes #12\n\n```\n{gone}```\n"),
+        ):
+            with self.subTest(name):
+                self.host.edit(REPO, 13, draft=True)
+                self.titled(title, described)
+                self.ready()
 
     def test_epc_pr_ready_refuses_a_title_past_72_characters_with_the_pr_number_staying_a_draft(
         self,

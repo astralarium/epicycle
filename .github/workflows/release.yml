@@ -43,8 +43,10 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: read # the notes come from the merged PRs
     outputs:
       tag: ${{ steps.build.outputs.tag }}
+      message: ${{ steps.build.outputs.message }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,14 +60,14 @@ jobs:
       # The tag stays in this job's clone.
       - id: build
         env:
+          GH_TOKEN: ${{ github.token }}
           MAJOR: ${{ inputs.major }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           args=(--build "$GITHUB_RUN_NUMBER")
           if [ "$MAJOR" = true ]; then args+=(--major); fi
-          tag=$(PYTHONPATH=lib python -B -m epicycle.release "${args[@]}")
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          PYTHONPATH=lib python -B -m epicycle.release "${args[@]}" >> "$GITHUB_OUTPUT"
       - run: PYTHONPATH=lib python -B -m epicycle.release --try dist/*.whl
       # overwrite: a run holds one artifact of a name, which a re-run of this job replaces.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -88,6 +90,7 @@ jobs:
     environment: release # waits for the user's approval; holds the key that may push a release tag
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,14 +100,15 @@ jobs:
       - id: tag
         env:
           BUILT: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ needs.build.outputs.message }}
           MAJOR: ${{ inputs.major }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          args=(--built "$BUILT")
+          args=(--built "$BUILT" "$MESSAGE")
           if [ "$MAJOR" = true ]; then args+=(--major); fi
-          tag=$(PYTHONPATH=lib python3 -B -m epicycle.release "${args[@]}")
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          PYTHONPATH=lib python3 -B -m epicycle.release "${args[@]}" >> "$GITHUB_OUTPUT"
       # Only this step holds the key; the code run before it is reviewed main.
       - env:
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
