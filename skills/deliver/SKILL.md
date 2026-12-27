@@ -128,11 +128,10 @@ A clean base merge ran no `check.feature`:
 
 ### A patch
 
-A patch starts with `epc feature start <branch> --title <title>`, and takes one review:
+A patch is a feature of one task.
+It starts with `epc feature start <branch> --title <title>`, and takes one review:
 its task's, as the table says, settled before its finish.
-After the finish, record that review, its rulings and fix review on the PR, in order,
-each naming the finished commit.
-Then follow steps 2, 6 and 7 of Finish a feature.
+After the finish, follow steps 2, 6 and 7 of Finish a feature.
 
 ## Settle findings
 
@@ -181,9 +180,9 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
    or where another leads, an issue in its milestone: `epc issue decide`.
 2. Run `epc feature check <branch>`.
 3. Run the feature review: two reviewers, in parallel,
-   briefed with the range `epc review view <pr>` prints.
+   briefed with the range `epc review view <issue>` prints.
    Record both files, each under its size:
-   `epc review record <pr> --commit <sha> --lg <output> --md <output>`.
+   `epc review record <issue> --commit <sha> --lg <output> --md <output>`.
 4. Merge the findings you fix by root cause into fix tasks, and do each as a task with its own review.
 5. After a fix, run `epc feature check <branch>` again.
    One fix review covers every fix that Settle findings sends to it.
@@ -196,8 +195,8 @@ Once a wait set with `epc task block` is over, run `epc task unblock <task>`.
    the PR closes an issue only by its Closes line.
 7. Run `epc pr ready <pr>` at once: the merge waits for the host's checks, you do not.
 
-A PR that holds another open PR's commits stays a draft.
-Its Needs attention says `Ready once #<n> merges`.
+A PR that holds another open PR's commits stays a draft,
+and its issue's Needs attention says `Ready once #<n> merges`.
 The autopilot marks it ready after that merge, and names one it cannot mark.
 If its files changed, run `epc feature check <branch>`, then `epc pr ready <pr>` again.
 
@@ -220,26 +219,22 @@ Close the milestone after the epic.
 Every question for the user is an item, even while the user is in the session.
 Before a feature's issue exists, the plan skill's User decisions applies.
 
-- Before the merge: `epc pr needs <pr> --ask <name> <text>`.
-- After the merge, such as a release or a repository setting:
-  `epc issue needs <issue> --ask <name> <text>` on the epic, if you lead it.
+- Before the merge: `epc issue needs <issue> --ask <name> <text>` on the feature issue.
+- After the merge, such as a release or a repository setting: the same on the epic, if you lead it.
   If another leads, open a question issue in the epic's milestone and raise the item there.
   If no epic holds the work, open a question issue without a milestone.
-- For a task that is stuck, or before the PR exists: the same on the feature issue.
 
 Where a sensible default exists, take it, and ask the user to confirm.
 Keep working on what does not depend on the answer, also where `epc next` skips the item's feature.
 A task that waits takes a task id in `Waits for`, or `epc task block <task> <issue or PR>`.
 Once nothing else can move, ask your questions in chat together,
-and assign the user everywhere you hold an open item:
-`epc pr needs <pr> --assign` and `epc issue needs <issue> --assign`.
+and assign the user everywhere you hold an open item: `epc issue needs <issue> --assign`.
 
 - Write an item as one short line, with details as sub-bullets.
 - To ask for a decision, give a short table of options with your recommendation first,
   and explain each unfamiliar term in one line.
 - To ask the user to test something, say what to try, where, and what should happen.
-- Record each answer, one given in chat too, with `epc pr needs <pr> --done <name> <answer>`
-  or `epc issue needs <issue> --done <name> <answer>`.
+- Record each answer, one given in chat too, with `epc issue needs <issue> --done <name> <answer>`.
   A decision no item asked for takes `epc issue decide <issue> <name> --file <file>`.
 - Answer a question in a review comment where it was asked:
   `epc pr reply <pr> <comment-id> <text>`.

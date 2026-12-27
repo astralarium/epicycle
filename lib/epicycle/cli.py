@@ -203,15 +203,14 @@ epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 Last, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
 It writes nothing.
 A host or an origin left unread refuses."""
-WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
-or to the --pr PRs.
+WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues.
 Print a line per change, each author labelled with its trust level,
 the checks that finish on a ready PR, and those that fail on a draft of this workspace;
 name a PR conflicting with its base, where its head holds no check,
 with the epc feature merge to run;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
-With the agents' app, and --pr PRs aside:
+With the agents' app:
 This workspace's issues and PRs show what others change.
 What one of its features builds on shows every change.
 Another orchestrator's shows only a PR's merge or close.
@@ -236,21 +235,21 @@ core (the user, writers and bots of their apps;
 in a repo the workspace does not list, the user and the agents' app alone),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{ids}"""
-NEEDS = """Raise an item on {noun} for the user, or check one off.
+NEEDS = """Raise an item on an issue for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text>.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
-and leaves the assignment; a ready PR refuses: run epc pr draft first.
+and leaves the assignment; it refuses while the issue's PR is ready: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
 --done checks the item and unassigns the user at the last one.
-An <answer> first writes the Decision <name> on a feature PR's issue."""
+An <answer> first writes the Decision <name>."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last."""
 READY = """Mark the PR ready to merge while its checks run,
 its issue In review, and request the user's review where another opened it.
 Ready fetches origin first.
 A draft holding another open PR's commits, or whose base is its branch, stays a draft:
-Needs attention gets `Ready once #<n> merges`, and epc autopilot marks it after the merge.
-A ready PR has no Needs attention: ready removes the section with all text in it.
+its issue's Needs attention gets `Ready once #<n> merges`,
+and epc autopilot marks the PR after the merge.
 Ready refuses
 in a repo holding epicycle.json, a title with ` (#<n>)` and description
 that fail the commit-message check,
@@ -265,22 +264,21 @@ a conflict with its base,
 for a draft, a conflict in text with a ready PR,
 a head lacking the squash commit of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
-an unchecked item,
+an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
 a head commit with a marked block that differs from the pinned kit's,
-no feature review,
+no feature review, where a feature of one task takes its task's,
+with two reviewers for a breaking commit or title,
+and, for a draft, with the commit they read in this checkout,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
 and a commit, other than a clean base merge, that no recorded round read
-and no ruling of its round names;
-a task whose reviewed commit this checkout lacks passes.
+and no ruling of its round names.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
-Needs attention returns, ending with `- Nothing: agents are working`,
-the user is unassigned, the user's review request is removed where the host allows it,
-and the feature issue's status turns In progress.
+the user's review request is removed where the host allows it,
+and the feature issue's status turns In progress and loses its `Ready once` lines.
 A host refusing drafts gets the draft prefix on the title.
-A draft PR loses its `Ready once` lines;
-a merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
+A merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
 REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
 and print the reply's URL.
 Takes the reply's <text> or --file <file>.
@@ -298,7 +296,7 @@ A PR takes `epc pr body`."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 `- Closes #<n>` lines ahead of the file's first section replace those under the PR's first line."""
 REVIEW_RECORD = """Record a round in one comment.
-A feature's goes on its PR; an epic's on its issue.
+A feature's or an epic's goes on its issue.
 A task's goes in its own comment on its feature issue; its task line reads `Review <n>`.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable,
 and --commit <sha>, the commit the reviewers read, one for each repo an epic spans.
@@ -1014,17 +1012,8 @@ def parser() -> Root:
         "watch",
         "Wait for changes on the git host",
         WATCH,
-        run=lambda a: epicycle.watch.main(a.prs, a.repo, a.since, Path.cwd()),
+        run=lambda a: epicycle.watch.main(a.repo, a.since, Path.cwd()),
         writes=False,
-    )
-    command.argument(
-        "--pr",
-        dest="prs",
-        nargs="+",
-        action="extend",
-        default=[],
-        metavar="<pr>",
-        help="a PR to watch in place of the workspace's repos",
     )
     repo_option(command, "the repo to watch")
     command.argument(
@@ -1066,23 +1055,21 @@ def parser() -> Root:
         )
         command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
-        command = add_command(
-            actions,
-            "needs",
-            "Raise an item for the user",
-            NEEDS.format(noun=noun),
-            run=lambda a: epicycle.items.needs(
-                a.command, a.item, a.ask, a.done, a.text, a.repo, a.assign
-            ),
-        )
-        command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
-        command.text(
-            "text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done"
-        )
-        command.text("--ask", metavar="<name>", help="the item to list under Needs attention")
-        command.argument("--done", metavar="<name>", help="the item to check")
-        command.argument("--assign", action="store_true", help="assign the user")
-        repo_option(command, f"the {kind}'s repo")
+    command = add_command(
+        issue,
+        "needs",
+        "Raise an item for the user",
+        NEEDS,
+        run=lambda a: epicycle.items.needs(a.item, a.ask, a.done, a.text, a.repo, a.assign),
+    )
+    command.argument("item", metavar="<issue>", help="the issue")
+    command.text(
+        "text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done"
+    )
+    command.text("--ask", metavar="<name>", help="the item to list under Needs attention")
+    command.argument("--done", metavar="<name>", help="the item to check")
+    command.argument("--assign", action="store_true", help="assign the user")
+    repo_option(command, "the issue's repo")
     command = add_command(
         issue,
         "decide",
@@ -1158,7 +1145,7 @@ def parser() -> Root:
         ),
     )
     command.argument(
-        "item", metavar="<pr>|<epic>|<task>", help="the PR, epic or feature issue, or a task"
+        "item", metavar="<issue>|<epic>|<task>", help="the feature issue, the epic, or a task"
     )
     for size in ("xl", "lg", "md"):
         command.file(
@@ -1194,7 +1181,7 @@ def parser() -> Root:
         REVIEW_VIEW,
         run=lambda a: epicycle.review.view(a.item),
         writes=False,
-    ).argument("item", metavar="<pr>|<epic>", help="the PR, epic or feature issue")
+    ).argument("item", metavar="<issue>|<epic>", help="the feature issue or the epic")
     actions = add_group(top, "plan", "Plan feature issues")
     command = add_command(
         actions,

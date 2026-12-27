@@ -20,14 +20,12 @@ FENCE = re.compile(r"\s{0,3}(`{3,}(?!.*`)|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# List items: the host shows the title and state of a PR a list item names.
-EMPTY_NEEDS = "- Nothing: agents are working"
 # The empty-section line of a list with no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Decisions")
-EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_LIST, EMPTY_AGAIN))))
+PR_SECTIONS = ("Delivers", "Decisions")
+EMPTY = re.compile("|".join(map(re.escape, (EMPTY_LIST, EMPTY_AGAIN))))
 
 
 def lines_of(body: str) -> tuple[list[str], str]:
@@ -343,7 +341,7 @@ def put_need(text: str, name: str, item: str) -> str:
 
 def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
     """text with the lines first opening Needs attention and the lines last closing it;
-    drops its empty-section lines."""
+    a section left empty reads EMPTY_AGAIN."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     span = section(lines, NEEDS_ATTENTION)
@@ -378,7 +376,8 @@ def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
             if index not in free or not EMPTY.fullmatch(line.rstrip())
         ]
     )
-    part = [lines[start], "", *blocks(first, rest, last), *([""] if end < len(lines) else [])]
+    held = blocks(first, rest, last) or [EMPTY_AGAIN]
+    part = [lines[start], "", *held, *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 
 

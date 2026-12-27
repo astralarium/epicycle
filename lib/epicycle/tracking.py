@@ -1063,7 +1063,7 @@ def open_pull(
     """Opens the feature's draft PR of branch into base; prints the PR made.
     Returns None where a PR of the repo belongs to issue
     and for an open PR of branch by an author outside the core trust level, which it names.
-    The body: `- Closes #<n>`, `## Needs attention`."""
+    The body: `- Closes #<n>`."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
     if any(membership.belongs(session, pull, issue) for pull in pulls):
@@ -1081,9 +1081,7 @@ def open_pull(
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = f"{branch.partition('/')[0]}: {issue.title[named.end() :].strip()}"
-    needs = f"## {body.NEEDS_ATTENTION}\n\n{body.EMPTY_NEEDS}"
-    text = f"{fields.closes_line(issue.number)}\n\n{needs}"
-    pull = session.create_pull(own, branch, base, title, text)
+    pull = session.create_pull(own, branch, base, title, fields.closes_line(issue.number))
     print(
         f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}"
     )

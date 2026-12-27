@@ -57,13 +57,7 @@ class HostedCase(unittest.TestCase):
         self.host.issue(repo, 12, "alice", title=f"`{head}`: a feature")
         self.host.pull(repo, 8, "alice", head=head, sha=sha, draft=True, title="chore: a change")
         git("config", f"branch.{head}.epc-checked", sha, cwd=primary)
-        data = {
-            "review": "feature",
-            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
-        }
-        self.host.comment(
-            repo, 8, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T1
-        )
+        self.host.review_record(repo, 12, sha)
 
     def ready(
         self, repo: str, cwd: Path, env: Mapping[str, str], ok: bool

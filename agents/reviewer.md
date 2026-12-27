@@ -16,7 +16,7 @@ and scratch files go in a `mktemp -d` folder.
 
 - Review in the worktree `epc task view` prints, else the brief's.
 - Read the task your brief names through `epc task view <task>`,
-  a feature or an epic through `epc review view (<pr> | <epic>)`:
+  a feature or an epic through `epc review view (<issue> | <epic>)`:
   its current text, rulings and Decisions are the plan.
 - Explore the code yourself; trust only what you verify.
   To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.

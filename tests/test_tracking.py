@@ -1283,16 +1283,14 @@ class FeaturePullTest(HostCase):
         self.finish_task()
         self.assertIn("a feature", self.made()["title"])
 
-    def test_epc_task_finish_opens_the_features_draft_pr_after_its_push_its_body_the_closes_line_and_needs_attention_alone(
+    def test_epc_task_finish_opens_the_features_draft_pr_after_its_push_its_body_the_closes_line_alone(
         self,
     ) -> None:
         self.workspace("repo")
         self.feature_issue()
         run = self.finish_task()
         pull = self.made()
-        self.assertEqual(
-            pull["body"], "- Closes #18\n\n## Needs attention\n\n- Nothing: agents are working"
-        )
+        self.assertEqual(pull["body"], "- Closes #18")
         self.assertTrue(pull["draft"])
         self.assertEqual(pull["head"]["ref"], "feat/x")
         self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
@@ -1351,7 +1349,7 @@ class FeaturePullTest(HostCase):
         self.assertEqual(
             [self.host.status_name(REPO, number) for number in (30, 33)], ["Backlog", "In progress"]
         )
-        brief = self.epc("review", "view", str(self.made()["number"])).stdout
+        brief = self.epc("review", "view", "18").stdout
         self.assertIn(f"Decisions of {REPO}#33:\n- The parent.", brief)
         self.assertNotIn("The first.", brief)
 
@@ -1380,7 +1378,7 @@ class FeaturePullTest(HostCase):
             (pull["title"], pull["body"], pull.get("milestone")),
             (
                 "feat: a feature",
-                "- Closes #12\n\n## Needs attention\n\n- Nothing: agents are working",
+                "- Closes #12",
                 None,
             ),
         )
@@ -1813,7 +1811,7 @@ class FeaturePullTest(HostCase):
         self.finish_task("1")
         self.assertEqual(
             self.made()["body"],
-            "- Closes #18\n\n## Needs attention\n\n- Nothing: agents are working",
+            "- Closes #18",
         )
 
     def test_epc_sync_names_a_features_missing_pr_in_a_repo_whose_base_reads_beside_one_whose_base_is_unreadable(
@@ -1879,7 +1877,14 @@ class FeaturePullTest(HostCase):
         self.commit(self.ws / "feat/x" / "repo", "feat: first\n\nTask: #18.2", name="1.txt")
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="2.txt")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
-        self.feature_issue(number=16, branch="feat/w")
+        self.host.issue(
+            REPO,
+            16,
+            "alice",
+            title="`feat/w`: a feature",
+            assignees=["alice"],
+            body="## Needs attention\n\n- [x] **name.** Pick one.",
+        )
         self.host.pull(REPO, 41, "alice", head="feat/w", body="- Closes #16", merged=True)
         self.host.pull(
             REPO,
@@ -1887,8 +1892,7 @@ class FeaturePullTest(HostCase):
             "alice",
             base="feat/w",
             head="feat/v",
-            assignees=["alice"],
-            body="- Closes #16\n\n## Needs attention\n\n- [x] **name.** Pick one.",
+            body="- Closes #16",
         )
         self.host.writes.clear()
         run = self.epc("sync")
@@ -1900,8 +1904,8 @@ class FeaturePullTest(HostCase):
             run.stdout,
         )
         self.assertIn(
-            "owner/repo#42 lists no unchecked item and alice is assigned; run "
-            "`gh pr edit 42 -R owner/repo --remove-assignee alice`\n",
+            "owner/repo#16 lists no unchecked item and alice is assigned; run "
+            "`gh issue edit 16 -R owner/repo --remove-assignee alice`\n",
             run.stdout,
         )
         self.assertEqual(self.host.writes, [])
@@ -3244,8 +3248,7 @@ class BodyCheckTest(HostCase):
         self,
     ) -> None:
         self.feature_issue(
-            body="## Needs attention\n\n- Nothing: agents are working\n\n## Tasks\n\n"
-            "- [ ] `#18.1` First: Planned"
+            body="## Needs attention\n\nNothing open.\n\n## Tasks\n\n- [ ] `#18.1` First: Planned"
         )
         self.task()
         self.host.between(
@@ -3255,7 +3258,7 @@ class BodyCheckTest(HostCase):
                 18,
                 editor="other[bot]",
                 body=self.body().replace(
-                    "- Nothing: agents are working", "- [ ] **release.** Which version ships?"
+                    "Nothing open.", "- [ ] **release.** Which version ships?"
                 ),
             ),
         )

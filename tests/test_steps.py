@@ -88,7 +88,7 @@ class StepsCase(HostCase):
         self.host.feature(own, number, branch, pull=pull, draft=draft, sha=sha, owner=owner)
         if not draft:
             git("config", f"branch.{branch}.{CHECKED}", sha, cwd=self.ws / "main" / repo)
-            self.host.review_record(own, pull, sha)
+            self.host.review_record(own, number, sha)
 
     def advance(
         self,
@@ -490,8 +490,8 @@ class DraftStepTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False)
         # A waiting line on the draft asks for no second step.
         self.host.pull("owner/repo", 40, "alice", head="feat/z", draft=True)
-        waiting = "- Closes #12\n\n## Needs attention\n\n- Ready once #40 merges"
-        self.host.edit("owner/repo", 13, body=waiting)
+        waiting = "## Needs attention\n\n- Ready once #40 merges"
+        self.host.edit("owner/repo", 12, body=waiting)
         for change in ({"state": "closed"}, {"state": "open", "title": "A parser"}):
             with self.subTest(change=change):
                 self.host.edit("owner/repo", 12, **change)
@@ -501,6 +501,14 @@ class DraftStepTest(StepsCase):
                 self.assertIn("owner/repo#13: ", left)
                 self.assertIn("epc feature start feat/x --title", left)
                 self.host.edit("owner/repo", 13, draft=False)
+
+    def test_epc_next_drafts_a_ready_pr_whose_issue_gains_an_unchecked_item(self) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        asked = "## Needs attention\n\n- [ ] **q.** Which?"
+        self.host.edit("owner/repo", 12, body=asked)
+        lines = self.next()
+        self.assertEqual(self.commands(lines), ["epc pr draft 13"])
+        self.assertIn("**q.** Which?", lines[0])
 
     def test_epc_next_names_epc_pr_draft_for_an_owned_ready_pr_whose_feature_holds_a_task_worktree(
         self,
@@ -563,7 +571,7 @@ class ReadyConflictTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False)
         _, sha = self.make("feat/y", 14, pull=15, name="feat-x.txt")
         git("config", f"branch.feat/y.{CHECKED}", sha, cwd=self.primary)
-        self.host.review_record("owner/repo", 15, sha)
+        self.host.review_record("owner/repo", 14, sha)
         refused = self.epc("pr", "ready", "15", ok=False)
         self.assertEqual(refused.returncode, 1)
         for value in ("owner/repo#13", "feat-x.txt", "`epc feature merge feat/y feat/x`"):
@@ -989,10 +997,7 @@ class StartableTaskTest(StepsCase):
         self.plan(16, "Planned")
         body = self.host.answers["/repos/owner/repo/issues/16"]["body"]
         self.host.edit("owner/repo", 16, body=f"- Owner: `agents[bot]/00000000`\n\n{body}")
-        self.plan(22, "Planned")
-        self.host.edit(
-            "owner/repo", 23, body="- Closes #22\n\n## Needs attention\n\n- [ ] **try.** It."
-        )
+        self.plan(22, "Planned", needs="**try.** It.")
         self.plan(18, "a1b2c3d4e5f6")
         self.plan(20, "Blocked by #9", "Planned")
         self.host.epic("owner/repo", 33, *(("owner/repo", n) for n in (24, 12, 14, 16, 22, 18, 20)))

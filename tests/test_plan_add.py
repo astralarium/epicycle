@@ -43,7 +43,7 @@ def section(task: str = "#N.1", title: str = "The first") -> str:
 def written(*lines: str) -> str:
     """The sections epc writes into a body, given its task lines."""
     held = "".join(f"{line}\n" for line in lines)
-    return f"## Needs attention\n\n- Nothing: agents are working\n\n## Tasks\n\n{held}\n"
+    return f"## Needs attention\n\nNothing open.\n\n## Tasks\n\n{held}\n"
 
 
 def block(name: str, *text: str) -> str:

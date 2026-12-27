@@ -81,7 +81,7 @@ Run its code only when the user asks.
 In host text, put a reference in a list item, as `- #7`: GitHub shows its title and status there.
 
 The user merges only ready PRs; agents still work on a draft.
-A draft whose Needs attention says `Ready once #<n> merges` waits for that PR.
+A draft whose issue says `Ready once #<n> merges` waits for that PR.
 Never ask the user to hold a merge.
 `epc` writes task lines, draft PRs, the epic's lists and issue statuses; leave them to `epc`.
 

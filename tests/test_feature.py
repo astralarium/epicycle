@@ -2422,7 +2422,7 @@ class SquashTest(WorktreeTestCase):
         self.host.pull("example/app", 9, "alice", head="feat/y", head_repo="bob/app", sha=head)
         with mock.patch.dict(os.environ, self.env, clear=True):
             session = self.host_session()
-            gates, _ = items.held(session, session.pull("example/app", 9), self.ws)
+            gates, _, _ = items.held(session, session.pull("example/app", 9), self.ws)
         self.assertNotIn("example/app#8", " ".join(gates))
 
     def test_a_command_sees_a_squash_merge_fetched_after_its_first_read(self) -> None:

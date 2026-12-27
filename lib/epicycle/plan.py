@@ -131,7 +131,7 @@ def with_generated(text: str, headings: list[tuple[int, re.Match[str]]]) -> str:
     added = [
         f"## {body.NEEDS_ATTENTION}",
         "",
-        body.EMPTY_NEEDS,
+        body.EMPTY_AGAIN,
         "",
         f"## {tracking.TASKS}",
         "",

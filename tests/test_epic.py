@@ -244,7 +244,7 @@ class EpicTest(unittest.TestCase):
                 "alice",
                 head=head,
                 draft=True,
-                body=f"- Closes #{issue}\n\n## Needs attention\n\n- Nothing: agents are working",
+                body=f"- Closes #{issue}",
             )
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #40"])
@@ -294,7 +294,7 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.open_prs(), ["- #40", "- owner/lib#3"])
 
-    def test_needs_attention_lists_each_item_of_the_epic_with_an_unchecked_item_until_it_is_checked(
+    def test_needs_attention_lists_each_issue_of_the_epic_with_an_unchecked_item_until_it_is_checked(
         self,
     ) -> None:
         closed = self.feature(14, "feat/d", body=ASKS, state="closed")
@@ -302,11 +302,10 @@ class EpicTest(unittest.TestCase):
         self.epic(subs=[*subs, closed])
         self.host.issue(REPO, 20, "alice", milestone="01 Kit", body=ASKS)
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
-        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, body=f"- Closes #12\n\n{ASKS}")
         self.refresh()
-        self.assertEqual(self.waiting(), ["- #13", "- #12", "- #20", "- #40"])
+        self.assertEqual(self.waiting(), ["- #13", "- #12", "- #20"])
         self.assertEqual(self.open_items(), ["- #21"])
-        for number in (13, 12, 20, 40):
+        for number in (13, 12, 20):
             held = self.host.answers[f"/repos/{REPO}/issues/{number}"]["body"]
             self.host.edit(REPO, number, body=held.replace("[ ]", "[x]"))
         self.refresh()

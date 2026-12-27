@@ -13,7 +13,6 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from collections.abc import Generator
-from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -105,7 +104,6 @@ class WatchTest(unittest.TestCase):
     def watch(
         self,
         *steps: Callable[[], object],
-        prs: Sequence[str] = (),
         repo: str | None = None,
         since: str | None = None,
         polls: int = 3,
@@ -132,7 +130,6 @@ class WatchTest(unittest.TestCase):
         try:
             with mock.patch.dict(os.environ, self.host.env()):
                 status = watch.main(
-                    list(prs),
                     repo,
                     since and watch.stamp(since),
                     str(ws or self.ws),
@@ -314,17 +311,6 @@ class WatchTest(unittest.TestCase):
         sha = f"{3:040x}"
         self.host.check_run(REPO, sha, "build", status="in_progress")
         self.assertWaits(lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"))
-
-    def test_epc_watch_pr_keeps_waiting_when_the_checks_of_the_draft_pr_it_names_finish(
-        self,
-    ) -> None:
-        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
-        sha = f"{3:040x}"
-        self.host.check_run(REPO, sha, "build", status="in_progress")
-        self.assertWaits(
-            lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"),
-            prs=(f"{REPO}#3",),
-        )
 
     def test_epc_watch_prints_checks_finishing_after_their_pr_was_ready_before_the_watch(
         self,
@@ -801,20 +787,6 @@ class WatchTest(unittest.TestCase):
 
         self.assertWaits(outside_core)
 
-    def test_epc_watch_pr_stays_waiting_on_a_change_to_another_pr(self) -> None:
-        for number in (3, 4):
-            self.host.pull(REPO, number, "alice", draft=True, created=at(-60))
-
-        def other() -> None:
-            self.host.edit(REPO, 4, merged=True)
-            self.host.comment(REPO, 4, "bob", "Merged.", self.host.now)
-
-        self.assertWaits(other, prs=["owner/repo#3"])
-        self.assertEqual(
-            self.changes(lambda: self.host.edit(REPO, 3, assignees=["bob"]), prs=["#3"], repo=REPO),
-            ["owner/repo#3 pr draft: assignees bob"],
-        )
-
     def test_epc_watch_since_reports_a_comment_by_a_core_author_dated_between_that_time_and_its_start(
         self,
     ) -> None:
@@ -1021,11 +993,11 @@ class WatchTest(unittest.TestCase):
         self.host.after_read(
             f"/repos/{REPO}/issues", lambda: self.host.check_run(REPO, sha, "build", time=at(0.1))
         )
-        status, lines, err = self.watch(prs=[f"{REPO}#3"], since=at(-60))
+        status, lines, err = self.watch(since=at(-60))
         self.assertEqual(
             lines, ["owner/repo#3 pr open: checks passed (build success)", f"since {at(0.75)}"]
         )
-        self.assertWaits(prs=[f"{REPO}#3"], since=at(0.75))
+        self.assertWaits(since=at(0.75))
 
     def test_epc_watch_names_a_team_author_and_its_trust_level_on_a_state_change_it_reports(
         self,
@@ -1948,14 +1920,6 @@ class WatchTest(unittest.TestCase):
                     "owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
                 ],
             )
-            self.assertEqual(
-                self.changes(since=T0, prs=("4",), repo=REPO),
-                [
-                    "owner/repo#4 pr open: checks failed (build failure); run `epc pr draft 4`",
-                    "owner/repo#4 pr open: comment by alice (core)",
-                    "owner/repo#4 pr open: review by alice (core)",
-                ],
-            )
 
     def fail_build(self, number: int, sha: str | None = None) -> None:
         self.host.check_run(REPO, sha or f"{number:040x}", "build", conclusion="failure")
@@ -1978,7 +1942,6 @@ class WatchTest(unittest.TestCase):
         with self.app():
             self.assertEqual(self.changes(lambda: self.fail_build(3)), [line])
             self.assertEqual(self.changes(push_and_fail), [line])
-            self.assertWaits(since=T0, prs=("3",), repo=REPO)
             self.assertWaits(push_and_pass)
 
     def test_epc_watch_prints_a_drafts_check_that_fails_after_another_passed_on_the_same_head(
@@ -2071,18 +2034,6 @@ class WatchTest(unittest.TestCase):
                 "owner/repo#4 pr open: checks passed",
             ],
         )
-
-    def test_epc_watch_pr_leaves_out_another_bots_comment_on_a_pr_without_an_issue(
-        self,
-    ) -> None:
-        self.other_bot()
-        self.host.pull(REPO, 3, BOT, head="fix/y", body="A patch.\n", created=at(-60))
-        with self.app():
-            self.assertWaits(
-                lambda: self.host.comment(REPO, 3, OTHER_BOT, "Noted.", self.host.now),
-                prs=("3",),
-                repo=REPO,
-            )
 
     def test_epc_watch_reports_another_orchestrators_ready_to_the_one_whose_feature_is_based_on_it(
         self,
@@ -2459,53 +2410,6 @@ class WatchTest(unittest.TestCase):
                 ["owner/repo#3 pr open: checks passed (build success)"],
             )
 
-    def test_epc_watch_pr_reports_another_bots_owner_line_on_the_feature_issue_the_pr_closes(
-        self,
-    ) -> None:
-        self.other_bot()
-        self.host.issue(
-            REPO, 1, "alice", title="`fix/x`: a feature", body=owned(NAME), created=at(-60)
-        )
-        self.host.pull(
-            REPO, 3, BOT, draft=True, head="fix/x", body="## Needs attention\n", created=at(-60)
-        )
-        with self.app():
-            self.assertWaits(
-                lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now),
-                prs=("3",),
-                repo=REPO,
-            )
-            self.assertEqual(
-                self.changes(
-                    lambda: self.host.edit(REPO, 1, body=owned(OTHER_BOT), editor=OTHER_BOT),
-                    prs=("3",),
-                    repo=REPO,
-                ),
-                ["owner/repo#1 issue open: owner peer[bot]"],
-            )
-            self.assertEqual(
-                self.changes(prs=("3",), repo=REPO, since=at(1)),
-                ["owner/repo#1 issue open: owner peer[bot]"],
-            )
-
-    def test_epc_watch_pr_reports_an_owner_line_the_agents_bot_wrote_on_the_feature_issue_the_pr_closes(
-        self,
-    ) -> None:
-        self.other_bot()
-        self.host.issue(
-            REPO, 1, "alice", title="`fix/x`: a feature", body=owned(NAME), created=at(-60)
-        )
-        self.host.pull(REPO, 3, BOT, draft=True, head="fix/x", created=at(-60))
-        with self.app():
-            self.assertEqual(
-                self.changes(
-                    lambda: self.host.edit(REPO, 1, body=owned(SECOND), editor=BOT),
-                    prs=("3",),
-                    repo=REPO,
-                ),
-                [f"owner/repo#1 issue open: owner {SECOND}"],
-            )
-
     def other_bot_push(self, number: int, sha: str, author: str | None = OTHER_BOT) -> None:
         self.host.push(REPO, number, sha, OTHER_BOT)
         self.host.answers[f"/repos/{REPO}/commits/{sha}"].update(
@@ -2560,26 +2464,6 @@ class WatchTest(unittest.TestCase):
                     lambda: self.host.check_run(REPO, "a" * 40, "build"),
                 ),
                 ["owner/repo#3 pr open: checks passed (build success)"],
-            )
-
-    def test_epc_watch_pr_reports_the_finished_checks_of_a_named_pr_another_bot_pushed(
-        self,
-    ) -> None:
-        self.other_bot()
-        self.host.pull(REPO, 3, BOT, body="A patch.\n", created=at(-60))
-        with self.app():
-            self.assertEqual(
-                self.changes(
-                    lambda: self.other_bot_push(3, "a" * 40),
-                    lambda: self.host.check_run(REPO, "a" * 40, "build"),
-                    prs=("3",),
-                    repo=REPO,
-                ),
-                ["owner/repo#3 pr open: checks passed (build success)"],
-            )
-            self.assertWaits(
-                lambda: self.other_bot_push(3, "b" * 40),
-                lambda: self.host.check_run(REPO, "b" * 40, "build"),
             )
 
     def test_epc_watch_without_an_app_reports_a_change_the_tokens_user_made(self) -> None:

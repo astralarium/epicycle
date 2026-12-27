@@ -64,7 +64,7 @@ Fix the typo on the login page
 
 - A plan becomes issues, each a feature with its decisions and tasks.
 - Agents implement, check and review one task at a time, on a draft pull request.
-- A question for you stands under Needs attention, at the top of the issue or the pull request.
+- A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.

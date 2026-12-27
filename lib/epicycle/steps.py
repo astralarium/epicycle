@@ -436,12 +436,18 @@ def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
     held = epic_of(epics, feature.opened_pull)
     if held is None:
         return True
+    waiting = {
+        pull.key
+        for sub in held.subs
+        if items.awaited(sub.body)
+        for pull in held.lists.found[sub.key]
+    }
     drafts = [
         pull
         for pull in held.lists.open_prs
         if pull.state == "draft"
         and pull.repo.lower() == feature.own.lower()
-        and (pull.key == feature.opened_pull.key or not items.awaited(pull.body))
+        and (pull.key == feature.opened_pull.key or pull.key not in waiting)
     ]
     return drafts[0].key == feature.opened_pull.key
 
@@ -599,17 +605,15 @@ def unissued(feature: Feature) -> Step:
     return Step(BROKEN, name, why.removeprefix(f"{name} "), [], True)
 
 
-def waits(ws: layout.Workspace, feature: Feature) -> list[Step]:
-    """The step of a draft PR whose waiting line asks for the mark, judged on what holds now;
-    none while it holds another open PR.
+def waits(ws: layout.Workspace, feature: Feature, issue: provider.Details) -> list[Step]:
+    """The step of a draft PR whose waiting line, on issue, asks for the mark,
+    judged on what holds now; none while it holds another open PR.
     The orchestrator takes one whose gate refuses or whose named PR closed without a merge.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
         pull = session.details(own, feature.opened_pull.number)
-        named = [session.details(own, number) for number in items.awaited(pull.body)]
-        if not named:
-            return []
+        named = [session.details(own, number) for number in items.awaited(issue.body)]
         closed = [
             f"{found.reference} closed without a merge"
             for found in named
@@ -703,7 +707,7 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
     """The first task that can start, by the order of the epics' sub-issues,
     then of the tasks in the issue.
     It is Planned, its waits are finished, and its feature is no other orchestrator's,
-    has no ready PR and has no unchecked item on its issue or open PR."""
+    has no ready PR and has no unchecked item on its issue."""
     # (repo, issue number) -> what read_wait reads of it, from what is read already
     read = {}
     listed = [
@@ -727,7 +731,7 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
             pulls = held.lists.found[sub.key]
             if (
                 any(pull.state == READY for pull in pulls)
-                or any(body.pending(item.body) for item in (sub, *pulls))
+                or body.pending(sub.body)
                 or tracking.other_owner(held.session, sub.body) is not None
             ):
                 continue
@@ -794,17 +798,17 @@ def plan(
     ]
     heads += [(feature.repo, feature.pull.base) for feature in owned if feature.pull is not None]
     waiting = [
-        feature
+        (feature, feature.issue)
         for feature in owned
         if feature.pull is not None
         and feature.issue is not None
         and not feature.ready()
-        and items.awaited(feature.pull.body)
+        and items.awaited(feature.issue.body)
     ]
     heads += [(feature.repo, feature.opened_pull.head) for feature in owned if feature.ready()]
     heads += [
         (feature.repo, pull.head)
-        for feature in waiting
+        for feature, _ in waiting
         for pull in reading.pulls(feature.session, feature.own)
     ]
     todo = sync.work(ws, heads)
@@ -854,12 +858,12 @@ def plan(
     # A waiting PR with no refusal takes no clean move, which would change the checked head,
     # save the one that takes a squashed parent's commits from its base.
     kept, behind = set(), set()
-    for feature in waiting:
+    for feature, issue in waiting:
         current = feature.repo not in todo.fetch and not feature.base_stale()
         if current and takes_base(ws, feature):
             behind.add(feature.branch + feature.repo)
             continue
-        found = waits(ws, feature) if current else []
+        found = waits(ws, feature, issue) if current else []
         steps += found
         if not any(step.for_orchestrator for step in found):
             kept.add(feature.branch + feature.repo)

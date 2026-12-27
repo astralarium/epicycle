@@ -308,8 +308,8 @@ def quiet_features(
 class Refresh:
     """The epic's Open PRs, Needs attention and Open items lists.
     others: as other_issues gives them.
-    Needs attention: the epic's own lines, then each open sub-issue, other issue
-    and draft PR that holds an unchecked item, and each quiet feature."""
+    Needs attention: the epic's own lines, then each open sub-issue and other issue
+    that holds an unchecked item, and each quiet feature."""
 
     def __init__(
         self,
@@ -358,11 +358,7 @@ class Refresh:
         """The listed lines of Needs attention."""
         held = {found.issue.key: found for found in self.judged[0]}
         out = []
-        for item in (
-            *(sub for sub in self.sub_items if sub.state == "open"),
-            *self.others,
-            *(pull for pull in self.open_prs if pull.state == "draft"),
-        ):
+        for item in (*(sub for sub in self.sub_items if sub.state == "open"), *self.others):
             if item.key in held or body.pending(item.body):
                 out += self.lines([item])
             if item.key in held:

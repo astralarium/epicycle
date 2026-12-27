@@ -1443,7 +1443,7 @@ sys.exit(answer["status"])
     ) -> None:
         """An open feature issue titled for branch with task lines,
         and its PR numbered pull when given: ready unless draft,
-        its Closes line naming the issue, a draft's body with Needs attention."""
+        its Closes line naming the issue."""
         owned = f"- Owner: `{owner}`\n\n" if owner else ""
         self.issue(
             repo,
@@ -1460,8 +1460,7 @@ sys.exit(answer["status"])
                 head=branch,
                 draft=draft,
                 sha=sha,
-                body=f"- Closes #{number}"
-                + ("\n\n## Needs attention\n\n- Nothing: agents are working" if draft else ""),
+                body=f"- Closes #{number}",
             )
 
     def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:
@@ -1470,11 +1469,11 @@ sys.exit(answer["status"])
         self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.sub_issues(repo, number, *subs)
 
-    def review_record(self, repo: str, number: int, sha: str) -> None:
-        """The feature review record of PR number that lets the review gates of epc pr ready
-        pass on sha, in place of an earlier one."""
+    def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
+        """The record of review, the feature's or a task's, on issue number that lets
+        the review gates of epc pr ready pass on sha, in place of an earlier record."""
         data = {
-            "review": "feature",
+            "review": review,
             "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
         }
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]

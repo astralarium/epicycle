@@ -31,7 +31,6 @@ from epicycle.git import Failure as WorkspaceRefusal
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
-    from collections.abc import Sequence
 
 
 T = TypeVar("T")
@@ -150,7 +149,7 @@ class Listed:
 @dataclass
 class Target:
     repo: str  # owner/repo
-    prs: set[int] | None  # the numbers --pr names; None watches every item
+    prs: set[int] | None = None  # the PRs to watch; None watches every item
     # number -> Details at the start;
     # a compared item's state and assignees come from the last lists.
     start: dict[int, provider.Details] = field(default_factory=dict)
@@ -169,9 +168,6 @@ class Target:
     # The host's time once the start state is read. The state holds each change up to then,
     # so until the window passes it a start item's events are read too.
     read: str = ""
-    # With --pr and the agents' app: the numbers of the PRs' feature issues,
-    # read only for their Owner line.
-    features: set[int] = field(default_factory=set)
 
     def scoped(self, details: provider.Details) -> bool:
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
@@ -236,9 +232,6 @@ class Watch:
             found = session.open_items(target.repo)
         else:
             found = [session.details(target.repo, number) for number in sorted(target.prs)]
-            issue = next((details for details in found if details.kind != "pr"), None)
-            if issue is not None:
-                raise Failure(f"{issue.reference} is an issue; --pr takes PRs")
         target.start = {details.number: details for details in found}
         if self.began is None:
             self.began = self.host_time(session.started)
@@ -260,21 +253,6 @@ class Watch:
         if number not in target.start or self.window >= target.read:
             return None
         return self.window if self.given else max(self.window, shifted(self.began, 1))
-
-    def note_features(self) -> None:
-        if self.bot is None:
-            return
-        for target in self.targets:
-            if target.prs is None:
-                continue
-            for details in target.start.values():
-                issue = tracking.pull_feature(self.session, details)
-                if issue is not None:
-                    target.features.add(issue.number)
-
-    def handoff(self, details: provider.Details, upper: str) -> list[str]:
-        assert self.since is not None  # set by snapshot
-        return [self.line(details, what) for what in self.handed(details, None, self.since, upper)]
 
     def begin(self) -> list[str]:
         """Reads each open PR's start checks after the --since lists.
@@ -314,8 +292,6 @@ class Watch:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
                     lines += self.examine(target, self.completed(details), upper, events=True)
-                elif details.number in target.features:
-                    lines += self.handoff(details, upper)
         self.window = upper
         return lines
 
@@ -393,10 +369,6 @@ class Watch:
         """Whether this workspace hears of a change of details, whose line opens with the word kind.
         Of another orchestrator's item the writer says nothing: all write as one login."""
         ending = details.kind == "pr" and kind in ("merged", "closed")
-        if self.asked(details):
-            return not self.own(writer) and (
-                not self.other_bot(details, writer) or self.whose(details, time) in (MINE, BASE)
-            )
         whose = self.whose(details, time)
         if whose == BASE:
             return True
@@ -432,15 +404,6 @@ class Watch:
     def owner_at(self, issue: provider.Details, time: str | None) -> str | None:
         return tracking.owner_of(
             issue.body if time is None else body_at(*self.history(issue), time)
-        )
-
-    def asked(self, details: provider.Details) -> bool:
-        """Whether --pr names details."""
-        return any(
-            target.prs is not None
-            and details.number in target.prs
-            and target.repo.lower() == details.repo.lower()
-            for target in self.targets
         )
 
     def compared(
@@ -660,7 +623,7 @@ class Watch:
         """time: of the runs' finish, or of the turn to ready, that brings the line;
         "" for now."""
         draft_failed = details.state == "draft" and checks.verdict == "failed"
-        if self.bot is None or self.asked(details):
+        if self.bot is None:
             return not draft_failed
         whose = self.whose(details, time or None)
         if draft_failed:
@@ -718,12 +681,9 @@ class Watch:
             awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
-                if not target.scoped(details) and details.number not in target.features:
+                if not target.scoped(details):
                     continue
                 seen.add((target.repo, details.number, stamp))
-                if not target.scoped(details):
-                    lines += self.handoff(details, upper)
-                    continue
                 details = self.completed(details)
                 late = self.late(target, details.number)
                 # The list may hold a change dated from upper on; the next lists hold the item.
@@ -782,23 +742,16 @@ class Watch:
 
 
 def targets_of(
-    prs: Sequence[str],
     repo_option: str | None,
     cwd: str | Path,
     err: TextIO,
     label: str = "epc watch",
 ) -> list[tuple[provider.GitHub, Target]]:
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
-    if prs:
-        named = collections.OrderedDict()
-        for text in prs:
-            host, repo, number = items.resolve(text, repo_option, cwd)
-            named.setdefault((host, repo.lower()), (repo, set()))[1].add(number)
-        return [(host, Target(repo, numbers)) for (host, _), (repo, numbers) in named.items()]
     if repo_option is not None:
         if not items.REPO.fullmatch(repo_option):
             raise Failure(f"-R takes <owner>/<repo>: {repo_option!r}")
-        return [(provider.PROVIDERS[0], Target(repo_option, None))]
+        return [(provider.PROVIDERS[0], Target(repo_option))]
     held = layout.find_workspace(Path(cwd))
     if held is not None:
         try:
@@ -825,7 +778,7 @@ def targets_of(
             )
         else:
             assert repo is not None
-            out.append((host, Target(repo, None)))
+            out.append((host, Target(repo)))
     return out
 
 
@@ -869,11 +822,9 @@ class Waiter:
                 self.retrying(error, error)
                 self.pause(error.wait)
 
-    def open(
-        self, prs: Sequence[str], repo_option: str | None, since: str | None, cwd: str | Path
-    ) -> list[str]:
+    def open(self, repo_option: str | None, since: str | None, cwd: str | Path) -> list[str]:
         """The lines of the changes since the watch began, once its targets are read."""
-        found = targets_of(prs, repo_option, cwd, self.err, self.label)
+        found = targets_of(repo_option, cwd, self.err, self.label)
         if not found:
             raise Failure(
                 "no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>"
@@ -884,19 +835,17 @@ class Waiter:
             try:
                 self.attempt(watch.snapshot, target)
             except provider.HostError as error:
-                if prs or error.status in (401, 403):
+                if error.status in (401, 403):
                     raise
                 print(f"{self.label}: skipped {target.repo}: {error}", file=self.err)
                 continue
             watch.targets.append(target)
         if not watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
-        self.attempt(watch.note_features)
         return self.attempt(watch.begin)
 
 
 def main(
-    prs: Sequence[str] = (),
     repo_option: str | None = None,
     since: str | None = None,
     cwd: str | Path = ".",
@@ -907,7 +856,7 @@ def main(
     """The exit status: 0 after a change, 1 on another host failure."""
     waiter = Waiter("epc watch", err, sleep)
     try:
-        lines = waiter.open(prs, repo_option, since, cwd)
+        lines = waiter.open(repo_option, since, cwd)
         watch = waiter.watch
         assert watch is not None
         while not lines:
