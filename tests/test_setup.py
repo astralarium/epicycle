@@ -141,9 +141,11 @@ class LoginTest(SetupTest):
                 self.assertTrue(line.startswith("user: "), line)
                 self.assertIn(named, line)
         # An agent session reads the gh login alone, so GH_TOKEN would change nothing there.
-        line = self.step(self.outside, dict(self.env, EPICYCLE_AGENT="1"))
-        self.assertIn("`gh auth login`", line)
-        self.assertNotIn("GH_TOKEN", line)
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+            with self.subTest(name):
+                line = self.step(self.outside, dict(self.env, **{name: "1"}))
+                self.assertIn("`gh auth login`", line)
+                self.assertNotIn("GH_TOKEN", line)
         self.host.revoked.add(self.env["GH_TOKEN"])
         self.assertIn("`gh auth login`", self.step(self.outside))
 

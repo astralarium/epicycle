@@ -971,7 +971,7 @@ def env(cwd: str | Path) -> int:
     root = layout.find_workspace(Path(cwd))
     if root is not None:
         print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
-    found = harness.session_harness()
+    found = environment.session_harness()
     data = {}
     if root is not None and found:
         try:

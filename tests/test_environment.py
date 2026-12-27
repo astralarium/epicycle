@@ -43,6 +43,19 @@ class VariableTest(unittest.TestCase):
             self.assertIsNot(environment.copy(), os.environ)
 
 
+class AgentSessionTest(unittest.TestCase):
+    def test_epicycle_agent_or_claude_codes_variable_makes_an_agent_session(self) -> None:
+        for held, expected in (
+            ({}, False),
+            ({"EPICYCLE_AGENT": " "}, False),
+            ({"EPICYCLE_AGENT": "1"}, True),
+            ({"CLAUDECODE": "1"}, True),
+            ({"EPICYCLE_AGENT": "1", "CLAUDECODE": "1"}, True),
+        ):
+            with self.subTest(held=held), mock.patch.dict(os.environ, held, clear=True):
+                self.assertIs(environment.agent_session(), expected)
+
+
 class SecretTest(unittest.TestCase):
     def test_a_secret_shows_its_source_and_only_reveal_gives_its_text(self) -> None:
         secret = environment.Secret(" ghp_made\n", "GH_TOKEN")

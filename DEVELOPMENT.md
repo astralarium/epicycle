@@ -317,10 +317,15 @@ runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hook
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run;
-its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
-which makes the commands only the user runs refuse.
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
+
+A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDECODE` is set,
+whether or not its start hook ran.
+There the commands only the user runs refuse,
+`epc` takes the user's token from `gh`, not from `GH_TOKEN`,
+and without the agents' app its writes wait for the user.
 
 ## Repository settings
 

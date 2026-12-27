@@ -10,7 +10,6 @@ from . import config
 from . import convert
 from . import doctor
 from . import environment
-from . import harness
 from . import layout
 from . import provider
 from . import style
@@ -39,7 +38,8 @@ def step(who: str, text: str, again: bool = True) -> None:
 def main() -> int:
     cwd = Path.cwd().resolve()
     root = layout.find_workspace(cwd)
-    if root is not None and harness.session_harness() and not environment.agent_session():
+    # A harness without EPICYCLE_AGENT: its session ran no start hook of the workspace.
+    if root is not None and environment.session_harness() and not environment.AGENT.read().strip():
         style.say(NEW_SESSION.format(root=root))
     try:
         session = login(cwd)

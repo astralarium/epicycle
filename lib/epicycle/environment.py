@@ -86,9 +86,11 @@ GITHUB_GIT = Variable("EPICYCLE_GITHUB_GIT", "push base URL", "https://github.co
 USER = Variable(
     "EPICYCLE_USER", "the user's login; default: the agents' app's owner, else the token's"
 )
-AGENT = Variable("EPICYCLE_AGENT", "set in an agent session by `epc agent env`")
+AGENT = Variable("EPICYCLE_AGENT", "makes a session an agent's; `epc agent env` sets it")
 GH_TOKEN = TokenVariable(
-    "GH_TOKEN", "the user's token; default, and in an agent session: `gh auth token`"
+    "GH_TOKEN",
+    "the user's token; default: `gh auth token`, "
+    "which an agent session (EPICYCLE_AGENT or CLAUDECODE) always takes",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -119,10 +121,7 @@ INSTALLED = Variable(
     "EPICYCLE_INSTALLED",
     "set by the installed epc for the kit it runs: its release, empty where it is a checkout",
 )
-CLAUDECODE = Variable(
-    "CLAUDECODE",
-    "set by Claude Code in its session; read by `epc setup` and `epc agent env`",
-)
+CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
 CODEX_SESSION_ID = Variable(
     "CODEX_SESSION_ID",
     "set by Codex in its session; read by `epc setup` and `epc agent env`",
@@ -167,8 +166,17 @@ VARIABLES = (
 )
 
 
+def session_harness() -> str | None:
+    if CLAUDECODE.read() == "1":
+        return "claude"
+    if CODEX_SESSION_ID.read() or CODEX_THREAD_ID.read():
+        return "codex"
+    return None
+
+
 def agent_session() -> bool:
-    return bool(AGENT.read().strip())
+    """Whether an agent runs this process, its session's start hook run or not."""
+    return bool(AGENT.read().strip()) or session_harness() is not None
 
 
 def copy(without: tuple[str, ...] = ()) -> dict[str, str]:

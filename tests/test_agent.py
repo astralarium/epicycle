@@ -504,6 +504,29 @@ class CacheFolderTest(AgentCase):
 
 
 class RefusalTest(AgentCase):
+    def test_without_an_app_a_claude_code_session_refuses_a_write_and_writes_nothing(
+        self,
+    ) -> None:
+        ws = self.workspace(REPO)
+        self.host.issue(REPO, 7, "alice")
+        self.host.stored = "token"
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        self.host.cli(tools)
+        path = f"{tools}{os.pathsep}{self.env['PATH']}"
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "needs", f"{REPO}#7"]
+            + ["--ask", "name", "Choose the name"],
+            cwd=ws,
+            env=dict(self.env, CLAUDECODE="1", PATH=path),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("epc agent setup", run.stderr)
+        self.assertEqual({path for path, _ in self.host.writes}, {"/stub/gh"})  # `gh auth token`
+
     def test_agent_token_refuses_without_an_app_naming_epc_agent_setup_in_one_line(self) -> None:
         self.assertIn("epc agent setup", self.refused(REPO))
         self.assertEqual(self.host.requests, [])
