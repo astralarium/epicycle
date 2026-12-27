@@ -217,7 +217,8 @@ epc epic refresh, epc plan move where an epic you lead orders a feature ahead of
 epc pr draft, or epc feature ready where a feature to send no longer passes,
 the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
-After them, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
+After them, without a command, it names the next task of an epic that can start:
+`<repo>#<n>.<k>: can start`.
 Then, under `Under way:`, a line for each feature this workspace has under way:
 its tasks in progress and blocked, the counts of the planned and the finished,
 the last round of each review with the defects it left and the commits since,
@@ -342,8 +343,9 @@ confirms the fixes.
 With the agents' app, a feature another orchestrator owns refuses, and an epic it leads."""
 REVIEW_VIEW = """Print the rules of the review due, those of a fix review where the range holds only fixes;
 then the range since the last round, rulings and Decisions, of a task what epc task view prints.
-With --plan, print the rules of a plan review, then each issue's title and body
-and their epic's Decisions; with --code, the rules of a code review alone, without the host."""
+With --plan, print the rules of a plan review, then each issue's title and body,
+an epic's open sub-issues in order and their epic's Decisions;
+with --code, the rules of a code review alone, without the host."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
 else of the repo a bare issue number would name,
@@ -388,7 +390,8 @@ Needs attention names a quiet feature with its owner and the date of its last ch
 another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
 Status: In progress at a first task, Backlog features Todo.
 Done, closing it, once each feature is done or dropped, one of them merged,
-its milestones hold no other open issue and its Needs attention no unchecked item.
+its milestones hold no other open issue and its Needs attention no unchecked item;
+the line on the close names the epic review where none is recorded.
 A close or reopen the host refuses exits 1.
 It refuses an issue no milestone names as its epic.
 With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
