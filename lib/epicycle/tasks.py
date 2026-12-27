@@ -532,6 +532,7 @@ def read_wait(
     read: dict[tuple[str, int], tuple[provider.Session, provider.Details, str]],
 ) -> tuple[layout.Task, tuple[provider.Session, provider.Details, str], fields.TaskLine]:
     """Returns (waited task, feature_issue answer, task line) of named, a Waits for entry of task.
+    The line of a cancelled feature's task reads as cancelled, whatever it holds.
     Raises WaitError.
     read: (repo, issue number) -> feature_issue answer, filled as it reads."""
     entry = fields.WAIT.fullmatch(named)
@@ -562,7 +563,11 @@ def read_wait(
         held = tracking.uncoded_lines(body.lines_of(issue.body)[0]).get(waited.name)
         fix = None if held is None else tracking.coding_fix(held)
         raise WaitError(f"{issue.reference} holds no line for {waited}", task=waited, fix=fix)
-    return waited, read[repo, number], entries[waited][1]
+    line = entries[waited][1]
+    if issue.dropped:
+        status = fields.cancelled_status(f"its feature {issue.reference} was cancelled")
+        line = fields.TaskLine(line.name, line.title, status)
+    return waited, read[repo, number], line
 
 
 def wait_status(line: fields.TaskLine) -> str:
