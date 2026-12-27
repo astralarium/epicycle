@@ -60,8 +60,8 @@ Take the rest to its next step, the first in this list that fits:
 - A finding `ruled fixed`: the fix review, or `confirmed` if a test or a command shows the fix.
 - A merge whose conflict you or an agent resolved: a resolution review,
   a round of its own after the fix review; its defects take a fix review too.
-- Commits `since` a round that no ruling names:
-  a ruling `fixed`, `confirmed` or `documented` that names them, or another round.
+- Commits `since` a round: read them, then rule again on a finding of the last round that holds one.
+  A task whose rounds hold no finding takes another round.
   For a feature review, `epc pr ready` names the commits that need a round.
 - A task whose round `left no defect`: fix the suggestions you take,
   then run `epc task finish <task> -m <message>`.

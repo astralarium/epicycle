@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 from typing import TextIO
 
 from . import body
@@ -33,6 +34,7 @@ from . import tasks
 from . import tracking
 from . import worktree
 from .feature import CHECKED_KEY
+from .feature import change_id
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
@@ -75,8 +77,6 @@ RULES = Path(__file__).with_name("review.md")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
 PASSING = ("refuted", "documented", "answered", "confirmed")
-# Rulings a commit past the one the reviewers read may answer.
-CHANGING = ("fixed", "confirmed", "documented")
 # GitHub's closing words ahead of an issue: its number, a task's name, which GitHub reads as
 # its issue's, its GH- form or its URL.
 CLOSING = re.compile(
@@ -268,7 +268,7 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
 def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
     """finding number -> (ruling, reason) from the files at paths.
     Refuses a line not shaped RULING_FORM, a ruling outside RULINGS,
-    documented or confirmed without a reason, and a finding ruled twice."""
+    one but fixed without a reason, and a finding ruled twice."""
     out = {}
     for path in paths:
         for at, line in enumerate(file_text(path, f"lines {RULING_FORM}").splitlines(), 1):
@@ -284,15 +284,11 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
                     f"{where} rules finding {number} {ruling!r}; a ruling is fixed, refuted, "
                     "documented, answered or confirmed"
                 )
-            if ruling == "confirmed" and not (match.group(3) or "").strip():
+            if ruling != "fixed" and not (match.group(3) or "").strip():
+                why = "test or command" if ruling == "confirmed" else "reason"
                 raise Failure(
-                    f"{where} confirms finding {number} without the test or command that "
-                    f"confirms the fix; write `{number}. confirmed: <test or command>`"
-                )
-            if ruling == "documented" and not (match.group(3) or "").strip():
-                raise Failure(
-                    f"{where} documents finding {number} without naming where the docs "
-                    f"state the ruling; write `{number}. documented: <reason>`"
+                    f"{where} rules finding {number} {ruling} without its {why}; "
+                    f"write `{number}. {ruling}: <{why}>`"
                 )
             if number in out:
                 raise Failure(f"{where} rules finding {number} a second time; give it one line")
@@ -460,6 +456,13 @@ def ranges(held: dict[str, Any]) -> str:
     )
 
 
+def marker(data: dict[str, Any]) -> str:
+    """The first line of a record's comment, which RECORD matches."""
+    encoded = json.dumps(data, separators=(",", ":"))
+    encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e")
+    return f"<!-- epc-review {encoded} -->"
+
+
 def rendered(
     review: Review,
     rounds: list[dict[str, Any]],
@@ -480,9 +483,7 @@ def rendered(
         }
         for held in rounds
     ]
-    encoded = json.dumps({"review": review.key, "rounds": bare}, separators=(",", ":"))
-    encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e")
-    head = [f"<!-- epc-review {encoded} -->", f"### {review.title}"]
+    head = [marker({"review": review.key, "rounds": bare}), f"### {review.title}"]
     # A record past LIMIT cuts its earlier rounds to each finding's place and ruling, the oldest
     # first and one round at a time until it fits, and keeps the last round whole.
     for cut in range(len(rounds) or 1):
@@ -900,6 +901,9 @@ def record(
             f"run `epc review record {item} {item_flags(ws, item, cwd)}`"
             + ("; --file takes rulings with --round <n>" if files else "")
         )
+    read = [Path(path).resolve() for _, path in outputs]
+    if twice := next((path for path in read if read.count(path) > 1), None):
+        raise Failure(f"{twice} is named twice; name each reviewer's own output file")
     rest = shlex.join(
         [
             *(["--round", str(round_number)] if round_number is not None else []),
@@ -1005,11 +1009,16 @@ def recorded(
     if ruled is not None:
         assert round_number is not None
         rule(ws, review, rounds, round_number, ruled)
+        covered = ""
+        if review.task and (held := ruled_change(ws, review, rounds, again)):
+            rounds[-1]["change"], covered = held
         write(review, comment, rendered(review, rounds, texts, files, again))
         listed = ", ".join(
             f"finding {number} {ruling}" for number, (ruling, _) in sorted(ruled.items())
         )
         print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
+        if covered:
+            print(f"the ruling covers {covered}: read it", file=out)
         return 0
     assert found is not None
     heads = last_heads(rounds)
@@ -1026,6 +1035,7 @@ def recorded(
         )
     held = {
         "ranges": moved or spans,
+        **({"change": span_change(review.spans[0])} if review.task else {}),
         **(
             {}
             if rounds
@@ -1089,7 +1099,8 @@ def unchanged(
     moved: bool,
 ) -> bool:
     """Prints a rerun of the last round as recorded and returns True;
-    returns False where a new round records.
+    returns False where a new round records,
+    also on the head of a task whose last round holds another change, or none.
     Refuses a commit older than the last one read in its repo. Where no range moved,
     refuses that commit once the item's head is past it, and other findings on the head,
     unless a new round confirms: a defect ruled fixed and each other defect ruled in PASSING."""
@@ -1104,6 +1115,10 @@ def unchanged(
     )
     if moved and not older:
         return False
+    if review.task and not older:
+        (span,) = review.spans
+        if span.head == span.tip and rounds[-1].get("change") != span_change(span):
+            return False
     last = rounds[-1]["findings"]
     if [
         (finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found
@@ -1402,6 +1417,140 @@ def ruling_fix(item: str, number: int) -> str:
     )
 
 
+class Gap(NamedTuple):
+    """Why a commit still needs a review or a ruling."""
+
+    reason: str
+    fix: str = ""  # the way on, with its command; empty where that is a feature review round
+
+
+def task_gap(task: str, rounds: list[dict[str, Any]], made: str, again: str = "") -> Gap | None:
+    """Why the change of task, whose patch id (change_id) is made, is not the one rounds reviewed.
+    None where the last round leaves no defect outside PASSING
+    and it, or the last ruling on it, was recorded on that change.
+    again: the command that records another round; empty for a finished task, which takes none."""
+    number = len(rounds)
+    left = defects_left(rounds)
+    if left:
+        fix = ruling_fix(task, number) + confirming(left)
+        if again and all(ruling for _, ruling in left):
+            fix = f"review the fixes in a round: run `{again}`, or {fix}"
+        words = left_words(left)
+        return Gap(f"its task review's round {number} holding unpassed defects: {words}", fix)
+    if rounds[-1].get("change") == made:
+        return None
+    fixes = [f"have the change reviewed in a round: run `{again}`"] if again else []
+    ruled = [at for at, held in enumerate(rounds, 1) if held["findings"]]
+    if ruled:
+        fixes.append(
+            f"read the change, then rule on a finding again: run `{ruling_command(task, ruled[-1])}`"
+        )
+    return Gap(f"changed since round {number} of its task review", ", or ".join(fixes))
+
+
+def commit_change(primary: Path, commit: str) -> str:
+    return change_id(primary, f"{commit}^", commit)
+
+
+def span_change(span: Span) -> str:
+    return change_id(span.primary, span.start, span.head)
+
+
+def branch_span(primary: Path, feature: str, task: layout.Task) -> tuple[str, str]:
+    """(the commit the branch of task started from, its head)."""
+    branch = task_branch(feature, task)
+    return worktree.task_start(primary, feature, branch), rev(primary, f"refs/heads/{branch}")
+
+
+def ruled_change(
+    ws: layout.Workspace, review: Review, rounds: list[dict[str, Any]], again: str
+) -> tuple[str, str] | None:
+    """(patch id, range) of the change a ruling on the task review speaks of:
+    of the finished commit, else of the task's branch; None where this clone lacks that branch.
+    The range opens at the commit the last round of rounds read,
+    else, where the change's tip does not hold it, at the change's start.
+    Empty where that round read the tip, or already holds the patch id of the finished commit."""
+    assert review.task is not None and review.branch is not None
+    primary = layout.path(ws, review.task.repo)
+    line = held_line(review)
+    if line.rank == fields.DONE:
+        if not has_commit(primary, line.status):
+            raise Failure(
+                f"{primary} lacks {line.status}, the commit of {review.task}: run "
+                f"`git -C {shlex.quote(str(primary))} fetch origin`, then `{again}` again"
+            )
+        start, tip = rev(primary, f"{line.status}^"), rev(primary, line.status)
+    elif has_ref(primary, f"refs/heads/{task_branch(review.branch, review.task)}"):
+        start, tip = branch_span(primary, review.branch, review.task)
+    else:
+        return None
+    made = change_id(primary, start, tip)
+    read = reached(primary, last_heads(rounds).get(review.holder.repo.lower()), tip)
+    if read == tip or read is None and made == rounds[-1].get("change"):
+        return made, ""
+    return made, f"{short(read or start)}..{short(tip)}"
+
+
+def check_finish(
+    ws: layout.Workspace, task: layout.Task, feature: str, rerun: str
+) -> tuple[Review, str] | None:
+    """Refuses the finish of a task with a review record that task_gap holds against its branch.
+    Returns (the review, the patch id its last round holds) of one that passes;
+    None for a task without a record.
+    A record left unread lets the finish go on, as None: epc pr ready asks again."""
+    try:
+        review = task_review(ws, task, ranged=False)
+        rounds = held_record(review).rounds
+    except tracking.Unread:
+        return None  # tasks.finish has said so.
+    except provider.HostError as error:
+        print(f"epc: the review of {task} went unread: {error}; its finish goes on", flush=True)
+        return None
+    if not rounds:
+        return None
+    primary = layout.path(ws, task.repo)
+    made = change_id(primary, *branch_span(primary, feature, task))
+    gap = task_gap(task, rounds, made, f"epc review record {task} {flags('task')}")
+    if gap:
+        raise Failure(f"{task}, {gap.reason}: {gap.fix}; then run `{rerun}` again")
+    return review, made
+
+
+def keep_change(
+    passed: tuple[Review, str], primary: Path, start: str, tip: str, built: str
+) -> None:
+    """Stores the patch id of built, the commit a finish made of the task's change start..tip,
+    on the review that check_finish passed: the feature may have changed the lines around it.
+    Leaves the record where start..tip is not the change that passed,
+    or where another command stored one since.
+    A failure prints one line: the commit stands, and epc pr ready asks for a ruling or a round."""
+    review, stored = passed
+    try:
+        made = commit_change(primary, built)
+        if made == stored or change_id(primary, start, tip) != stored:
+            return
+        with lock.alone("item", review.holder.reference):
+            record = held_record(review)
+            if not record.rounds or record.rounds[-1].get("change") != stored:
+                return
+            write(review, record.comment, with_change(record.text, made))
+    except (provider.HostError, WorkspaceRefusal, lock.Refusal, OSError) as error:
+        print(
+            f"epc: the {review.label} holds the change on its former base: "
+            f"{worktree.one_line(error)}; epc pr ready names the ruling or the round it asks for",
+            flush=True,
+        )
+
+
+def with_change(text: str, change: str) -> str:
+    """The comment text of a record, change stored on its last round, all else as it stands."""
+    match = RECORD.match(text)
+    assert match
+    data = json.loads(match[1])
+    data["rounds"][-1]["change"] = change
+    return marker(data) + text[match.end() :]
+
+
 def clean_merge(
     primary: Path, commit: str, parents: Sequence[str], env: dict[str, str] | None = None
 ) -> bool:
@@ -1417,18 +1566,14 @@ def clean_merge(
 def finished_task(
     ws: layout.Workspace,
     gated: Review,
-    pull: provider.Details,
     task: layout.Task,
     primary: Path,
     commit: str,
-    parent: str,
-) -> str | None:
-    """Why the finished task of pull's feature, committed as commit on parent in primary,
+) -> Gap | None:
+    """Why the finished task, committed as commit in primary,
     whose feature review is gated, fails the gate of epc pr ready:
     the task's line names another commit, its task review is unrecorded,
-    the review's last round holds a defect ruled outside PASSING,
-    or commit makes another change than that round read and no ruling on the round is in CHANGING;
-    the reason names the fix.
+    or task_gap holds against commit.
     None where it passes."""
     if task.number == gated.holder.number:
         review = task_gate(ws, gated, task)
@@ -1438,47 +1583,24 @@ def finished_task(
         except WorkspaceRefusal as error:
             # The text of Unread names a rerun of epc review record.
             reason = error.reason if isinstance(error, tracking.Unread) else error
-            return f"{task}, its task review unread: {reason}"
-        return f"{task}, a task of {other.branch}"
+            return Gap(f"{task}, its task review unread: {reason}")
+        return Gap(f"{task}, a task of {other.branch}")
     try:
         if held_line(review).status != short(commit):
-            return f"{task}, not the finish its line on the issue names"
+            return Gap(f"{task}, not the finish its line on the issue names")
         rounds = held_record(review).rounds
     except Failure as error:
-        return f"{task}, unread: {error}"
+        return Gap(f"{task}, unread: {error}")
     if not rounds:
-        return f"{task}, its task review unrecorded"
-    left = defects_left(rounds)
-    if not left:
-        read = last_heads(rounds).get(pull.repo.lower())
-        # git prunes the commit read once the task branch goes.
-        if (
-            any(finding.get("ruling") in CHANGING for finding in rounds[-1]["findings"])
-            or not read
-            or not has_commit(primary, read)
-            or clean_merge(primary, commit, [parent, read])
-        ):
-            return None
-        return (
-            f"{task}, changed past {short(read)}, which its task review read, and no ruling of round "
-            f"{len(rounds)} names the change"
-            + (
-                f"; rule on its finding: run `{ruling_command(task, len(rounds))}`"
-                if rounds[-1]["findings"]
-                else ""
-            )
-        )
-    fix = ruling_fix(task, len(rounds))
-    return (
-        f"{task}, its task review's round {len(rounds)} holding unpassed defects: {left_words(left)}, or {fix}"
-        + confirming(left)
-    )
+        return Gap(f"{task}, its task review unrecorded")
+    gap = task_gap(task, rounds, commit_change(primary, commit))
+    return gap and gap._replace(reason=f"{task}, {gap.reason}")
 
 
 def unreviewed(
     ws: layout.Workspace, gated: Review, pull: provider.Details, primary: Path, start: str
-) -> list[str]:
-    """A description of each first-parent commit of start..the head of pull,
+) -> list[Gap]:
+    """The Gap of each first-parent commit of start..the head of pull,
     except the commit of a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes.
     git reads the commits of a squash-merged PR as start's where start holds the squash."""
@@ -1496,15 +1618,15 @@ def unreviewed(
     for commit, parents, named, _ in log:
         if len(parents) == 2:
             if parents[1] in outside:
-                out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
+                out.append(Gap(f"{short(commit)} (a merge of a branch other than {pull.base})"))
             elif not replayed(ws, pull, primary, commit, parents):
-                out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
+                out.append(Gap(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)"))
         elif len(named) == 1:
-            why = finished_task(ws, gated, pull, named[0], primary, commit, parents[0])
-            if why:
-                out.append(f"{short(commit)} ({why})")
+            gap = finished_task(ws, gated, named[0], primary, commit)
+            if gap:
+                out.append(gap._replace(reason=f"{short(commit)} ({gap.reason})"))
         else:
-            out.append(f"{short(commit)} (neither a task commit nor a merge of {pull.base})")
+            out.append(Gap(f"{short(commit)} (neither a task commit nor a merge of {pull.base})"))
     return out
 
 
@@ -1532,8 +1654,7 @@ def feature_due(
 ) -> str | None:
     """Why pull's feature, whose review gated holds no round, needs one;
     None for a feature of one task, whose review counts for it.
-    Only a draft needs a second reviewer for its title, which the user may edit once it is ready,
-    and the commit that review read, which git prunes some time after the finish."""
+    Only a draft needs a second reviewer for its title, which the user may edit once it is ready."""
     issue = gated.holder
     lines = tracking.task_lines(body.lines_of(issue.body)[0], repo_of(ws, pull.repo))
     left = [task for task, (_, line) in lines.items() if line.rank != fields.CANCELLED]
@@ -1548,9 +1669,6 @@ def feature_due(
         found.append(f"title `{pull.title}`")
     if found and rounds[0].get("reviewers", 1) < 2:
         return f"no feature review round, and one reviewer read the breaking {', '.join(found)}"
-    read = last_heads(rounds).get(pull.repo.lower())
-    if pull.state == "draft" and not (read and has_commit(primary, read)):
-        return f"no feature review round, and {primary} lacks the commit the task review read"
     return None
 
 
@@ -1806,6 +1924,8 @@ def ready_gates(
         held.append(f"the head {short(pull.sha)} holds none of {last}'s range: run `{record}`")
     else:
         found = unreviewed(ws, gated, pull, primary, reviewed)
-        if found:
-            held.append(f"commits past {last}: {', '.join(found)}: run `{record}`")
+        held += [f"commits past {last}: {gap.reason}: {gap.fix}" for gap in found if gap.fix]
+        rest = [gap.reason for gap in found if not gap.fix]
+        if rest:
+            held.append(f"commits past {last}: {', '.join(rest)}: run `{record}`")
     return held
