@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
+import io
 import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 EPC = ROOT / "bin" / "epc"
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import agent  # noqa: E402
 from epicycle import cli  # noqa: E402
+from epicycle import style  # noqa: E402
 
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
@@ -158,6 +163,33 @@ class GivenTextTest(unittest.TestCase):
                 if action.nargs != 0 and action.metavar not in NO_TEXT and name not in NAMED:
                     with self.subTest(command=words, argument=name):
                         self.assertIn(action.dest, parser.get_default("given"))
+
+
+class NextStepTest(unittest.TestCase):
+    def test_a_command_prints_its_next_step_last_only_where_it_exits_0(self) -> None:
+        for name, step, status, refused, printed in (
+            ("done", "run `epc next`", 0, [], "work\nnext: run `epc next`\n"),
+            ("done without a step", None, 0, [], "work\n"),
+            ("failed", "run `epc next`", 1, [], "work\n"),
+            ("a refused write", "run `epc next`", 0, ["denied"], "work\n"),
+        ):
+
+            def dispatch(*_: object, step: str | None = step, status: int = status) -> int:
+                print("work")
+                if step:
+                    style.next_step(step)
+                return status
+
+            out = io.StringIO()
+            with (
+                self.subTest(name),
+                mock.patch.object(cli, "dispatch", dispatch),
+                mock.patch.object(agent, "REFUSED", refused),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(cli.main(["next"]), int(bool(status or refused)))
+                self.assertEqual(out.getvalue(), printed)
 
 
 class SinceTimeTest(unittest.TestCase):

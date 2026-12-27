@@ -1,12 +1,14 @@
-"""`epc next`: the steps the workspace's state calls for, in order."""
+"""`epc next`: the steps the workspace's state calls for, in order, and the work under way."""
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import shlex
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+from typing import Any
 from typing import TextIO
 
 from . import body
@@ -18,6 +20,8 @@ from . import launcher
 from . import layout
 from . import orchestrator
 from . import provider
+from . import quiet
+from . import review
 from . import sync
 from . import tasks
 from . import tracking
@@ -27,8 +31,10 @@ from .feature import merge_base_of
 from .git import Failure
 from .git import git
 from .git import has_commit
+from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
+from .git import task_branch
 from .git import uncommitted_lines
 from .plan import short
 
@@ -40,6 +46,7 @@ if TYPE_CHECKING:
 
 SYNC, BROKEN, REFRESH, ORDER, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 11)
 READY = "open"
+UNDER_WAY = "Under way:"
 NO_AUTOPILOT = "no autopilot runs in this workspace"
 Unread = worktree.Unread
 
@@ -203,6 +210,7 @@ class Reading:
     def issues(self, session: provider.Session, repo: str) -> tracking.Issues:
         return self.cache.setdefault(("issues", repo.lower()), tracking.Issues(session, [repo]))
 
+    @functools.cached_property
     def features(self) -> list[Feature]:
         found = list(self.folders())
         for feature in found:
@@ -757,17 +765,19 @@ def due(
     ws: layout.Workspace,
     unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
     quiet_times: list[str] | None = None,
+    reading: Reading | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their kinds.
     Reads the host and origin, fetching the PR heads a squashed parent needs;
     a host or an origin left unread raises Failure.
     unpassed_branches is broken's, quiet_times refreshes'.
+    reading: one of ws for the caller to use again.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     provider.MERGED.clear()
     try:
         return plan(
-            ws,
+            reading or Reading(ws),
             [] if unpassed_branches is None else unpassed_branches,
             [] if quiet_times is None else quiet_times,
         )
@@ -778,12 +788,11 @@ def due(
 
 
 def plan(
-    ws: layout.Workspace,
+    reading: Reading,
     unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]],
     quiet_times: list[str],
 ) -> list[Step]:
-    reading = Reading(ws)
-    features = reading.features()
+    ws, features = reading.ws, reading.features
     epics = reading.epics()
     owned = [feature for feature in features if feature.owned]
     # The ready PRs a feature can conflict with; one based on its branch holds its commits.
@@ -889,6 +898,95 @@ def plan(
     return sorted(steps, key=lambda step: step.kind)
 
 
+def review_words(rounds: list[list[dict[str, Any]]], commits: int | None) -> list[str]:
+    """The state of a review: its last round, the defects that round left, the commits since it.
+    rounds: those of each of its records, of which two machines can post one each."""
+    if len(rounds) > 1:
+        return [f"{len(rounds)} records of rounds"]
+    named, left = f"round {len(rounds[0])}", review.defects_left(rounds[0])
+    return [
+        *([named, review.left_words(left)] if left else [f"{named} left no defect"]),
+        *([f"{items.plural(commits, 'commit')} since"] if commits is not None else []),
+    ]
+
+
+def task_words(
+    feature: Feature,
+    task: layout.Task,
+    rounds: list[list[dict[str, Any]]],
+    read: str | None,
+) -> list[str]:
+    """The state of a task in progress; rounds as for review_words, read as for sync.commits_of."""
+    place = layout.path(feature.ws, feature.repo, feature.branch, task)
+    try:
+        commits, changed = sync.task_work(feature.primary, place, feature.branch, task, read)
+        tree = ["uncommitted changes"] if changed else []
+    except Failure:
+        commits, tree = None, ["worktree unread"]
+    if not (place / ".git").exists():
+        tree = ["no worktree here"]
+        # A finish removes the task's branch, also where the write of its line fails or waits.
+        if not has_ref(feature.primary, f"refs/heads/{task_branch(feature.branch, task)}"):
+            commit = worktree.task_commit(feature.ws, feature.repo, feature.branch, task)
+            tree = [f"committed as {commit[:12]}, its line unwritten"] if commit else tree
+    if rounds:
+        return [*review_words(rounds, commits), *tree]
+    counted = [items.plural(commits, "commit")] if commits is not None else []
+    return ["in progress", *counted, *tree, "no review"]
+
+
+def feature_line(feature: Feature, issue: provider.Details) -> str | None:
+    """What stands of feature, whose issue is issue: facts alone, and no text of the host.
+    None for a ready PR without an open task. Else reads the issue's comments, once."""
+    tasks = tracking.task_lines(body.lines_of(issue.body)[0], feature.repo)
+    ranks = [line.rank for _, line in tasks.values()]
+    opened = fields.PLANNED in ranks or fields.STARTED in ranks
+    if feature.ready() and not opened:
+        return None
+    comments = review.comments_of(feature.session, issue)
+
+    def recorded(key: str) -> tuple[list[list[dict[str, Any]]], str | None]:
+        """(the rounds of each record of the review key, the commit its last round read);
+        "" for a round that read none in this repo."""
+        held = review.Review(feature.session, issue, key, "", comments=comments)
+        rounds = [record.rounds for record in review.held_records(held) if record.rounds]
+        read = review.last_heads(rounds[-1]).get(feature.own.lower(), "") if rounds else None
+        return rounds, read
+
+    states = []
+    for task, (_, line) in tasks.items():
+        if line.blocked:
+            ref = quiet.blocker(issue, line)
+            by = f" by {short(*ref, issue.repo)}" if ref else ""
+            states.append(f"{task.name} blocked{by}")
+        elif line.rank == fields.STARTED:
+            words = task_words(feature, task, *recorded(task.name))
+            states.append(f"{task.name} {', '.join(words)}")
+    for rank, noun in ((fields.PLANNED, "planned"), (fields.DONE, "finished")):
+        if rank in ranks:
+            states.append(f"{ranks.count(rank)} {noun}")
+    rounds, read = recorded("feature")
+    if rounds:
+        commits = sync.commits_of(feature.primary, feature.branch, read=read)
+        states.append(f"feature review {', '.join(review_words(rounds, commits))}")
+    elif not opened:
+        states.append("no feature review")
+    kind = "ready" if feature.ready() else "draft"
+    states.append(f"{kind} PR #{feature.pull.number}" if feature.pull else "no PR")
+    return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"
+
+
+def under_way(reading: Reading) -> list[str]:
+    """The feature_line of each feature of this workspace with an open issue.
+    A host left unread raises Unread."""
+    out = []
+    for feature in reading.features:
+        if feature.issue is not None and feature.owned:
+            with unread(feature.session.host, reading.command):
+                out.append(feature_line(feature, feature.issue))
+    return [line for line in out if line]
+
+
 def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
@@ -896,8 +994,13 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     # autopilot imports this module.
     from . import autopilot
 
-    for step in due(config.load_workspace(root)):
+    ws = config.load_workspace(root)
+    reading = Reading(ws)
+    for step in due(ws, reading=reading):
         print(step.line(), file=out)
+    lines = under_way(reading)
+    if lines:
+        print(UNDER_WAY, *lines, sep="\n", file=out)
     if not autopilot.running(root):
         print(NO_AUTOPILOT, file=out)
     return 0

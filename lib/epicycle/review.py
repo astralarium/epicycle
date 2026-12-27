@@ -27,6 +27,7 @@ from . import items
 from . import layout
 from . import lock
 from . import provider
+from . import style
 from . import tasks
 from . import tracking
 from . import worktree
@@ -1060,6 +1061,9 @@ def recorded(
         f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): {counts(found)}",
         file=out,
     )
+    if found:
+        ruling = ruling_command(review.item, len(rounds))
+        style.next_step(f"settle each finding, then rule on it: run `{ruling}`")
     return 0
 
 

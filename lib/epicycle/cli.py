@@ -201,6 +201,9 @@ epc epic refresh, epc plan move where an epic you lead orders a feature ahead of
 epc pr draft, the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 After them, without a command, it names the next task that can start: `<repo>#<n>.<k>: can start`.
+Then, under `Under way:`, a line for each feature this workspace has under way:
+its tasks in progress and blocked, the counts of the planned and the finished,
+the last round of each review with the defects it left and the commits since, and its PR.
 Last, it says where no autopilot runs in the workspace.
 It writes nothing.
 A host or an origin left unread refuses."""
@@ -1346,7 +1349,11 @@ def main(argv: list[str]) -> int:
         return 0
     args = root.parse_args(argv)
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
-    return refused_writes(label, dispatch(args, label))
+    style.NEXT.clear()
+    status = refused_writes(label, dispatch(args, label))
+    if status == 0 and style.NEXT:
+        style.say(f"next: {style.NEXT[0]}")
+    return status
 
 
 def private_refusal(args: argparse.Namespace) -> str | None:

@@ -18,6 +18,7 @@ from . import fields
 from . import items
 from . import layout
 from . import provider
+from . import style
 from . import tracking
 from . import worktree
 from .feature import finish_squashed
@@ -866,6 +867,7 @@ def finish(
     Refuses, with the agents' app, a feature another orchestrator owns (check_owner),
     a message holding a Task: trailer, a cancelled or blocked task,
     and an unfinished task without its task folder or message."""
+    style.next_step("run `epc next`")
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     check_trailers(task, branch, message)
@@ -903,7 +905,8 @@ def finish(
             if commit is None
             else f"{task} on {branch} stays"
         )
-        print(unread_note(unread, task, then, tracking.finish_command(task, branch)), flush=True)
+        say = style.say_rerun if unread.host else style.say
+        say(unread_note(unread, task, then, tracking.finish_command(task, branch)))
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
