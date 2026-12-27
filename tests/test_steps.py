@@ -20,6 +20,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
+from hoststub import land  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -878,9 +879,7 @@ class SquashedParentStepTest(StepsCase):
         self.host.commit("owner/repo", head, "2026-01-01T00:00:00Z")
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
         git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
-        git("merge", "-q", "--squash", parent, cwd=scratch)
-        git("commit", "-qm", "feat: parent (#11)", cwd=scratch)
-        squash = git("rev-parse", "HEAD", cwd=scratch)
+        squash = land(git, scratch, parent, "squash", "feat: parent (#11)")
         (scratch / "lines.txt").write_text("later\n")
         git("commit", "-qam", "chore: move", cwd=scratch)
         git("push", "-q", "origin", "main", cwd=scratch)
@@ -919,7 +918,7 @@ class SquashedParentStepTest(StepsCase):
                 steps.due(config.load_workspace(self.ws))
             # Each caller of the read gets the same failure, in one line.
             with self.assertRaisesRegex(worktree.Unread, r"\Aorigin of repo went unread.*\Z"):
-                worktree.counted_squashes(
+                worktree.grafts(
                     config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
                 )
 

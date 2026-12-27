@@ -627,11 +627,11 @@ class SettleTest(AccessCase):
         return judge, left
 
     def repo_field(self) -> Kind:
-        self.host.settings(REPO, allow_merge_commit=True)
+        self.host.settings(REPO, delete_branch_on_merge=False)
         answer = self.host.answers[f"/repos/{REPO}"]
         return (
             partial(provider.Session.settings, repo=REPO),
-            lambda: answer.update(allow_merge_commit=False),
+            lambda: answer.update(delete_branch_on_merge=True),
         )
 
     def repo_setting(self, **fields: Any) -> Kind:
@@ -781,7 +781,7 @@ class SettleTest(AccessCase):
             (
                 self.repo_field,
                 True,
-                lambda: self.host.answers[repo].pop("allow_merge_commit"),
+                lambda: self.host.answers[repo].pop("delete_branch_on_merge"),
                 2,
                 "admin access",
             ),
@@ -1246,7 +1246,7 @@ class DoctorFixTest(DoctorCase):
             default_repository_permission="admin", members_can_create_private_repositories=True
         )
         self.host.settings(
-            REPO, reported=["test"], limits=None, actions_approve=True, allow_merge_commit=True
+            REPO, reported=["test"], limits=None, actions_approve=True, delete_branch_on_merge=False
         )
         self.host.member(ORG, AGENT, "admin")
         self.host.permission(REPO, AGENT, "admin")
@@ -1316,7 +1316,7 @@ class DoctorFixTest(DoctorCase):
         self.assertEqual(self.found(), [])
 
     def test_epc_doctor_fix_fails_for_no_change_that_is_only_unread_since(self) -> None:
-        self.host.settings(REPO, reported=["test"], allow_merge_commit=True)
+        self.host.settings(REPO, reported=["test"], delete_branch_on_merge=False)
         path = f"/repos/{REPO}"
 
         def turned_off(data: Json) -> hoststub.Reply:

@@ -142,8 +142,8 @@ The merge takes origin's branch, commits and pushes as finish does, then removes
 A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so --continue works after the base's branch goes.
 A held base whose PR merged gives way to that PR's base.
-So does a base that holds the commits of its own squash-merged PR, to the default branch.
-A branch holding the commits of its own squash-merged PR refuses, as <branch> or as <base>:
+So does a base that holds the commits of its own merged PR, to the default branch.
+A branch holding the commits of its own merged PR refuses, as <branch> or as <base>:
 new work takes a new branch, and reverted work the Revert button of the PR that reverted it.
 A rerun pushes a finished merge that origin lacks.
 --clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
@@ -178,6 +178,7 @@ Finish pushes the commit to origin's branch before the local branch moves,
 then writes the commit into the task's line, opens the feature's draft PR and removes the task folder.
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
+In a repo holding epicycle.json, a message with closing words ahead of an issue refuses.
 Origin's branch moving during the build takes one rebuild.
 A branch diverged from origin's, an issue's Owner line naming another orchestrator
 or a refused push keeps every branch and the task folder.
@@ -264,7 +265,7 @@ for a draft in a repo holding epicycle.json, a title that with ` (#<n>)` is no c
 there, a title without `!` where a commit of the feature or the description is breaking,
 there, a breaking change without `BREAKING CHANGE:` text in the description,
 there, a title or description whose closing words stand ahead of an issue outside a Closes line,
-a head or base branch holding the commits of its own squash-merged PR,
+a head or base branch holding the commits of its own merged PR,
 a base besides the default without an open PR,
 a failed check,
 a PR without its one open issue,
@@ -272,7 +273,7 @@ a task of that issue neither finished nor cancelled,
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
-a head lacking the squash commit of a PR whose commits it holds,
+a head lacking the commit that merged a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
