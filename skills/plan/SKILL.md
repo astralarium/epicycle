@@ -19,7 +19,7 @@ Scope takes the smallest form that fits:
 - a new feature;
 - an epic: features planned together, as an increment where `AGENTS.md` names increments.
 
-A patch started right away has a PR and no issue.
+A patch started right away gets its issue from `epc feature start <branch> --title <title>`.
 A patch planned for later gets an issue of one task, in the epic or the backlog:
 an epic's features merge in the order of their issues.
 
@@ -122,6 +122,10 @@ A task section holds the template's fields:
    open its tasks with `## <owner>/<repo>#N.<k> <title>`.
 3. `epc plan move` re-places a feature and `epc plan cancel` ends one.
    If you lead the epic, edit its prose that names the feature, with `epc issue edit`.
+4. If you lead the epic, check the order of its open features
+   when one is added, dropped or planned again.
+   What makes later work cheaper comes first.
+   Give the reason for a new order in the epic's Decision on its order.
 
 ## Plan review
 

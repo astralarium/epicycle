@@ -1121,14 +1121,16 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertNotIn(self.ASK, self.fix(ok=False).stdout)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_doctor_names_a_fork_with_issues_off_whether_or_not_it_holds_epicycle_json(
+    def test_epc_doctor_names_a_repo_with_issues_off_and_a_fork_without_epicycle_json_too(
         self,
     ) -> None:
-        self.differing(fork=True, has_issues=False)
         line = (
-            f"epc doctor: needs user: main/consumer: {REPO} is a fork with issues off; turn on Issues in Settings > General > "
+            f"epc doctor: needs user: main/consumer: {REPO} has issues off; turn on Issues in Settings > General > "
             "Features"
         )
+        self.differing(has_issues=False)
+        self.assertIn(line, self.doctor())
+        self.differing(fork=True, has_issues=False)
         self.assertEqual(self.doctor(), [line])
         self.leave_kit()
         self.assertEqual(self.doctor(), [line])

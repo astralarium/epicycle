@@ -80,9 +80,7 @@ class HelpTest(unittest.TestCase):
                 with self.subTest(command=parser.prog, width=width):
                     self.assertTrue(parser.format_help())
                     for action in parser._actions:
-                        metavar = action.metavar or ""
-                        assert isinstance(metavar, str)
-                        self.assertNotRegex(metavar, r"[()]")
+                        self.assertNotRegex(" ".join(action.metavar or ""), r"[()]")
 
     def test_epc_h_and_epc_help_exit_0_and_print_a_row_per_command(self) -> None:
         rows = cli.rows(cli.parser())
@@ -139,7 +137,7 @@ class HelpTest(unittest.TestCase):
 
 # What the arguments of the writing commands take besides text for the host, by metavar.
 NO_TEXT = set(
-    "<issue> <pr> <epic> <task> <branch> <issue>|<branch> <issue>|<pr> <pr>|<epic>|<task> "
+    "<issue> <pr> <epic> <task> <branch> <issue>|<branch> <issue>|<pr> <issue>|<epic>|<task> "
     "<branch>|<task> <base> <ref> <sha> <version> <time> <n> <comment-id> <login> <owner>/<repo> "
     "<dir> <path> [<name>=]<path> [<name>=]<url> <name>,…|none".split()
 )

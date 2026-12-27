@@ -680,16 +680,17 @@ def unlisted_checkouts(ws: layout.Workspace) -> None:
             )
 
 
-def set_stale_bases(ws: layout.Workspace, session: provider.Session) -> list[str]:
+def set_stale_bases(ws: layout.Workspace, issues: tracking.Issues) -> list[str]:
     """Sets the base again of each owned feature's PR whose recorded base is stale,
     so that the host reads the commits merged since.
     A refused write prints one note.
     Returns the failures."""
     from . import steps
 
-    failed = []
+    failed, session = [], issues.session
     reading = steps.Reading(ws, "epc sync")
     reading.sessions[session.host.name] = session
+    reading.cache |= {("issues", repo.lower()): issues for repo in issues.repos}
     for feature in reading.folders():
         try:
             reading.load(feature)
@@ -788,10 +789,11 @@ def host_steps(
         assert session.tokens is not None
         refusals = session.tokens.refusals = {}
         found = epic.sync_host(session, repos, sys.stdout)
-        found += tracking.check_features(ws, session, repos, features, elsewhere)
-        found += set_stale_bases(ws, session)
+        issues = tracking.Issues(session, repos)
+        found += tracking.check_features(ws, issues, features, elsewhere)
+        found += set_stale_bases(ws, issues)
         sys.stdout.flush()
-        found += items.check_assignees(session, repos, sys.stdout)
+        found += items.check_assignees(issues, sys.stdout)
         found += delete_work_folders(ws, session)
         # The steps' failures that a refusal caused give way to its line,
         # one for each limit's end, which tokens can share.
@@ -829,11 +831,8 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
                 f"{items.plural(ahead, 'commit')} ahead of {feature}",
                 "uncommitted changes" if changed else "no uncommitted changes",
             ]
-            view = ["epc", "task", "view", task]
-            # A patch's task id repeats across branches.
-            if task.patch:
-                view.append(feature)
-            print(f"{task} in progress: {', '.join(state)}; run `{shlex.join(view)}`")
+            view = shlex.join(["epc", "task", "view", task])
+            print(f"{task} in progress: {', '.join(state)}; run `{view}`")
     return failed
 
 

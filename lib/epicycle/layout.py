@@ -24,7 +24,7 @@ TASKS = ".tasks"
 REPO_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 OWNER_REPO = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 # A task's name in the text of its own repo.
-NUMBERS = r"[0-9]+\.[0-9]+"
+NUMBERS = r"[1-9][0-9]*\.[1-9][0-9]*"
 NAME = rf"#{NUMBERS}"
 # A task as commands print it.
 TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})(?P<name>{NAME})")
@@ -72,14 +72,12 @@ class Task(str):
     repo    the repo's folder
     number  the feature issue's number, n
     k       the task's number in its issue
-    patch   whether it is a patch's task
     name    #<n>.<k>, the name in the text of the task's own repo
     """
 
     repo: str
     number: int
     k: int
-    patch: bool
     name: str
 
     def __new__(cls, repo: str, name: str = "") -> Task:
@@ -89,7 +87,6 @@ class Task(str):
         self = super().__new__(cls, text)
         self.repo, self.name = match["repo"], match["name"]
         self.number, self.k = map(int, self.name[1:].split("."))
-        self.patch = self.number == 0
         return self
 
 

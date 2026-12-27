@@ -1,6 +1,6 @@
 # Repos without `epicycle.json`
 
-The content of the repo's PR template goes under Delivers.
+The repo's PR template gives the description's form.
 
 ## The conventions note
 
@@ -26,7 +26,7 @@ Name the source of each rule.
 ## Sign-off and CLA
 
 A sign-off is the user's own statement, so the kit never adds one.
-If the note records a required sign-off, raise the item `Sign-off` on each feature's PR.
+If the note records a required sign-off, raise the item `Sign-off` on each feature issue.
 Name the rule that asks for it.
 The user signs off the commits that go upstream.
 If the repo's entry lists no `upstream`,

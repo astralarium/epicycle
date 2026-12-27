@@ -427,7 +427,7 @@ class HostStub:
             self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
     def patch(self, path: str, data: Json) -> None:
-        """Updates the entry at path with data and stamps it at now.
+        """Updates the entry at path with data and stamps it at now; a new title adds its event.
         A milestone number takes that milestone; a PR's base branch its base.
         An issues entry of a PR updates its pulls entry too.
         A pulls entry updates the state of its issues entry."""
@@ -460,6 +460,10 @@ class HostStub:
             )
         if self.now is not None and rest.isdigit():
             data = dict(data, updated_at=self.now)
+        if "title" in data and rest.isdigit() and data["title"] != self.answers[path]["title"]:
+            rename = {"from": self.answers[path]["title"], "to": data["title"]}
+            time = self.now or "2026-01-01T00:00:00Z"
+            self.event(repo, int(rest), "renamed", time, self.actor(), rename=rename)
         if "body" in data and rest.isdigit():
             self.record(
                 repo, int(rest), data["body"], self.now or "2026-01-01T00:00:00Z", self.actor()
@@ -492,7 +496,7 @@ class HostStub:
                 "message": "Validation Failed",
                 "errors": [{"message": "A pull request already exists"}],
             }
-        number = max(self.issues.get(repo, {0: None})) + 1
+        number = max(self.issues.get(repo) or {0: None}) + 1
         self.pull(
             repo,
             number,
@@ -515,7 +519,7 @@ class HostStub:
                 "message": "Validation Failed",
                 "errors": [{"message": f"type {kind} is not offered"}],
             }
-        number = max(self.issues.get(repo, {0: None})) + 1
+        number = max(self.issues.get(repo) or {0: None}) + 1
         milestone = next(
             (
                 m["title"]
@@ -1443,7 +1447,7 @@ sys.exit(answer["status"])
     ) -> None:
         """An open feature issue titled for branch with task lines,
         and its PR numbered pull when given: ready unless draft,
-        its Closes line naming the issue, a draft's body with Needs attention."""
+        its Closes line naming the issue."""
         owned = f"- Owner: `{owner}`\n\n" if owner else ""
         self.issue(
             repo,
@@ -1460,8 +1464,7 @@ sys.exit(answer["status"])
                 head=branch,
                 draft=draft,
                 sha=sha,
-                body=f"- Closes #{number}"
-                + ("\n\n## Needs attention\n\n- Nothing: agents are working" if draft else ""),
+                body=f"- Closes #{number}",
             )
 
     def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:
@@ -1470,11 +1473,23 @@ sys.exit(answer["status"])
         self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.sub_issues(repo, number, *subs)
 
-    def review_record(self, repo: str, number: int, sha: str) -> None:
-        """The feature review record of PR number that lets the review gates of epc pr ready
-        pass on sha, in place of an earlier one."""
+    def end_tasks(self, repo: str, number: int) -> None:
+        """Finishes each task line of the issue that is Planned or In progress."""
+        text = self.issues[repo][number]["body"]
+        ended = re.sub(
+            r"- \[ \] (`#[\d.]+` [^:\n]+): (?:Planned|In progress)", rf"- [x] \1: {'0' * 12}", text
+        )
+        if ended != text:
+            self.edit(repo, number, body=ended)
+
+    def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
+        """The record of review, the feature's or a task's, on issue number that lets
+        the review gates of epc pr ready pass on sha, in place of an earlier record.
+        The feature's comes once each task ended (end_tasks)."""
+        if review == "feature":
+            self.end_tasks(repo, number)
         data = {
-            "review": "feature",
+            "review": review,
             "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
         }
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]

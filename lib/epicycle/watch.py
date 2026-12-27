@@ -27,12 +27,10 @@ from epicycle import style
 from epicycle import tracking
 from epicycle import turn
 from epicycle.git import Failure as WorkspaceRefusal
-from epicycle.git import has_ref
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Iterable
-    from collections.abc import Sequence
 
 
 T = TypeVar("T")
@@ -42,7 +40,7 @@ INTERVAL = 30
 # the host may list a change this long after its date, and it is still reported, once.
 LOOKBACK = 15
 # Whose an item is (Watch.whose).
-MINE, BASE, OTHER, ELSEWHERE, NOBODY = "mine", "base", "other", "elsewhere", "nobody"
+MINE, BASE, OTHER, NOBODY = "mine", "base", "other", "nobody"
 # An issue event -> the state change it makes.
 STATE_EVENTS = {
     "closed": "closed",
@@ -111,16 +109,30 @@ def newly_checked(then: str, now: str) -> list[str]:
     return sorted(text for text in body.boxes(now)[1] if box_key(text) not in held)
 
 
-def checkers(edits: list[provider.Edit], upper: str) -> dict[str, tuple[str, str]]:
-    """Box key -> (editor, time) of the last edit before upper that checked it.
+def only_checks(then: str, now: str) -> bool:
+    """Whether now is then with at most boxes under Needs attention checked."""
+    before, after = (body.lines_of(body.normalised(text))[0] for text in (then, now))
+    unchecked = {at: text for at, checked, text in body.needs(before) or () if not checked}
+    checked = {at: text for at, checked, text in body.needs(after) or () if checked}
+    return len(before) == len(after) and all(
+        was == line or at in unchecked and unchecked[at] == checked.get(at)
+        for at, (was, line) in enumerate(zip(before, after))
+    )
+
+
+def adders(
+    edits: list[provider.Edit], upper: str, read: Callable[[str], set[str]]
+) -> dict[str, tuple[str, str]]:
+    """Each entry read finds in a body -> (editor, time) of the last edit before upper
+    that added it.
     edits are oldest first."""
     out, held = {}, set()
     for edit in edits:
         if edit.time >= upper:
             break
-        checked = {box_key(text) for text in body.boxes(edit.body)[1]}
-        out.update((key, (edit.editor, edit.time)) for key in checked - held)
-        held = checked
+        found = read(edit.body)
+        out.update((entry, (edit.editor, edit.time)) for entry in found - held)
+        held = found
     return out
 
 
@@ -151,7 +163,7 @@ class Listed:
 @dataclass
 class Target:
     repo: str  # owner/repo
-    prs: set[int] | None  # the numbers --pr names; None watches every item
+    prs: set[int] | None = None  # the PRs to watch; None watches every item
     # number -> Details at the start;
     # a compared item's state and assignees come from the last lists.
     start: dict[int, provider.Details] = field(default_factory=dict)
@@ -170,9 +182,6 @@ class Target:
     # The host's time once the start state is read. The state holds each change up to then,
     # so until the window passes it a start item's events are read too.
     read: str = ""
-    # With --pr and the agents' app: the numbers of the feature issues the PRs' Closes lines name,
-    # read only for their Owner line.
-    features: set[int] = field(default_factory=set)
 
     def scoped(self, details: provider.Details) -> bool:
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
@@ -237,9 +246,6 @@ class Watch:
             found = session.open_items(target.repo)
         else:
             found = [session.details(target.repo, number) for number in sorted(target.prs)]
-            issue = next((details for details in found if details.kind != "pr"), None)
-            if issue is not None:
-                raise Failure(f"{issue.reference} is an issue; --pr takes PRs")
         target.start = {details.number: details for details in found}
         if self.began is None:
             self.began = self.host_time(session.started)
@@ -261,21 +267,6 @@ class Watch:
         if number not in target.start or self.window >= target.read:
             return None
         return self.window if self.given else max(self.window, shifted(self.began, 1))
-
-    def note_features(self) -> None:
-        if self.bot is None:
-            return
-        for target in self.targets:
-            if target.prs is None:
-                continue
-            for details in target.start.values():
-                issue = tracking.pull_feature(self.session, details)
-                if issue is not None:
-                    target.features.add(issue.number)
-
-    def handoff(self, details: provider.Details, upper: str) -> list[str]:
-        assert self.since is not None  # set by snapshot
-        return [self.line(details, what) for what in self.handed(details, None, self.since, upper)]
 
     def begin(self) -> list[str]:
         """Reads each open PR's start checks after the --since lists.
@@ -315,8 +306,6 @@ class Watch:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
                     lines += self.examine(target, self.completed(details), upper, events=True)
-                elif details.number in target.features:
-                    lines += self.handoff(details, upper)
         self.window = upper
         return lines
 
@@ -354,14 +343,14 @@ class Watch:
         An `owner <name>` change counts whoever made it."""
         assert self.began is not None and self.since is not None  # set by snapshot
         before = None if events else target.start.get(details.number)
-        history = events or lower is not None
+        replayed = events or lower is not None
         changes = (
             []
             if before is None
             else self.compared(details, before, target.advanced[details.number], upper)
         )
-        if before is None or history:
-            changes += self.read_through(details, lower or self.since, upper, history)
+        if before is None or replayed:
+            changes += self.read_through(details, lower or self.since, upper)
         handed = (
             self.handed(details, before.body, self.began, upper)
             if before is not None and lower is None
@@ -376,7 +365,8 @@ class Watch:
             for part in self.session.parts(details, self.since)
             if part.time < upper and self.trusted(details, part.author)
         ]
-        whats = self.counting(details, changes) + handed + self.counting(details, parts)
+        edited = self.edited(details, lower or self.since, upper)
+        whats = self.counting(details, changes + edited) + handed + self.counting(details, parts)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
     def counting(
@@ -394,38 +384,27 @@ class Watch:
         """Whether this workspace hears of a change of details, whose line opens with the word kind.
         Of another orchestrator's item the writer says nothing: all write as one login."""
         ending = details.kind == "pr" and kind in ("merged", "closed")
-        if self.asked(details):
-            # A patch is followed by no feature issue.
-            return not self.own(writer) and (
-                not self.other_bot(details, writer)
-                or self.feature(details) is not None
-                and self.whose(details, time) in (MINE, BASE)
-            )
         whose = self.whose(details, time)
         if whose == BASE:
             return True
         if whose == OTHER:
             return ending
-        if whose == ELSEWHERE:
-            return ending or kind in ("comment", "review") and not is_bot(writer)
         return not self.own(writer) and (
             whose == MINE or ending or not self.other_bot(details, writer)
         )
 
     def whose(self, details: provider.Details, time: str | None) -> str:
         """Whose details is at time, else now.
-        MINE: this workspace's, by its Owner line or as a patch whose branch it holds,
+        MINE: this workspace's, by its Owner line,
         or nobody's that a feature of this workspace is based on.
         BASE: another orchestrator's that a feature of this workspace is based on.
-        OTHER: another orchestrator's. ELSEWHERE: a patch held elsewhere. NOBODY: none of these."""
+        OTHER: another orchestrator's. NOBODY: none of these, as a PR without its one issue."""
         if self.bot is None:
             return NOBODY
         if details.kind == "issue":
             issue = details if self.trusted(details, details.author) else None
         else:
             issue = self.feature(details)
-            if issue is None and self.own(details.author):
-                return MINE if self.holds(details) else ELSEWHERE
         if issue is None:
             return NOBODY
         owner = self.owner_at(issue, time)
@@ -442,60 +421,24 @@ class Watch:
             issue.body if time is None else body_at(*self.history(issue), time)
         )
 
-    def asked(self, details: provider.Details) -> bool:
-        """Whether --pr names details."""
-        return any(
-            target.prs is not None
-            and details.number in target.prs
-            and target.repo.lower() == details.repo.lower()
-            for target in self.targets
-        )
-
-    def holds(self, pull: provider.Details) -> bool:
-        """Whether the workspace holds the PR's branch."""
-        root = layout.find_workspace(Path(self.cwd))
-        if root is None:
-            return False
-        try:
-            ws = config.load_workspace(root)
-        except config.ConfigError as error:
-            raise Failure(str(error)) from None
-        for name in ws.repos:
-            if tracking.served(ws, name)[1].lower() == pull.repo.lower():
-                primary = layout.path(ws, name)
-                return (primary / ".git").exists() and has_ref(primary, f"refs/heads/{pull.head}")
-        return False
-
     def compared(
         self, details: provider.Details, before: provider.Details, lower: str, upper: str
     ) -> list[tuple[str, str | None, str | None]]:
         """[(what, writer, time)] of each change of details since its state before,
-        with the events read from lower to upper.
-        A box's writer is the editor who last checked it."""
+        with the events read from lower to upper."""
         whats = [transition(before.state, details.state)] if before.state != details.state else []
         if sorted(before.assignees) != sorted(details.assignees):
             whats.append(self.assigned(details))
         made = self.made(details, lower, upper) if whats else []
-        changes = [
+        return [
             self.by(details, what, writer, time)
             for what in whats
             for writer, time in [(actor, at) for change, actor, at in made if change == what]
             or [(None, None)]
         ]
-        if self.trusted(details, details.author):
-            checked = newly_checked(before.body, details.body)
-            if checked:
-                by = checkers(
-                    self.session.body_edits(details.repo, details.number, self.began)[1], upper
-                )
-                changes += [
-                    self.by(details, f"checked {text}", *by.get(box_key(text), (None, None)))
-                    for text in checked
-                ]
-        return changes
 
     def read_through(
-        self, details: provider.Details, lower: str, upper: str, boxes: bool
+        self, details: provider.Details, lower: str, upper: str
     ) -> list[tuple[str, str | None, str | None]]:
         """[(what, writer, time)] of each change dated from lower to upper."""
         opener = self.trusted(details, details.author)
@@ -511,15 +454,62 @@ class Watch:
             for what, writer, time in made
             if not (what == "closed" and merged)
         ]
-        if boxes and opener and details.created < lower:
-            current, edits = self.session.body_edits(details.repo, details.number, lower)
-            by = checkers(edits, upper)
-            changes += [
-                self.by(details, f"checked {text}", *by.get(box_key(text), (None, None)))
-                for text in newly_checked(
-                    *(body_at(current, edits, time) for time in (lower, upper))
-                )
-            ]
+        return changes
+
+    def edited(
+        self, details: provider.Details, lower: str, upper: str
+    ) -> list[tuple[str, str | None, str | None]]:
+        """[(what, writer, time)] of each edit of the text, dated from lower to upper,
+        of a PR or of a core author's issue.
+        An edit of an issue gives `checked <text>` for each box it checks.
+        `title edited` and `description edited` report a person of the core trust level,
+        the latter not for an edit that only checks boxes.
+        A core bot is agents', of this workspace or of another.
+        Without the agents' app neither: agents and the user write as one login."""
+        issue = details.kind == "issue"
+        if issue and not self.trusted(details, details.author):
+            return []
+        history = self.history(details)[1] if issue else None
+        # (the body before, the edit) of each edit of an issue that another than the agents made
+        pairs = [
+            (then.body, edit)
+            for then, edit in zip(history or (), (history or ())[1:])
+            if lower <= edit.time < upper and not self.own(edit.editor)
+        ]
+        changes = self.checked(details, pairs, upper)
+        if self.bot is None:
+            return changes
+        reworded = {
+            (edit.time, edit.editor) for then, edit in pairs if not only_checks(then, edit.body)
+        }
+        return changes + [
+            (f"{edit.field} edited", edit.editor, edit.time)
+            for edit in self.session.text_edits(details, lower, history)
+            if edit.time < upper
+            and not is_bot(edit.editor)
+            and self.trusted(details, edit.editor)
+            and (not issue or edit.field == "title" or (edit.time, edit.editor) in reworded)
+        ]
+
+    def checked(
+        self, issue: provider.Details, pairs: list[tuple[str, provider.Edit]], upper: str
+    ) -> list[tuple[str, str | None, str | None]]:
+        """[(what, writer, time)] of each box an edit of pairs, (the body before, the edit), checks.
+        what holds the box's text only where a core author wrote that,
+        which the whole history tells."""
+        found = [(text, edit) for then, edit in pairs for text in newly_checked(then, edit.body)]
+        if not found:
+            return []
+        edits = self.session.body_edits(issue.repo, issue.number)[1]
+        authors = adders(edits, upper, lambda text: set().union(*body.boxes(text)))
+        changes = []
+        for text, edit in found:
+            author = authors[text][0] if text in authors else None
+            if author is not None and self.trusted(issue, author):
+                changes.append(self.by(issue, f"checked {text}", edit.editor, edit.time))
+            else:
+                by = f" by {self.writer(issue, edit.editor)}" if edit.editor else ""
+                changes.append((f"box checked{by}", edit.editor, edit.time))
         return changes
 
     def handed(
@@ -562,7 +552,7 @@ class Watch:
         return self.histories[issue.key]
 
     def feature(self, pull: provider.Details) -> provider.Details | None:
-        """The feature issue the PR's Closes line names."""
+        """The feature issue of pull (tracking.pull_feature)."""
         if pull.key not in self.feature_issues:
             listed = cast("provider.Session", self.listing(pull.repo))
             self.feature_issues[pull.key] = tracking.pull_feature(listed, pull)
@@ -683,7 +673,7 @@ class Watch:
         """time: of the runs' finish, or of the turn to ready, that brings the line;
         "" for now."""
         draft_failed = details.state == "draft" and checks.verdict == "failed"
-        if self.bot is None or self.asked(details):
+        if self.bot is None:
             return not draft_failed
         whose = self.whose(details, time or None)
         if draft_failed:
@@ -741,12 +731,9 @@ class Watch:
             awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
-                if not target.scoped(details) and details.number not in target.features:
+                if not target.scoped(details):
                     continue
                 seen.add((target.repo, details.number, stamp))
-                if not target.scoped(details):
-                    lines += self.handoff(details, upper)
-                    continue
                 details = self.completed(details)
                 late = self.late(target, details.number)
                 # The list may hold a change dated from upper on; the next lists hold the item.
@@ -805,23 +792,16 @@ class Watch:
 
 
 def targets_of(
-    prs: Sequence[str],
     repo_option: str | None,
     cwd: str | Path,
     err: TextIO,
     label: str = "epc watch",
 ) -> list[tuple[provider.GitHub, Target]]:
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
-    if prs:
-        named = collections.OrderedDict()
-        for text in prs:
-            host, repo, number = items.resolve(text, repo_option, cwd)
-            named.setdefault((host, repo.lower()), (repo, set()))[1].add(number)
-        return [(host, Target(repo, numbers)) for (host, _), (repo, numbers) in named.items()]
     if repo_option is not None:
         if not items.REPO.fullmatch(repo_option):
             raise Failure(f"-R takes <owner>/<repo>: {repo_option!r}")
-        return [(provider.PROVIDERS[0], Target(repo_option, None))]
+        return [(provider.PROVIDERS[0], Target(repo_option))]
     held = layout.find_workspace(Path(cwd))
     if held is not None:
         try:
@@ -848,7 +828,7 @@ def targets_of(
             )
         else:
             assert repo is not None
-            out.append((host, Target(repo, None)))
+            out.append((host, Target(repo)))
     return out
 
 
@@ -892,11 +872,9 @@ class Waiter:
                 self.retrying(error, error)
                 self.pause(error.wait)
 
-    def open(
-        self, prs: Sequence[str], repo_option: str | None, since: str | None, cwd: str | Path
-    ) -> list[str]:
+    def open(self, repo_option: str | None, since: str | None, cwd: str | Path) -> list[str]:
         """The lines of the changes since the watch began, once its targets are read."""
-        found = targets_of(prs, repo_option, cwd, self.err, self.label)
+        found = targets_of(repo_option, cwd, self.err, self.label)
         if not found:
             raise Failure(
                 "no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>"
@@ -907,19 +885,17 @@ class Waiter:
             try:
                 self.attempt(watch.snapshot, target)
             except provider.HostError as error:
-                if prs or error.status in (401, 403):
+                if error.status in (401, 403):
                     raise
                 print(f"{self.label}: skipped {target.repo}: {error}", file=self.err)
                 continue
             watch.targets.append(target)
         if not watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
-        self.attempt(watch.note_features)
         return self.attempt(watch.begin)
 
 
 def main(
-    prs: Sequence[str] = (),
     repo_option: str | None = None,
     since: str | None = None,
     cwd: str | Path = ".",
@@ -930,7 +906,7 @@ def main(
     """The exit status: 0 after a change, 1 on another host failure."""
     waiter = Waiter("epc watch", err, sleep)
     try:
-        lines = waiter.open(prs, repo_option, since, cwd)
+        lines = waiter.open(repo_option, since, cwd)
         watch = waiter.watch
         assert watch is not None
         while not lines:

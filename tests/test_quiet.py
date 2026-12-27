@@ -106,10 +106,10 @@ class JudgeTest(unittest.TestCase):
     def test_a_feature_that_waits_or_that_no_other_orchestrator_left_is_not_quiet(self) -> None:
         planned, finished = text("Planned"), text(DONE)
         issue = item(13, "## Tasks\n\n- [ ] `#13.1` Task: Planned")
-        ready = "## Needs attention\n\n- Ready once #41 merges"
+        waits = "## Needs attention\n\n- Ready once #41 merges"
+        pull = item(40, state="draft", kind="pr")
         cases = (
             ("an item in its issue", text("Planned", more=ASKS), ()),
-            ("an item in its PR", planned, (item(40, ASKS, "draft", kind="pr"),)),
             ("a ready PR", finished, (item(40, kind="pr"),)),
             ("finished tasks and no PR", finished, ()),
             ("a wait for an open feature", text("Planned", waits={1: "#13.1"}), ()),
@@ -125,7 +125,7 @@ class JudgeTest(unittest.TestCase):
                 text("Blocked by #13", "Planned", waits={2: "#12.1"}),
                 (),
             ),
-            ("a wait for an open PR", finished, (item(40, ready, "draft", kind="pr"),)),
+            ("a wait for an open PR", text(DONE, more=waits), (pull,)),
             ("its own", text("Planned", owner=NAME), ()),
             ("a login alone", text("Planned", owner="agents[bot]"), ()),
             ("no Owner line", planned.replace("Owner", "Other"), ()),
@@ -144,14 +144,15 @@ class JudgeTest(unittest.TestCase):
         beside = item(14, text("Planned", more=ASKS), updated=recent)
         answered = text("Planned", more=ASKS.replace("[ ]", "[x]"))
         pull = item(40, kind="pr", state="draft", updated=recent)
-        follows = item(40, "## Needs attention\n\n- Ready once #13 merges", "draft", kind="pr")
+        follows = text(DONE, more="## Needs attention\n\n- Ready once #13 merges")
+        draft = item(40, state="draft", kind="pr")
         cases: tuple[tuple[str, dict[str, Any], tuple[provider.Details, ...]], ...] = (
             ("the user's answer", {"body": answered, "updated": recent}, ()),
             ("its PR", {"body": text("Planned")}, (pull,)),
             ("another feature of its owner", {"body": text("Planned"), "beside": (beside,)}, ()),
             ("a merged feature a task waited for", {"body": waits, "known": (merged,)}, ()),
             ("a closed blocker", {"body": text("Blocked by #13"), "known": (merged,)}, ()),
-            ("a merged PR its PR waited for", {"body": text(DONE), "known": (merged,)}, (follows,)),
+            ("a merged PR its PR waited for", {"body": follows, "known": (merged,)}, (draft,)),
         )
         for name, given, pulls in cases:
             more = {key: held for key, held in given.items() if key != "body"}

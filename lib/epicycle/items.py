@@ -1,7 +1,8 @@
-"""epc pr and issue commands: view, needs, decide, edit, body, ready, reply and draft."""
+"""epc pr and issue commands: view, needs, decide, edit, ready, reply and draft."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shlex
 import sys
@@ -24,11 +25,14 @@ from epicycle.git import merge_tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Mapping
     from collections.abc import Sequence
+
+    from epicycle import tracking
 
 NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-# The Needs attention line of a draft that waits for another PR, which epc autopilot reads.
+# The Needs attention line of a feature whose draft waits for another PR, which epc autopilot reads.
 WAITS = "- Ready once #{} merges"
 WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
 
@@ -132,11 +136,25 @@ def threaded(parts: list[provider.Part]) -> list[provider.Part]:
     ]
 
 
+def last_edits(session: provider.Session, item: provider.Details) -> dict[str, provider.TextEdit]:
+    """The newest edit of item's title and of its description, by its field,
+    leaving out the agents' bot's: its later edit hides nobody else's."""
+    from epicycle import tracking
+
+    bot = tracking.app_bot(session).lower() if session.app() else None
+    return {edit.field: edit for edit in session.text_edits(item) if edit.editor.lower() != bot}
+
+
 def render(
-    details: provider.Details, parts: list[provider.Part], trust: Callable[[str, str], str]
+    details: provider.Details,
+    parts: list[provider.Part],
+    trust: Callable[[str, str], str],
+    edits: Mapping[str, provider.TextEdit],
 ) -> list[str]:
     """trust(author, association) gives an author's trust level.
     A core author's text prints as written, the others' fenced.
+    A title or description of a core author's item counts as its last editor's,
+    whom edits, as last_edits gives them, names.
     A review comment's file and line, which the head branch's pushers chose,
     go in the heading where the opener and the commenter are core and
     the head is in the repo itself,
@@ -151,10 +169,24 @@ def render(
     ]
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
+    outside = {}
+    for field, edit in edits.items():
+        level = trust(edit.editor, details.association if edit.editor == details.author else "")
+        named = edit.editor if level == provider.CORE else labelled(edit.editor, level)
+        lines.append(f"{field} last edited by {named}, {edit.time}")
+        if level != provider.CORE:
+            outside[field] = named
     if opener == provider.CORE:
-        lines += [f"title: {details.title}", *base, *head]
+        lines += [] if "title" in outside else [f"title: {details.title}"]
+        lines += [*base, *head]
+        if "title" in outside:
+            lines += ["", f"title by {outside['title']}:", *fence(details.title)]
         if details.body.strip():
-            lines += ["", *details.body.rstrip("\n").split("\n")]
+            lines += (
+                ["", f"description by {outside['description']}:", *fence(details.body)]
+                if "description" in outside
+                else ["", *details.body.rstrip("\n").split("\n")]
+            )
     else:
         opening = [f"title: {details.title}", *head, "", details.body]
         lines += [
@@ -204,6 +236,7 @@ def view(
             details,
             parts,
             lambda author, association: session.trust_level(repo, author, association),
+            last_edits(session, details),
         )
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -347,25 +380,17 @@ def opened(
     number: int,
     command: str,
     cwd: str | Path,
-    on_pr: Callable[[provider.Details], str] | None = None,
+    on_pr: Callable[[provider.Details], Failure] | None = None,
     usage: str | None = None,
 ) -> provider.Details:
-    """Refuses another kind (a PR names on_pr(details) where given, an issue names usage)
+    """Refuses another kind (a PR as on_pr gives, an issue naming usage)
     and an item opened by an author outside the core trust level."""
     details = session.details(repo, number)
-    if details.kind != kind and command == "needs":
-        raise Failure(
-            f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
-            f"run `epc {details.kind} needs {fix_item(details, cwd)}`"
-        )
-    if details.kind != kind and kind == "pr":
-        raise Failure(
-            f"{details.reference} is an issue; epc pr {command} takes a PR: run `{usage}`"
-        )
+    if details.kind != kind and on_pr is not None:
+        raise on_pr(details)
     if details.kind != kind:
         raise Failure(
-            f"{details.reference} is a PR; epc issue {command} takes an issue"
-            + (f"; {on_pr(details)}" if on_pr else "")
+            f"{details.reference} is an issue; epc pr {command} takes a PR: run `{usage}`"
         )
     if not session.trusted(repo, details.author):
         shown = "pr (fork)" if details.fork else details.kind
@@ -376,24 +401,25 @@ def opened(
     return details
 
 
-def decision_holder(session: provider.Session, details: provider.Details) -> provider.Details:
-    """The item whose Decisions hold an answer given on details:
-    for a feature's PR, its feature issue, as review finds it;
-    for a patch's PR or an issue, itself."""
-    if details.kind != "pr":
-        return details
-    from epicycle import membership
+def takes_issue(
+    session: provider.Session,
+    pull: provider.Details,
+    cwd: str | Path,
+    command: str,
+    rest: str = "",
+    issues: tracking.Issues | None = None,
+) -> Failure:
+    """The refusal of a PR's number, naming command with the PR's feature issue, then rest.
+    issues: as for tracking.pull_feature."""
     from epicycle import tracking
 
-    try:
-        found = tracking.named_feature(session, membership.feature_named(details), details.head)
-        return (
-            found
-            or tracking.Issues(session, [details.repo]).feature(details.head, details.repo)
-            or details
-        )
-    except WorkspaceRefusal as error:
-        raise Failure(str(error)) from None
+    issues = issues or tracking.Issues(session, [pull.repo])
+    issue = tracking.pull_feature(session, pull, issues)
+    if issue is None:
+        lacked = tracking.no_feature(issues, pull, f"{command} <issue> {rest}".rstrip())
+        return Failure(f"{pull.reference} {lacked}")
+    named = f"{command} {fix_item(issue, cwd)} {rest}".rstrip()
+    return Failure(f"{pull.reference} is a PR; run `{named}`")
 
 
 def write_decision(
@@ -415,7 +441,6 @@ def write_decision(
 
 
 def needs(
-    kind: str,
     item: str,
     ask: str | None = None,
     done: str | None = None,
@@ -426,14 +451,14 @@ def needs(
     out: TextIO = sys.stdout,
 ) -> int:
     """Refuses, before any write, an item whose body tracking.owned_body refuses.
-    ask: lists text as the item named ask, unchecked, under Needs attention of the PR or issue
-    (kind) named item: the first line after the bold name, each further line a sub-bullet.
-    Keeps the assignment and the PR's state; refuses a ready PR, naming epc pr draft.
+    ask: lists text as the item named ask, unchecked, under Needs attention of the issue item:
+    the first line after the bold name, each further line a sub-bullet.
+    Keeps the assignment; refuses while the issue's PR is ready, naming epc pr draft.
     Refuses before any write where the token names no user, as assign does.
     A rerun with the same text writes nothing and redoes the rest.
     assign: alone or with ask, assigns the user to an item whose Needs attention holds an
     unchecked item; refuses an item holding none.
-    done: writes text, the answer, as the Decision of that name on decision_holder's item,
+    done: writes text, the answer, as the Decision of that name,
     then checks the item named done and unassigns the user once no item is unchecked."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
@@ -462,24 +487,37 @@ def needs(
         if text is None:
             raise Failure("the item's text is empty; pass --ask <name> <text>")
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+    from epicycle import epic
     from epicycle import tracking
 
+    flag = "--ask" if ask is not None else "--done" if done is not None else None
+    given = [shlex.join([flag, name])] if flag and name else []
+    rest = " ".join([*given, *["<text>"] * bool(text), *["--assign"] * assign])
     host, repo, number = resolve(item, repo_option, cwd)
+
+    def on_pr(pull: provider.Details) -> Failure:
+        issues = tracking.Issues(session, [repo])
+        if session.trusted(repo, pull.author):
+            tracking.check_owner(session, pull, issues)
+        return takes_issue(session, pull, cwd, "epc issue needs", rest, issues)
+
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, kind, repo, number, "needs", cwd)
-        if details.state not in ("open", "draft"):
+        details = opened(session, "issue", repo, number, "needs", cwd, on_pr)
+        if details.state != "open":
             raise Failure(
                 f"{details.reference} is {details.state}; epc lists items only on open ones"
             )
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        if ask is not None and details.kind == "pr" and details.state == "open":
-            number = fix_item(details, cwd)
+        pulls = epic.feature_pulls(session, details) if ask is not None else []
+        ready = next((pull for pull in pulls if pull.state == "open"), None)
+        if ready is not None:
             raise Failure(
-                f"{details.reference} is ready; run `epc pr draft {number}`, then "
-                f"`epc pr needs {number} --ask <name> <text>` again"
+                f"{ready.reference}, the PR of {details.reference}, is ready; run "
+                f"`epc pr draft {fix_item(ready, cwd)}`, then "
+                f"`epc issue needs {fix_item(details, cwd)} {rest}` again"
             )
         if done is not None:
             probe = Edit(details.reference, body.check_need, name)
@@ -488,7 +526,7 @@ def needs(
                 needed_user(session)
             if text is not None:
                 assert name is not None
-                write_decision(session, decision_holder(session, details), name, text, out)
+                write_decision(session, details, name, text, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
             before, left = edit.result
@@ -502,7 +540,7 @@ def needs(
             if not body.pending(details.body):
                 raise Failure(
                     f"{details.reference} holds no unchecked item under {body.NEEDS_ATTENTION}; raise "
-                    f"one first: epc {kind} needs {fix_item(details, cwd)} --ask <name> <text> --assign"
+                    f"one first: epc issue needs {fix_item(details, cwd)} --ask <name> <text> --assign"
                 )
             needed_user(session)
             hand(session, details, out)
@@ -553,207 +591,120 @@ def decide(
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull: provider.Details) -> str:
-        holder = decision_holder(session, pull)
+    def on_pr(pull: provider.Details) -> Failure:
         rest = shlex.join([name, "--file", str(path)])
-        if holder is pull:
-            return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <issue> {rest}`"
-        return f"run `epc issue decide {fix_item(holder, cwd)} {rest}`"
+        return takes_issue(session, pull, cwd, "epc issue decide", rest)
 
     try:
         session = provider.session_of(host, cwd)
-        write_decision(
-            session,
-            opened(session, "issue", repo, number, "decide", cwd, on_pr),
-            name,
-            text,
-            out,
-        )
+        holder = opened(session, "issue", repo, number, "decide", cwd, on_pr)
+        write_decision(session, holder, name, text, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
 
 
 def edit(
+    kind: str,
     item: str,
-    old_path: str | Path,
-    new_path: str | Path,
+    old_path: str | Path | None = None,
+    new_path: str | Path | None = None,
+    titles: Sequence[str] | None = None,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
+    """Replaces a passage of the body of an item of kind,
+    or with titles, (old, new), the whole title of a PR.
+    Of a PR it takes a draft alone: epc pr ready checks the text, and nothing after it does."""
+    passage = old_path is not None and new_path is not None
+    if passage == bool(titles) or bool(titles) and (old_path or new_path):
+        raise Failure("pass --old <file> --new <file>, or --title <old> <new>")
     host, repo, number = resolve(item, repo_option, cwd)
     reference = f"{repo}#{number}"
-    old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
-    new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
-    if body.normalised(old) == body.normalised(new):
-        raise Failure(
-            f"{reference}: --old and --new differ at most in trailing whitespace; "
-            "change the text of --new"
-        )
-
-    def on_pr(pull: provider.Details) -> str:
-        return f"run `epc pr body {fix_item(pull, cwd)} --file <sections>`"
-
+    if titles:
+        old, new = (one_line(title, "--title", "<old> <new>") for title in titles)
+        old, new = (title.removeprefix(provider.DRAFT_PREFIX) for title in (old, new))
+        options, moved = ["--title", *titles], "epc pr edit <pr> --title <old> <new>"
+    else:
+        assert old_path is not None and new_path is not None
+        old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
+        new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
+        if body.normalised(old) == body.normalised(new):
+            raise Failure(
+                f"{reference}: --old and --new differ at most in trailing whitespace; "
+                "change the text of --new"
+            )
+        options = ["--old", str(old_path), "--new", str(new_path)]
+        other = "issue" if kind == "pr" else "pr"
+        moved = f"epc {other} edit {reference} {shlex.join(options)}"
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "issue", repo, number, "edit", cwd, on_pr)
-        session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
+        details = opened(
+            session,
+            kind,
+            repo,
+            number,
+            "edit",
+            cwd,
+            None if kind == "pr" else lambda pull: Failure(f"{reference} is a PR; run `{moved}`"),
+            moved,
+        )
+        if kind == "pr":
+            again = ["epc", "pr", "edit", fix_item(details, cwd), *options]
+            check_draft(session, details, cwd, shlex.join(again))
+        if titles:
+            retitle(session, details, old, new, cwd)
+        else:
+            session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
     return 0
 
 
-# The PR body sections an agent writes, in order; epc writes Needs attention.
-WRITTEN = ("Delivers", body.DECISIONS)
+def check_draft(
+    session: provider.Session, pull: provider.Details, cwd: str | Path, again: str
+) -> None:
+    """Refuses a PR of another orchestrator's feature, no draft, or without its one open issue."""
+    from epicycle import tracking
 
-
-class Sections:
-    """The sections of a PR body in the file at path:
-    Delivers and named Decisions, after any further `- Closes #<n>` lines.
-    Refuses a section epc writes, an unknown or repeated section, other text ahead of them
-    and a Decision with no name or a repeated name."""
-
-    def __init__(self, path: str | Path) -> None:
-        flag = f"--file {path}"
-        lines = body.trimmed(
-            body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Decisions"))[0]
+    issues = tracking.Issues(session, [pull.repo])
+    tracking.check_owner(session, pull, issues)
+    if pull.state == "open":
+        raise Failure(
+            f"{pull.reference} is ready; run `epc pr draft {fix_item(pull, cwd)}`, "
+            f"then `{again}` again"
         )
-        outside = body.unfenced(lines)
-        starts = [index for index in outside if body.HEADING.match(lines[index])]
-        ahead = [line.strip() for line in lines[: starts[0] if starts else 0] if line.strip()]
-        if not starts or not all(map(fields.closes_in, ahead)):
+    if pull.state != "draft":
+        raise Failure(f"{pull.reference} is {pull.state}; epc edits the text of a draft alone")
+    if tracking.pull_feature(session, pull, issues) is None:
+        raise Failure(f"{pull.reference} {tracking.no_feature(issues, pull, again)}")
+
+
+def retitle(
+    session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
+) -> None:
+    """Gives pull, which check_draft passed, the title new in place of old,
+    each without DRAFT_PREFIX, which pull keeps.
+    Reads the title last, and then the event of the write, which names the title it replaced."""
+    title = session.pull(pull.repo, pull.number).title
+    held = title.removeprefix(provider.DRAFT_PREFIX)
+    if held != old:
+        raise Failure(
+            f"{pull.reference} has another title than <old>; read it with "
+            f"`epc pr view {fix_item(pull, cwd)}` and pass it as <old>"
+        )
+    written = title.removesuffix(held) + new
+    session.set_title(pull.repo, pull.number, written)
+    renames = [event for event in session.events(pull.repo, pull.number) if event.rename]
+    if len(renames) > 1 and renames[-1].rename[1] == written:
+        lost, author = renames[-1].rename[0], renames[-2].actor
+        if lost != title:
+            by = labelled(author, session.trust_level(pull.repo, author))
             raise Failure(
-                f"{flag} holds text ahead of its first section; put the text under ## Delivers, "
-                "or write `- Closes #<n>`"
+                f"{pull.reference} edited, over the title {lost!r} that {by} gave it meanwhile"
             )
-        self.closes = ahead
-        self.sections = {}
-        for at, start in enumerate(starts):
-            name = lines[start].lstrip("#").strip()
-            if name == body.NEEDS_ATTENTION:
-                raise Failure(
-                    f"{flag} holds the section {name}, which epc writes; drop the section"
-                )
-            if name not in WRITTEN:
-                raise Failure(
-                    f"{flag} holds the section {name!r}; rename the section to {' or '.join(WRITTEN)}, "
-                    "or drop the section"
-                )
-            if name in self.sections:
-                raise Failure(f"{flag} holds the section {name} twice; merge the two sections")
-            self.sections[name] = body.trimmed(
-                lines[start + 1 : starts[at + 1] if at + 1 < len(starts) else len(lines)]
-            )
-        try:
-            self.decisions, unnamed = body.held_decisions("\n".join(lines))
-            for name, held in self.decisions.items():
-                body.decision_lines(name, held)
-            span = body.section(lines, body.DECISIONS)
-            names = [name for name, _, _ in body.decisions(lines, span) if name] if span else []
-        except ValueError as error:
-            raise Failure(f"{flag}: {error}") from None
-        twice = next((name for name in names if names.count(name) > 1), None)
-        if twice is not None:
-            raise Failure(f"{flag} holds the Decision {twice} twice; merge the two Decisions")
-        if unnamed:
-            raise Failure(
-                f"{flag} holds the Decision {unnamed[0].splitlines()[0]!r} without a name; open it "
-                "- **<name>.** <text>"
-            )
-
-    def __call__(self, text: str, draft: bool = False) -> str:
-        """text with these sections, and for a draft Needs attention where text lacks one.
-        These Decisions replace those of their names.
-        Further Closes lines replace those of text."""
-        if self.closes:
-            text = with_closes(text, self.closes)
-        if draft and body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
-            text = body.put_first(text, [body.EMPTY_NEEDS])
-        if "Delivers" in self.sections:
-            text = body.with_section(text, "Delivers", self.sections["Delivers"])
-        for name, held in self.decisions.items():
-            text = body.put_decision(text, name, held)
-        return text
-
-    def names(self) -> list[str]:
-        return [
-            *(["Delivers"] if "Delivers" in self.sections else []),
-            *(f"Decision {name}" for name in self.decisions),
-            *(line.lstrip("- ") for line in self.closes),
-        ]
-
-
-def with_closes(text: str, closes: list[str]) -> str:
-    """text with the further Closes lines of closes, under its first line,
-    in place of those of its preamble; unchanged where closes names the first line's issue alone.
-    Raises ValueError where that line is no Closes or Epic line:
-    a Closes line there would name the PR's feature issue."""
-    lines, newline = body.lines_of(text)
-    if not (fields.closes_in(lines[0]) or fields.epic_in(lines[0])):
-        raise ValueError(
-            "the PR opens with no Closes or Epic line to hold further Closes lines under; "
-            "drop them from the file"
-        )
-    first = fields.closes_in(lines[0])
-    further = [line for line in dict.fromkeys(closes) if fields.closes_in(line) != first]
-    if not further:
-        return text
-    old = {index for index in body.preamble(lines)[1:] if fields.closes_in(lines[index])}
-    rest = [line for index, line in enumerate(lines) if index and index not in old]
-    return newline.join([lines[0], *further, *rest])
-
-
-def pr_body(
-    item: str,
-    path: str | Path,
-    repo_option: str | None = None,
-    cwd: str | Path = ".",
-    out: TextIO = sys.stdout,
-) -> int:
-    """Refuses Decisions for a feature's PR; its issue holds them."""
-    sections = Sections(path)
-    host, repo, number = resolve(item, repo_option, cwd)
-    try:
-        session = provider.session_of(host, cwd)
-        pull = opened(
-            session,
-            "pr",
-            repo,
-            number,
-            "body",
-            cwd,
-            usage=f"epc pr body <pr> --file {shlex.quote(str(path))}",
-        )
-        holder = decision_holder(session, pull) if sections.decisions else pull
-        if holder is not pull:
-            raise Failure(
-                f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
-                f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
-                "<name> --file <file>` for each"
-            )
-        edit = Edit(pull.reference, sections, pull.state == "draft")
-        written = session.edit_body(repo, number, edit)
-    except provider.HostError as error:
-        again = shlex.join(
-            [
-                "epc",
-                "pr",
-                "body",
-                item,
-                "--file",
-                str(path),
-                *(["-R", repo_option] if repo_option else []),
-            ]
-        )
-        raise Failure(f"{error}; run `{again}` again once the host answers") from None
-    print(
-        f"{pull.reference} {'wrote' if written else 'already holds'}: "
-        f"{', '.join(sections.names()) or 'no section'}",
-        file=out,
-    )
-    return 0
 
 
 def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -770,10 +721,14 @@ def base_pull(session: provider.Session, pull: provider.Details) -> provider.Det
     )
 
 
-def unopened_base(session: provider.Session, pull: provider.Details) -> str:
+def unopened_base(issues: tracking.Issues, pull: provider.Details) -> str:
     from epicycle import tracking
 
-    feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
+    session = issues.session
+    try:
+        feature = issues.feature(pull.base, pull.repo)
+    except tracking.Doubled as error:
+        return f"its base {pull.base} has no open PR: {error}"
     if feature is None:
         return (
             f"its base {pull.base} has no open PR and no feature issue; run `gh pr edit {pull.number} "
@@ -896,29 +851,31 @@ def holders(
         return [other for other in others if waits_for(other)]
 
 
-def awaited(body_text: str) -> list[int]:
-    """The PR numbers the waiting lines of a PR's Needs attention name."""
-    lines = body.lines_of(body_text)[0]
-    span = body.section(lines, body.NEEDS_ATTENTION)
-    found = lines[span[0] : span[1]] if span else []
+def waiting(lines: list[str]) -> list[int]:
+    """The indexes of the waiting lines under Needs attention."""
+    start, end = body.section(lines, body.NEEDS_ATTENTION) or (0, 0)
     return [
-        int(line.split("#")[1].split()[0]) for line in found if WAITING.fullmatch(line.rstrip())
+        index
+        for index in body.unfenced(lines)
+        if start <= index < end and WAITING.fullmatch(lines[index].rstrip())
     ]
+
+
+def awaited(body_text: str) -> list[int]:
+    """The PR numbers the waiting lines of an issue's Needs attention name."""
+    lines = body.lines_of(body_text)[0]
+    return [int(lines[index].split("#")[1].split()[0]) for index in waiting(lines)]
 
 
 def put_waiting(text: str, numbers: Sequence[int]) -> str:
     """text with one waiting line for each of numbers closing Needs attention,
     in place of those it held."""
     lines, newline = body.lines_of(text)
-    rest = newline.join(line for line in lines if not WAITING.fullmatch(line.rstrip()))
+    dropped = waiting(lines)
+    if not numbers and not dropped:
+        return text
+    rest = newline.join(line for index, line in enumerate(lines) if index not in dropped)
     return body.put_first(rest, [], [WAITS.format(number) for number in numbers])
-
-
-def put_working(text: str) -> str:
-    """text with body.EMPTY_NEEDS closing Needs attention, without its waiting lines."""
-    lines, newline = body.lines_of(text)
-    rest = newline.join(line for line in lines if not WAITING.fullmatch(line.rstrip()))
-    return body.put_first(rest, [], [body.EMPTY_NEEDS])
 
 
 def unchecked(text: str) -> list[str]:
@@ -927,53 +884,77 @@ def unchecked(text: str) -> list[str]:
     return [held.rstrip() for _, checked, held in found if not checked]
 
 
-def drop_needs(text: str, again: str) -> str:
-    """text without Needs attention; raises ValueError where it holds an unchecked item,
+def settled(text: str, again: str) -> str:
+    """text without its waiting lines; raises ValueError where it holds an unchecked item,
     naming again, the command to run once each is checked."""
     if found := unchecked(text):
         raise ValueError(
-            f"keeps {body.NEEDS_ATTENTION}, unchecked: {'; '.join(found)}; "
+            f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(found)}; "
             f"run `{again}` again once each is checked"
         )
-    return body.with_section(text, body.NEEDS_ATTENTION, [])
+    return put_waiting(text, [])
+
+
+def unfinished(text: str, repo: str) -> str:
+    """Each task line of an issue's text that is neither finished nor cancelled:
+    the task of the workspace's repo, then its status."""
+    from epicycle import tracking
+
+    lines = tracking.task_lines(body.lines_of(text)[0], repo)
+    ended = (fields.DONE, fields.CANCELLED)
+    left = (f"{task} {line.status}" for task, (_, line) in lines.items() if line.rank not in ended)
+    return ", ".join(left)
 
 
 def held(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
-) -> tuple[list[str], provider.Checks]:
-    """(gates, checks): the gates epc pr ready refuses pull on, each naming its fix,
-    and pull's head checks.
+    issues: tracking.Issues, pull: provider.Details, cwd: str | Path
+) -> tuple[list[str], provider.Checks, provider.Details | None]:
+    """(gates, checks, issue): the gates epc pr ready refuses pull on, each naming its fix,
+    pull's head checks, and its feature issue, never None without a gate.
+    issues: as for tracking.pull_feature.
     The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
+    one open feature issue (tracking.pull_feature);
+    each task of that issue finished or cancelled;
     review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default;
-    no unchecked item in Needs attention;
+    no unchecked item on that issue;
     no failed check, pending ones passing;
     no conflict that conflict_gates names;
     no task worktree of the PR's feature in the workspace, a merge under way included."""
     from epicycle import review
+    from epicycle import tracking
     from epicycle import worktree
 
+    session = issues.session
     checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
     if place := placed(pull, cwd):
         base = f"refs/remotes/origin/{pull.base}"
         fix = f"run `gh pr edit {pull.number} -R {pull.repo} --base {default}`"
         why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
         if why := why or worktree.finished(*place, pull.base, base, fix):
-            return [why], checks
-    gates = review.ready_gates(session, pull, cwd) + task_gates(pull, cwd)
+            return [why], checks, None
+    # A host failure raises: an issue left unread never passes.
+    issue = tracking.pull_feature(session, pull, issues)
+    gates = [] if issue else [tracking.no_feature(issues, pull, "")]
+    if issue and place and (left := unfinished(issue.body, place[1])):
+        gates.append(
+            f"{issue.reference} holds unfinished tasks: {left}: finish each, "
+            "or run `epc task cancel <task> --reason <text>`"
+        )
+    gates += review.ready_gates(session, pull, issue, cwd) + task_gates(pull, cwd)
     base = base_pull(session, pull)
     if base is None and default and pull.base != default:
-        gates.append(unopened_base(session, pull))
-    open_items = unchecked(pull.body)
-    gates += (
-        [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(open_items)}"] if open_items else []
-    )
+        gates.append(unopened_base(issues, pull))
+    if issue is not None and (found := unchecked(issue.body)):
+        gates.append(
+            f"unchecked under {body.NEEDS_ATTENTION} of {issue.reference}: {'; '.join(found)}"
+        )
     failed = [run for run in checks.runs if run.result in provider.FAILED]
     if failed:
         gates.append(f"checks failed: {provider.listed(failed)}")
     judged = bool(pull.conflicts) or checks.verdict == "conflicting"
     gates += conflict_gates(session, pull, cwd, judged)
-    return gates, checks
+    return gates, checks, issue
 
 
 def has_worktree(pull: provider.Details, cwd: str | Path) -> bool:
@@ -1027,10 +1008,9 @@ def ready(
     Fetches origin first.
     Needs: a body passing tracking.owned_body, a recorded base that is current
     and the gates held names.
-    A draft that holders names a PR for stays a draft: Needs attention gets a waiting line
-    for each, and nothing else changes.
-    Then one body edit drops Needs attention, as drop_needs does;
-    the user is unassigned;
+    A draft that holders names a PR for stays a draft: its issue gets a waiting line for each,
+    and nothing else changes.
+    Then the issue loses its waiting lines, as settled does, and the user's assignment;
     a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
     the waiting lines return where either of these two fails;
     the feature issue's status turns In review, best effort;
@@ -1052,9 +1032,8 @@ def ready(
             )
         from epicycle import tracking
 
-        refusal = tracking.owned_body(session, details)
-        if refusal:
-            raise tracking.Owned(refusal)
+        issues = tracking.Issues(session, [repo])
+        tracking.check_owner(session, details, issues)
         held_in = placed(details, cwd)
         if held_in is not None:
             from epicycle import worktree
@@ -1077,12 +1056,13 @@ def ready(
                     f"{details.reference} stays as it is: {host.name} records a stale base for "
                     f"the PR; run {add}`epc sync`, then `{again}`"
                 )
-        gates, checks = held(session, details, cwd)
+        gates, checks, issue = held(issues, details, cwd)
         if gates:
             raise Failure(
                 f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
                 "again once these clear"
             )
+        assert issue is not None
         if checks.verdict == "pending":
             running = [run for run in checks.runs if run.result in provider.PENDING]
             print(
@@ -1093,7 +1073,7 @@ def ready(
             print(f"{details.reference} checks passed ({checks.described()})", file=out)
         if details.state == "draft" and (waits := holders(session, details, cwd)):
             numbers = [found.number for found in waits]
-            session.edit_body(repo, number, Edit(details.reference, put_waiting, numbers))
+            session.edit_body(repo, issue.number, Edit(issue.reference, put_waiting, numbers))
             print(
                 f"{details.reference} stays a draft: it holds the commits of "
                 f"{', '.join(found.reference for found in waits)}; "
@@ -1101,31 +1081,31 @@ def ready(
                 file=out,
             )
             return 0
-        drop = Edit(details.reference, drop_needs, again)
-        if session.edit_body(repo, number, drop):
-            print(f"{details.reference} removed {body.NEEDS_ATTENTION}", file=out)
+        session.edit_body(repo, issue.number, Edit(issue.reference, settled, again))
         user = session.user
         if user is None:
             print(
                 f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
             )
         try:
-            if user is not None and assigned(details, user):
-                session.unassign(repo, number, user)
-                print(f"{details.reference} unassigned {user}", file=out)
+            if user is not None and assigned(issue, user):
+                session.unassign(repo, issue.number, user)
+                print(f"{issue.reference} unassigned {user}", file=out)
             # The user merges on the mark alone, so it follows each write that can refuse.
             unprefixed = session.ready(repo, number, details.sha)
         except provider.HostError:
             # epc next names the rerun of a waiting PR by these lines.
-            if numbers := awaited(details.body):
-                session.edit_body(repo, number, Edit(details.reference, put_waiting, numbers))
+            if numbers := awaited(issue.body):
+                session.edit_body(repo, issue.number, Edit(issue.reference, put_waiting, numbers))
             raise
         print(
             f"{details.reference} ready"
             + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
             file=out,
         )
-        in_review(session, details)
+        # The status is best effort.
+        with contextlib.suppress(provider.HostError, WorkspaceRefusal):
+            session.advance(issue, "In review")
         if user is not None:
             request_review(session, details, user, cwd, out)
     except provider.HostError as error:
@@ -1155,27 +1135,6 @@ def request_review(
             f"{pull.reference} is ready; its review request of {user} failed: {error}; run `{rerun}` again"
         ) from None
     print(f"{pull.reference} requested the review of {user}", file=out)
-
-
-def feature_of(session: provider.Session, pull: provider.Details) -> provider.Details | None:
-    """The feature issue of pull: the one its Closes line names,
-    else its branch's in its repo;
-    None for a patch's PR."""
-    from epicycle import membership
-    from epicycle import tracking
-
-    found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
-    return found or tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
-
-
-def in_review(session: provider.Session, pull: provider.Details) -> None:
-    """Moves the status of pull's feature issue to In review, best effort."""
-    try:
-        found = feature_of(session, pull)
-        if found is not None:
-            session.advance(found, "In review")
-    except (provider.HostError, WorkspaceRefusal):
-        pass
 
 
 def reply(
@@ -1222,13 +1181,9 @@ def draft(
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body.
-    A draft PR loses its waiting lines and gains Needs attention where it lacks one,
-    else passes unchanged.
-    Ends Needs attention with body.EMPTY_NEEDS, keeping its items;
-    unassigns the user and removes the user's review request,
-    printing one line where the host refuses the second;
+    The feature issue loses its waiting lines; a draft PR changes nothing else.
+    Removes the user's review request, printing one line where the host refuses;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
-    A patch's PR has no feature issue.
     Leaves the epic's lists alone.
     Returns the PR to draft last, so a failed write leaves it ready and a rerun redoes the rest."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -1249,44 +1204,32 @@ def draft(
             )
         from epicycle import tracking
 
-        refusal = tracking.owned_body(session, details)
-        if refusal:
-            raise tracking.Owned(refusal)
+        issues = tracking.Issues(session, [repo])
+        tracking.check_owner(session, details, issues)
         drafted = details.state == "draft"
-        feature = None if drafted else feature_of(session, details)
-        lines = body.lines_of(details.body)[0]
-        lacks = body.section(lines, body.NEEDS_ATTENTION) is None
-        if not drafted or lacks or awaited(details.body):
-            if session.edit_body(repo, number, Edit(details.reference, put_working)):
-                shown = body.unmarked(body.EMPTY_NEEDS)
-                print(f"{details.reference} needs attention: {shown}", file=out)
+        feature = tracking.pull_feature(session, details, issues)
+        if feature is not None and awaited(feature.body):
+            session.edit_body(repo, feature.number, Edit(feature.reference, put_waiting, []))
+            print(f"{feature.reference} waits for no PR", file=out)
         if drafted:
             print(f"{details.reference} is a draft already", file=out)
             return 0
         user = session.user
         if user is None:
-            print(
-                f"{details.reference} left assignment and review request alone: {NO_USER}", file=out
-            )
-        else:
-            if assigned(details, user):
-                session.unassign(repo, number, user)
-                print(f"{details.reference} unassigned {user}", file=out)
-            if user.lower() in (
-                login.lower() for login in session.requested_reviewers(repo, number)
-            ):
-                # GitHub refuses to withdraw a review request
-                # where the PR also asks a team that the app cannot see.
-                try:
-                    session.unrequest_review(repo, number, user)
-                    print(f"{details.reference} removed the review request of {user}", file=out)
-                except provider.HostError as error:
-                    if error.status != 422:
-                        raise
-                    print(
-                        f"{details.reference} left the review request of {user} as it was: {error}",
-                        file=out,
-                    )
+            print(f"{details.reference} left the review request alone: {NO_USER}", file=out)
+        elif user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
+            # GitHub refuses to withdraw a review request
+            # where the PR also asks a team that the app cannot see.
+            try:
+                session.unrequest_review(repo, number, user)
+                print(f"{details.reference} removed the review request of {user}", file=out)
+            except provider.HostError as error:
+                if error.status != 422:
+                    raise
+                print(
+                    f"{details.reference} left the review request of {user} as it was: {error}",
+                    file=out,
+                )
         if feature is not None and feature.state == "open" and feature.status in provider.STATUSES:
             try:
                 if session.set_status(feature, "In progress"):
@@ -1304,14 +1247,13 @@ def draft(
     return 0
 
 
-def check_assignees(
-    session: provider.Session, repos: list[str], out: TextIO = sys.stdout
-) -> list[str]:
-    """Prints each open issue and PR of repos, opened by a core author,
+def check_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list[str]:
+    """Prints each of issues, opened by a core author,
     whose Needs attention holds no unchecked item while the user is assigned, with its fix.
     An item without a list stays unnamed; so does one with an unchecked item and the user
     unassigned, which waits.
     Returns the host failures."""
+    session = issues.session
     try:
         user = session.user
     except provider.HostError as error:
@@ -1320,13 +1262,11 @@ def check_assignees(
         print(f"epc: left assignment unchecked: {NO_USER}", file=out, flush=True)
         return []
     failed = []
-    for repo in repos:
+    for repo in issues.repos:
         try:
-            found = session.open_items(repo)
+            found = issues.opened(repo)
         except provider.HostError as error:
-            failed.append(
-                f"the open issues and PRs of {repo} went unread: {error}; run `epc sync` again"
-            )
+            failed.append(f"the open issues of {repo} went unread: {error}; run `epc sync` again")
             continue
         for item in found:
             try:
@@ -1343,7 +1283,7 @@ def check_assignees(
                 continue
             print(
                 f"{item.reference} lists no unchecked item and {user} is assigned; run "
-                f"`gh {item.kind} edit {item.number} -R {repo} --remove-assignee {user}`",
+                f"`gh issue edit {item.number} -R {repo} --remove-assignee {user}`",
                 file=out,
                 flush=True,
             )

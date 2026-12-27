@@ -115,6 +115,11 @@ With an `account` the workspace uses no app.
 Where a repo's default branch holds `epicycle.json`,
 only branches without the file still use the check and checkout commands of its entry:
 `epc doctor` names them, and `epc doctor --fix` removes them.
+In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
+from loading a second copy of an imported repo's instructions from a checkout,
+a `SessionStart` hook of `compact` runs `epc agent compacted`,
+and a `PreCompact` hook runs `epc agent compacting`.
+The harness removes its own stale excludes and keeps every other entry of the settings.
 The workspace's `AGENTS.md`, written by the harness,
 imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
 then each repo's `AGENTS.md`, else its `CLAUDE.md`.
@@ -319,12 +324,13 @@ the guard blocks it; unguarded, git reports that no such stash exists.
 ## Repository settings
 
 The kit expects these settings of each repo on GitHub holding `epicycle.json`,
-and of every fork the one below.
+and Issues on of every fork.
 `epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
 and one naming the settings its token cannot read; the lines leave its result unchanged.
 
 | Setting | Why |
 | -- | -- |
+| Issues on | every feature has an issue, the home of its plan and its state |
 | Squash merging only: merge commits and rebase merging off | each PR is one commit on the default branch |
 | The default squash merge message: Pull request title and description | the squash commit holds the text `epc pr ready` checks |
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
@@ -371,7 +377,7 @@ the one `--account` names gives one line where it can write to none of the repos
 A repo has the name and the owner of the host's answer, whatever its origin says.
 
 A repo whose origin is a fork, with or without `epicycle.json`,
-expects one setting: issues on, which a new fork starts with off.
+takes the row Issues on alone; a new fork starts with it off.
 Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` makes the settings it can and prints the steps left to you.
