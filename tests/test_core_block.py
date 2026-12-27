@@ -35,7 +35,6 @@ SHAPES = FIXTURES / "core-block"
 KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
-STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
 CONFIG = {"version": "", "check": "true"}
 
@@ -282,15 +281,6 @@ class CoreBlockTest(unittest.TestCase):
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
-    def test_epc_install_at_the_pin_fills_a_style_block_placed_since_the_last_install(
-        self,
-    ) -> None:
-        path = self.installed()
-        with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
-        self.epc(path, "install")
-        self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
-
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
@@ -324,7 +314,10 @@ class CoreBlockTest(unittest.TestCase):
         self.assertIn(f"AGENTS.md:{line}: block unheard-of is not in ", result.stderr)
         self.assertIn(f"delete its markers in a task worktree of {path.name}\n", result.stderr)
         result = self.epc(path, "install", "v0.1.0", ok=False)
-        self.assertIn("epc install: AGENTS.md: kit v0.1.0 has no block unheard-of\n", result.stderr)
+        self.assertIn(
+            "epc install: AGENTS.md: kit v0.1.0 has no block unheard-of; delete its markers\n",
+            result.stderr,
+        )
 
     def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self) -> None:
         path = self.installed()
@@ -335,22 +328,19 @@ class CoreBlockTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_core_block_and_a_style_block_outside_agents_md(self) -> None:
+    def test_epc_doctor_names_a_core_block_outside_agents_md(self) -> None:
         path = self.installed("models-in-claude-md")
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(
             f"{claude}\n<!-- epicycle:core -->\n{CORE}<!-- epicycle:core -->\n"
-            f"<!-- epicycle:style -->\n{STYLE}<!-- epicycle:style -->\n"
         )
         core = len(claude.splitlines()) + 2
-        style = core + len(CORE.splitlines()) + 2
         result = self.epc(path, "doctor", ok=False)
-        for line, name in ((core, "core"), (style, "style")):
-            self.assertIn(
-                f"CLAUDE.md:{line}: block {name} belongs only in AGENTS.md, which every agent loads",
-                result.stderr,
-            )
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
+        self.assertIn(
+            f"CLAUDE.md:{core}: block core belongs only in AGENTS.md, which every agent loads",
+            result.stderr,
+        )
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()

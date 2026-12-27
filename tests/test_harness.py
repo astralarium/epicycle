@@ -58,7 +58,7 @@ def setUpModule() -> None:
         kit / "lib" / "epicycle",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for block in ("core.md", "style.md", "workspace.md"):
+    for block in ("core.md", "workspace.md"):
         shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
     (kit / "lib" / "release").write_text("v0.9.0\n")
     for version in ("v0.9.0", "v0.10.0"):
@@ -82,11 +82,7 @@ HOLDS_CORE = (
     + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
     + "<!-- epicycle:core -->\n"
 )
-HOLDS_STYLE = (
-    "# app\n\n<!-- epicycle:style -->\n"
-    + (ROOT / "blocks" / "style.md").read_text(encoding="utf-8")
-    + "<!-- epicycle:style -->\n"
-)
+HOLDS_VERIFY = "# app\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n"
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
 
@@ -696,12 +692,47 @@ class HarnessTest(unittest.TestCase):
                 self.assertTrue((ws / rel).is_symlink())
                 self.assertIn(f"epc: {rel} is a link", out)
 
-    def test_the_guard_hook_holds_the_frozen_text_every_kit_version_writes(self) -> None:
-        self.assertEqual(
-            harness.GUARD,
-            'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
-            'pipx install epicycle" >&2; exit 2; }; exec epc guard',
+    def test_epc_sync_replaces_the_kits_guard_hook_of_another_form_and_asks_to_approve_it(
+        self,
+    ) -> None:
+        other = (
+            'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
+            'install it: pipx install epicycle" >&2; exit 2; }; exec epc guard'
         )
+
+        def entry(*commands: str, matcher: str = "Bash") -> dict[str, object]:
+            hooks = [{"type": "command", "command": command} for command in commands]
+            return {"matcher": matcher, "hooks": hooks}
+
+        mine = [entry("epc guard"), entry("fmt", matcher="Edit")]
+        ws = self.workspace()
+        paths = [ws / rel for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS)]
+        written = [path.read_text() for path in paths]
+        for name, before, after in (
+            ("in its place", [entry("fmt", other), *mine], [entry("fmt", harness.GUARD), *mine]),
+            (
+                "beside the current one",
+                [entry(other), *mine, entry(harness.GUARD), entry("fmt", other)],
+                [*mine, entry(harness.GUARD), entry("fmt")],
+            ),
+        ):
+            with self.subTest(name):
+                for path, text in zip(paths, written):
+                    data = json.loads(text)
+                    data["hooks"]["PreToolUse"] = before
+                    path.write_text(json.dumps(data, indent=2) + "\n")
+                out = self.epc("sync", cwd=ws).stdout
+                self.assertIn("`/hooks`", out)
+                for path, text in zip(paths, written):
+                    data = json.loads(text)
+                    data["hooks"]["PreToolUse"] = after
+                    self.assertEqual(json.loads(path.read_text()), data)
+                state = [(path.read_text(), path.stat().st_mtime_ns) for path in paths]
+                out = self.epc("sync", cwd=ws).stdout
+                self.assertNotIn("`/hooks`", out)
+                self.assertEqual(
+                    [(path.read_text(), path.stat().st_mtime_ns) for path in paths], state
+                )
 
     def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self) -> None:
         ws = self.workspace()
@@ -728,7 +759,7 @@ class HarnessTest(unittest.TestCase):
     def test_a_fresh_workspace_asks_before_config_edits_hides_tasks_and_imports_the_core_block(
         self,
     ) -> None:
-        ws = self.workspace(files={"AGENTS.md": HOLDS_STYLE})
+        ws = self.workspace(files={"AGENTS.md": HOLDS_VERIFY})
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         with self.subTest(
             "asks before an edit of the kit's files and the agent settings, and before the command that adds a repo"
@@ -756,7 +787,6 @@ class HarnessTest(unittest.TestCase):
         with self.subTest("AGENTS.md imports the core block"):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
-            self.assertNotIn("style.md", (ws / "AGENTS.md").read_text())
 
     def test_epc_doctor_names_a_removed_ask_entry_and_a_stale_exclude_which_epc_install_repairs(
         self,

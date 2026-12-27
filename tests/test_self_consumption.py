@@ -201,7 +201,7 @@ class SelfConsumptionTest(unittest.TestCase):
         lint.write_text(f"#!/bin/sh\necho lint \"$@\" >> '{self.dir}/steps'\n")
         # A changed block: the verification has a problem to report.
         agents = self.kit / "AGENTS.md"
-        agents.write_text(changed(agents.read_text()))
+        agents.write_text(changed(agents.read_text(), "Notes"))
         git("add", "AGENTS.md", cwd=self.kit)
         result = self.commit("docs: change a heading")
         self.assertNotEqual(result.returncode, 0, result.stderr)
