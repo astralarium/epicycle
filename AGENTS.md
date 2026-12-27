@@ -14,11 +14,7 @@ A project's workspace holds the pinned release in `.epicycle/<version>/`.
   `./check` at each finish and before a PR is marked ready; CI runs `./check --full`.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
-<!-- epicycle:style -->
-
 ## Writing
-
-These writing rules hold for the repo whose `AGENTS.md` places this block.
 
 ### Prose
 
@@ -62,8 +58,6 @@ or names the command that prints one the code generates.
 Comments follow the prose rules.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
-
-<!-- epicycle:style -->
 
 <!-- epicycle:core -->
 
@@ -186,11 +180,11 @@ The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
 Security-sensitive code: the guard, the hooks,
 and the code handling the agents' tokens and keys.
-A rule every agent needs goes in the `core` block, a writing rule in the `style` block,
+A rule every agent needs goes in the `core` block, a writing rule in the section Writing,
 once it passes the rule bar, and role rules go in the agent files.
 The rules of one kind of work go into the Markdown file
 beside the module of the command that prints them.
-Rules that tooling enforces stay out of both blocks.
+Rules that tooling enforces stay out of the `core` block and the section Writing.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.

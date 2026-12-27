@@ -205,10 +205,11 @@ def fresh_fix(clone: Path, project: Path) -> str:
         origin = "<url>"
     return (
         f"{push}in a workspace outside {project} (`epc init <new folder>` makes one), "
-        f"run `epc repo add {origin}`, then "
-        f"`epc repo combine {quoted} --repo <the name that prints>`; "
+        f"run `epc repo add {origin}`; "
         "add each other checkout with `epc convert <path> --dir <that workspace>`, "
-        "then run `epc setup` in that workspace"
+        "then run `epc setup` in that workspace, and for a branch of it there "
+        f"`git -C main/<the name that prints> fetch {quoted} <branch>:<type>/<slug>`, "
+        "a branch name that the repo does not have"
     )
 
 
@@ -463,7 +464,9 @@ def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
         Refusal(
             f"{', '.join(str(move.source) for _, move in group)} are clones of {group[0][0]}",
             "run `epc convert <path>... --dir <the workspace's folder>` with one checkout of "
-            "each repo, then there `epc repo combine <each other clone> --repo <its repo's name>`",
+            "each repo, and for a branch of another clone, then there "
+            "`git -C main/<its repo's name> fetch <each other clone> <branch>:<type>/<slug>`, "
+            "a branch name that the repo does not have",
         )
         for group in groups
     ]
@@ -1264,9 +1267,12 @@ def repo_of(workspace: layout.Workspace, top: Path) -> str | None:
 
 def clone_refusal(workspace: layout.Workspace, top: Path, repo: str) -> Refusal:
     """The refusal of the checkout at top, another clone of repo of workspace."""
+    primary = shlex.quote(str(layout.path(workspace, repo)))
     return Refusal(
         f"{top} is another clone of {repo}",
-        f"run `epc repo combine {shlex.quote(str(top))} --repo {repo}` in {workspace.root}",
+        "leave it out; for a branch of it, run "
+        f"`git -C {primary} fetch {shlex.quote(str(top))} <branch>:<type>/<slug>`, "
+        "a branch name that the repo does not have",
     )
 
 
@@ -1339,7 +1345,7 @@ def joined(
             moves.append(Move(name, top, top))
             continue
         inside = layout.find_workspace(top)
-        # Another workspace keeps what it holds: no step moves or combines it away.
+        # Another workspace keeps what it holds: no step moves it away.
         here = inside in (None, root)
         if workspace and here and (repo := repo_of(workspace, top)):
             refusals.append(clone_refusal(workspace, top, repo))
@@ -1347,9 +1353,7 @@ def joined(
             refusals.append(
                 Refusal(
                     f"the workspace {root} holds {name}",
-                    f"run `epc repo combine {shlex.quote(str(top))} --repo {name}` in {root} "
-                    f"if it is a clone of {name}; else name the checkout: "
-                    f"<name>={shlex.quote(str(top))}",
+                    f"name the checkout: <name>={shlex.quote(str(top))}",
                 )
             )
         elif inside:

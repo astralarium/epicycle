@@ -1899,22 +1899,28 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(
-        self,
-    ) -> None:
-        empty = Path(tempfile.mkdtemp(dir=TMP))
+    def test_the_guard_hook_holds_while_epc_is_upgraded(self) -> None:
         sh = shutil.which("sh")
         assert sh is not None
-        (empty / "sh").symlink_to(sh)
-        for result in (
-            claude(MAIN, "git status", MAIN, env=dict(ENV, PATH=str(empty))),
-            codex("git status", MAIN, env=dict(ENV, PATH=str(empty))),
+        install = "epc guard: epc is missing from PATH; install it: pipx install epicycle"
+        for epc, message in (
+            (None, install),
+            (f"#!{sh}\necho broken >&2\nexit 1\n", "broken"),
+            ("#!/nonexistent/python3\n", ""),
         ):
-            self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn(
-                "epc guard: epc is missing from PATH; install it: pipx install epicycle",
-                result.stderr,
-            )
+            folder = Path(tempfile.mkdtemp(dir=TMP))
+            (folder / "sh").symlink_to(sh)
+            if epc is not None:
+                (folder / "epc").write_text(epc)
+                (folder / "epc").chmod(0o755)
+            env = dict(ENV, PATH=str(folder))
+            for agent, result in (
+                ("claude", claude(MAIN, "git status", MAIN, env=env)),
+                ("codex", codex("git status", MAIN, env=env)),
+            ):
+                with self.subTest(epc=epc, agent=agent):
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(message, result.stderr)
 
 
 class FailureTest(unittest.TestCase):
