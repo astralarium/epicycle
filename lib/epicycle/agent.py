@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
+import functools
 import hashlib
 import html
 import json
@@ -54,12 +55,6 @@ JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SETUP = "the user runs `epc agent setup` in a terminal"
-NO_APP = f"no agents' app; {SETUP}"
-NO_LOGIN = (
-    "gh holds no login of the agents' account {}; run `gh auth login` as that account, "
-    "and spell `agent.account` as GitHub spells the login"
-)
-READS = "or run `gh auth login` for host reads"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
 # What reading a token and its expiry out of malformed data raises.
@@ -72,10 +67,7 @@ TEXT = ("-b", "--body", "-t", "--title", "--subject", "-n", "--notes", "-c", "--
 TEXT_FILES = ("-F", "--body-file", "--notes-file")
 # The fields of a gh api write that hold text for people.
 TEXT_FIELDS = ("title", "body")
-AUTH_REFUSAL = (
-    "gh auth reads the token of the agents' login alone here; "
-    "run `gh auth status`, or `gh auth token` without --user and --secure-storage"
-)
+AUTH_STATUS = guard.Options(short="h", long=frozenset({"--hostname"}))
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
 # The path of a gh api request on the checkout's repo, whose placeholders gh fills.
 OWN_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/\{owner\}/\{repo\}(?:[/?#].*)?")
@@ -127,6 +119,10 @@ class NotInstalled(Failure):
 
 class Unlisted(NotInstalled):
     """The workspace lists no such repo, so the agents' login writes nothing to it."""
+
+
+class Upstream(Unlisted):
+    """The repo is the upstream of a listed one."""
 
 
 class NoLogin(NotInstalled):
@@ -224,6 +220,15 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
     return root, data
 
 
+def no_app() -> str:
+    return provider.login_fix(f"no agents' app; {SETUP}")
+
+
+def or_setup(fix: str, way: str = "runs `epc agent setup` for a new app") -> str:
+    """fix, or the user's way through `epc agent setup`, which no cloud session can run."""
+    return fix if environment.REMOTE_SESSION.read() else f"{fix}, or the user {way}"
+
+
 def find_identity(root: Path | None, data: dict[str, Any]) -> App | Account:
     """Whom agents write as: the workspace's agent field names it, else the user's agent.json.
     Raises NoApp where neither does,
@@ -238,19 +243,21 @@ def find_identity(root: Path | None, data: dict[str, Any]) -> App | Account:
             key_path(entry["key"], root),
             place=(
                 f"the agent field of {Path(root) / config.CONFIG}",
-                "correct that field, or the user runs `epc agent setup` and sets the field to the new app",
+                or_setup(
+                    "correct that field",
+                    "runs `epc agent setup` and sets the field to the new app",
+                ),
             ),
         )
     path = user_config()
     if not path.is_file():
-        raise NoApp(NO_APP)
-    fix = "fix the file, or the user deletes the file and runs `epc agent setup`"
+        raise NoApp(no_app())
+    anew = "deletes the file and runs `epc agent setup`"
+    fix = or_setup("fix the file", anew)
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
-        raise Failure(
-            f"{path} is no valid JSON: {error}; fix its JSON, or the user deletes the file and runs `epc agent setup`"
-        )
+        raise Failure(f"{path} is no valid JSON: {error}; {or_setup('fix its JSON', anew)}")
     except OSError as error:
         raise Failure(f"cannot read {path}: {error.strerror}; {fix}")
     problems = config.agent_problems(entry, "")
@@ -266,10 +273,7 @@ def find_identity(root: Path | None, data: dict[str, Any]) -> App | Account:
     return App(
         entry["app"],
         key_path(entry["key"], path.parent),
-        place=(
-            path,
-            "correct its app and key, or the user deletes the file and runs `epc agent setup`",
-        ),
+        place=(path, or_setup("correct its app and key", anew)),
     )
 
 
@@ -277,7 +281,7 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
     """The App of find_identity; raises NoApp for an account."""
     found = find_identity(root, data)
     if isinstance(found, Account):
-        raise NoApp(NO_APP)
+        raise NoApp(no_app())
     return found
 
 
@@ -318,7 +322,44 @@ def read_account_user(host: provider.GitHub, login: str) -> AccountUser | NoLogi
         if not isinstance(number, int):
             raise Failure(f"the host gave no ID of the user {login}: malformed answer")
         return AccountUser(token, number)
-    return NoLogin(NO_LOGIN.format(login))
+    fix = (
+        f"gh holds no login of the agents' account {login}; run `gh auth login` as that account, "
+        "and spell `agent.account` as GitHub spells the login"
+    )
+    return NoLogin(provider.login_fix(fix, login))
+
+
+def read_token(host: provider.GitHub, cwd: str | Path) -> environment.Secret | None:
+    """The token for reads that act as the user: the user's,
+    else, where gh holds no login, that of the agents' account. Raises provider.HostError."""
+    token = host.token()
+    account = find_account(cwd) if token is None else None
+    if account is None:
+        return token
+    try:
+        return account_user(account.login).token
+    except NoLogin:
+        return None
+    except Failure as error:
+        raise host_error(error) from None
+
+
+def holds_login(host: provider.GitHub, user: str | None) -> bool:
+    """Whether gh holds a login of user, active or not."""
+    try:
+        return user is not None and host.gh_token(user) is not None
+    except ValueError:
+        return True
+
+
+def switch_fix(host: provider.GitHub, user: str | None) -> str:
+    """The fix where host.token() gives the token of the agents' account, not the user's."""
+    variable = host.token_variable()
+    if variable:
+        return f"unset {variable}"
+    if user is None or holds_login(host, user):
+        return f"the user runs `gh auth switch --user {user or '<login>'}` in a terminal"
+    return f"the user runs `gh auth login` as {user} in a terminal"
 
 
 def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
@@ -357,7 +398,7 @@ def key_problem(who: App | Account) -> str | None:
         with open(path, "rb"):
             pass
     except FileNotFoundError:
-        return f"the app's key {path} is missing; restore the key, or the user runs `epc agent setup` for a new app"
+        return f"the app's key {path} is missing; {or_setup('restore the key')}"
     except OSError as error:
         return f"cannot read the app's key {path}: {error.strerror or error}; make the key readable at mode 600"
     return None
@@ -389,10 +430,8 @@ def jwt(app: App) -> environment.Secret:
         last = (
             run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"]
         )[0]
-        raise Failure(
-            f"openssl cannot sign with the app's key {app.key_path}: {last}; give the app's private key, or the user "
-            "runs `epc agent setup` for a new app"
-        )
+        fix = or_setup("give the app's private key")
+        raise Failure(f"openssl cannot sign with the app's key {app.key_path}: {last}; {fix}")
     return environment.Secret(f"{signed}.{encoded(run.stdout)}", "the agents' app's key")
 
 
@@ -681,7 +720,7 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     listing = (layout.workspace_repos(root) or {}).values()
     upstreams = (config.entry_url(entry, config.UPSTREAM) for entry in listing)
     if repo.lower() in ((provider.provider(url)[1] or "").lower() for url in upstreams if url):
-        return Unlisted(f"agents write nothing to the upstream {repo}; draft it for the user")
+        return Upstream(f"agents write nothing to the upstream {repo}; draft it for the user")
     owner, name = repo.split("/", 1)
     held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
     names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
@@ -722,7 +761,8 @@ class Tokens:
     With the agents' app: the installation token of the workspace's repos of the owner
     of the request's repo, one for all threads. With their account: the account's token.
     The user's token serves a request naming no repo
-    and a read of a repo the workspace does not list or the agents' login has no token for;
+    and a read of a repo the workspace does not list or the agents' login has no token for,
+    the account's a read of a listed repo's upstream where gh holds no login of the user;
     a write there is refused, naming the fix.
     Without an identity: the user's token, each write refused in an agent session.
     Each refusal and failure raises provider.HostError.
@@ -761,13 +801,12 @@ class Tokens:
         why a repo takes no token of the agents' login, ahead of gh's login."""
         self.user = self.user or self.host.token()
         if self.user is None:
-            cause = held or (NO_APP if self.who is None else None)
-            raise provider.HostError(
-                f"{cause}, {READS}"
-                if cause and environment.agent_session()
-                else self.host.no_token(),
-                200,
-            )
+            cause = str(held or (no_app() if self.who is None else ""))
+            if not cause or not environment.agent_session():
+                cause = self.host.no_token()
+            elif not environment.REMOTE_SESSION.read():
+                cause += ", or run `gh auth login` for host reads"
+            raise provider.HostError(cause, 200)
         return self.user
 
     @property
@@ -776,14 +815,31 @@ class Tokens:
         return self.who.login if isinstance(self.who, Account) else None
 
     def reader(self, held: NotInstalled) -> environment.Secret:
-        """The user's token for a read of a repo that held keeps from the agents' login.
-        Where gh's own login is the account's, a repo the workspace does not list stays unread."""
+        """The user's token for a read of a repo that held keeps from the agents' login;
+        the account's for an upstream where lacks_user.
+        Where the user's token is the account's, another repo stays unread."""
+        if not self.account or not isinstance(held, Unlisted):
+            return self.user_token(held)
+        try:
+            own = self.account_token()
+        except NoLogin as error:
+            return self.user_token(error if isinstance(held, Upstream) else held)
+        if isinstance(held, Upstream) and self.lacks_user:
+            return own
         user = self.user_token(held)
-        if self.account and isinstance(held, Unlisted):
-            with contextlib.suppress(NoLogin):
-                if user == self.account_token():
-                    raise host_error(held)
+        if user == own:
+            fix = switch_fix(self.host, self.user_login())
+            raise provider.HostError(f"{held}, or, for host reads, {fix}", 200)
         return user
+
+    @functools.cached_property
+    def lacks_user(self) -> bool:
+        """Whether gh holds no login of the user: none, or the account's as its active one
+        and none that the workspace's user names."""
+        active = self.user or self.host.token()
+        return active is None or (
+            active == self.account_token() and not holds_login(self.host, self.user_login())
+        )
 
     def account_token(self) -> environment.Secret:
         """The account's token; raises NoLogin without one."""
@@ -803,9 +859,9 @@ class Tokens:
     def refused_fix(self) -> str:
         """What the message of a refused token of the agents' login says."""
         if self.account:
+            fix = provider.login_fix("run `gh auth login` as that account", self.account)
             return (
-                f"{self.host.name} refused the token of the agents' account {self.account}; "
-                "run `gh auth login` as that account"
+                f"{self.host.name} refused the token of the agents' account {self.account}; {fix}"
             )
         return f"{self.host.name} refused the app's token; check the app's ID and key"
 
@@ -825,7 +881,7 @@ class Tokens:
     def resolve(self, repo: str | None, write: bool) -> environment.Secret:
         if self.who is None:
             if write and environment.agent_session():
-                raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
+                raise self.refused(f"writes nothing to {repo or 'the host'}: {no_app()}")
             return self.user_token()
         if repo is None:
             self.user = self.user or self.host.token()
@@ -1034,24 +1090,30 @@ def doctor(
     """(problems, notices, where the app is installed) of the agents' identity of the workspace
     holding cwd; the last is None where the app is unread, and for an account.
     Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
-    Notices: no app; an account without a login here;
+    Notices: no app; an account without a login here, or whose login is gh's active one;
     a repo that moved, the installation leaves out or the host leaves unread;
     the permissions of the app or of an installation that differ."""
     try:
-        app = find_identity(*workspace_agent(cwd))
+        root, data = workspace_agent(cwd)
+        app = find_identity(root, data)
     except NoApp:
-        return [], [(style.NEEDS, NO_APP)], None
+        return [], [(style.NEEDS, no_app())], None
     except Failure as error:
         return [str(error)], [], None
     if isinstance(app, Account):
+        host = provider.PROVIDERS[0]
         try:
-            account_user(app.login)
+            own = account_user(app.login).token
+            if own != host.token() or host.token_variable():
+                return [], [], None
         except NoLogin as error:
             return [], [(style.NEEDS, str(error))], None
-        except Failure as error:
+        except (Failure, provider.HostError) as error:
             unread = f"the login of the agents' account {app.login} is unread: {error}"
             return [], [(style.NOTE, unread)], None
-        return [], [], None
+        user = None if config.user_problems(data) else data.get(config.USER.name)
+        active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user)}"
+        return [], [(style.NEEDS, active)], None
     problems = list(filter(None, [key_problem(app)]))
     folder = user_config().parent
     with contextlib.suppress(OSError):
@@ -1531,19 +1593,28 @@ def auth_group(args: list[str]) -> bool:
     return guard.read_options(args, guard.GH_OPTIONS, first=True)[1][:1] == ["auth"]
 
 
-def token_auth(args: list[str]) -> list[str] | None:
-    """The form of `gh <args>`, a gh auth command, that reads GH_TOKEN's login alone;
-    None where gh has none."""
-    if args[:2] == ["auth", "git-credential"]:
+def token_auth(args: list[str], account: bool) -> list[str]:
+    """The form of `gh <args>`, a gh auth command, that reads GH_TOKEN's login alone.
+    Raises Failure where gh has none, and for one that prints the token of an account,
+    which has no end and opens each repo the account reaches."""
+    form = args[:2]
+    if form == ["auth", "git-credential"]:
         return args
-    if args[:2] == ["auth", "token"]:
-        stored = any(word.startswith(("-u", "--user", "--secure-storage")) for word in args)
-        return None if stored else args
-    if args[:2] == ["auth", "status"]:
+    options = {name for name, _ in guard.read_options(args[2:], AUTH_STATUS)[0]}
+    shows = form == ["auth", "status"] and not options.isdisjoint(("-t", "--show-token"))
+    if account and (shows or form == ["auth", "token"]):
+        raise Failure("gh prints no token of the agents' account here; run `gh auth status`")
+    stored = any(word.startswith(("-u", "--user", "--secure-storage")) for word in args)
+    if form == ["auth", "token"] and not stored:
+        return args
+    if form == ["auth", "status"]:
         # Last, so that it wins over an --active=false.
         end = args.index("--") if "--" in args else len(args)
         return [*args[:end], "--active", *args[end:]]
-    return None
+    other = "" if account else ", or `gh auth token` without --user and --secure-storage"
+    raise Failure(
+        f"gh auth reads the token of the agents' login alone here; run `gh auth status`{other}"
+    )
 
 
 def gh(args: list[str], shim: str | Path) -> int:
@@ -1559,11 +1630,11 @@ def gh(args: list[str], shim: str | Path) -> int:
     env = environment.copy()
     root, here = folder.parent.parent, local(args)
     if auth_group(args) and not here and has_identity(root):
-        allowed = token_auth(args)
-        if allowed is None:
-            print(f"epc gh shim: {AUTH_REFUSAL}", file=sys.stderr)
+        try:
+            args = token_auth(args, find_account(root) is not None)
+        except Failure as error:
+            print(f"epc gh shim: {error}", file=sys.stderr)
             return 1
-        args = allowed
     refused = None if here else private_refusal(args, root)
     if refused:
         print(f"epc gh shim: {refused}", file=sys.stderr)

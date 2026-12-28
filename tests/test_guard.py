@@ -1274,6 +1274,30 @@ class RuleTest(unittest.TestCase):
         )
         self.assert_verdicts([(0, f"gh api -X POST {route}/convert_to_draft", TASK)])
 
+    def test_the_guard_blocks_the_api_requests_that_merge_or_approve_a_pr_and_passes_their_reads(
+        self,
+    ) -> None:
+        pull = "repos/o/r/pulls/12"
+        for command, reason in (
+            (f"gh api -X PUT {pull}/merge", "merges a pull request; the user merges"),
+            (f"gh api --method=put /{pull}/merge -f merge_method=squash", "merges a pull request"),
+            (f"gh api {pull}/reviews -f event=APPROVE", "approves a pull request; the user"),
+            (f"gh api -X POST {pull}/reviews/7/events -F event=APPROVE", "approves a pull request"),
+        ):
+            with self.subTest(command):
+                self.assert_blocked_naming(command, TASK, reason, "run `epc pr ready <pr>`")
+        self.assert_verdicts(
+            [
+                (0, f"gh api {command}", TASK)
+                for command in (
+                    f"{pull}/merge",
+                    f"{pull}/reviews",
+                    f"{pull}/reviews -f event=COMMENT -f body=APPROVE",
+                    f"-X PATCH {pull} -f title=x",
+                )
+            ]
+        )
+
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(
         self,
     ) -> None:

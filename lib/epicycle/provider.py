@@ -451,6 +451,21 @@ def includes(held: Sequence[str], scope: str) -> bool:
     return not wider.isdisjoint(held)
 
 
+CLOUD_SESSIONS = "https://github.com/astralarium/epicycle#cloud-sessions"
+
+
+def login_fix(fix: str, account: str | None = None) -> str:
+    """The fix of a missing identity, login or token: fix,
+    but in a cloud session, where no login can be made, the setup of its account."""
+    if not environment.REMOTE_SESSION.read():
+        return fix
+    named = f" {account}" if account else ""
+    return (
+        f"this cloud session is not connected as the agents' account{named}; "
+        f"the user follows Cloud sessions of the README, {CLOUD_SESSIONS}"
+    )
+
+
 class GitHub:
     name = "GitHub"
     # An origin URL on github.com, https, ssh or scp-like, any user; the group is owner/repo.
@@ -1660,9 +1675,8 @@ class GitHub:
         return HostError(f"{url}: {message}", status, detail)
 
     def token_fix(self) -> str:
-        if environment.agent_session():
-            return "run `gh auth login`"
-        return "set GH_TOKEN or run `gh auth login`"
+        ahead = "" if environment.agent_session() else "set GH_TOKEN or "
+        return login_fix(f"{ahead}run `gh auth login`")
 
     def no_token(self) -> str:
         return f"no {self.name} token; {self.token_fix()}"
@@ -1674,7 +1688,7 @@ class GitHub:
         accepted = scopes(error.headers.get("X-Accepted-OAuth-Scopes") or "")
         if error.status not in (403, 404) or error.limited or not held or not accepted:
             return None
-        if any(includes(scopes(held), scope) for scope in accepted) or not self.stored_login():
+        if any(includes(scopes(held), scope) for scope in accepted) or self.token_variable():
             return None
         return (
             f"run `gh auth refresh -h github.com -s {accepted[0]}`, "
@@ -1690,10 +1704,10 @@ class GitHub:
                 env.pop(name, None)
         return env
 
-    def stored_login(self) -> bool:
-        """Whether token() gives gh's stored login."""
+    def token_variable(self) -> str | None:
+        """The variable that token() takes ahead of gh's stored login; None where none is set."""
         env = self.gh_env()
-        return not any(env.get(name) for name in TOKEN_VARIABLES)
+        return next((name for name in TOKEN_VARIABLES if env.get(name)), None)
 
     def token(self) -> environment.Secret | None:
         """The user's token, or None: GH_TOKEN outside an agent session, else gh_token().
@@ -2110,6 +2124,14 @@ class Session:
                     error.headers,
                     refused,
                 )
+                if self.host.proxy_refuses(failure, self.host.NO_ACCESS):
+                    named = self.host.request_repo(url)
+                    failure.note = (
+                        f"this cloud session was opened without {named}; "
+                        f"the user opens a session with {named} too"
+                        if named
+                        else "a cloud session cannot reach it; run the command on the user's machine"
+                    )
                 if self.tokens is not None:
                     self.tokens.refuse(held, failure)
             except (OSError, http.client.HTTPException) as error:

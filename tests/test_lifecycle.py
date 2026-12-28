@@ -138,6 +138,16 @@ class LifecycleTest(HostCase):
             self.assertNotIn(session, shown)
         self.assertNotIn(session, text)
 
+    def test_in_a_cloud_session_without_the_account_a_read_names_the_sessions_setup(self) -> None:
+        self.act_as(self.host.cloud_env("cse_first"))
+        self.feature_issue()
+        for changed in ({"XDG_CONFIG_HOME": str(self.ws / "none")}, {"GH_TOKEN": "gho_other"}):
+            with self.subTest(changed=list(changed)):
+                run = self.epc("issue", "view", f"{REPO}#18", ok=False, env=changed)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("#cloud-sessions", run.stderr)
+                self.assertNotRegex(run.stderr, "gh auth|agent setup")
+
     def test_as_the_account_a_feature_goes_from_its_plan_to_a_ready_pr(self) -> None:
         path = self.ws / "epicycle.json"
         config = {**json.loads(path.read_text()), "agent": {"account": "octo-agent"}}

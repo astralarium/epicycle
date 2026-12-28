@@ -38,6 +38,7 @@ from test_epicycle import isolated_env  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import guard  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
@@ -977,6 +978,117 @@ class AccountTest(AgentCase):
         line = self.resolved(ws, "other/lib", False, EPICYCLE_AGENT="1")
         self.assertIn("other/lib", line)
         self.assertNotIn("gho_account", line)
+
+    def upstream_workspace(self) -> Path:
+        """A workspace of the user alice, whose repo owner/one lists the upstream up/one."""
+        ws = self.account_workspace()
+        path = ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["one"]["remotes"]["upstream"] = "https://github.com/up/one.git"
+        path.write_text(json.dumps({**data, "user": "alice"}))
+        return ws
+
+    def test_the_accounts_token_reads_a_listed_upstream_where_gh_holds_no_login_of_the_user(
+        self,
+    ) -> None:
+        ws = self.upstream_workspace()
+        account = self.host.account()
+        switch, login = "`gh auth switch --user alice`", "`gh auth login` as alice"
+        for name, active, alice, read, fix in (
+            ("no login", None, False, account, ""),
+            ("the account's alone", account, False, account, login),
+            ("the account's active beside the user's", account, True, switch, switch),
+            ("the user's active", "gho_stored", True, "gho_stored", None),
+        ):
+            with self.subTest(name):
+                self.host.stored = active
+                self.host.gh_users.pop("alice", None)
+                if alice:
+                    self.host.gh_users["alice"] = "gho_stored"
+                env = {"EPICYCLE_AGENT": "1", "GH_TOKEN": account}
+                found = self.resolved(ws, "Up/One", False, **env)
+                if read in (account, "gho_stored"):
+                    self.assertEqual(found, read)
+                else:
+                    self.assertIn(read, found)
+                self.assertIn("draft it for the user", self.resolved(ws, "up/one", True, **env))
+                other = self.resolved(ws, "other/lib", False, **env)
+                if fix is None:
+                    self.assertEqual(other, "gho_stored")
+                else:
+                    self.assertIn("epc repo add", other)
+                    self.assertIn(fix, other)
+
+    def test_a_read_of_a_repo_the_cloud_session_lacks_names_the_session_to_open(self) -> None:
+        ws = self.upstream_workspace()
+        self.host.deny(
+            "/repos/up/one", 403, "GitHub access to up/one is not enabled for this session"
+        )
+        env = {**self.env, **self.host.cloud_env("cse_first")}
+        with mock.patch.dict(os.environ, env):
+            session = provider.session_of(provider.PROVIDERS[0], ws)
+            with self.assertRaises(provider.HostError) as caught:
+                session.repo("up/one")
+        self.assertIn("opens a session with up/one too", str(caught.exception))
+
+    def test_in_a_cloud_session_a_missing_identity_login_or_token_names_its_setup(self) -> None:
+        ws = self.upstream_workspace()
+        host = provider.PROVIDERS[0]
+        with mock.patch.dict(os.environ, {**self.env, "EPICYCLE_AGENT": "1"}):
+            here = agent.no_app(), host.no_token(), agent.Tokens(host, ws).refused_fix()
+        for line in here:
+            self.assertRegex(line, "`(gh auth login|epc agent setup)`")
+        with mock.patch.dict(os.environ, {**self.env, **self.host.cloud_env("cse_first")}):
+            tokens = agent.Tokens(host, ws)
+            lines = [agent.no_app(), host.no_token(), tokens.refused_fix()]
+        env = {**self.host.cloud_env("cse_first"), "GH_TOKEN": "gho_other"}
+        lines += [self.resolved(ws, repo, False, **env) for repo in ("owner/one", "up/one", None)]
+        bare = self.workspace("two")
+        env["XDG_CONFIG_HOME"] = str(self.scratch / "none")
+        with mock.patch.dict(os.environ, {**self.env, **env}):
+            command = "gh pr comment 3 -b hi"
+            lines.append(guard.check(command, str(bare), guard.Checkouts()) or "")
+        for line in lines:
+            with self.subTest(line):
+                self.assertIn(provider.CLOUD_SESSIONS, line)
+                self.assertNotRegex(line, "gh auth|agent setup")
+
+    def test_epc_doctor_names_the_switch_where_ghs_active_login_is_the_accounts(self) -> None:
+        ws = self.upstream_workspace()
+        account = self.host.account()
+        self.host.gh_users["alice"] = "gho_stored"
+        with mock.patch.dict(os.environ, {**self.env, "GH_TOKEN": ""}):
+            path = ws / "epicycle.json"
+            data = json.loads(path.read_text())
+            for active, user, lines in (
+                (account, "alice", 1),
+                (account, None, 1),
+                ("gho_stored", "alice", 0),
+                (None, "alice", 0),
+            ):
+                with self.subTest(active=active, user=user):
+                    path.write_text(json.dumps({**data, "user": user}))
+                    self.host.stored = active
+                    notices = agent.doctor(ws, [("main/one", "owner/one")])[1]
+                    self.assertEqual(len(notices), lines)
+                    for kind, line in notices:
+                        self.assertEqual(kind, style.NEEDS)
+                        switch = f"`gh auth switch --user {user or '<login>'}` in a terminal"
+                        self.assertIn(switch, line)
+
+    def test_a_terminal_whose_variable_holds_the_accounts_token_names_the_variable(self) -> None:
+        ws = self.upstream_workspace()
+        account = self.host.account()
+        self.host.stored = self.host.gh_users["alice"] = "gho_stored"
+        for name in provider.TOKEN_VARIABLES:
+            env = {"GH_TOKEN": "", "EPICYCLE_AGENT": "", "CLAUDECODE": "", name: account}
+            with self.subTest(name):
+                for repo in ("other/lib", "up/one"):
+                    line = self.resolved(ws, repo, False, **env)
+                    self.assertIn(f"unset {name}", line)
+                    self.assertNotIn("gh auth switch", line)
+                with mock.patch.dict(os.environ, {**self.env, **env}):
+                    self.assertEqual(agent.doctor(ws, [("main/one", "owner/one")])[1], [])
 
     def test_without_a_login_of_the_account_a_read_takes_the_users_token_and_a_write_is_refused(
         self,
@@ -1974,7 +2086,12 @@ class ShimTest(AgentCase):
             ("pr view 1 -R far/lib", self.ws, account, 0),
             ("pr comment 1 -b hi -R far/lib", self.ws, None, 1),
             ("gist unknown", self.ws, None, 1),
-            ("auth token", self.ws, account, 0),
+            ("auth token", self.ws, None, 1),
+            ("auth status", self.ws, account, 0),
+            ("auth status -t", self.ws, None, 1),
+            ("auth status -at", self.ws, None, 1),
+            ("auth status --show-token", self.ws, None, 1),
+            ("auth git-credential get", self.ws, account, 0),
             ("auth token --user alice", self.ws, None, 1),
             ("auth git-credential get", outside, agent.NO_TOKEN, 0),
             ("config list", self.ws, agent.NO_TOKEN, 0),
@@ -2028,7 +2145,7 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual(run.returncode, 1)
                 self.assertEqual(run.stdout, "")
-                self.assertEqual(run.stderr, f"epc gh shim: {agent.NO_APP}\n")
+                self.assertEqual(run.stderr, f"epc gh shim: {agent.no_app()}\n")
                 self.assertIn("epc agent setup", run.stderr)
         self.assertEqual(self.host.requests, [])
 

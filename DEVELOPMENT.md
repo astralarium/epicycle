@@ -249,7 +249,7 @@ It refuses every other command, such as `gh auth token`, `gh gist create`, a Gra
 and a GraphQL query that `gh` reads from a file.
 `epc` takes the token that `gh` holds for the account,
 else `GH_TOKEN` where it is that account's.
-Without one, `epc` reads with the user's token and refuses to write.
+Without one, `epc` refuses to write, and reads only where it has the user's token.
 To give `gh`, 2.40 or later, the account's login beside yours:
 
 1. Run `gh auth login`, and log in as the account in the browser.

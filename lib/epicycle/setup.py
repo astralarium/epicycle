@@ -18,10 +18,6 @@ from .git import has_ref
 from .sync import origin_default
 from .workspace import work_branch_line
 
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    pass
-
 # The branch of the patch that adopts the workflow in a repo.
 FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
@@ -60,13 +56,19 @@ def main() -> int:
 
 
 def login(cwd: Path) -> provider.Session | None:
-    """The user's Session on GitHub, once gh, the login and the agents' identity hold;
+    """The Session on GitHub that agent.read_token gives, once gh, the login
+    and the agents' identity hold;
     else None, the step that is missing printed."""
     if not shutil.which("gh", path=provider.cli_env()["PATH"]):
         step(USER, f"install gh from {GH_INSTALL}")
         return None
+    problem = agent.app_problem(cwd)
+    # A missing identity waits for the login, which its setup needs; a broken one does not.
+    if problem and agent.has_identity(cwd):
+        step(USER, problem)
+        return None
     host = provider.PROVIDERS[0]
-    token = host.token()
+    token = agent.read_token(host, cwd)
     session = provider.Session(host, token) if token else None
     if session is not None:
         try:
@@ -76,9 +78,8 @@ def login(cwd: Path) -> provider.Session | None:
                 raise
             session = None
     if session is None:
-        step(USER, f"in a terminal, {host.token_fix()}")
+        step(USER, provider.login_fix(f"in a terminal, {host.token_fix()}"))
         return None
-    problem = agent.app_problem(cwd)
     if problem:
         step(USER, problem)
         return None

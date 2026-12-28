@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -198,8 +199,9 @@ class ReadyCase(UpstreamCase):
         self.assertTrue(said.startswith("refused: "), said)
         for part in parts:
             self.assertIn(part, said)
-        # The mint of the app's token is no write on the issue.
-        writes = [path for path, _ in self.host.writes if not path.endswith("/access_tokens")]
+        # The mint of the app's token and a read of gh's login are no write on the issue.
+        reads = ("/access_tokens", "/stub/gh")
+        writes = [path for path, _ in self.host.writes if not path.endswith(reads)]
         self.assertEqual(writes, [])
 
     def sent_pull(self, sha: str, number: int = 5, author: str = "alice", **fields: Any) -> None:
@@ -527,6 +529,35 @@ class ReadyTest(ReadyCase):
     def test_a_repo_without_an_upstream_refuses_naming_epc_pr_ready(self) -> None:
         self.list_upstream(None)
         self.assert_refused("run `epc pr ready <pr>`")
+
+
+class CloudTest(ReadyCase):
+    """ReadyCase, each command run in one cloud session of the account."""
+
+    def setUp(self) -> None:
+        self.cloud: dict[str, str] = {}
+        super().setUp()
+
+    def epc(
+        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        if not self.cloud:
+            stubs = self.ws / ".stubs"
+            stubs.mkdir()
+            self.host.permission(REPO, "octo-agent", "write")
+            self.cloud = {"PATH": self.host.cli(stubs), **self.host.cloud_env("cse_first")}
+        return super().epc(*args, ok=ok, env={**self.cloud, **(env or {})})
+
+    def test_a_task_starts_and_files_that_an_open_upstream_pr_has_take_no_second_send(
+        self,
+    ) -> None:
+        self.sent_pull(self.head())
+        self.assert_refused("up/repo#5", **self.cloud)
+        self.host.edit(REPO, 12, body=f"{self.text()}\n- [ ] `#12.3` Third: Planned")
+        run = self.epc("task", "start", "repo#12.3")
+        self.assertNotIn("unread", run.stdout + run.stderr)
+        reads = {auth for _, path, auth in self.host.authorizations if "/up/repo/" in path}
+        self.assertEqual(reads, {"Bearer gho_account"})
 
 
 class SendCase(ReadyCase):

@@ -96,16 +96,20 @@ class Organization:
 
 
 def user_session(
-    host: provider.GitHub, sessions: dict[str, provider.Session | str]
+    host: provider.GitHub, sessions: dict[str, provider.Session | str], cwd: Path
 ) -> provider.Session:
-    """Opens one Session per host.
+    """Opens one Session per host, with agent.read_token's token in the workspace holding cwd.
     sessions holds a Session, or the error opening it, per host.
     Raises provider.HostError where it fails to open."""
+    from epicycle import agent
     from epicycle import provider
 
     if host.name not in sessions:
         try:
-            sessions[host.name] = provider.user_session(host)
+            token = agent.read_token(host, cwd)
+            if token is None:
+                raise provider.HostError(host.no_token())
+            sessions[host.name] = provider.Session(host, token)
         except provider.HostError as error:
             sessions[host.name] = str(error)
     session = sessions[host.name]
@@ -131,7 +135,7 @@ def repo_settings(
     if host is None or name is None:
         return None
     try:
-        session = user_session(host, sessions)
+        session = user_session(host, sessions, workspace.root)
         primary = layout.path(workspace, repo)
         kit = (primary / CONFIG).is_file()
         judge = partial(provider.Session.settings, repo=name, kit=kit)
@@ -166,8 +170,10 @@ def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[t
     lines = [(style.NEEDS, f"{label}{line}") for line in found.differs]
     # An unread setting is the user's to fix only where their token's access would read it.
     admin = any(why.startswith(provider.GitHub.ADMIN_READ) for _, why in found.unread)
-    kind = style.NEEDS if admin else style.NOTE
-    return lines + [(kind, f"{label}{line}") for line in unread_lines(name, found)]
+    away = admin and environment.REMOTE_SESSION.read()
+    kind = style.NEEDS if admin and not away else style.NOTE
+    then = "; run `epc doctor` on the user's machine" if away else ""
+    return lines + [(kind, f"{label}{line}{then}") for line in unread_lines(name, found)]
 
 
 def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
@@ -192,7 +198,7 @@ def check_account(login: str) -> None:
 
     host = provider.PROVIDERS[0]
     try:
-        found = user_session(host, {}).lookup(host.account_url(login))
+        found = user_session(host, {}, Path.cwd()).lookup(host.account_url(login))
     except provider.HostError as error:
         found = provider.Unread(str(error))
     if isinstance(found, provider.Unread) and not isinstance(found, provider.Absent):
@@ -231,7 +237,7 @@ def access_checks(
             continue
         host, origin = place
         try:
-            session = user_session(host, sessions)
+            session = user_session(host, sessions, workspace.root)
             data = session.repo(origin)
         except provider.HostError:
             continue
@@ -276,7 +282,7 @@ def fork_lines(
     if upstream is None:
         return [], []
     try:
-        parent = user_session(host, sessions).parent(name)
+        parent = user_session(host, sessions, workspace.root).parent(name)
     except provider.HostError as error:
         return [], [(style.NOTE, f"{rel}: the parent of {name} is unread: {error}")]
     if parent is not None and parent.lower() == upstream.lower():

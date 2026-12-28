@@ -131,6 +131,27 @@ def marks_ready(
     return next((path for path in arguments if path.endswith("/ccr/ready_for_review")), None)
 
 
+def api_writes(found: list[tuple[str, str]], arguments: list[str], path: str) -> str | None:
+    """The path of a `gh api` request besides a GET that ends as the pattern path."""
+    held = next((word for word in arguments if re.search(f"{path}/?$", word)), None)
+    return held if api_method(found) != "GET" else None
+
+
+def merges(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    return api_writes(found, arguments, r"/pulls/[^/]+/merge")
+
+
+def approves(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    """The path of a request that makes or submits a review with the event APPROVE."""
+    if ("event", "APPROVE") not in api_fields(found):
+        return None
+    return api_writes(found, arguments, r"/pulls/[^/]+/reviews(/[^/]+/events)?")
+
+
 def rebasing(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
@@ -186,6 +207,8 @@ READY = "`epc pr ready <pr>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' login"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
+MERGES = "merges a pull request", f"the user merges; run {READY}"
+APPROVES = "approves a pull request", f"the user approves; run {READY}"
 MERGE_REASON = "without --ff-only can make a merge commit"
 
 RULES = (
@@ -209,7 +232,8 @@ RULES = (
         STASH_FIXES,
         allow=("list", "show"),
     ),
-    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
+    Rule("gh pr", ("merge",), EVERY, *MERGES),
+    Rule("gh api", (), EVERY, *MERGES, match=merges),
     Rule(
         "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
     ),
@@ -218,9 +242,9 @@ RULES = (
         "gh pr review",
         ("-a", "--approve"),
         EVERY,
-        "approves a pull request",
-        f"the user approves; run {READY}",
+        *APPROVES,
     ),
+    Rule("gh api", (), EVERY, *APPROVES, match=approves),
     Rule(
         "gh pr create",
         (),
@@ -1244,8 +1268,9 @@ def judge(
     folder = target if checkouts(target) else checkouts.session
     if form and folder and place() and not checkouts.identified(folder):
         from . import agent
+        from . import provider
 
-        return f"gh {form} {NO_APP_REASON}; {agent.SETUP}", here, stack
+        return f"gh {form} {NO_APP_REASON}; {provider.login_fix(agent.SETUP)}", here, stack
     return None, here, stack
 
 
