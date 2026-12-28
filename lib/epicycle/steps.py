@@ -463,10 +463,10 @@ def moves(
                 name, ref = worktree.lasting_base(ws, feature.repo, name, ref)
             elif worktree.finished(ws, feature.repo, name, ref):
                 continue
+            if is_ancestor(primary, ref, local):
+                continue
             known = worktree.grafts(ws, feature.repo, local, ref)
         with worktree.replacing(primary, known) as env:
-            if not git("rev-list", "-1", ref, "--not", local, cwd=primary, env=env):
-                continue
             paths = merge_tree(primary, local, ref, env=env)[1]
         found.append(Move(name, argument, git("rev-parse", ref, cwd=primary), paths))
     return found

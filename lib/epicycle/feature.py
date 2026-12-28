@@ -1966,8 +1966,8 @@ def merge_base_steps(
             raise Failure("; ".join(failed))
         return None
     with replacing(primary, known) as env:
-        if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
-            raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
+        # A squashed PR brought ref's commits: the merge tells git so and keeps feature's files.
+        brought = not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env)
         paths = merge_tree(primary, head, ref, env=env)[1] if clean_only else []
     if paths:
         named = ["--repo", repo] if len(ws.repos) > 1 else []
@@ -1987,10 +1987,11 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        with replacing(primary, known) as env:
+        with replacing(primary, [] if brought else known) as env:
             shown(
                 *CONFLICT_STYLE,
                 "merge",
+                *(["-s", "ours"] if brought else []),
                 "-q",
                 "--no-ff",
                 "--no-commit",
