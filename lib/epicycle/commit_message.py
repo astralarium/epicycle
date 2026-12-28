@@ -24,14 +24,15 @@ HEADER = re.compile(
     rf"(?P<type>[a-z]+)(?:\((?P<scopes>{SCOPE}(?:,{SCOPE})*)\))?(?P<breaking>!)?: "
     r"(?P<summary>\S.*)"
 )
-# Any scope text, so check names each bad scope beside the header's other errors.
+# Any scope text, so check names each bad scope beside the header's other errors,
+# and a title with a bad scope keeps its `!`.
 LOOSE_HEADER = re.compile(
     r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)"
 )
 
 
 def marks_breaking(header: str) -> bool:
-    match = HEADER.fullmatch(header)
+    match = LOOSE_HEADER.fullmatch(header)
     return bool(match and match["breaking"])
 
 

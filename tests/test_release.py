@@ -79,6 +79,7 @@ class ReleaseTest(unittest.TestCase):
             ("v1.1.2", "Change a thing", "v1.1.3"),
             ("v1.2.2", "feat: a feature", "v1.3.0"),
             ("v1.3.2", "feat(app)!: a break", "v2.0.0"),
+            ("v1.4.2", "feat(my scope)!: a break", "v2.0.0"),
             ("v2.0.2", "docs: one title\u2028feat!: of one line", "v2.0.3"),
         ):
             with self.subTest(last=last, title=title):
@@ -181,6 +182,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
             ("build", "tag: ${{ steps.build.outputs.tag }}"),
             ("build", "last: ${{ steps.build.outputs.last }}"),
             ("tag", "BUILT: ${{ needs.build.outputs.tag }}"),
+            ("tag", "LAST: ${{ needs.build.outputs.last }}"),
             ("notes", "BUILT: ${{ needs.build.outputs.tag }}"),
             ("notes", "LAST: ${{ needs.build.outputs.last }}"),
         ):
@@ -200,66 +202,95 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(self.jobs["tag"].count("run:"), 1)
         self.assertNotRegex(self.jobs["tag"], r"python|\./|lib|release\.py")
 
-    def test_the_push_of_the_tag_makes_it_passes_again_and_refuses_a_tag_on_another_commit(
+    def test_the_tag_job_pushes_its_tag_passes_again_and_refuses_once_another_run_released(
         self,
     ) -> None:
         folder = Path(tempfile.mkdtemp(dir=TMP))
         remote, repo = folder / "owner" / "kit.git", folder / "repo"
         git("init", "-q", "--bare", remote, cwd=folder)
         git("init", "-q", "-b", "main", repo, cwd=folder)
+        git("config", f"url.{folder}/.insteadOf", "git@github.com:", cwd=repo)
         commits = []
-        for title in ("feat: start", "fix: a fix"):
+        for title in ("feat: start", "fix: a fix", "fix: another"):
             git("commit", "-q", "--allow-empty", "-m", title, cwd=repo)
             commits.append(git("rev-parse", "HEAD", cwd=repo))
-        git("config", f"url.{folder}/.insteadOf", "git@github.com:", cwd=repo)
+        last, first, second = commits
+        git("push", "-q", remote, f"{last}:refs/tags/v0.9.0", cwd=repo)
+
+        def tag(built: str, commit: str) -> subprocess.CompletedProcess[str]:
+            # The job's checkout holds the remote's tags and no other.
+            git("fetch", "-q", "--prune", remote, "+refs/tags/*:refs/tags/*", cwd=repo)
+            env = dict(
+                ENV,
+                BUILT=built,
+                LAST="v0.9.0",
+                GITHUB_REPOSITORY="owner/kit",
+                GITHUB_SHA=commit,
+                RELEASE_KEY="key",
+            )
+            return run("bash", "-ec", self.script("tag"), cwd=repo, env=env, check=False)
+
         for name, commit, ok in (
-            ("first", commits[0], True),
-            ("again", commits[0], True),
-            ("another commit", commits[1], False),
+            ("first", first, True),
+            ("again", first, True),
+            ("the tag on another commit", second, False),
         ):
             with self.subTest(name):
-                env = dict(
-                    ENV,
-                    BUILT="v0.2.0",
-                    GITHUB_REPOSITORY="owner/kit",
-                    GITHUB_SHA=commit,
-                    RELEASE_KEY="key",
-                )
-                result = run("bash", "-ec", self.script("tag"), cwd=repo, env=env, check=False)
+                result = tag("v0.10.0", commit)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
-                self.assertEqual(git("rev-parse", "v0.2.0^{commit}", cwd=remote), commits[0])
-        with self.subTest("a commit that lacks a newer release"):
-            git("tag", "v0.3.0", commits[1], cwd=repo)
-            env = dict(env, BUILT="v1.0.0", GITHUB_SHA=commits[0])
-            result = run("bash", "-ec", self.script("tag"), cwd=repo, env=env, check=False)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("v0.3.0", result.stderr)
-            self.assertEqual(git("tag", "--list", "v1*", cwd=remote), "")
+                self.assertEqual(git("rev-parse", "v0.10.0^{commit}", cwd=remote), first)
+        # v0.10.0 stands on first.
+        for name, built, commit in (
+            ("a higher release on this commit", "v0.9.1", first),
+            ("a lower release on this commit", "v1.0.0", first),
+            ("a higher release on an earlier commit", "v0.9.1", second),
+            ("a higher release on a later commit", "v0.9.1", last),
+        ):
+            with self.subTest(name):
+                result = tag(built, commit)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("v0.10.0", result.stderr)
+                self.assertEqual(git("tag", "--list", built, cwd=remote), "")
 
-    def test_the_notes_job_makes_one_release_since_the_last_release_else_the_last_tag(
+    def test_the_notes_job_makes_one_release_since_the_release_below_it_else_the_last_tag(
         self,
     ) -> None:
-        for released, since in (("", "v0.3.0"), ("v0.2.0", "v0.2.0")):
+        for released, since in (
+            ("", "v0.9.0"),
+            ("v0.11.0", "v0.9.0"),
+            ("v0.11.0 v0.8.0 v0.7.0", "v0.8.0"),
+            (None, None),
+        ):
             with self.subTest(released=released):
                 folder = Path(tempfile.mkdtemp(dir=TMP))
                 made = folder / "made"
                 gh = folder / "gh"
+                listed = (
+                    "exit 1"
+                    if released is None
+                    else f'printf "%s\\n" {released}; [ ! -e "{made}" ] || echo v0.10.0'
+                )
                 gh.write_text(
                     "#!/bin/sh\n"
-                    'case "$2 $3" in\n'
-                    f'"view v0.3.1") test -e "{made}" ;;\n'
-                    f'"view --json") [ -n "{released}" ] && echo "{released}" ;;\n'
-                    f'create*) echo "$GH_REPO $*" >>"{made}" ;;\n'
+                    'case "$2" in\n'
+                    f"list) {listed} ;;\n"
+                    f'create) echo "$GH_REPO $*" >>"{made}" ;;\n'
                     "esac\n"
                 )
                 gh.chmod(0o755)
-                env = dict(ENV, BUILT="v0.3.1", LAST="v0.3.0", GITHUB_REPOSITORY="owner/kit")
+                env = dict(ENV, BUILT="v0.10.0", LAST="v0.9.0", GITHUB_REPOSITORY="owner/kit")
                 env["PATH"] = f"{folder}:{env['PATH']}"
                 for _ in range(2):
-                    run("bash", "-ec", self.script("notes"), cwd=folder, env=env)
+                    result = run(
+                        *("bash", "-ec", self.script("notes")), cwd=folder, env=env, check=False
+                    )
+                    self.assertEqual(result.returncode == 0, since is not None, result.stderr)
+                if since is None:
+                    self.assertFalse(made.exists())
+                    continue
                 self.assertEqual(
                     made.read_text(),
-                    "owner/kit release create v0.3.1 --verify-tag "
+                    "owner/kit release create v0.10.0 --verify-tag "
                     f"--generate-notes --notes-start-tag {since}\n",
                 )
 

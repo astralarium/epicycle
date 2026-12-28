@@ -1792,11 +1792,8 @@ def message_gates(
             out.append(
                 f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
             )
-    # A header that fails the strict form holds its `!` all the same.
-    held = commit_message.LOOSE_HEADER.fullmatch(header)
-    titled = bool(held and held["breaking"])
     found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if found and not titled:
+    if found and not commit_message.marks_breaking(header):
         out.append(
             f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
         )

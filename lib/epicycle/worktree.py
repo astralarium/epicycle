@@ -2012,14 +2012,17 @@ def single_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -
     return {commit: parent for commit, parent in single.items() if commit not in unheld}
 
 
-def commits_past(primary: Path, heads: Sequence[str], ref: str) -> dict[str, set[str]]:
-    """head -> the commits it holds that ref lacks."""
-    if not heads:
+def commits_past(primary: Path, merges: dict[str, str], ref: str) -> dict[str, set[str]]:
+    """head -> the commits it holds that ref lacks, for each head of merges.
+    merges: a commit -> the head it merged, whose commits a holder of the commit holds too."""
+    if not merges:
         return {}
-    lines = git("rev-list", "--parents", *heads, "--not", ref, cwd=primary).splitlines()
+    lines = git("rev-list", "--parents", *merges.values(), "--not", ref, cwd=primary).splitlines()
     parents = {commit: rest for commit, *rest in map(str.split, lines)}
+    for commit in parents.keys() & merges.keys():
+        parents[commit].append(merges[commit])
     past = {}
-    for head in heads:
+    for head in merges.values():
         past[head], ahead = set(), [head]
         while ahead:
             commit = ahead.pop()
@@ -2067,7 +2070,7 @@ def commit_times(primary: Path, *args: str) -> dict[str, int]:
 class Graft(NamedTuple):
     """A PR that a squash or a rebase merged, as grafts finds it."""
 
-    commit: str  # the PR's last commit on the default branch
+    commit: str  # the PR's last commit on its base
     parents: list[str]  # to read the commit with: its own, then the PR's head
     shared: set[str]  # the commits past the default branch that the PR's head and the sides hold
     pull: provider.Details
@@ -2085,8 +2088,9 @@ def fetch_heads(primary: Path, repo: str, pulls: Sequence[provider.Details]) -> 
 
 
 def grafts(ws: layout.Workspace, repo: str, *sides: str) -> list[Graft]:
-    """Each PR squashed or rebased into origin's default branch that a merge of sides must know:
-    a side holds the PR's last commit there, and the PR's head shares a commit with sides.
+    """Each PR squashed or rebased into its base that a merge of sides must know:
+    a side, or the head of another such PR, holds the PR's last commit there,
+    and the PR's head shares a commit with sides.
     Fetches such a head the primary lacks, raising Unread where that fails.
     A side naming no commit is left out.
     None where merged_of finds no merged PRs to read. Raises HostError and Failure."""
@@ -2102,15 +2106,19 @@ def grafts(ws: layout.Workspace, repo: str, *sides: str) -> list[Graft]:
     pulls = [
         pull
         for pull in merged.pulls(primary, min(outside.values()))
-        if pull.base == merged.default and pull.merge_commit_sha not in ("", pull.sha)
+        if pull.merge_commit_sha not in ("", pull.sha)
     ]
-    parents = single_parents(primary, [pull.merge_commit_sha for pull in pulls], held)
-    found = [
-        (pull, parents[pull.merge_commit_sha]) for pull in pulls if pull.merge_commit_sha in parents
-    ]
-    heads = [pull.sha for pull, _ in found]
-    fetch_heads(primary, repo, [pull for pull, _ in found])
-    past = commits_past(primary, heads, ref)
+    found: list[tuple[provider.Details, str]] = []
+    left, fresh = pulls, held
+    # After a squash of a feature, only its PR's head holds the commits of the PRs merged into it.
+    while fresh:
+        parents = single_parents(primary, [pull.merge_commit_sha for pull in left], fresh)
+        new = [pull for pull in left if pull.merge_commit_sha in parents]
+        fetch_heads(primary, repo, new)
+        found += [(pull, parents[pull.merge_commit_sha]) for pull in new]
+        left = [pull for pull in left if pull not in new]
+        fresh = [pull.sha for pull in new]
+    past = commits_past(primary, {pull.merge_commit_sha: pull.sha for pull, _ in found}, ref)
     out = []
     for pull, parent in found:
         shared = outside.keys() & past[pull.sha]

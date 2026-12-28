@@ -2365,6 +2365,75 @@ class MergedTest(WorktreeTestCase):
                 self.assertEqual(self.lines(child)[0], "one")
                 self.assertEqual(self.changed(child), ["child.txt"])
 
+    def lacked(self, number: int, name: str) -> list[str]:
+        """The commits that `epc pr ready` finds the open PR number of name to lack."""
+        git("fetch", "-q", "--prune", "origin", cwd=self.main)
+        head = self.head(f"origin/{name}", self.main)
+        self.host.pull("example/app", number, "alice", head=name, sha=head, draft=True)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            provider.MERGED.clear()
+            ws = config.load_workspace(self.ws)
+            pull = self.host_session().pull("example/app", number)
+            return worktree.lacked_grafts(ws, "app", pull)
+
+    def test_a_child_takes_main_past_a_parent_that_merged_into_other_features(self) -> None:
+        # own: each feature merged into has a commit of its own.
+        for case, (methods, own) in enumerate(
+            (
+                (("squash", "squash"), False),
+                (("squash", "merge"), True),
+                (("rebase", "rebase"), True),
+                (("squash", "push", "squash"), False),
+            ),
+            1,
+        ):
+            with self.subTest(methods, own=own):
+                number, file, name = 100 * case, f"{case}.txt", f"feat/{case}"
+                self.push_file(file)
+                # The parent, then each feature that the one before it merges into.
+                bases = [f"feat/base-{case}-{level}" for level in range(len(methods))]
+                clones, start = [], "main"
+                for base in reversed(bases):
+                    clones.insert(0, self.branch(base, start))
+                    if own:
+                        self.write(clones[0], f"{base[5:]}.txt", "own\n")
+                        self.pushed(clones[0])
+                    start = base
+                self.write(clones[0], file, "parent\n")
+                self.pushed(clones[0])
+                child = self.branch(name, bases[0])
+                self.write(child, f"child-{case}.txt", "child\n")
+                self.pushed(child)
+                child = self.taken(name)
+                for level, method in enumerate(methods):
+                    self.assertEqual(self.lacked(number + 50, name), [])
+                    base = (*bases, "main")[level + 1]
+                    self.land(number + level, clones[level], method, base=base)
+                    if base != "main":
+                        git("pull", "-q", "--ff-only", "origin", base, cwd=clones[level + 1])
+                git("push", "-q", "origin", *(f":{base}" for base in bases), cwd=clones[0])
+                self.assertEqual(len(self.lacked(number + 50, name)), 1)
+                undo = self.scratch()
+                self.write(undo, file, f"{file}\n")
+                self.pushed(undo)
+                self.merge(name)
+                self.assertEqual((child / file).read_text(), f"{file}\n")
+                self.assertEqual(self.changed(child), [f"child-{case}.txt"])
+                self.pushed(child)
+                self.assertEqual(self.lacked(number + 50, name), [])
+
+    def test_a_child_takes_the_feature_its_parent_merged_into_keeping_that_ones_later_change(
+        self,
+    ) -> None:
+        epic = self.branch("feat/epic")
+        parent, child = self.stacked()
+        self.land(7, parent, base="feat/epic")
+        git("pull", "-q", "--ff-only", "origin", "feat/epic", cwd=epic)
+        self.line(epic, "parent", "one")
+        self.pushed(epic)
+        self.merge("feat/x", "feat/epic")
+        self.assertEqual(self.lines(child)[0], "one")
+
     def test_a_child_takes_main_past_a_rebased_parent_that_held_a_merge_of_main(self) -> None:
         parent = self.branch("feat/parent")
         self.line(parent, "one", "first")
@@ -2434,6 +2503,18 @@ class MergedTest(WorktreeTestCase):
                 self.pushed(clone)
                 self.revert(self.land(number, clone, method))
                 self.assertIn(f"example/app#{number},", self.ended(clone))
+
+    def test_a_merged_pr_ends_its_branch_from_the_time_of_its_oldest_commit(self) -> None:
+        clone = self.branch("feat/x")
+        self.write(clone, "work.txt", "work\n")
+        self.land(7, clone)
+        at = int(time.time())
+        stamp = time.strftime(provider.STAMP, time.gmtime(at))
+        self.host.pulls["example/app"][7]["updated_at"] = stamp
+        self.write(clone, "later.txt", "later\n")
+        late = dict(self.env, GIT_COMMITTER_DATE=f"@{at + 5 * worktree.DAY} +0000")
+        run("git", "commit", "-q", "--amend", "--no-edit", cwd=clone, env=late)
+        self.assertIn("example/app#7,", self.ended(clone))
 
     def test_a_branch_merged_into_a_feature_ends_once_that_feature_merged(self) -> None:
         for number, (inner, outer) in enumerate(itertools.product(METHODS, METHODS), 10):

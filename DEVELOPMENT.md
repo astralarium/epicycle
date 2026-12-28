@@ -310,6 +310,8 @@ and one naming the settings its token cannot read; the lines leave its result un
 PRs merge by any method: squash, rebase or merge commit;
 GitHub refuses a rebase where its result would differ from a merge,
 such as for a branch that resolved a conflict with its base.
+A branch ends with its merge, and new work takes a new branch:
+a branch that merges again and again, such as `develop`, is not supported.
 
 | Setting | Why |
 | -- | -- |
@@ -461,10 +463,11 @@ Its jobs run in this order; `.github/release.py` holds the steps of `build`:
    and a link to the changes since the last release.
 3. `tag` waits for your approval, which the environment `release` asks.
    It then pushes the tag with `RELEASE_KEY`, and runs none of the repo's code.
-   It refuses a commit that lacks a newer release, and a tag that stands on another commit.
+   It refuses where another run released since the build,
+   and a tag that stands on another commit.
 4. `publish` sends the wheel in `dist`, and no source archive,
    through PyPI trusted publishing, from the environment `pypi`.
-5. `notes` makes the GitHub release, with GitHub's generated notes since the last release.
+5. `notes` makes the GitHub release, with GitHub's generated notes since the release below it.
 
 An installed `epc` reads its release from the package's metadata.
 Merge this repo's PRs by squash, with the PR's title:
@@ -500,7 +503,8 @@ GitHub fails a run that waits 30 days, and a waiting run holds back the next one
 ### When a job fails
 
 - `check` or `build`: there is no tag. Fix the cause on `main` and start another run.
-- `tag`, where the tag stands on another commit or a newer release exists: start another run.
+- `tag`, where the tag stands on another commit or another run released since the build:
+  start another run.
 - `tag` for another reason, `publish` or `notes`: choose "Re-run failed jobs",
   which sends the same wheel, up to 30 days after the run started.
   A re-run of `tag` asks for your approval again.

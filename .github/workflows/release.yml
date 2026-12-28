@@ -93,14 +93,17 @@ jobs:
           fetch-depth: 0 # the history and every release tag
           persist-credentials: false
       # This job holds the key, so it runs none of the repo's code.
+      # It refuses once another run released since the build: PyPI takes no upload back.
       # The push refuses a tag that stands on another commit, and passes one that stands on this.
       - env:
           BUILT: ${{ needs.build.outputs.tag }}
+          LAST: ${{ needs.build.outputs.last }}
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: |
-          newer=$(git tag --list 'v*' --no-merged "$GITHUB_SHA")
-          if [ -n "$newer" ]; then
-            echo "release: this commit lacks ${newer//$'\n'/, }; start another run on main" >&2
+          highest=$(git tag --list 'v*' --sort=-version:refname | grep -vxF "$BUILT" | head -n 1)
+          if [ "$highest" != "$LAST" ]; then
+            echo "release: $BUILT was built to follow $LAST, and the last release is $highest;" \
+              "start another run on main" >&2
             exit 1
           fi
           dir=$(mktemp -d)
@@ -138,8 +141,10 @@ jobs:
           LAST: ${{ needs.build.outputs.last }}
         run: |
           export GH_REPO="$GITHUB_REPOSITORY"
+          releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
           # A re-run leaves a release that exists as it is.
-          if gh release view "$BUILT" > /dev/null 2>&1; then exit 0; fi
+          if grep -qxF "$BUILT" <<< "$releases"; then exit 0; fi
           # A tag whose wheel never reached PyPI has no release: its changes belong in these notes.
-          since=$(gh release view --json tagName --jq .tagName 2> /dev/null) || since=$LAST
-          gh release create "$BUILT" --verify-tag --generate-notes --notes-start-tag "$since"
+          below=$(printf '%s\n' "$releases" "$BUILT" | sort -V |
+            awk -v built="$BUILT" '$0 == built { print below } { below = $0 }')
+          gh release create "$BUILT" --verify-tag --generate-notes --notes-start-tag "${below:-$LAST}"
