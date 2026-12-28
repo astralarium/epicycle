@@ -743,9 +743,6 @@ class PackageTest(unittest.TestCase):
                     self.assertEqual(link.resolve(strict=True), kit / folder / source.name)
             for skill in (self.source / "skills").iterdir():
                 self.assertTrue((ws / ".claude/skills" / skill.name / "SKILL.md").is_file())
-                self.assertTrue((ws / ".agents/skills" / skill.name / "SKILL.md").is_file())
-            for agent in (self.source / "agents").iterdir():
-                self.assertTrue((ws / ".codex/agents" / f"{agent.stem}.toml").is_file())
 
         linked(f"v{self.TRIAL}")
         run(epc, "feature", "start", "feat/x", cwd=ws, env=env)

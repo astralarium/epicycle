@@ -15,6 +15,7 @@ from . import provider
 from . import style
 from .git import Failure as GitFailure
 from .git import has_ref
+from .sync import origin_default
 from .workspace import work_branch_line
 
 TYPE_CHECKING = False
@@ -95,18 +96,19 @@ def folder(cwd: Path) -> None:
         step(AGENT, "once the user agrees, run `epc init`")
         return
     try:
-        convert.convert(dry_run=True, worktrees=True)
+        convert.convert(dry_run=True)
     except GitFailure as error:
         style.say(f"epc: {error}")
         step(AGENT, "once the user agrees, make the fixes the refusals leave to you")
         return
-    step(AGENT, "once the user agrees, run `epc convert --worktrees`")
+    step(AGENT, "once the user agrees, run `epc convert`")
 
 
 def workspace(root: Path, session: provider.Session) -> None:
     """The user's step where the workspace names no user;
     else the step of each adoption under way, then a line on the repos without the kit,
-    then the last step where no adoption is under way."""
+    then, where no adoption is under way, the steps of each primary checkout on a work branch
+    and the last step."""
     held = config.load_workspace(root)
     data = config.read_object(root)
     if data.get(config.USER.name) is None:
@@ -144,6 +146,13 @@ def workspace(root: Path, session: provider.Session) -> None:
         )
     if pending:
         return
+    for name in held.repos:
+        primary = layout.path(held, name)
+        if not (primary / ".git").exists():
+            continue
+        several = name if len(held.repos) > 1 else None
+        if move := work_branch_line(primary, primary, several, origin_default(primary)):
+            step(USER, f"{name}: {move}", again=False)
     problems, notices, _ = doctor.doctor(root)
     passed = tuple(f"{layout.PRIMARY}/{name}: " for name in kitless)
     needs = [text for kind, text in notices if kind == style.NEEDS and not text.startswith(passed)]
@@ -197,7 +206,7 @@ def adoption(
         # `epc sync` leaves a primary on a work branch where it is.
         move = cloned and work_branch_line(primary, primary, several, branch)
         if move:
-            step(USER, f"{name}: {move}, in a terminal in {held.root}")
+            step(USER, f"{name}: {move}")
         else:
             step(AGENT, f"{name}: the adoption is merged on GitHub; run `epc sync`")
         return True

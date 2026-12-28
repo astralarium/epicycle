@@ -193,7 +193,7 @@ def orchestrator_line(ws: layout.Workspace) -> str | None:
 
 
 def other_rows(ws: layout.Workspace) -> list[Row]:
-    """The open issues of the workspace's repos whose Owner line names another orchestrator,
+    """The open features of the workspace's repos whose Owner line names another orchestrator,
     each with its owner and the date of its last change; a repo that goes unread says so."""
     if not agent.has_app(ws.root):
         return []
@@ -205,6 +205,8 @@ def other_rows(ws: layout.Workspace) -> list[Row]:
     for repo in epic.workspace_repos(ws.root, host):
         try:
             for issue in session.open_issues(repo):
+                if tracking.title_branch(issue.title) is None:
+                    continue
                 held = tracking.other_owner(session, issue.body)
                 if held is not None and session.trusted(repo, issue.author):
                     owner = held if orchestrator.names(held) else f"no orchestrator ({held})"

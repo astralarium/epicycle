@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -19,7 +18,6 @@ from unittest import mock
 
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import release_epc
@@ -58,7 +56,7 @@ HOLDS_CORE = (
 )
 HOLDS_VERIFY = "# app\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n"
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
-OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
+OWN_AGENT = {".claude/agents/own.md": "# Own agent\n"}
 
 
 class HarnessTest(unittest.TestCase):
@@ -136,10 +134,8 @@ class HarnessTest(unittest.TestCase):
     ) -> subprocess.CompletedProcess[str]:
         return self.piped(["epc", "guard", *args], cwd, input)
 
-    def hook(
-        self, ws: Path, rel: str, command: str, cwd: str | Path
-    ) -> subprocess.CompletedProcess[str]:
-        settings = json.loads((ws / rel).read_text())
+    def hook(self, ws: Path, command: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
+        settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
         hooks = [
             h["command"]
             for e in settings["hooks"]["PreToolUse"]
@@ -180,23 +176,14 @@ class HarnessTest(unittest.TestCase):
             "feat/x",
             cwd=ws / "main" / "app",
         )
-        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
-            with self.subTest(rel):
-                blocked = self.hook(ws, rel, "cd feat/x/app && git stash", ws)
-                self.assertEqual(blocked.returncode, 2, blocked.stderr)
-                self.assertIn(
-                    "Blocked by epc guard: git stash uses the one stash list", blocked.stderr
-                )
-                self.assertEqual(
-                    self.hook(ws, rel, "cd .tasks/feat/x/1/app && git rebase main", ws).returncode,
-                    0,
-                )
-                self.assertEqual(
-                    self.hook(ws, rel, "cd feat/x/app && git rebase main", ws).returncode, 2
-                )
-                self.assertEqual(
-                    self.hook(ws, rel, "git -C main/app rebase main", ws).returncode, 2
-                )
+        blocked = self.hook(ws, "cd feat/x/app && git stash", ws)
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
+        self.assertIn("Blocked by epc guard: git stash uses the one stash list", blocked.stderr)
+        self.assertEqual(
+            self.hook(ws, "cd .tasks/feat/x/1/app && git rebase main", ws).returncode, 0
+        )
+        self.assertEqual(self.hook(ws, "cd feat/x/app && git rebase main", ws).returncode, 2)
+        self.assertEqual(self.hook(ws, "git -C main/app rebase main", ws).returncode, 2)
 
     def launched_guard(self, ws: Path, command: str) -> subprocess.CompletedProcess[str]:
         return self.piped(
@@ -267,16 +254,17 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("fails closed", result.stderr)
 
     def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
-        ws = self.workspace(files={**OWN_SKILL, **OWN_AGENT})
-        for rel, own in ((".claude/skills", ["own-skill"]), (".agents/skills", [])):
-            with self.subTest(f"the kit's skills in {rel}"):
-                self.assertEqual(
-                    sorted(p.name for p in (ws / rel).iterdir()),
-                    own + ["skill-one", "skill-three", "skill-two"],
-                )
-                self.assertEqual(
-                    self.link(ws / rel / "skill-one"), "../../.epicycle/kit/skills/skill-one"
-                )
+        taken = {".claude/agents/agent-one.md": "# Own agent-one\n"}
+        ws = self.workspace(files={**OWN_SKILL, **OWN_AGENT, **taken})
+        with self.subTest("the kit's skills"):
+            self.assertEqual(
+                sorted(p.name for p in (ws / ".claude/skills").iterdir()),
+                ["own-skill", "skill-one", "skill-three", "skill-two"],
+            )
+            self.assertEqual(
+                self.link(ws / ".claude/skills/skill-one"),
+                "../../.epicycle/kit/skills/skill-one",
+            )
         with self.subTest("the repo's own skill"):
             self.assertEqual(
                 self.link(ws / ".claude/skills/own-skill"),
@@ -290,24 +278,17 @@ class HarnessTest(unittest.TestCase):
                 self.link(ws / ".claude/agents/agent-one.md"),
                 "../../.epicycle/kit/agents/agent-one.md",
             )
-        folder = ws / ".codex/agents"
-        with self.subTest("the Codex agents' names"):
+        with self.subTest("the repo's own agent"):
             self.assertEqual(
-                sorted(p.name for p in folder.iterdir()),
-                ["agent-one.toml", "agent-two.toml", "own.toml"],
+                self.link(ws / ".claude/agents/own.md"), "../../main/app/.claude/agents/own.md"
             )
-        for name in ("agent-one", "agent-two"):
-            with self.subTest(f"the Codex agent {name}"):
-                kit = ws / ".epicycle/kit/agents" / f"{name}.md"
-                self.assertEqual(
-                    (folder / f"{name}.toml").read_text(),
-                    harness.codex_agent(
-                        f"agents/{name}.md", kit.read_text(), f".epicycle/kit/agents/{name}.md"
-                    ),
-                )
-        with self.subTest("the repo's own Codex agent"):
+        with self.subTest("a repo's agent of a kit agent's name is left out"):
+            self.assertIn(
+                "epc: .claude/agents/agent-one.md of the repo app is left out", self.write(ws)
+            )
             self.assertEqual(
-                self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml"
+                self.link(ws / ".claude/agents/agent-one.md"),
+                "../../.epicycle/kit/agents/agent-one.md",
             )
 
     def test_epc_sync_fills_the_kits_copy_leads_every_link_there_and_writes_nothing_again(
@@ -588,7 +569,6 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(
             self.link(ws / ".claude/agents/kit-agent.md"), "../../main/kit/agents/kit-agent.md"
         )
-        self.assertTrue((ws / ".codex/agents/kit-agent.toml").is_file())
         self.assertEqual(
             (ws / harness.GH_SHIM).read_text(), harness.GH_SHIM_TEXT.format(lib="main/kit/lib")
         )
@@ -734,18 +714,17 @@ class HarnessTest(unittest.TestCase):
         out = self.write(ws)
         self.assertEqual(snapshot(ws), state)
         self.assertNotIn("settings.json", out)
-        self.assertNotIn("config.toml", out)
-        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
-            with self.subTest(rel):
-                self.assertEqual(
-                    [
-                        h["command"]
-                        for e in json.loads((ws / rel).read_text())["hooks"]["PreToolUse"]
-                        if e["matcher"] == "Bash"
-                        for h in e["hooks"]
-                    ],
-                    [harness.GUARD],
-                )
+        self.assertEqual(
+            [
+                h["command"]
+                for e in json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["hooks"][
+                    "PreToolUse"
+                ]
+                if e["matcher"] == "Bash"
+                for h in e["hooks"]
+            ],
+            [harness.GUARD],
+        )
         self.assertEqual((ws / "AGENTS.md").read_text(), before + agents + after)
         self.assertEqual(json.loads((ws / harness.CLAUDE_SETTINGS).read_text()), settings)
         self.assertEqual(
@@ -754,69 +733,31 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(mine.is_dir() and not mine.is_symlink())
         self.assertEqual(json.loads(editor.read_text())["git.repositoryScanMaxDepth"], 5)
 
-    def test_the_harness_links_a_primary_checkouts_own_codex_agent_holding_the_kits_header_as_it_links_any_entry(
-        self,
-    ) -> None:
-        header = harness.CODEX_HEADER.format(source="agents/own.md") + 'name = "own"\n'
-        ws = self.workspace(
-            files={".codex/agents/own.toml": header, ".codex/agents/agent-one.toml": header}
-        )
-        folder = ws / ".codex/agents"
-        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
-        self.assertEqual((folder / "own.toml").read_text(), header)
-        self.assertFalse((folder / "agent-one.toml").is_symlink())
-        self.assertNotEqual((folder / "agent-one.toml").read_text(), header)
-        out = self.write(ws)
-        self.assertIn(
-            "epc: .codex/agents/agent-one.toml of the repo app is left out: the kit's takes the name\n",
-            out,
-        )
-        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
-
-    def test_the_harness_replaces_the_kits_codex_agent_of_a_name_the_kit_dropped_with_the_link_to_a_repos_own(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        folder = ws / ".codex/agents"
-        (folder / "gone.toml").write_text(
-            harness.CODEX_HEADER.format(source="agents/gone.md") + 'name = "gone"\n'
-        )
-        own = ws / "main/app/.codex/agents/gone.toml"
-        own.parent.mkdir(parents=True)
-        own.write_text('name = "gone"\n')
-        out = self.write(ws)
-        self.assertNotIn("gone.toml", out)
-        self.assertEqual(self.link(folder / "gone.toml"), "../../main/app/.codex/agents/gone.toml")
-
-    def test_a_dry_run_names_a_kit_codex_agent_a_repos_own_replaces_in_one_line(self) -> None:
-        ws = self.workspace()
-        (ws / ".codex/agents/gone.toml").write_text(
-            harness.CODEX_HEADER.format(source="agents/gone.md") + 'name = "gone"\n'
-        )
-        own = ws / "main/app/.codex/agents/gone.toml"
-        own.parent.mkdir(parents=True)
-        own.write_text('name = "gone"\n')
-        workspace = config.load_workspace(ws)
-        stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
-        self.assertEqual(
-            [line for line in stale if "gone.toml" in line],
-            [
-                ".codex/agents/gone.toml is a file; the harness replaces it with its link to "
-                "../../main/app/.codex/agents/gone.toml"
-            ],
-        )
-
-    def test_the_harness_keeps_a_file_of_a_link_folder_holding_the_codex_agent_header_as_the_workspaces_own(
+    def test_the_harness_keeps_a_users_file_in_a_kit_entrys_place_as_the_workspaces_own(
         self,
     ) -> None:
         ws = self.workspace()
         mine = ws / ".claude/agents/agent-one.md"
         mine.unlink()
-        mine.write_text(harness.CODEX_HEADER.format(source="x"))
+        mine.write_text("# Mine\n")
         out = self.write(ws)
         self.assertIn("epc: .claude/agents/agent-one.md ", out)
         self.assertFalse(mine.is_symlink())
-        self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
+        self.assertEqual(mine.read_text(), "# Mine\n")
+
+    def test_epc_doctor_names_a_harness_link_that_leads_to_the_wrong_place(self) -> None:
+        ws = self.workspace()
+        link = ws / ".claude/skills/skill-one"
+        link.unlink()
+        link.symlink_to("../../main/app/skills/skill-one")
+        doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
+        self.assertIn(
+            ".claude/skills/skill-one points at ../../main/app/skills/skill-one; "
+            "the harness links it to ../../.epicycle/kit/skills/skill-one; run `epc sync`",
+            doctor.stderr,
+        )
+        self.assertNotIn(".claude/skills/skill-one belongs", doctor.stdout)
 
     def test_epc_guard_judges_a_target_not_yet_created_by_its_nearest_existing_folder(self) -> None:
         ws = self.workspace()
@@ -848,7 +789,7 @@ class HarnessTest(unittest.TestCase):
             )
         )
         main = ws / "main" / "app"
-        tool = ws / ".agents/skills/tool"
+        tool = ws / ".claude/agents/tool"
         tool.symlink_to("../../main/app/tools/skills/tool")
         (ws / "mine").mkdir()
         shutil.rmtree(ws / ".claude/skills")
@@ -858,7 +799,7 @@ class HarnessTest(unittest.TestCase):
         (ws / ".gitignore").unlink()
         (ws / ".gitignore").symlink_to("main/app/.gitignore")
         out = self.write(ws)
-        with self.subTest("a link of the user's among the skills"):
+        with self.subTest("a link of the user's among the agents"):
             self.assertEqual(os.readlink(tool), "../../main/app/tools/skills/tool")
         with self.subTest("a harness folder that is a link"):
             self.assertEqual(os.readlink(ws / ".claude/skills"), "../mine")
@@ -879,7 +820,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertTrue((ws / rel).is_symlink())
                 self.assertIn(f"epc: {rel} is a link", out)
 
-    def test_epc_sync_replaces_the_kits_guard_hook_of_another_form_and_asks_to_approve_it(
+    def test_epc_sync_replaces_the_kits_guard_hook_of_another_form(
         self,
     ) -> None:
         other = (
@@ -893,8 +834,8 @@ class HarnessTest(unittest.TestCase):
 
         mine = [entry("epc guard"), entry("fmt", matcher="Edit")]
         ws = self.workspace()
-        paths = [ws / rel for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS)]
-        written = [path.read_text() for path in paths]
+        path = ws / harness.CLAUDE_SETTINGS
+        written = path.read_text()
         for name, before, after in (
             ("in its place", [entry("fmt", other), *mine], [entry("fmt", harness.GUARD), *mine]),
             (
@@ -904,22 +845,15 @@ class HarnessTest(unittest.TestCase):
             ),
         ):
             with self.subTest(name):
-                for path, text in zip(paths, written):
-                    data = json.loads(text)
-                    data["hooks"]["PreToolUse"] = before
-                    path.write_text(json.dumps(data, indent=2) + "\n")
-                out = self.epc("sync", cwd=ws).stdout
-                self.assertIn("`/hooks`", out)
-                for path, text in zip(paths, written):
-                    data = json.loads(text)
-                    data["hooks"]["PreToolUse"] = after
-                    self.assertEqual(json.loads(path.read_text()), data)
-                state = [(path.read_text(), path.stat().st_mtime_ns) for path in paths]
-                out = self.epc("sync", cwd=ws).stdout
-                self.assertNotIn("`/hooks`", out)
-                self.assertEqual(
-                    [(path.read_text(), path.stat().st_mtime_ns) for path in paths], state
-                )
+                data = json.loads(written)
+                data["hooks"]["PreToolUse"] = before
+                path.write_text(json.dumps(data, indent=2) + "\n")
+                self.epc("sync", cwd=ws)
+                data["hooks"]["PreToolUse"] = after
+                self.assertEqual(json.loads(path.read_text()), data)
+                state = (path.read_text(), path.stat().st_mtime_ns)
+                self.epc("sync", cwd=ws)
+                self.assertEqual((path.read_text(), path.stat().st_mtime_ns), state)
 
     def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self) -> None:
         ws = self.workspace()
@@ -959,7 +893,6 @@ class HarnessTest(unittest.TestCase):
                     "Edit(/**/epicycle.json)",
                     "Edit(/.claude/settings.json)",
                     "Edit(/.claude/settings.local.json)",
-                    "Edit(/.codex/hooks.json)",
                     "Edit(/.claude/shims/gh)",
                     "Bash(epc repo add:*)",
                 ],
@@ -1099,12 +1032,6 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse((ws / "main" / "lib").exists())
 
 
-def agent_parts(text: str) -> tuple[str, str, str]:
-    _, front, body = text.split("---\n", 2)
-    fields = dict(line.split(": ", 1) for line in front.splitlines())
-    return fields["name"], fields["description"], body.strip("\n") + "\n"
-
-
 def matches(pattern: str, path: str) -> bool:
     """Whether the glob pattern names path: `*` stays within a folder name, `\\x` is literal."""
     tokens = re.findall(r"\\.|.", pattern)
@@ -1182,55 +1109,6 @@ class InstructionExcludesTest(unittest.TestCase):
                 (root / name).symlink_to(target)
                 excludes, _ = harness.instruction_excludes(layout.Workspace(root, {"app": {}}))
                 self.assertEqual(bool(excludes), wanted)
-
-
-class CodexAgentTest(unittest.TestCase):
-    def test_a_kit_agents_codex_agent_holds_its_name_description_and_body_as_developer_instructions(
-        self,
-    ) -> None:
-        for agent in (
-            FIXTURES / "kit/agents/agent-one.md",
-            FIXTURES / "kit/agents/agent-two.md",
-        ):
-            with self.subTest(agent=agent.relative_to(FIXTURES)):
-                text = harness.codex_agent(
-                    f"agents/{agent.name}",
-                    agent.read_text(),
-                    f".epicycle/kit/agents/{agent.name}",
-                )
-                self.assertTrue(
-                    text.startswith(f"# Written by epc from .epicycle/kit/agents/{agent.name};"),
-                    text,
-                )
-                name, description, body = agent_parts(agent.read_text())
-                self.assertEqual(
-                    tomllib.loads(text),
-                    {"name": name, "description": description, "developer_instructions": body},
-                )
-
-    def test_a_kit_agent_whose_name_or_description_is_quoted_or_a_block_scalar_is_refused(
-        self,
-    ) -> None:
-        plain = (FIXTURES / "kit/agents/agent-two.md").read_text()
-        for edited, named in (
-            (plain.replace("name: agent-two", "name: 'agent-two'"), "name"),
-            (plain.replace("description: Fixture", 'description: "Fixture'), "description"),
-            (
-                plain.replace("description: Fixture agent agent-two.", "description: >\n  Folded."),
-                "description",
-            ),
-            (
-                plain.replace("description: Fixture agent agent-two.", "description: |"),
-                "description",
-            ),
-        ):
-            with self.subTest(edited=edited):
-                with self.assertRaises(harness.Failure) as raised:
-                    harness.codex_agent("agents/agent-two.md", edited, "agents/agent-two.md")
-                self.assertIn(
-                    f"agents/agent-two.md: its front matter's {named} must be a plain value",
-                    str(raised.exception),
-                )
 
 
 class LibraryTest(unittest.TestCase):

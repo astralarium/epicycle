@@ -128,12 +128,12 @@ class RepoAddTest(RepoAddCase):
         lib_remote = self.remote("lib")
         self.epc("repo", "add", lib_remote, cwd=ws)
         lib = ws / "main" / "lib"
-        with self.subTest("the new repo is cloned and set up"):
+        with self.subTest("the new repo is cloned, and it alone is set up"):
             self.assertTrue((lib / ".git").is_dir())
             self.assertEqual((lib / "README.md").read_text(), "# lib\n")
             self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
             self.assertEqual(
-                self.log.read_text().splitlines()[-2:],
+                self.log.read_text().splitlines(),
                 [f"setup {ws / 'main' / 'app'}", f"setup {lib}"],
             )
         with self.subTest("the workspace config lists it"):
@@ -146,10 +146,12 @@ class RepoAddTest(RepoAddCase):
                     },
                 },
             )
-        with self.subTest("a second add changes no file"):
+        with self.subTest("a second add changes no file and runs the setup of that repo again"):
             before = snapshot(self.outside)
+            self.log.unlink()
             self.epc("repo", "add", lib_remote, cwd=lib)
             self.assertEqual(snapshot(self.outside), before)
+            self.assertEqual(self.log.read_text(), f"setup {lib}\n")
 
     def test_epc_repo_add_of_a_url_git_cannot_clone_leaves_the_workspace_as_it_was(self) -> None:
         ws = self.workspace("app")
@@ -218,7 +220,9 @@ class RepoAddTest(RepoAddCase):
             GIT_CONFIG_KEY_0=f"url.{self.dir / 'app.git'}.insteadOf",
             GIT_CONFIG_VALUE_0=url,
         )
+        self.log.unlink()
         self.assertIn(f"cloned {url} into", self.epc("repo", "add", ssh, cwd=ws).stdout)
+        self.assertEqual(self.log.read_text(), f"setup {ws / 'main' / 'app'}\n")
 
     def test_epc_repo_add_lists_an_https_url_without_its_user_part(self) -> None:
         ws, bare = self.workspace("app"), "https://example.invalid/lib.git"
@@ -544,7 +548,7 @@ class ForkTest(RepoAddCase):
         self.epc("repo", "add", "https://github.com/alice/tool.git", cwd=self.ws)
         self.host.authorizations.clear()
         before, env = self.contents(), self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)

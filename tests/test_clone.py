@@ -296,12 +296,13 @@ class CloneTest(CloneCase):
         run(CHECKOUT_EPC, "init", "ws", cwd=self.outside, env=self.env)
         ws = self.outside / "ws"
         self.assertEqual(self.config(ws), {"repos": {}})
-        for harness in ("AGENTS.md", "CLAUDE.md", ".claude", ".codex"):
+        for harness in ("AGENTS.md", "CLAUDE.md", ".claude"):
             with self.subTest(harness=harness):
                 self.assertTrue((ws / harness).exists())
 
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
-        app, lib = self.configured(), self.remote(name="lib")
+        app = self.configured()
+        lib = self.remote({"checkout": {"setup": SETUP}}, name="lib")
         self.clone(app, f"tools={lib}", "--dir", "ws")
         ws = self.outside / "ws"
         self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "tools"])
@@ -316,8 +317,13 @@ class CloneTest(CloneCase):
             },
         )
         before = snapshot(ws)
-        self.clone(app, f"tools={lib}", "--dir", "ws")
+        self.log.unlink()
+        self.clone(app, "--dir", "ws")
         self.assertEqual(snapshot(ws), before)
+        self.assertEqual(
+            self.log.read_text().splitlines(),
+            [f"setup {ws / 'main' / 'app'}", f"setup {ws / 'main' / 'tools'}"],
+        )
 
     def test_epc_clone_stores_an_https_url_without_its_user_part_and_an_ssh_url_with_its_user(
         self,
@@ -509,7 +515,7 @@ class ForkCloneTest(CloneCase):
 
     def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
         upstream, env = "https://github.com/up/lib.git", self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(

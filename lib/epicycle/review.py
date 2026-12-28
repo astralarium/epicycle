@@ -27,7 +27,6 @@ from . import fields
 from . import items
 from . import layout
 from . import lock
-from . import membership
 from . import provider
 from . import style
 from . import tasks
@@ -772,14 +771,6 @@ def epic_spans(
     return out
 
 
-def is_epic(
-    session: provider.Session, ws: layout.Workspace, held: provider.Details, host: provider.GitHub
-) -> bool:
-    return held.key in epic.milestone_epics(
-        session, [held.repo, *epic.workspace_repos(ws.root, host)]
-    )
-
-
 def merged_refusal(
     ws: layout.Workspace,
     session: provider.Session,
@@ -788,9 +779,8 @@ def merged_refusal(
     cwd: str | Path,
 ) -> str:
     closed = f"{pull.reference} is merged, its feature review closed"
-    found = tracking.epic_of(session, issue)
-    if found:
-        epic_issue = session.details(*found)
+    epic_issue = tracking.epic_of(session, issue)
+    if epic_issue and session.trusted(epic_issue.repo, epic_issue.author):
         rounds = held_record(Review(session, epic_issue, "epic", "")).rounds
         return (
             f"{closed}; review it in the epic review: run "
@@ -836,12 +826,12 @@ def item_review(
         if merged and command == "record":
             raise Failure(merged_refusal(ws, session, merged, held, cwd))
         return feature_review(ws, session, held, branch, item, ranged and not merged)
-    if is_epic(session, ws, held, host):
+    if epic.subs_of(session, held):
         spans = epic_spans(ws, session, held) if ranged else []
         return Review(session, held, "epic", item, spans)
     raise Failure(
         f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
-        f"an open milestone's Epic line names; run `epc review {command} (<issue> | <epic>)`, "
+        f"with a feature among its sub-issues; run `epc review {command} (<issue> | <epic>)`, "
         "naming a feature issue or an epic"
     )
 
@@ -1218,12 +1208,7 @@ def decisions(session: provider.Session, item: provider.Details) -> list[str]:
 
 def epic_decisions(session: provider.Session, item: provider.Details) -> list[str]:
     found = tracking.epic_of(session, item)
-    if not found:
-        return []
-    try:
-        return decisions(session, epic.epic_issue(session, *found))
-    except epic.Misdirected as error:
-        return ["", str(error)]
+    return decisions(session, found) if found else []
 
 
 def finding_names(name: str, number: int) -> str:
@@ -1381,10 +1366,10 @@ def plan_lines(ws: layout.Workspace, named: Sequence[str], cwd: Path) -> list[st
         if review.key == "epic":
             lines += sub_issue_lines(review.session, issue)
         found = tracking.epic_of(review.session, issue)
-        if found and membership.key(found) not in held:
-            epics.setdefault(membership.key(found), (review.session, issue))
-    for session, issue in epics.values():
-        lines += epic_decisions(session, issue)[1:] + [""]
+        if found and found.key not in held:
+            epics.setdefault(found.key, (review.session, found))
+    for session, found in epics.values():
+        lines += decisions(session, found)[1:] + [""]
     return lines[:-1]
 
 

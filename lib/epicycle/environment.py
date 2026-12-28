@@ -104,8 +104,6 @@ CHECK_INDEX = Variable(
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
 CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
-CODEX_SESSION_ID = Variable("CODEX_SESSION_ID", "set by Codex, whose session is an agent's")
-CODEX_THREAD_ID = Variable("CODEX_THREAD_ID", "set by Codex, whose session is an agent's")
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )
@@ -129,8 +127,6 @@ VARIABLES = (
     CHECK_BASE,
     CHECK_INDEX,
     CLAUDECODE,
-    CODEX_SESSION_ID,
-    CODEX_THREAD_ID,
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
     PATH,
@@ -140,11 +136,7 @@ VARIABLES = (
 
 
 def session_harness() -> str | None:
-    if CLAUDECODE.read() == "1":
-        return "claude"
-    if CODEX_SESSION_ID.read() or CODEX_THREAD_ID.read():
-        return "codex"
-    return None
+    return "claude" if CLAUDECODE.read() == "1" else None
 
 
 def agent_session() -> bool:
