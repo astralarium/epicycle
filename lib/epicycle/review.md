@@ -15,6 +15,7 @@ Defects:
 - an acceptance test that passes without exercising its rule;
 - a test that breaks a rule on tests in the repo's `AGENTS.md` or `CLAUDE.md`;
 - prose that leaves a condition of the goal unstated;
+- a text that breaks a rule which the repo's `AGENTS.md` or `CLAUDE.md` calls a defect;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
 - a commit message or PR text breaking a rule of the repo's `AGENTS.md` or `CLAUDE.md`,
   or, in a repo without `epicycle.json`, a rule of its conventions note,

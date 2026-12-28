@@ -42,8 +42,8 @@ Each session:
 1. Run `epc sync`, then the fix each line names.
    If a line offers a choice, ask the user.
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
-   What to work on covers a failed check and a task that can start,
-   A feature's end covers an epic that is over, and Owners covers a quiet feature.
+   For a failed check or a task that can start, follow What to work on;
+   for an epic that is over, A feature's end; for a quiet feature, Owners.
 3. Start `epc autopilot` in the background, if the harness can.
 4. Read the epic's Decisions and open sub-issues, the open questions of your features,
    the open issues that say `After #<n> merges:`,
@@ -154,8 +154,8 @@ A task that waits for an issue or a PR takes `epc task block <task> <issue or PR
 End a task that is no longer wanted with `epc task cancel <task> --reason <text>`.
 If the task needs files outside its plan, change it once with `epc task edit`,
 or split it with `epc task add`.
-If the task is still open then, or an lg-size implementer fails too,
-raise the finding with `epc issue needs`.
+If the task still cannot finish after that, or an implementer of size lg fails too,
+raise the problem with `epc issue needs`.
 
 ## Findings
 

@@ -66,8 +66,8 @@ Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.
 Commit each step whose check passes, and stage files by path.
 Commit messages and PR titles follow the repo's own rules, else the style of its last commits.
-Leave uncommitted edits in the primary checkout, a feature worktree or a peer,
-another repo's checkout beside it, unless the user asks for a change to them.
+Do not touch uncommitted edits that you find in the primary checkout, a feature worktree or a peer,
+another repo's checkout beside it, unless the user asks you to.
 Copy edits the user made to show an idea into a task worktree and commit them there;
 discard the originals once the user agrees.
 Only the user merges to the default branch.
