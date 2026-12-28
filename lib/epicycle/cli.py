@@ -204,6 +204,8 @@ In a repo listing upstream it opens no PR: at the feature's end, run epc feature
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
 In a repo holding epicycle.json, a message with closing words ahead of an issue refuses.
+So does a task whose last review round leaves a defect open,
+or whose change differs from the one that round or its last ruling was recorded on.
 Origin's branch moving during the build takes one rebuild.
 A branch diverged from origin's, an issue's Owner line naming another orchestrator
 or a refused push keeps every branch and the task folder.
@@ -309,11 +311,10 @@ an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
 a head commit with a marked block that differs from the pinned kit's,
 no feature review, for which a feature of one task takes its task's review:
-by two reviewers for a breaking commit and, in a draft, for a breaking title;
-for a draft, this checkout holds the commit read,
+by two reviewers for a breaking commit and, in a draft, for a breaking title,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
-and a commit, other than a clean base merge, that no recorded round read
-and no ruling of its round names.
+a finished task whose change differs from the one its last round or ruling was recorded on,
+and another commit, other than a clean base merge, that no feature review round read.
 The user's approval before the merge is the host's review request."""
 DRAFT = """Return the open PR to draft for agents to work on:
 the user's review request is removed where the host allows it,
@@ -345,7 +346,9 @@ and --commit <sha>, the commit the reviewers read, one for each repo an epic spa
 --round <n> --file <rulings> rules on a round by lines `<n>. <ruling>[: <reason>]`,
 numbered as the round's findings.
 A ruling is fixed, refuted, documented, answered or confirmed.
-Documented takes a reason; confirmed takes the test or command that confirms the fix.
+Each but fixed takes a reason; confirmed takes the test or command that confirms the fix.
+A ruling on any round of a task says that you read the task's change as it stands;
+it prints the range of the commits since the last round.
 A round refuses while a defect of the last one has no ruling.
 A reviewer output is a numbered list of findings,
 each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,

@@ -1029,6 +1029,25 @@ def sent_words(feature: Feature, issue: provider.Details) -> str:
     )
 
 
+def task_fix(
+    feature: Feature,
+    tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
+    recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
+) -> str | None:
+    """What epc pr ready asks of the review of a feature's only task, finished, with its command;
+    None where that review passes, and where a feature review is due."""
+    left = [(task, line) for task, (_, line) in tasks.items() if line.rank != fields.CANCELLED]
+    if len(left) != 1:
+        return None
+    ((task, line),) = left
+    rounds, _ = recorded(task.name)
+    if len(rounds) != 1 or not has_commit(feature.primary, line.status):
+        return None
+    made = review.commit_change(feature.primary, line.status)
+    gap = review.task_gap(task, rounds[0], made)
+    return f"{task.name}, {gap.reason}: {gap.fix}" if gap and gap.fix else None
+
+
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
     """What stands of feature, whose issue is issue: facts alone, and no text of the host.
     None for a ready PR, or a feature the user can send, without an open task.
@@ -1065,7 +1084,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = sync.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append("no feature review")
+        states.append(task_fix(feature, tasks, recorded) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
         states.append(f"{'ready' if ready else 'draft'} PR #{feature.pull.number}")

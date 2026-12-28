@@ -311,9 +311,7 @@ class ReadyTest(ReadyCase):
         self.ready()
         self.assertEqual(self.asked(), item)
 
-    def test_a_feature_of_one_task_is_asked_for_on_its_task_review_and_stays_once_git_pruned_the_commit_read(
-        self,
-    ) -> None:
+    def test_a_feature_of_one_task_is_asked_for_on_its_task_review(self) -> None:
         self.advance(self.upstream, "up.txt")
         git("fetch", "-q", "upstream", cwd=self.primary)
         git("reset", "-q", "--hard", "upstream/main", cwd=self.feature)
@@ -322,14 +320,10 @@ class ReadyTest(ReadyCase):
         self.pass_gates(sha)
         text = self.text().replace(f"\n- [x] `#12.2` Second: {'0' * 12}", "")
         self.host.edit(REPO, 12, body=text.replace("0" * 12, sha[:12]))
-        self.host.review_record(REPO, 12, sha, review="#12.1")
+        change = review.commit_change(self.primary, sha)
+        self.host.review_record(REPO, 12, sha, review="#12.1", change=change)
         self.ready()
-        item = self.asked()
-        self.assertIsNotNone(item)
-        self.host.review_record(REPO, 12, "ab" * 20, review="#12.1")
-        self.host.writes.clear()
-        self.ready()
-        self.assertEqual((self.asked(), self.host.writes), (item, []))
+        self.assertIsNotNone(self.asked())
 
     def test_an_item_added_since_the_gates_keeps_the_item_send_out(self) -> None:
         text = body.put_need(self.text(), "Question", "Which?")

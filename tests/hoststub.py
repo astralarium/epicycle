@@ -1519,16 +1519,17 @@ sys.exit(answer["status"])
         if ended != text:
             self.edit(repo, number, body=ended)
 
-    def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
+    def review_record(
+        self, repo: str, number: int, sha: str, review: str = "feature", change: str | None = None
+    ) -> None:
         """The record of review, the feature's or a task's, on issue number that lets
         the review gates of epc pr ready pass on sha, in place of an earlier record.
-        The feature's comes once each task ended (end_tasks)."""
+        The feature's comes once each task ended (end_tasks).
+        change: the patch id of a task's change."""
         if review == "feature":
             self.end_tasks(repo, number)
-        data = {
-            "review": review,
-            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
-        }
+        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}
+        data = {"review": review, "rounds": [held if change is None else held | {"change": change}]}
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
         listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
         self.comment(
