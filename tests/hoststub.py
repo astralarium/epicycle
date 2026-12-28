@@ -247,9 +247,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "PATCH":
                 for action in self.server.between.pop(path, ()):
                     action()
+            repo = re.match(r"/repos/([^/]+/[^/]+)", path)
             if len(self.server.writes) == self.server.failing:
                 self.server.failing = None
                 answered = 500, {"message": "failed"}
+            elif repo and not stub.opens(token, repo[1]):
+                answered = 403, {"message": "Resource not accessible by integration"}
             elif path in self.server.refused:
                 status, stub.reply_headers = self.server.refused[path]
                 answered = status, {"message": "refused"}
@@ -366,8 +369,8 @@ class HostStub:
         self.bot, self.acting = None, None
         # The app's installations by account; whether the app is installed on each repo added.
         self.installations, self.everywhere = {}, False
-        # The token of gh's stored login, None for none; tokens answered 401.
-        self.stored, self.revoked = None, set()
+        # The token of gh's stored login, None for none, and its host; tokens answered 401.
+        self.stored, self.stored_host, self.revoked = None, "github.com", set()
         # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
         self.nodes, self.repo_ids = {}, {}
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
@@ -379,7 +382,10 @@ class HostStub:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         # authorizations: each request's (method, path as sent, Authorization header);
         # minted_for: minted token -> the owner of its installation.
+        # minted_repos: minted token -> the lowercased repos it opens; the stub refuses its writes
+        # and pushes to any other.
         self.authorizations, self.minted, self.minted_for = [], [], {}
+        self.minted_repos: dict[str, set[str]] = {}
         # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         # owner/repo -> the bare repo git_remote serves;
@@ -595,10 +601,10 @@ sys.exit(answer["status"])
 
     def gh(self, data: Json) -> Json:
         args = data["args"]
-        token = data["token"] or self.stored
-        if args == ["auth", "token"] and token:
-            return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
-        if args == ["auth", "token"]:
+        if args[:3] == ["auth", "token", "--hostname"]:
+            token = data["token"] or (self.stored if args[3] == self.stored_host else None)
+            if token:
+                return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
             return {"status": 1, "stdout": "", "stderr": "no oauth token found for github.com\n"}
         return {
             "status": 1,
@@ -633,7 +639,16 @@ sys.exit(answer["status"])
         }
 
     def app_env(self, number: int = 1) -> dict[str, str]:
-        return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
+        """XDG_CONFIG_HOME of a folder whose agent.json names the app; it goes after env()'s."""
+        base = self.xdg / f"app{number}"
+        folder = base / "epicycle"
+        if not folder.exists():
+            folder.mkdir(parents=True, mode=0o700)
+            key = folder / "app.pem"
+            key.touch(mode=0o600)
+            key.write_text(app_key())
+            (folder / "agent.json").write_text(json.dumps({"app": number, "key": str(key)}))
+        return {"XDG_CONFIG_HOME": str(base)}
 
     def app(
         self,
@@ -647,7 +662,8 @@ sys.exit(answer["status"])
         """The agents' app numbered number.
         GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
         Each repo of installed answers its installation, one per owner.
-        Its POST of access_tokens mints a token expiring expires seconds after now.
+        Its POST of access_tokens mints a token of the repos it names,
+        expiring expires seconds after now, and answers 422 where the app is left out of one.
         installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {
             "id": number,
@@ -689,7 +705,7 @@ sys.exit(answer["status"])
             "html_url": f"https://github.com/settings/installations/{number}",
         }
         self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
-            self.expires, account
+            self.expires, account, data["repositories"]
         )
 
     def install(self, repo: str) -> None:
@@ -721,7 +737,7 @@ sys.exit(answer["status"])
 
     def serve_git(self, handler: Handler) -> None:
         """Answers a git smart HTTP request through git http-backend.
-        A push's requests take a Basic password among self.minted, else 401."""
+        A push's requests take a Basic password among self.minted that opens the repo, else 401."""
         path, _, query = handler.path.partition("?")
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
@@ -731,10 +747,12 @@ sys.exit(answer["status"])
         if match is None or remote is None:
             handler.answer(404, {"message": "Not Found"})
             return
-        password = None
+        password = ""
         if auth and auth.startswith("Basic "):
             password = base64.b64decode(auth[len("Basic ") :]).decode().partition(":")[2]
-        if "git-receive-pack" in handler.path and password not in self.minted:
+        if "git-receive-pack" in handler.path and (
+            password not in self.minted or not self.opens(password, match[1])
+        ):
             handler.send_response(401)
             handler.send_header("WWW-Authenticate", 'Basic realm="stub"')
             handler.send_header("Content-Length", "0")
@@ -769,7 +787,16 @@ sys.exit(answer["status"])
         handler.end_headers()
         handler.wfile.write(answer)
 
-    def mint(self, expires: int, account: str | None = None) -> Reply:
+    def opens(self, token: str, repo: str) -> bool:
+        """Whether a write to repo may carry token; any but a minted one may."""
+        opened = self.minted_repos.get(token)
+        return opened is None or repo.lower() in opened
+
+    def mint(self, expires: int, account: str, names: Sequence[str]) -> Reply:
+        repos = {f"{account}/{name}".lower() for name in names}
+        paths = {path.lower() for path in self.answers}
+        if not repos or any(f"/repos/{repo}/installation" not in paths for repo in repos):
+            return 422, {"message": "a repository is not accessible to the installation"}
         now = (
             datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc
@@ -779,6 +806,7 @@ sys.exit(answer["status"])
         )
         self.minted.append(f"ghs_minted{len(self.minted) + 1}")
         self.minted_for[self.minted[-1]] = account
+        self.minted_repos[self.minted[-1]] = repos
         stamp = (now + datetime.timedelta(seconds=expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return 201, {"token": self.minted[-1], "expires_at": stamp}
 

@@ -46,17 +46,9 @@ GUARD_START = 'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missi
 GUARD = f'{GUARD_START}install it: {hooks.INSTALL}" >&2; exit 2; }}; epc guard || exit 2'
 
 
-def session_harness() -> str | None:
-    return "claude" if environment.CLAUDECODE.read() == "1" else None
-
-
-def in_agent_session() -> bool:
-    return environment.agent_session() or session_harness() is not None
-
-
 def user_only(command: str) -> None:
     """Refuses command in an agent's session."""
-    if in_agent_session():
+    if environment.agent_session():
         raise Failure(f"the user runs `{command}`, in a terminal outside the agent's session")
 
 
