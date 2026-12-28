@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -30,25 +31,19 @@ if TYPE_CHECKING:
     Handler = Callable[[int, FrameType | None], object] | int | None
 
 SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
-DESCRIPTION = """Run <command> with its arguments, with no shell, in the current directory,
-with the caller's environment and streams, in the machine's check turn:
+DESCRIPTION = """Run <command> with its arguments, with no shell, in the machine's check turn:
 one turn at a time per user and machine, across workspaces.
-While another turn holds the lock, epc prints `epc: waiting for the check of <holder>`
-and waits without limit.
-A command inside a turn runs at once: a descendant of the holder, or one carrying its EPICYCLE_TURN.
-It exits with the command's status:
-128 + n for a command ended by signal n, 127 for a command not found, 126 for one not runnable.
-A refusal is one line on stderr and exit status 75, the command unrun.
-The lock is lock/check and lock/holder in EPICYCLE_CACHE,
-else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
-Where the checkout names a check.feature,
-epc task finish and epc feature merge hold a turn from their build to their push;
-epc feature check and epc check run their check in one."""
+The command gets your current directory, environment and streams.
+While another command has the turn, epc prints whose it is and waits without limit.
+A command started inside a turn runs at once.
+epc exits with the command's status: 128 + n where signal n ended it,
+127 where it is not found and 126 where it cannot run.
+Where epc refuses, it prints one line, exits 75 and does not run the command."""
 UNKNOWN = (
-    "epc lock: unknown option {option}, -h its one option; "
-    f"{launcher.UPGRADE} where a newer epc knows it"
+    "epc lock: unknown option {option}; the only option is -h; "
+    f"if a newer epc has this one, {launcher.UPGRADE}"
 )
-TAKES = f"epc lock: takes -- and a command: {SYNOPSIS}"
+TAKES = f"epc lock: give a command after --: {SYNOPSIS}"
 MARKER = environment.TURN.name
 FOLDER = "lock"
 CHECK = "check"
@@ -58,8 +53,8 @@ KINDS = ("workspace", "repo", "item")
 WAITING = "epc: waiting for the check of {holder}"
 WAITING_ANY = "epc: waiting for another check"
 WAITING_GONE = (
-    "epc: waiting for the check of {holder}, its epc gone; the processes holding the turn: "
-    "{lister} {path}"
+    "epc: waiting for the check of {holder}; its epc has exited, but processes it started "
+    "still have the turn; list them with `{lister} {path}`"
 )
 WAITING_NAME = "epc: waiting for another command to finish with {name}"
 UNWRITABLE = "cannot write {path}: {error}; allow writes to {folder}"
@@ -394,7 +389,9 @@ def take(command: list[str]) -> int:
                 gone = pids and not any(map(alive, pids))
                 lister = "lsof" if shutil.which("lsof") else "fuser"
                 print(
-                    WAITING_GONE.format(holder=lines[0], lister=lister, path=check)
+                    WAITING_GONE.format(
+                        holder=lines[0], lister=lister, path=shlex.quote(str(check))
+                    )
                     if gone
                     else WAITING.format(holder=lines[0])
                     if lines

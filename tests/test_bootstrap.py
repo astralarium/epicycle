@@ -406,7 +406,7 @@ class InstalledTest(LauncherTest):
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertNotIn("started by", result.stderr)
-                self.assertEqual("fails closed" in result.stderr, text != rules, result.stderr)
+                self.assertEqual("the guard failed" in result.stderr, text != rules, result.stderr)
 
     def test_the_guard_in_a_folder_that_is_gone_blocks_and_names_it(self) -> None:
         gone = self.dir / "gone"

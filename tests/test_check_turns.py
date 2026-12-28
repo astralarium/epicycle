@@ -1318,7 +1318,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         stderr = self.finish("plain#1.1", ok=False, env=env).stderr
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertIn(
-            "epc task finish: epc lock refused the check turn: its line above; feat/x stays at ",
+            "epc task finish: epc lock refused the check turn; see its message above; feat/x stays at ",
             stderr,
         )
         self.finish_refused(feature, checkout, "plain#1.1", head, stderr)

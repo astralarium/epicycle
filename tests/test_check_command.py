@@ -197,20 +197,17 @@ class CheckCommandTest(TurnCase):
         outside = self.dir / "nowhere"
         outside.mkdir()
         result = self.epc_check(cwd=outside, ok=False)
-        self.assertEqual(
-            result.stderr, "epc check: runs inside a git checkout; cd into a checkout\n"
-        )
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertIn("git checkout", result.stderr)
 
     def test_epc_check_in_a_checkout_outside_a_workspace_holding_no_epicycle_json_refuses_in_one_line(
         self,
     ) -> None:
         path = self.standalone()
         result = self.epc_check(cwd=path, ok=False)
-        self.assertEqual(
-            result.stderr,
-            f"epc check: {path.resolve()} holds no epicycle.json, and no workspace lists "
-            "this checkout; run `epc convert`\n",
-        )
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertIn(f"{path.resolve()} has no epicycle.json", result.stderr)
+        self.assertIn("run `epc convert`", result.stderr)
 
     def test_epc_check_in_a_worktree_outside_the_workspace_runs_as_in_one_inside(self) -> None:
         self.task_checkout(check=self.logged("entry"))

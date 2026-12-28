@@ -297,7 +297,7 @@ def refused(what: str, line: str, seen: bool) -> TurnRefused:
     """The line of epc lock; where that line showed already, a pointer to it;
     else the exit status."""
     if line and seen:
-        return TurnRefused(f"epc lock refused {what}: its line above")
+        return TurnRefused(f"epc lock refused {what}; see its message above")
     return TurnRefused(f"epc lock refused {what}: {line or f'exit {lock.REFUSED}'}")
 
 
@@ -342,17 +342,18 @@ def check_checkout(pr: bool) -> int:
     place = launcher.hook_place(Path.cwd())
     root = place.root if place else layout.checkout_root(Path.cwd())
     if root is None:
-        raise Failure("runs inside a git checkout; cd into a checkout")
+        raise Failure("not inside a git checkout")
     if place is None and layout.stray_workspace(root):
         raise Failure(launcher.REPAIR)
     repo = place.repo if place else None
     if place and repo is None:
         raise Failure(
-            f"the workspace lists no repo of {root}; move it aside, then run `epc repo add <url>`"
+            f"the workspace does not list the repo of {root}; move it elsewhere, "
+            "then run `epc repo add <url>`"
         )
     if repo is None and not (root / config.CONFIG).is_file():
         raise Failure(
-            f"{root} holds no {config.CONFIG}, and no workspace lists this checkout; "
+            f"{root} has no {config.CONFIG}, and no workspace lists this checkout; "
             "run `epc convert`"
         )
     ws = config.load_workspace(place.workspace.root) if place else None

@@ -2905,7 +2905,11 @@ class ForkSyncTest(HostCase):
         return host_git("rev-parse", "refs/heads/main", cwd=remote)
 
     def notes(self, run: subprocess.CompletedProcess[str]) -> list[str]:
-        return [line for line in run.stdout.splitlines() if "unsynced with upstream" in line]
+        return [
+            line
+            for line in run.stdout.splitlines()
+            if "sync the fork" in line or "did not sync" in line
+        ]
 
     def test_epc_sync_fetches_upstream_in_a_repo_listing_it(self) -> None:
         self.host.refuse(self.SYNC, 409)
@@ -2946,7 +2950,7 @@ class ForkSyncTest(HostCase):
                 self.assertEqual(
                     self.notes(run),
                     [
-                        f"epc: the host left main of the fork {REPO} unsynced with upstream: "
+                        f"epc: GitHub did not sync main of the fork {REPO} with upstream: "
                         f"{answer}{fix}"
                     ],
                 )
@@ -3443,10 +3447,9 @@ class WorktreeListTest(WorktreeTestCase):
         for name in ("elsewhere", "stray", "odd"):
             self.assertNotIn(name, out)
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
-        self.assertEqual(
-            self.row(out, "feat/y"),
-            "feat/y/app holds feat/other, of another folder; run `epc convert --dry-run`",
-        )
+        row = self.row(out, "feat/y")
+        self.assertIn("feat/y/app has feat/other", row)
+        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", row)
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
     def test_epc_worktree_list_shows_no_task_for_a_signed_commit_under_log_show_signature(
@@ -3667,7 +3670,7 @@ class WorktreeListTest(WorktreeTestCase):
         rows = trouble()
         folder, reason = rows[0].split(None, 1)
         self.assertEqual(folder, "feat/x")
-        self.assertIn("feat/x/app holds feat/renamed", reason)
+        self.assertIn("feat/x/app has feat/renamed", reason)
         self.assertEqual(rows[1].split(), [".tasks/feat/x/app-1.1/app", "task/feat/x/app-1.1"])
 
         git("switch", "-q", "--detach", cwd=feature)

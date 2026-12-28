@@ -2150,7 +2150,7 @@ class SettleTest(HostCase):
         self.host.pull(LIB, 6, "alice", base="feat/w", head="feat/x", body="- Closes #18")
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("holds no checkout of lib", run.stdout + run.stderr)
+        self.assertIn("is not a checkout of lib", run.stdout + run.stderr)
         self.assertIn(
             "owner/lib#6: its base feat/w merged; run `gh pr edit 6 -R owner/lib --base trunk`\n",
             run.stdout,

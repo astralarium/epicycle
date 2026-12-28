@@ -182,7 +182,7 @@ class DoctorTest(KitTest):
         )
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(
-            "epc doctor: failed: the workspace's epicycle.json: repos holds consumer more than once",
+            "epc doctor: failed: the workspace's epicycle.json: repos lists consumer more than once",
             result.stderr,
         )
 

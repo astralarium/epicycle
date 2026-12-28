@@ -331,20 +331,20 @@ class ConfigProblemsTest(unittest.TestCase):
         cases: tuple[tuple[dict[str, object], str], ...] = (
             (
                 {"check": []},
-                "check must be a command or an object holding [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [feature] and [pr]",
             ),
             (
                 {"check": ""},
-                "check must be a command or an object holding [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [feature] and [pr]",
             ),
             (
                 {"check": {"skip": "true"}},
-                "unknown field 'check.skip'; check holds commit, feature, pr",
+                "unknown field 'check.skip'; check has commit, feature, pr",
             ),
             ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
             (
                 {"check": "true", "skils": []},
-                "unknown field 'skils'; epicycle.json holds minimum_version, check, checkout",
+                "unknown field 'skils'; epicycle.json has minimum_version, check, checkout",
             ),
             (
                 {"minimum_version": "0.3.0"},

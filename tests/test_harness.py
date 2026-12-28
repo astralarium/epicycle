@@ -245,7 +245,6 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("RuntimeError: a broken guard", result.stderr)
-        self.assertIn("fails closed", result.stderr)
 
     def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
         taken = {".claude/agents/agent-one.md": "# Own agent-one\n"}

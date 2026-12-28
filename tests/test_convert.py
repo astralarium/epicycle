@@ -732,7 +732,7 @@ class ConvertTest(unittest.TestCase):
         self.work(app, "feat/x")
         self.checkout(self.remote(name="lib"), folder / "lib")
         refused = self.refused(cwd=folder)
-        self.assertIn("repos holds 'my app', which names no repo folder", refused)
+        self.assertIn("'my app', which is not a repo name", refused)
         # Several checkouts: each one named, and the printed --dir added.
         (command,) = commands(refused)
         (flag,) = re.findall(r"`(--dir [^`]*)`", refused)
@@ -1238,7 +1238,7 @@ class ConvertTest(unittest.TestCase):
             f"epc: refused: {app} has no origin; run `git -C {app} remote add origin <url>`\n",
             result.stdout,
         )
-        self.assertNotIn("holds no repos", result.stdout)
+        self.assertNotIn("no repos", result.stdout)
         self.assertEqual(
             result.stderr,
             "epc convert: the dry run changed nothing; 1 refused, each named above with its fix\n",

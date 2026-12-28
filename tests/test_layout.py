@@ -593,7 +593,7 @@ class LayoutTest(unittest.TestCase):
         cases = [
             (
                 dict(FIXTURE, peers=["lib"]),
-                "unknown field 'peers'; the workspace's epicycle.json holds repos, version",
+                "unknown field 'peers'; the workspace's epicycle.json has repos, version",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "upstream": "v"}}),
@@ -609,13 +609,13 @@ class LayoutTest(unittest.TestCase):
                         }
                     },
                 ),
-                "unknown field 'repos.lib.check.lint'; a workspace entry's check holds feature, pr",
+                "unknown field 'repos.lib.check.lint'; a workspace entry's check has feature, pr",
             ),
             (
                 dict(
                     FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "checkout": {"clean": "x"}}}
                 ),
-                "unknown field 'repos.lib.checkout.clean'; checkout holds setup, teardown, prune",
+                "unknown field 'repos.lib.checkout.clean'; checkout has setup, teardown, prune",
             ),
             (
                 dict(
@@ -627,11 +627,11 @@ class LayoutTest(unittest.TestCase):
                 dict(
                     FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "check": {"commit": "x"}}}
                 ),
-                "unknown field 'repos.lib.check.commit'; a workspace entry's check holds feature, pr",
+                "unknown field 'repos.lib.check.commit'; a workspace entry's check has feature, pr",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "check": {}}}),
-                "repos.lib.check holds no command; name feature or pr",
+                "repos.lib.check has no command; add feature or pr",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u", "upstream": ""}}}),
@@ -660,7 +660,7 @@ class LayoutTest(unittest.TestCase):
                 self.subTest(name=name),
                 self.assertRaisesRegex(
                     config.ConfigError,
-                    "names no repo folder: letters, digits, ., _ and -, opening with neither",
+                    "not a repo name; use letters, digits, ., _ and -",
                 ),
             ):
                 write_workspace(self.ws, dict(FIXTURE, repos={name: {"remotes": {"origin": "u"}}}))
@@ -671,9 +671,7 @@ class LayoutTest(unittest.TestCase):
 
     def test_two_repo_names_equal_ignoring_case_are_refused(self) -> None:
         repos = {"App": {"remotes": {"origin": "u"}}, "app": {"remotes": {"origin": "v"}}}
-        with self.assertRaisesRegex(
-            config.ConfigError, "repos holds App and app, one name ignoring case"
-        ):
+        with self.assertRaisesRegex(config.ConfigError, "repos has App and app"):
             write_workspace(self.ws, dict(FIXTURE, repos=repos))
 
     def test_a_workspace_config_repeating_a_repo_name_is_refused(self) -> None:
@@ -681,7 +679,7 @@ class LayoutTest(unittest.TestCase):
         (self.ws / "epicycle.json").write_text(
             '{"repos": {"app": {"remotes": {"origin": "u"}}, "app": {"remotes": {"origin": "v"}}}}'
         )
-        with self.assertRaisesRegex(config.ConfigError, "repos holds app more than once"):
+        with self.assertRaisesRegex(config.ConfigError, "repos lists app more than once"):
             config.load_workspace(self.ws)
 
     def test_two_repos_with_one_origin_are_refused(self) -> None:
@@ -726,7 +724,7 @@ class LayoutTest(unittest.TestCase):
             write_workspace(self.ws, dict(FIXTURE, repos=repos))
         said = str(raised.exception)
         for remote in ("app.remotes.origin", "app2.remotes.origin", "app2.remotes.upstream"):
-            self.assertIn(f"repos.{remote} holds credentials", said)
+            self.assertIn(f"repos.{remote} has credentials", said)
         self.assertNotIn("alice", said)
         self.assertNotIn("s3cret", said)
 

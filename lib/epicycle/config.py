@@ -121,8 +121,12 @@ CHECK = Field(
     OPTIONAL,
     (
         Field("commit", "run on every commit", OPTIONAL),
-        Field("feature", "run before a task's work or a base's merge joins a feature", OPTIONAL),
-        Field("pr", "run before a PR is ready; default: feature", OPTIONAL),
+        Field(
+            "feature",
+            "run before a task or a resolved merge of the base goes onto a feature",
+            OPTIONAL,
+        ),
+        Field("pr", "run before a PR is marked ready; default: feature", OPTIONAL),
     ),
     command=True,
 )
@@ -132,10 +136,12 @@ CHECKOUT = Field(
     OPTIONAL,
     (
         Field(
-            "setup", "after its creation, and before `epc feature check` runs check.pr", OPTIONAL
+            "setup",
+            "run after a checkout is created, and before `epc feature check` runs check.pr",
+            OPTIONAL,
         ),
-        Field("teardown", "before its removal", OPTIONAL),
-        Field("prune", "sweep leftovers of removed checkouts", OPTIONAL),
+        Field("teardown", "run before a checkout is removed", OPTIONAL),
+        Field("prune", "deletes what removed checkouts leave behind", OPTIONAL),
     ),
 )
 COMMAND_FIELDS = (CHECK, CHECKOUT)
@@ -143,7 +149,7 @@ COMMAND_FIELDS = (CHECK, CHECKOUT)
 # runs no check: it takes no `commit`.
 ENTRY_CHECK = Field(
     CHECK.name,
-    "as a checkout's, for a checkout without `epicycle.json`",
+    "same as a checkout's, for a checkout without `epicycle.json`",
     OPTIONAL,
     tuple(field for field in CHECK.fields if field.name != "commit"),
     command=True,
@@ -160,7 +166,7 @@ REMOTES = Field(
         Field("origin", "the repo's URL"),
         Field(
             UPSTREAM,
-            "the repo that origin forks; sync syncs origin's default branch with it",
+            "the repo that origin forks; `epc sync` syncs origin's default branch with it",
             OPTIONAL,
         ),
         Field("<remote>", "another remote's URL", OPTIONAL),
@@ -171,7 +177,7 @@ REPO_FIELDS = (
     ENTRY_CHECK,
     Field(
         CHECKOUT.name,
-        "as a checkout's, for a checkout without `epicycle.json`",
+        "same as a checkout's, for a checkout without `epicycle.json`",
         OPTIONAL,
         CHECKOUT.fields,
     ),
@@ -200,13 +206,13 @@ MODELS = Field(
 
 AGENT = Field(
     "agent",
-    "app and key, or account; over $XDG_CONFIG_HOME/epicycle/agent.json",
+    "app and key, or account; overrides $XDG_CONFIG_HOME/epicycle/agent.json",
     OPTIONAL,
     tuple(Field(field.name, field.help, OPTIONAL) for field in (*APP_FIELDS, ACCOUNT)),
 )
 USER = Field(
     "user",
-    "the GitHub login of the person who works here: takes assignments and review requests",
+    "the user's GitHub login, for assignments and review requests",
     OPTIONAL,
 )
 REPOS = Field(
@@ -247,8 +253,8 @@ def field_problems(label: str, value: object, required: bool) -> list[str]:
 
 def unknown_field(field: str, holder: str, known: str) -> str:
     return (
-        f"unknown field {field!r}; {holder} holds {known}: delete the field, "
-        f"or {launcher.UPGRADE} where a newer epc knows it"
+        f"unknown field {field!r}; {holder} has {known}: delete the field, "
+        f"or, if a newer epc has it, {launcher.UPGRADE}"
     )
 
 
@@ -261,17 +267,15 @@ def group_problems(
         if value is None or isinstance(value, dict) or (group.command and non_empty(value)):
             continue
         command = "a command or " if group.command else ""
-        out.append(
-            f"{prefix}{group.name} must be {command}an object holding {holding(group.fields)}"
-        )
+        out.append(f"{prefix}{group.name} must be {command}an object with {holding(group.fields)}")
     for group in groups:
         value = data.get(group.name)
         if not isinstance(value, dict):
             continue
         known = field_names(group.fields)
         if group.name == CHECK.name and all(held is None for held in value.values()):
-            named = " or ".join(known)
-            out.append(f"{prefix}{group.name} holds no command; name {named}, or remove it")
+            named = ", ".join(known[:-1]) + " or " + known[-1]
+            out.append(f"{prefix}{group.name} has no command; add {named}, or remove it")
         holder = f"a workspace entry's {group.name}" if group is ENTRY_CHECK else group.name
         out += [
             unknown_field(f"{prefix}{group.name}.{k}", holder, ", ".join(known))
@@ -334,8 +338,8 @@ def no_check(repo: str, root: str | Path) -> str:
     """The warning for the checkout of repo at root, which holds no check;
     it names what brings the checkout one."""
     lacks = (
-        f"{repo} has no check; an agent proposes one with `epc issue needs <issue> --ask check <text>`; "
-        "declare it as check.feature in"
+        f"{repo} has no check; propose one with `epc issue needs <issue> --ask check <text>`, "
+        "and once the user agrees, declare it as check.feature in"
     )
     if (Path(root) / CONFIG).is_file():
         return f"{lacks} its {CONFIG}"
@@ -343,7 +347,7 @@ def no_check(repo: str, root: str | Path) -> str:
     if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
         assert place.folder is not None
         return (
-            f"{repo}: the checkout's branch holds no {CONFIG} yet; "
+            f"{repo}: no {CONFIG} in the branch; "
             f"run `epc feature merge {shlex.quote(place.folder)}`"
         )
     return f"{lacks} the workspace's entry for {repo}"
@@ -351,7 +355,7 @@ def no_check(repo: str, root: str | Path) -> str:
 
 def lacks_check(repo: str, kind: str) -> str:
     """The line for repo's checkout holding a check, and no check.<kind>."""
-    return f"{repo} names no check.{kind}"
+    return f"{repo} has no check.{kind}"
 
 
 # Branch config key of a feature: the branch it was cut from and merges into.
@@ -450,10 +454,10 @@ def agent_problems(value: object, prefix: str = "agent.") -> list[str]:
         if any(field.name in value for field in APP_FIELDS):
             return app_problems(value, prefix)
         unknown = [unknown_field(f"{prefix}{key}", label, forms) for key in value]
-        return unknown or [f"{label} is empty; it holds {forms}"]
+        return unknown or [f"{label} is empty; give {forms}"]
     held = " and ".join(field.name for field in APP_FIELDS if field.name in value)
     if held:
-        return [f"{label} holds account beside {held}; remove account, or remove {held}"]
+        return [f"{label} has account as well as {held}; remove account, or remove {held}"]
     out = [
         unknown_field(f"{prefix}{key}", ACCOUNT_SHAPE, "account")
         for key in value
@@ -468,8 +472,10 @@ def agent_problems(value: object, prefix: str = "agent.") -> list[str]:
 def no_user(root: Path | None) -> str:
     """The message on a missing user field; root: the workspace, None outside one."""
     if root is None:
-        return "no workspace here names its user; `epc setup` names the steps to a workspace"
-    return f'{root / CONFIG} names no user; the user adds "user": "<their GitHub login>" there'
+        return "not in a workspace, so there is no user; run `epc setup`"
+    return (
+        f'{root / CONFIG} does not name a user; ask the user to add "user": "<their GitHub login>"'
+    )
 
 
 def user_problems(data: dict[str, Any]) -> list[str]:
@@ -512,7 +518,7 @@ def app_problems(entry: dict[str, Any], prefix: str) -> list[str]:
 
 REPOS_SHAPE = "repos must be an object, repo name to its entry"
 REPO_NAME = re.compile(layout.REPO_PATTERN)
-REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
+REPO_NAME_RULE = "letters, digits, ., _ and -, not starting with . or -"
 
 
 def names_repo_folder(name: str) -> bool:
@@ -545,9 +551,9 @@ def holds_user(url: object) -> bool:
 
 def repo_problems(name: str, entry: object) -> list[str]:
     if not names_repo_folder(name):
-        return [f"repos holds {name!r}, which names no repo folder: {REPO_NAME_RULE}"]
+        return [f"repos has {name!r}, which is not a repo name; use {REPO_NAME_RULE}"]
     if not isinstance(entry, dict):
-        return [f"repos.{name} must be an object holding {holding(REPO_FIELDS)}"]
+        return [f"repos.{name} must be an object with {holding(REPO_FIELDS)}"]
     known = field_names(REPO_FIELDS)
     out = [
         unknown_field(f"repos.{name}.{key}", "a repos entry", ", ".join(known))
@@ -567,7 +573,7 @@ def repo_problems(name: str, entry: object) -> list[str]:
                 f"repos.{name}.{REMOTES.name}.{remote}", remotes.get(remote), True
             )
         out += [
-            f"repos.{name}.{REMOTES.name}.{remote} holds credentials; remove them from the URL"
+            f"repos.{name}.{REMOTES.name}.{remote} has credentials; remove them from the URL"
             for remote, url in remotes.items()
             if holds_user(url)
         ]
@@ -579,7 +585,7 @@ def shared_problems(repos: dict[str, Any]) -> list[str]:
     for name, entry in repos.items():
         twin = names.setdefault(name.lower(), name)
         if twin != name:
-            out.append(f"repos holds {twin} and {name}, one name ignoring case")
+            out.append(f"repos has {twin} and {name}, which differ only in case")
         url = entry_origin(entry)
         if url and not holds_user(url):
             held = origins.setdefault(url, name)
@@ -630,7 +636,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         if key not in known
     ]
     if data.get(VERSION.name, layout.MAIN) != layout.MAIN:
-        out.append("version takes no release; delete the field, then run `epc sync`")
+        out.append("version can only be main; delete the field, then run `epc sync`")
     out += user_problems(data)
     if AGENT.name in data:
         out += agent_problems(data[AGENT.name])
@@ -639,7 +645,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
     repos = data.get(REPOS.name)
     if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]
-    out += [f"repos holds {name} more than once" for name in getattr(repos, "repeated", ())]
+    out += [f"repos lists {name} more than once" for name in getattr(repos, "repeated", ())]
     for name, entry in repos.items():
         out += repo_problems(name, entry)
     return out + shared_problems(repos)
@@ -661,6 +667,6 @@ def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) 
     if (Path(root) / CONFIG).is_file():
         return load(root)
     if repo not in workspace.repos:
-        raise ConfigError(f"the workspace's {CONFIG} holds no repo {repo!r}")
+        raise ConfigError(f"the workspace's {CONFIG} has no repo {repo!r}")
     entry = workspace.repos[repo]
     return Config({group: entry[group] for group in GROUPS if group in entry})

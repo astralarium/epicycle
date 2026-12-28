@@ -3269,7 +3269,7 @@ class FeatureCheckTest(WorktreeTestCase):
         self.assertIn("run `epc feature merge feat/x`", run.stderr)
         self.epc("feature", "merge", "feat/x", cwd=self.ws)
         run = self.epc("feature", "check", "feat/x", cwd=self.ws)
-        self.assertNotIn("holds no", run.stderr)
+        self.assertNotIn("no epicycle.json", run.stderr)
 
     def test_epc_feature_check_records_nothing_where_check_pr_fails(self) -> None:
         feature, primary = self.checked(merge="exit 3")

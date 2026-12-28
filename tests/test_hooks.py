@@ -454,7 +454,7 @@ class ConfigTest(unittest.TestCase):
         for check in ({}, {"feature": None}):
             with self.subTest(check=check):
                 self.assertIn(
-                    "check holds no command; name commit or feature or pr",
+                    "check has no command; add commit, feature or pr",
                     self.refusal(check=check),
                 )
 
@@ -462,11 +462,11 @@ class ConfigTest(unittest.TestCase):
         self,
     ) -> None:
         self.assertIn(
-            "unknown field 'check.skip'; check holds commit, feature, pr",
+            "unknown field 'check.skip'; check has commit, feature, pr",
             self.refusal(check={"commit": "true", "skip": "*.md"}),
         )
         self.assertIn(
-            "unknown field 'checkout.clean'; checkout holds setup, teardown, prune",
+            "unknown field 'checkout.clean'; checkout has setup, teardown, prune",
             self.refusal(checkout={"setup": "true", "clean": "true"}),
         )
         loaded = kit_config.Config(config(checkout={"setup": "a", "teardown": "b", "prune": "c"}))
@@ -474,7 +474,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self) -> None:
         self.assertIn(
-            "unknown field 'gates'; epicycle.json holds minimum_version, check, checkout",
+            "unknown field 'gates'; epicycle.json has minimum_version, check, checkout",
             self.refusal(gates="true"),
         )
         kit_config.Config(config(checkout={"setup": "true"}))
