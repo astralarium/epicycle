@@ -697,11 +697,6 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
                 f"epc: the remote {name} of {primary} names {held[name]}, and the workspace's {layout.CONFIG} "
                 f"{url}; kept both: set the one you mean"
             )
-    if config.UPSTREAM in listed and "origin" in held:
-        try:
-            workspace.keep_sends(primary)
-        except Failure as error:
-            failed.append(str(error))
     for name in held:
         if name not in listed:
             print(

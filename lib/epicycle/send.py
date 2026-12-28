@@ -24,6 +24,7 @@ from . import privacy
 from . import provider
 from . import review
 from . import style
+from . import tasks
 from . import tracking
 from . import workspace
 from . import worktree
@@ -60,14 +61,14 @@ def gates(
     pull: provider.Details | None = None,
 ) -> list[str]:
     """What keeps change, as feature.change gives it, from going upstream, each with its fix;
-    the message aside. pull: its upstream PR (tracking.sent_pull).
+    the message aside. pull: its upstream PR (tracking.read_sent).
     A change that issue asks the user to send is judged as a ready PR, any other as a draft."""
     if not change.sha:
         return [f"origin holds no branch {change.head}: finish a task of {issue.reference}"]
     primary = layout.path(ws, repo)
-    if pull and pull.state != "closed" and same_files(primary, pull.sha, change.sha):
-        if pull.state == "merged":
-            return [worktree.ended_reason(change.head, pull)]
+    if pull and pull.state == "merged":
+        return [worktree.ended_reason(change.head, pull)]
+    if pull and holds_files(primary, pull, change.sha):
         return [f"{pull.reference} has its files, so it takes no send before a new commit"]
     session, sent = issues.session, change.sha == asked(issue)
     if sent:
@@ -88,8 +89,7 @@ def gates(
             f"once upstream merged {change.base}"
         )
     base = worktree.host_base(primary, default)
-    if not (pull and pull.state == "merged"):
-        found += filter(None, [unmerged(session.host, ws, change, base, primary, pull)])
+    found += filter(None, [unmerged(session.host, ws, change, base, primary, pull)])
     if sent:
         return found
     others = []
@@ -104,6 +104,11 @@ def gates(
         "once upstream holds them"
         for other in items.holders(session, change, ws.root, others, default)
     ]
+
+
+def holds_files(primary: Path, pull: provider.Details | None, head: str) -> bool:
+    """Whether pull, the upstream PR of a feature, is open with the files of its commit head."""
+    return pull is not None and pull.state in tracking.OPEN and same_files(primary, pull.sha, head)
 
 
 def send_tip(primary: Path, branch: str) -> str | None:
@@ -125,8 +130,12 @@ def unmerged(
     None where it holds only sends of the feature. base: the ref of the default branch;
     pull: the upstream PR of change; ask: how the message tells its reader to run the merge."""
     sent, tip = tracking.sent_branch(change.head), send_tip(primary, change.head)
-    held = worktree.unmerged_sends(primary, change.sha, tip, base) if tip else []
-    if not tip or not held:
+    if not tip:
+        return None
+    # A send branch of an earlier feature, merged: change would take its work back.
+    past = is_ancestor(primary, tip, base) and not is_ancestor(primary, tip, change.sha)
+    held = [tip] if past else worktree.unmerged_sends(primary, change.sha, tip, base)
+    if not held:
         return None
     named = f"origin's {sent} has {', '.join(commit[:12] for commit in held)}"
     used = pull is not None and pull.state in tracking.OPEN
@@ -147,7 +156,7 @@ def message_gates(
     message: str,
 ) -> list[str]:
     """Why message, the first block of the section Upstream, is no message for change;
-    any text passes for a head without epicycle.json."""
+    for a head without epicycle.json any text without a Task: trailer passes."""
     fix = edit_fix(ws, issue)
     if not message.strip():
         return [f"{issue.reference} holds no message in a fenced block under `## {SECTION}`: {fix}"]
@@ -159,6 +168,8 @@ def message_gates(
         title = message.strip().split("\n", 1)[0].strip()
         if title in git(*log, cwd=primary).splitlines():
             out.append(f"{name} has the title of an earlier send, `{title}`: {fix}")
+    if any(map(tasks.TASK_TRAILER.match, message.splitlines())):
+        out.append(f"{name} holds a `Task:` trailer, whose number is another issue upstream: {fix}")
     if not review.head_uses_kit(primary, change):
         return out
     if errors := commit_message.check(message):
@@ -172,9 +183,12 @@ def message_gates(
 
 
 def item(ws: layout.Workspace, repo: str, change: provider.Details, host: provider.GitHub) -> str:
-    """The text of the item Send for change."""
+    """The text of the item Send for change; its link starts at the last send, if there is one."""
     primary = layout.path(ws, repo)
-    start = git("merge-base", worktree.host_base(primary, change.base), change.sha, cwd=primary)
+    base, tip = worktree.host_base(primary, change.base), send_tip(primary, change.head)
+    start = worktree.last_sent(primary, change.sha, tip, base) if tip else None
+    if start in (None, change.sha):
+        start = git("merge-base", base, change.sha, cwd=primary)
     page = host.compare_page(change.repo, start, change.sha)
     command = items.feature_command("send", change, ws.root)
     return (
@@ -193,13 +207,17 @@ def put(text: str, asks: str, again: str) -> str:
     return body.put_need(rest, items.SEND, asks)
 
 
-def withdraw(session: provider.Session, issue: provider.Details, user: str, out: TextIO) -> None:
-    """Takes the item Send from issue, last, so that a rerun redoes a failed step."""
+def withdraw(
+    session: provider.Session, issue: provider.Details, user: str, sent: bool, out: TextIO
+) -> None:
+    """Takes the item Send from issue, last, so that a rerun redoes a failed step.
+    sent: upstream reviews what the item asked for, so the issue keeps its status."""
     rest = body.drop_need(issue.body, items.SEND)
     if not body.pending(rest) and items.assigned(issue, user):
         session.unassign(issue.repo, issue.number, user)
         print(f"{issue.reference} unassigned {user}", file=out)
-    items.resume(session, issue, out)
+    if not sent:
+        items.resume(session, issue, out)
     edit = items.Edit(issue.reference, body.drop_need, items.SEND)
     session.edit_body(issue.repo, issue.number, edit)
     print(f"{issue.reference} no longer asks to send {issue.head}", file=out)
@@ -248,7 +266,7 @@ def ready(
             )
         tracking.check_owner(session, issue)
         user = items.needed_user(session)
-        primary, unread = layout.path(ws, repo), []
+        primary, unread, sent = layout.path(ws, repo), [], False
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
             try:
@@ -270,13 +288,17 @@ def ready(
             change = replace(change, title=title, body=rest)
             pull = None
             try:
-                pull = readable_pull(session, ws, repo, issue)
+                pull = tracking.read_sent(session, ws, repo, issue, needed=True)[1]
             except provider.HostError as error:
-                unread.append(worktree.one_line(error))
+                if error.lasting:
+                    tracking.note_unread(repo, branch, error)
+                else:
+                    unread.append(worktree.one_line(error))
+            sent = holds_files(primary, pull, change.sha)
             found = gates(issues, ws, repo, issue, change, pull)
             found += message_gates(ws, repo, issue, change, message)
         if found and body.drop_need(issue.body, items.SEND) != issue.body:
-            withdraw(session, replace(issue, head=branch), user, out)
+            withdraw(session, replace(issue, head=branch), user, sent, out)
             for gate in found:
                 print(f"{issue.reference}: {gate}", file=out)
             return 0
@@ -359,18 +381,6 @@ def form(
     return page if len(page) <= FORM_LIMIT else host.new_pull_page(upstream, base, own, head)
 
 
-def readable_pull(
-    session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
-) -> provider.Details | None:
-    """The upstream PR of issue's feature; None where the host refuses the read for good."""
-    try:
-        return tracking.sent_pull(session, ws, repo, issue)
-    except provider.HostError as error:
-        if not error.lasting:
-            raise
-        return None
-
-
 def sendable(issue: provider.Details, branch: str, head: str | None, ask: str) -> str:
     """The commit that the item Send of issue names; refuses unless it is head, origin's branch.
     ask: what the user asks the agents to run."""
@@ -396,8 +406,9 @@ def send(
     with the record of it (workspace.SENT),
     unless that branch has its files or the user declines (1), then opens upstream's new-PR form.
     A later send goes on the send branch's head,
-    which is refused while it has a commit the feature lacks.
-    With an upstream PR of the feature, prints its page instead.
+    which is refused while it has a commit the feature lacks;
+    where upstream's default branch holds that head, as a first one.
+    Refuses once the feature's upstream PR merged, and prints the page of an open one instead.
     Reads the host as the user and writes nothing there but the push."""
     from . import doctor
 
@@ -427,6 +438,9 @@ def send(
             issue, branch, head, shlex.join(["epc", "feature", "ready", branch, *named])
         )
         message, template, *_ = [*body.fenced(issue.body, SECTION), "", ""]
+        pull = tracking.read_sent(session, ws, repo, issue, needed=True)[1]
+        if pull and pull.state == "merged":
+            raise Failure(worktree.ended_reason(branch, pull))
         tip = send_tip(primary, branch)
         if tip and same_files(primary, tip, files):
             made = tip
@@ -434,15 +448,13 @@ def send(
             start = git("merge-base", base, files, cwd=primary)
             parents = [start]
             if tip:
-                earlier = readable_pull(session, ws, repo, issue)
-                if earlier and earlier.state == "merged":
-                    raise Failure(worktree.ended_reason(branch, earlier))
                 feature = replace(issue, head=branch, sha=files)
                 ask = "ask the agents to run {}"
-                if held := unmerged(host, ws, feature, base, primary, earlier, ask):
+                if held := unmerged(host, ws, feature, base, primary, pull, ask):
                     raise Failure(held)
                 # Upstream's newest commit in the feature, where the feature took one since.
-                parents = [tip, *([] if is_ancestor(primary, start, tip) else [start])]
+                if not is_ancestor(primary, tip, start):
+                    parents = [tip, *([] if is_ancestor(primary, start, tip) else [start])]
             made = commit(primary, files, parents, message)
         else:
             raise Failure(
@@ -460,9 +472,9 @@ def send(
             raise Failure("\n".join(held))
         pushed = made == tip
         if not pushed:
-            files_changed = escaped(
-                git("diff", "--stat", "--no-color", f"{made}^", made, cwd=primary)
-            )
+            # Of a merge, what it holds beyond git's own merge of its parents.
+            stat = ("show", "--remerge-diff", "--stat", "--no-color", "--no-show-signature")
+            files_changed = escaped(git(*stat, "--format=", made, cwd=primary))
             print(f"{shown(primary, made)}\n\n {files_changed}\n", file=out, flush=True)
             if not doctor.agreed("Send this? [y/N] "):
                 print("sent nothing", file=out)
@@ -470,7 +482,6 @@ def send(
             refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
             git("push", "-q", "--atomic", "origin", *refs, cwd=primary)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
-        pull = readable_pull(session, ws, repo, issue)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None
     except Failure as error:

@@ -3184,7 +3184,9 @@ class WorktreeListTest(WorktreeTestCase):
                 self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
             )
 
-    def test_epc_worktree_list_shows_the_open_upstream_pr_of_a_feature_that_has_one(self) -> None:
+    def test_epc_worktree_list_counts_a_feature_against_upstream_and_shows_its_open_pr_there(
+        self,
+    ) -> None:
         host, env = self.hosted("feat/y")
         ws, fork = self.ws, "example/app"
         data = json.loads((ws / "epicycle.json").read_text())
@@ -3195,7 +3197,9 @@ class WorktreeListTest(WorktreeTestCase):
         host.feature(fork, 2, "feat/y")
         host.pull("up/app", 7, "alice", head="send/feat/x", head_repo=fork, draft=True)
         host.pull("up/app", 8, "bob", head="send/feat/y", head_repo="bob/app")
-        bare = "no task finished, 0 ahead of main"
+        primary = ws / "main" / "app"
+        git("remote", "add", "-f", "-m", "main", "upstream", str(primary), cwd=primary)
+        bare = "no task finished, 0 ahead of upstream/main"
         out = self.list(env=env)
         self.assertEqual(self.row(out, "feat/x/app"), f"{bare}, PR up/app#7 draft into main")
         self.assertEqual(self.row(out, "feat/y/app"), bare)

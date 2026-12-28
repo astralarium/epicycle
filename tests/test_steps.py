@@ -1147,8 +1147,13 @@ class UpstreamStepTest(StepsCase):
         ):
             with self.subTest(name), mock.patch("time.sleep"):
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
+                self.host.requests.clear()
                 first, *others = self.next()
                 self.assertTrue(first.startswith("repo: the upstream PR of feat/x went unread"))
+                if status == 403:
+                    reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
+                    self.assertEqual(len(reads), 2, "one for each feature")
+                others = [line for line in others if " went unread: " not in line]
                 self.assertEqual(self.commands(others), ["epc feature merge feat/y"])
 
     def test_epc_next_names_epc_sync_where_the_primarys_copy_of_upstreams_branch_is_behind(
@@ -1199,11 +1204,28 @@ class UpstreamStepTest(StepsCase):
         self.host.pull("owner/repo", 13, "alice", head="feat/x", draft=True, sha=sha)
         self.assertEqual(self.commands(), ["epc feature ready feat/x"])
 
-    def test_epc_next_says_of_work_under_way_that_it_goes_upstream_and_no_missing_pr(
-        self,
-    ) -> None:
-        (line,) = [line for line in self.printed_next() if "feat/x" in line]
-        self.assertTrue(line.endswith("; goes upstream"), line)
+    def test_epc_next_says_where_a_feature_stands_upstream(self) -> None:
+        def said() -> str:
+            (line,) = [line for line in self.printed_next() if "feat/x" in line]
+            return line.rpartition("; ")[2]
+
+        self.assertEqual(said(), "goes upstream")
+        earlier = git("rev-parse", "feat/x~1", cwd=self.primary)
+        for state, sha, words in (
+            ("open", self.sha, "sent as up/repo#5, open"),
+            ("open", earlier, "rework to send to up/repo#5"),
+            ("closed", self.sha, "sent as up/repo#5, closed unmerged"),
+        ):
+            with self.subTest(words):
+                fork = "owner/repo"
+                self.host.pull(
+                    *("up/repo", 5, "alice", "main", "send/feat/x", fork), state=state, sha=sha
+                )
+                self.host.requests.clear()
+                self.assertEqual(said(), words)
+                reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
+                self.assertEqual(len(reads), 1, reads)
+        self.host.pulls["up/repo"] = {}
         self.ready()
         self.assertEqual([line for line in self.printed_next() if "feat/x" in line], [])
         self.host.edit("owner/repo", 12, body=self.text() + "\n- [ ] `#12.9` Rework: Planned")

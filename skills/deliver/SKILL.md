@@ -71,9 +71,13 @@ Take the rest to its next step, the first in this list that fits:
 - `planned`: What to work on says when to start it.
 - `ready to send`: run `epc feature ready <branch>` before you work on its feature,
   which takes the item `Send` away.
+- `sent as` an open PR, with no task in progress, blocked or planned:
+  wait for the watch to report a review or the merge.
+- `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
   unless the feature's issue says `Ready once #<n> merges`: the autopilot marks that PR ready.
-  For a feature that `goes upstream`, follow A repo with an upstream.
+  For a feature that `goes upstream` or has `rework to send to` an upstream PR,
+  follow A repo with an upstream.
 
 While you wait for an answer, an agent or a check, work on what does not depend on it.
 
@@ -194,7 +198,10 @@ A feature's end differs in steps 4 and 5:
   above `## Tasks` of the feature issue, with `epc issue edit`.
 - Run `epc feature ready <branch>` in place of `epc pr ready`.
 
-Write a reference to an issue or a PR of upstream in code marks, and none in a commit message:
+The message under `## Upstream` names upstream's issues as they read there, such as `Closes #7`,
+and no issue, PR or task of the fork: upstream, that number is another issue.
+A task's commit message names no issue or PR of upstream.
+Elsewhere in the fork, write a reference to one in code marks:
 GitHub posts a plain reference to that issue or PR.
 Draft each reply to a maintainer as an item for the user, who posts it.
 Rework that a maintainer asks for is new tasks, then a new message and `epc feature ready` again.

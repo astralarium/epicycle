@@ -88,7 +88,10 @@ def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
 
 
 def fetch_upstream(primary: Path) -> None:
-    """Fetches upstream and records the default branch its HEAD names now."""
+    """Fetches upstream and records the default branch its HEAD names now;
+    this fetch of origin and each later one bring the records of the sends."""
+    if has_origin(primary):
+        workspace.keep_sends(primary)
     git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
     git("remote", "set-head", config.UPSTREAM, "--auto", cwd=primary)
 
@@ -2245,30 +2248,20 @@ def feature_heads(primary: Path, branch: str = "") -> dict[str, str]:
     return out
 
 
-def merged_sends(
+def merged_send(
     ws: layout.Workspace, repo: str, merged: Merged, branch: str
-) -> list[provider.Details]:
-    """The upstream PRs of branch that merged into a commit the primary holds,
-    their heads fetched, as the host gives them.
-    None in a repo without an upstream and, with a note, where upstream goes unread."""
-    upstream = tracking.upstream_of(ws, repo)
-    if upstream is None:
-        return []
-    primary, sent = layout.path(ws, repo), tracking.sent_branch(branch)
-    tip = git("rev-parse", merged.ref, cwd=primary)
+) -> provider.Details | None:
+    """The upstream PR of branch (tracking.read_sent) where it merged, its head fetched;
+    None, with a note, where that fails."""
+    pull = tracking.read_sent(merged.session, ws, repo, branch)[1]
+    if pull is None or pull.state != "merged":
+        return None
     try:
-        with merged.session.limits_apart():
-            found = merged.session.merged_heads(upstream, sent, merged.own, tip)
-        pulls = [
-            pull
-            for pull in found
-            if pull.merge_commit_sha and has_commit(primary, pull.merge_commit_sha)
-        ]
-        fetch_heads(primary, repo, pulls, config.UPSTREAM)
-    except (provider.HostError, Unread) as error:
-        tracking.note_unsent(repo, branch, error)
-        return []
-    return pulls
+        fetch_heads(layout.path(ws, repo), repo, [pull], config.UPSTREAM)
+    except Unread as error:
+        tracking.note_unread(repo, branch, error)
+        return None
+    return pull
 
 
 def sent_range(primary: Path, pull: provider.Details, tip: str) -> tuple[str, str]:
@@ -2289,7 +2282,8 @@ def sent_into(primary: Path, tip: str, pull: provider.Details, ref: str) -> str 
     """The last commit of the branch at tip sent into pull, its upstream PR;
     None where the PR holds none. ref: the default branch."""
     merged = pull.state == "merged" and has_commit(primary, pull.merge_commit_sha)
-    if merged:
+    # Another branch of upstream can lack commits of the default one, which are no sends.
+    if merged and is_ancestor(primary, pull.merge_commit_sha, ref):
         tip, ref = sent_range(primary, pull, tip)
     last = last_sent(primary, tip, pull.sha, ref)
     if last or not merged or not pull.closed:
@@ -2305,20 +2299,6 @@ def sent_into(primary: Path, tip: str, pull: provider.Details, ref: str) -> str 
     return last if made <= closed.replace(tzinfo=datetime.timezone.utc).timestamp() else None
 
 
-def own_sends(
-    ws: layout.Workspace, repo: str, merged: Merged, branch: str, tip: str
-) -> list[provider.Details]:
-    """merged_sends of branch at tip, each to read as a PR of branch from origin:
-    its sha is the last commit of the branch sent into it.
-    One that holds no commit of tip is left out."""
-    primary = layout.path(ws, repo)
-    return [
-        replace(pull, head=branch, fork=False, sha=sent)
-        for pull in merged_sends(ws, repo, merged, branch)
-        if (sent := sent_into(primary, tip, pull, merged.ref))
-    ]
-
-
 def sent_commit(ws: layout.Workspace, repo: str, branch: str, pull: provider.Details) -> str | None:
     """sent_into for branch as the primary has it; None where the primary cannot tell."""
     primary = layout.path(ws, repo)
@@ -2329,7 +2309,7 @@ def sent_commit(ws: layout.Workspace, repo: str, branch: str, pull: provider.Det
         fetch_heads(primary, repo, [pull], config.UPSTREAM)
         return sent_into(primary, tip, pull, ref)
     except Failure as error:
-        tracking.note_unsent(repo, branch, error)
+        tracking.note_unread(repo, branch, error)
         return None
 
 
@@ -2337,7 +2317,7 @@ def past_sends(
     ws: layout.Workspace, repo: str, branch: str, pulls: Sequence[provider.Details]
 ) -> list[str]:
     """The commits of branch's own line, oldest first, that pulls, its merged PRs
-    as tracking.branch_pulls gives them, did not bring to the default branch."""
+    as tracking.branch_pulls gives them, did not bring upstream."""
     primary = layout.path(ws, repo)
     ref = listed_base(ws, repo, *default_base(primary, repo))[1]
     refs = [f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"]
@@ -2380,21 +2360,20 @@ def sent_grafts(
         if tip and not outside.isdisjoint(sent):
             pairs = sends(primary, head, tip, merged.ref)
             add([pair for pair in pairs if pair[0] in outside])
-        for pull in merged_sends(ws, repo, merged, branch):
-            merge = pull.merge_commit_sha
-            if not any(is_ancestor(primary, merge, side) for side in held):
-                continue
-            end, ref = sent_range(primary, pull, head)
-            last = sent_into(primary, head, pull, merged.ref)
-            brought = commits_past(primary, [pull.sha, *([last] if last else [])], merged.ref)
-            shared = outside & set().union(*brought.values())
-            if not shared:
-                continue
-            add(sends(primary, end, pull.sha, ref))
-            own = out[merge].parents if merge in out else known_parents(primary, [merge])[merge]
-            if len(own) == 1 and merge != pull.sha:
-                own = [*own, pull.sha]
-            out[merge] = Graft(merge, own, shared, pull)
+        merge = pull.merge_commit_sha if (pull := merged_send(ws, repo, merged, branch)) else ""
+        if not pull or not any(is_ancestor(primary, merge, side) for side in held):
+            continue
+        end, ref = sent_range(primary, pull, head)
+        last = sent_into(primary, head, pull, merged.ref)
+        brought = commits_past(primary, [pull.sha, *([last] if last else [])], merged.ref)
+        shared = outside & set().union(*brought.values())
+        if not shared:
+            continue
+        add(sends(primary, end, pull.sha, ref))
+        own = out[merge].parents if merge in out else known_parents(primary, [merge])[merge]
+        if len(own) == 1 and merge != pull.sha:
+            own = [*own, pull.sha]
+        out[merge] = Graft(merge, own, shared, pull)
     return list(out.values())
 
 
@@ -2458,7 +2437,8 @@ def holds_brought(primary: Path, tip: str, pull: provider.Details, landed: str) 
 
 def ending_pull(ws: layout.Workspace, repo: str, branch: str, tip: str) -> provider.Details | None:
     """The merged PR of branch that ended it: tip, its head, holds commits
-    that the PR brought to the default branch. The primary then holds the PR's head.
+    that the PR brought to the default branch, or that were sent into it,
+    an upstream PR, whichever branch it merged into. The primary then holds the PR's head.
     None for a branch that goes on. Raises HostError and Failure."""
     primary, merged = layout.path(ws, repo), merged_of(ws, repo)
     if merged is None or not has_commit(primary, tip):
@@ -2467,16 +2447,17 @@ def ending_pull(ws: layout.Workspace, repo: str, branch: str, tip: str) -> provi
     if oldest is None:
         return None
     pulls = merged.pulls(primary, oldest)
-    for pull in [*pulls, *own_sends(ws, repo, merged, branch, tip)]:
+    for pull in pulls:
         # A push of the PR's own head is its merge: every branch cut from it holds that commit.
         if pull.head != branch or pull.fork or pull.merge_commit_sha in ("", pull.sha):
             continue
-        own = pull in pulls
-        if landed := reached(primary, repo, merged.ref, pull, pulls if own else []):
-            fetch_heads(primary, repo, [pull] if own else [])
+        if landed := reached(primary, repo, merged.ref, pull, pulls):
+            fetch_heads(primary, repo, [pull])
             if holds_brought(primary, tip, pull, landed):
                 return pull
-    return None
+    pull = merged_send(ws, repo, merged, branch)
+    sent = sent_into(primary, tip, pull, merged.ref) if pull else None
+    return replace(pull, head=branch, fork=False, sha=sent) if pull and sent else None
 
 
 def ended_reason(branch: str, pull: provider.Details, fix: str = NEW_BRANCH) -> str:

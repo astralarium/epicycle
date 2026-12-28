@@ -48,9 +48,10 @@ def ahead(primary: Path, base: str, rev: str | None) -> int:
     return int(git("rev-list", "--count", f"{base}..{rev}", cwd=primary))
 
 
-def feature_fields(primary: Path, repo: str, branch: str) -> list[str]:
+def feature_fields(ws: layout.Workspace, repo: str, branch: str) -> list[str]:
+    primary = layout.path(ws, repo)
     try:
-        name, ref = base_ref(primary, repo, branch)
+        name, ref = worktree.listed_base(ws, repo, *base_ref(primary, repo, branch))
         found = last_task(primary, repo, ref, branch)
         newest = f"task {found[0]}: {found[1]}" if found else "no task finished"
         return [newest, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]
@@ -132,7 +133,7 @@ def folder_rows(
         rows.append(
             Row(
                 path,
-                detached + feature_fields(primary, place.repo, branch),
+                detached + feature_fields(ws, place.repo, branch),
                 (primary, place.repo, branch),
             )
         )
@@ -188,8 +189,8 @@ def upstream_pulls(ws: layout.Workspace, rows: list[Row]) -> None:
             for row, branch in asked:
                 with contextlib.suppress(tracking.Doubled):
                     issue = issues.feature(branch, own)
-                    pull = tracking.sent_pull(session, ws, repo, issue) if issue else None
-                    if pull is not None and pull.state in ("open", "draft"):
+                    pull = tracking.read_sent(session, ws, repo, issue)[1] if issue else None
+                    if pull is not None and pull.state in tracking.OPEN:
                         row.fields.append(pull_field(pull, pull.reference))
 
 

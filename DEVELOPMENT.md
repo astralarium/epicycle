@@ -127,6 +127,10 @@ which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
 A copy of a workspace that holds the file is the same orchestrator:
 delete the file in a copy that runs beside its original.
+A feature sent upstream leaves in the fork the branches `<branch>` and `send/<branch>`,
+and for each send the ref `refs/epicycle/sent/<commit>`, which points at the feature's commit sent.
+Once the feature ended, the user deletes the two branches on GitHub's page of the fork's branches.
+The refs hold no work of their own and can stay.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
 It names the repos without the kit, which the user may ask an agent to adopt.
 An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check

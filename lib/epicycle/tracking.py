@@ -40,8 +40,14 @@ if TYPE_CHECKING:
 
 TASKS = "Tasks"
 OPEN = {"open", "draft"}
-# The notes that note_unsent printed.
-NOTED: set[str] = set()
+# (upstream, the fork, a feature's branch) -> its PRs there, or the failure of their read;
+# kept for the command, a plan of epc next starting afresh.
+SENT: dict[tuple[str, str, str], list[provider.Details] | provider.HostError] = {}
+# (repo, a feature's branch) of each upstream PR left unread -> (the line that notes it,
+# the failure, the host's time then, None where no later read helps).
+UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
+# Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
+REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
 NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
@@ -178,56 +184,83 @@ def sent_branch(branch: str) -> str:
     return f"send/{branch}"
 
 
+def read_sent(
+    session: provider.Session,
+    ws: layout.Workspace,
+    repo: str,
+    of: str | provider.Details,
+    needed: bool = False,
+) -> tuple[bool, provider.Details | None]:
+    """(whether the host answered, the upstream PR that counts for a feature of ws's repo:
+    an open one, else the newest merged one, else the newest closed one,
+    of those from its sent_branch in the fork by a core author of the fork).
+    of: the feature's branch, or its issue, which leaves out each PR
+    that was not open at some time while the issue was.
+    An unanswered read, which a note tells, raises HostError where needed."""
+    upstream, own = upstream_of(ws, repo), served(ws, repo)[1]
+    branch = of if isinstance(of, str) else title_branch(of.title)
+    if upstream is None or branch is None:
+        return True, None
+    key = upstream, own, branch
+    if key not in SENT:
+        try:
+            with session.limits_apart():
+                SENT[key] = [
+                    pull
+                    for pull in session.head_pulls(upstream, sent_branch(branch), fork=own)
+                    if pull.head_repo.lower() == own.lower() and session.trusted(own, pull.author)
+                ]
+        except provider.HostError as error:
+            why = f"{error}; look for the PR on {session.host.pulls_page(upstream)}"
+            SENT[key] = provider.HostError(why, error.status) if error.lasting else error
+    found = SENT[key]
+    if isinstance(found, provider.HostError):
+        if needed:
+            raise found
+        note_unread(repo, branch, found, session.now)
+        return False, None
+    if not isinstance(of, str):
+        found = [
+            pull for pull in found if membership.belongs(session, replace(pull, fork=False), of)
+        ]
+    ranked = {(pull.state in OPEN, pull.state == "merged", pull.number): pull for pull in found}
+    return True, ranked[max(ranked)] if ranked else None
+
+
 def sent_pull(
     session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
 ) -> provider.Details | None:
-    """The newest upstream PR of the feature that issue names, in ws's repo with an upstream:
-    one from sent_branch by a core author of the fork, open at some time while issue was."""
-    upstream, branch = upstream_of(ws, repo), title_branch(issue.title)
-    assert upstream is not None and branch is not None
-    pulls = [
-        pull
-        for pull in session.head_pulls(upstream, sent_branch(branch), fork=issue.repo)
-        if membership.belongs(session, replace(pull, fork=False), issue)
-    ]
-    return pulls[-1] if pulls else None
+    """The PR that read_sent gives, read again at each call. Raises HostError."""
+    SENT.clear()
+    return read_sent(session, ws, repo, issue, needed=True)[1]
 
 
-def note_unsent(repo: str, branch: str, error: Exception) -> None:
-    """Prints once that an upstream PR stays unknown, for work that goes on without it."""
-    why = " ".join(str(error).split())
-    line = f"epc: {repo}: the upstream PR of {branch} went unread: {why}; going on without it"
-    if line not in NOTED:
-        NOTED.add(line)
-        print(line, file=sys.stderr, flush=True)
+def note_unread(repo: str, branch: str, error: Exception, now: str | None = None) -> None:
+    """Prints once that the upstream PR of branch stays unknown."""
+    if (repo, branch) in UNREAD:
+        return
+    line = f"{repo}: the upstream PR of {branch} went unread: {' '.join(str(error).split())}"
+    if not REPORTED:
+        print(f"epc: {line}", file=sys.stderr, flush=True)
+    UNREAD[repo, branch] = line, error, now
 
 
 def branch_pulls(
-    session: provider.Session, repo: str, branch: str, needed: bool = False
+    session: provider.Session, repo: str, of: str | provider.Details, needed: bool = False
 ) -> list[provider.Details]:
-    """The PRs of branch of repo, owner/repo, oldest first:
-    origin's, and with an upstream those of its send branch there, each as a PR of branch
-    whose sha is the last commit of branch sent into it.
-    Upstream's stay out where they go unread, with a note.
-    needed: raises HostError for those too, where a rerun may read them. Raises it for origin's."""
+    """The PRs of a branch of repo, owner/repo, oldest first:
+    origin's, and that of read_sent, as a PR of the branch
+    whose sha is the last commit of the branch sent into it.
+    Raises HostError for origin's; of, needed: as for read_sent."""
     from . import worktree
 
+    branch = of if isinstance(of, str) else str(title_branch(of.title))
     pulls = session.head_pulls(repo, branch)
     place = repo_of(session, repo)
-    upstream = upstream_of(*place) if place else None
-    if place is None or upstream is None:
-        return pulls
-    try:
-        with session.limits_apart():
-            found = session.head_pulls(upstream, sent_branch(branch), fork=repo)
-    except provider.HostError as error:
-        if needed and not error.lasting:
-            raise
-        note_unsent(place[1], branch, error)
-        return pulls
-    for pull in found:
+    pull = read_sent(session, *place, of, needed)[1] if place else None
+    if place and pull:
         sha = worktree.sent_commit(*place, branch, pull) or pull.sha
-        pulls.append(replace(pull, head=branch, fork=False, head_repo=repo, sha=sha))
+        pulls.append(replace(pull, head=branch, fork=False, sha=sha))
     return sorted(pulls, key=lambda pull: pull.created)
 
 
@@ -235,25 +268,10 @@ def feature_pulls(
     session: provider.Session, issue: provider.Details, needed: bool = False
 ) -> list[provider.Details]:
     """The PRs among branch_pulls that belong to the feature issue, oldest first."""
-    branch = epic.feature_head(session, issue)
-    if branch is None:
+    if epic.feature_head(session, issue) is None:
         return []
-    pulls = branch_pulls(session, issue.repo, branch, needed)
+    pulls = branch_pulls(session, issue.repo, issue, needed)
     return [pull for pull in pulls if membership.belongs(session, pull, issue)]
-
-
-def read_sent(
-    session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
-) -> tuple[bool, provider.Details | None]:
-    """(whether the host answered, sent_pull), for work that goes on without an answer:
-    the PR is then unknown, and session.unread notes the failure."""
-    try:
-        return True, sent_pull(session, ws, repo, issue)
-    except provider.HostError as error:
-        why = " ".join(str(error).split())
-        line = f"{repo}: the upstream PR of {title_branch(issue.title)} went unread: {why}"
-        session.unread[line] = error, session.now
-        return False, None
 
 
 def app_bot(session: provider.Session) -> str:
@@ -1566,7 +1584,7 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
             if body.pending(rest) or not (pulls := merged_pulls(issues, issue)):
                 continue
             place = repo_of(issues.session, repo)
-            sent = place is not None and upstream_of(*place) is not None
+            sent = place and upstream_of(*place)
             left = worktree.past_sends(*place, branch, pulls) if place and sent else []
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: its PRs went unread: {error}; run `epc sync` again")

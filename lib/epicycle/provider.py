@@ -1275,6 +1275,9 @@ class GitHub:
     def pull_page(self, repo: str, number: int) -> str:
         return f"https://github.com/{repo}/pull/{number}"
 
+    def pulls_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}/pulls"
+
     def new_pull_page(self, repo: str, base: str, fork: str, branch: str, body: str = "") -> str:
         """The form that opens a PR into base of repo from branch of its fork.
         GitHub fills it from the branch's one commit, and the description from body if given."""
@@ -1912,8 +1915,6 @@ class Session:
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
         self.lookups = {}
-        # What tracking.read_sent left unread, a line each -> (its failure, now at the time).
-        self.unread: dict[str, tuple[HostError, str | None]] = {}
 
     def get(
         self,
@@ -3342,18 +3343,6 @@ class Session:
             yield
         finally:
             tokens.refusals = held
-
-    def merged_heads(self, repo: str, branch: str, fork: str, tip: str) -> list[Details]:
-        """The merged PRs of repo from branch of fork, oldest first, kept in MERGED.
-        tip: the commit the default branch of repo is fetched at."""
-        url = self.host.head_pulls_url(repo, branch, "closed", fork)
-        if (url, tip) not in MERGED:
-            MERGED[url, tip] = self.pages(url), None
-        found = (self.host.pull_details(repo, entry) for entry in MERGED[url, tip][0])
-        return sorted(
-            (pull for pull in found if pull.state == "merged" and pull.fork),
-            key=lambda pull: pull.number,
-        )
 
     def merged_as(self, repo: str, sha: str) -> Details | None:
         """The PR of repo itself that merged as the commit sha."""

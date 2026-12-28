@@ -31,7 +31,7 @@ DAY = 24 * 60 * 60
 class Feature(NamedTuple):
     issue: provider.Details
     pulls: Sequence[provider.Details]  # its open PRs
-    # Reads its upstream PR (tracking.read_sent); None in a repo without an upstream.
+    # Gives (whether the host answered, its upstream PR); None in a repo without an upstream.
     sent: Callable[[], tuple[bool, provider.Details | None]] | None = None
 
 

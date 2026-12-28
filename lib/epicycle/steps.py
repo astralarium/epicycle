@@ -196,7 +196,7 @@ class Move:
 class Reading:
     """The host's and the workspace's state, read once.
     command: the one an unread host's message says to run again.
-    behind: a line for each upstream, or PR there, that plan left unread."""
+    behind: a line for each upstream, or PR there, that due left unread."""
 
     def __init__(self, ws: layout.Workspace, command: str = "epc next") -> None:
         self.behind: list[str] = []
@@ -836,6 +836,9 @@ def due(
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     provider.MERGED.clear()
+    tracking.SENT.clear()
+    tracking.UNREAD.clear()
+    tracking.REPORTED.append(True)
     reading = reading or Reading(ws)
     times = [] if plan_times is None else plan_times
     try:
@@ -844,12 +847,13 @@ def due(
         raise Unread(
             f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
         ) from None
-    for session in reading.sessions.values():
-        for line, (error, at) in session.unread.items():
-            reading.behind.append(line)
-            if at is not None:
-                wait = error.wait or (REFUSED_WAIT if error.lasting else 0)
-                times.append(shifted(at, math.ceil(wait)))
+    finally:
+        tracking.REPORTED.pop()
+    for line, error, at in tracking.UNREAD.values():
+        reading.behind.append(line)
+        if isinstance(error, provider.HostError) and at is not None:
+            wait = error.wait or (REFUSED_WAIT if error.lasting else 0)
+            times.append(shifted(at, math.ceil(wait)))
     return found
 
 
@@ -1012,6 +1016,19 @@ def task_words(
     return ["in progress", *counted, *tree, "no review"]
 
 
+def sent_words(feature: Feature, issue: provider.Details) -> str:
+    """Where feature, which goes upstream and has no item Send, stands there."""
+    read, pull = tracking.read_sent(feature.session, feature.ws, feature.repo, issue)
+    if pull is None:
+        return "goes upstream" if read else "its upstream PR unread"
+    held = send.holds_files(feature.primary, pull, f"refs/heads/{feature.branch}")
+    if pull.state in tracking.OPEN and not held:
+        return f"rework to send to {pull.reference}"
+    return (
+        f"sent as {pull.reference}, {'closed unmerged' if pull.state == 'closed' else pull.state}"
+    )
+
+
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
     """What stands of feature, whose issue is issue: facts alone, and no text of the host.
     None for a ready PR, or a feature the user can send, without an open task.
@@ -1053,7 +1070,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         ready = feature.pull.state == READY
         states.append(f"{'ready' if ready else 'draft'} PR #{feature.pull.number}")
     elif feature.upstream:
-        states.append("ready to send" if feature.ready() else "goes upstream")
+        states.append("ready to send" if feature.ready() else sent_words(feature, issue))
     else:
         states.append("no PR")
     return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"
