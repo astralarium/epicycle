@@ -1551,11 +1551,27 @@ class LandedTest(ReworkCase):
             self.assertIn("up/repo#5", said)
             self.assertIn(way, said)
             self.assertNotIn("run `epc feature merge", said)
-        kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
-        _, _, step = kept.partition("reset --keep ")
-        git("reset", "-q", "--keep", step.split("`")[0], cwd=self.feature)
-        self.epc("worktree", "remove", "feat/x")
-        self.assertFalse(self.feature.exists())
+
+    def test_a_feature_that_merged_with_other_changes_goes_by_the_step_that_epc_names(self) -> None:
+        change = "!echo theirs > work.txt && git commit -qa --amend -m theirs"
+        for issue in ({}, {"state": "closed"}, {"created_at": "2999-01-01T00:00:00Z"}):
+            with self.subTest(issue):
+                if issue:
+                    self.setUp()
+                self.rewrite("-c", f"alias.change={change}", "change")
+                self.land("squash")
+                self.host.edit(REPO, 12, **issue)
+                git("checkout", "-q", "--detach", cwd=self.feature)
+                kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
+                self.assertIn("is detached", kept)
+                self.assertNotIn("reset --keep", kept)
+                git("switch", "-q", "feat/x", cwd=self.feature)
+                kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
+                self.assertIn(self.head()[:12], kept)
+                _, _, step = kept.partition("reset --keep ")
+                git("reset", "-q", "--keep", step.split("`")[0], cwd=self.feature)
+                self.epc("worktree", "remove", "feat/x")
+                self.assertFalse(self.feature.exists())
 
     def squash_into(self, feature: Path, head: str) -> None:
         """Squash-merges head of the branch feat/c, as PR 7 of the fork, into feature's branch."""

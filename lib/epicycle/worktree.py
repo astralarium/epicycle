@@ -1142,10 +1142,12 @@ def removal(
             brought = ending_pull(ws, repo, branch, revs[-1])
             pull = ended_pull(ws, repo, branch, ended)
             merged = pull is not None and pull.state == "merged"
-            # epc sync names the way out itself.
-            text = (
-                late_text(ws, repo, branch) if (merged or brought) and "closed" in ended else None
-            )
+            text = None
+            if "closed" in ended:  # epc sync names the way out itself.
+                if brought:
+                    text = merged_text(ws, repo, brought)
+                elif merged:
+                    text = late_text(ws, repo, branch)
         except (provider.HostError, Failure) as error:
             # epc sync alone holds a base to origin's.
             rerun = "epc sync" if remote_base else f"epc worktree remove {shlex.quote(feature)}"
@@ -1158,6 +1160,10 @@ def removal(
             late = git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env)
         if late and (merged or pull is None):
             why = ended_reason(branch, brought) if brought else "merge them first"
+            if text and present and is_detached(target):
+                # The text's command moves the branch, and names the branch's commits alone.
+                switch = switch_by_user(target, branch)
+                text = f"the feature worktree {target} is detached at {revs[0][:12]}; {switch}"
             raise Kept(reason, text or why)
         if late and pull:
             check_past(primary, target, branch, revs, pull)
