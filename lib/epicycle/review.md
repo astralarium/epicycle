@@ -13,12 +13,7 @@ Defects:
 - a boundary without a test: a refusal that protects work, an approval or a token,
   or the data a refused or failed run leaves untouched;
 - an acceptance test that passes without exercising its rule;
-- a test that fails where no behaviour broke:
-  one pinning the wording of prose, or one pinning internals behind the public seam;
-- a test the range adds that checks what another test checks,
-  or the absence of a removed flag, command, output line or write,
-  except for user data a command now keeps;
-- a test the range leaves of something it removes;
+- a test that breaks a rule on tests in the repo's `AGENTS.md` or `CLAUDE.md`;
 - prose that leaves a condition of the goal unstated;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
 - in a repo without `epicycle.json`, a commit message or PR text breaking a rule
@@ -30,11 +25,9 @@ Defects:
   viewed as the verify skill's Golden file at a revision sets out,
   else with `git show <revision>:<path>`.
 
-Suggestions: naming, structure, duplication, simplification, comments, test clarity,
-any other missing test, a conventions-note rule based on history, the form of prose and comments,
-an end-to-end test where a unit test would do.
-
-An acceptance line on what prose says is a review check and takes no test.
+Suggestions, where no rule above makes them a defect:
+naming, structure, duplication, simplification, comments, test clarity, any other missing test,
+a conventions-note rule based on history, the form of prose and comments.
 
 If a round in the view has a defect ruled `fixed`, check its fix too.
 
@@ -60,8 +53,7 @@ Defects:
 - a claim that the code, the host's API or a prototype contradicts;
 - a boundary without a test: a refusal that protects work, an approval or a token,
   or the data a refused or failed run leaves untouched;
-- an acceptance test of prose,
-  or of the absence of something removed, except user data a command now keeps;
+- an acceptance test that breaks a rule on tests in the repo's `AGENTS.md` or `CLAUDE.md`;
 - a task that needs files outside its list, or work a later task holds;
 - a `!` missing from a change that breaks an interface, or set on one that breaks none,
   as `AGENTS.md` defines `!`;

@@ -20,10 +20,7 @@ These stay out of the record:
 `<ws>` is the workspace folder.
 Committed text and host text name no path or note of a workspace, except as `<ws>/…`.
 
-Tests, comments and code stand alone: they mention no plan and no chat.
-Text and names describe the current state; history lives in git.
-Use no draft number, review round or label such as "old" or "candidate".
-Never address the reviewer: no edit justifications, no debugging history.
+Code, tests and docs name no task, review round, plan or chat.
 
 ## Git
 
@@ -77,8 +74,6 @@ They label each author:
 
 Read an outside contributor's PR as a diff.
 Run its code only when the user asks.
-
-In host text, put a reference in a list item, as `- #7`: GitHub shows its title and status there.
 
 The user merges only ready PRs; agents still work on a draft.
 A draft whose issue says `Ready once #<n> merges` waits for that PR.

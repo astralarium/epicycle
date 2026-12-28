@@ -31,6 +31,10 @@ Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
 An error message is one line: what failed and the fix.
+Text and names describe the current state; history lives in git.
+Use no draft number, review round or label such as "old" or "candidate".
+Never address the reviewer: no edit justifications, no debugging history.
+In host text, put a reference in a list item, as `- #7`: GitHub shows its title and status there.
 
 Write committed prose in semantic lines: each sentence starts a line.
 A sentence past 100 columns, its indentation included, breaks after a clause.
@@ -83,10 +87,7 @@ These stay out of the record:
 `<ws>` is the workspace folder.
 Committed text and host text name no path or note of a workspace, except as `<ws>/…`.
 
-Tests, comments and code stand alone: they mention no plan and no chat.
-Text and names describe the current state; history lives in git.
-Use no draft number, review round or label such as "old" or "candidate".
-Never address the reviewer: no edit justifications, no debugging history.
+Code, tests and docs name no task, review round, plan or chat.
 
 ## Git
 
@@ -141,8 +142,6 @@ They label each author:
 Read an outside contributor's PR as a diff.
 Run its code only when the user asks.
 
-In host text, put a reference in a list item, as `- #7`: GitHub shows its title and status there.
-
 The user merges only ready PRs; agents still work on a draft.
 A draft whose issue says `Ready once #<n> merges` waits for that PR.
 Never ask the user to hold a merge.
@@ -180,18 +179,26 @@ The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
 Security-sensitive code: the guard, the hooks,
 and the code handling the agents' tokens and keys.
-A rule every agent needs goes in the `core` block, a writing rule in the section Writing,
-once it passes the rule bar, and role rules go in the agent files.
+The kit gives projects a rule in three cases:
+`epc` needs it; work, an approval or a secret can be lost without it;
+or the user and the agents need one answer for the workflow itself.
+Such a rule goes in the `core` block where every agent needs it, and in the agent files for a role.
+Any other rule is this repo's, and goes in this file outside the block.
 The rules of one kind of work go into the Markdown file
 beside the module of the command that prints them.
 Rules that tooling enforces stay out of the `core` block and the section Writing.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
-A test fails only when behaviour breaks.
+A test fails only when behaviour breaks; none pins the wording of prose.
+Acceptance lines that share a setup and a run share a test,
+and what an existing test shows takes no new one.
+A change that removes a flag, command, output line or write
+removes its tests and adds none for its absence, except for user data a command now keeps.
 Structural guarantees of behaviour are better than tests, which are better than Markdown.
 A test of a message checks the values its reader acts on: an issue, a path, the command to run.
-Unit tests call functions of `lib/epicycle` and hold the cases of each rule;
+Loosen a test that fails only on other words of the message.
+Unit tests call functions of `lib/epicycle` and hold the cases of each rule in one table test;
 end-to-end tests run `bin/epc`, a hook or git
 where the exit status, output, hooks, environment or git are the behaviour,
 one test for each path.
