@@ -2002,6 +2002,15 @@ class ReadyTest(WriteCase):
         self.assertIn(f"merges together with {other}#5", run.stdout)
         self.assertFalse(self.draft())
         self.host.edit(REPO, 8, draft=True)
+        listed = self.scratch / "epicycle.json"
+        data = json.loads(listed.read_text())
+        data["repos"]["second"]["remotes"]["upstream"] = "https://github.com/up/second.git"
+        listed.write_text(json.dumps(data))
+        said = self.ready(f"{REPO}#8").stdout
+        self.assertIn(f"{other}#5, ", said)
+        self.assertIn("goes upstream on its own", said)
+        self.assertFalse(self.draft())
+        self.host.edit(REPO, 8, draft=True)
         self.host.edit(other, 5, body="", state="closed")
         self.assertNotIn(other, self.ready(f"{REPO}#8").stdout)
 

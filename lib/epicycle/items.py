@@ -1173,7 +1173,9 @@ def ready(
         assert issue is not None
         for found in together:
             print(
-                f"{details.reference} merges together with {found.reference}, "
+                f"{found.reference}, whose tasks wait for {issue.reference}, goes upstream on its own"
+                if tracking.goes_upstream(session, found.repo)
+                else f"{details.reference} merges together with {found.reference}, "
                 f"whose tasks wait for {issue.reference}",
                 file=out,
             )

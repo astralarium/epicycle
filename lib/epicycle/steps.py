@@ -383,8 +383,10 @@ def over(held: Epic) -> Step | None:
         return None
     records = review.held_records(review.Review(session, issue, "epic", issue.reference))
     # A feature sent upstream leaves no merged PR for a review to read.
-    asked = not any(record.rounds for record in records) and review.epic_merges(session, issue)
-    return Step(NOTE, issue.reference, ending(issue, held.subs, bool(asked)), [], True)
+    asks_review = not any(record.rounds for record in records) and not all(
+        tracking.goes_upstream(session, sub.repo) for sub in completed
+    )
+    return Step(NOTE, issue.reference, ending(issue, held.subs, asks_review), [], True)
 
 
 def ending(issue: provider.Details, subs: list[provider.Details], asks_review: bool) -> str:

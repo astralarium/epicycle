@@ -431,7 +431,7 @@ class OverTest(unittest.TestCase):
         )
         with (
             mock.patch.object(tracking, "own_name", return_value=NAME),
-            mock.patch.object(review, "epic_merges", return_value=[merged]),
+            mock.patch.object(tracking, "goes_upstream", return_value=False),
         ):
             for name, issue, subs, comments, wanted in cases:
                 with self.subTest(name):
@@ -453,7 +453,6 @@ class EpicStepTest(StepsCase):
     ) -> None:
         self.host.feature("owner/repo", 12, "feat/x")
         self.host.edit("owner/repo", 12, state="closed")
-        self.host.pull("owner/repo", 13, "alice", head="feat/x", merged=True)
         self.host.issue("owner/repo", 20, "alice", title="A step", body="After #12 merges: try it.")
         asks = "## Needs attention\n\n- [ ] **try.** It."
         self.host.issue(
@@ -473,12 +472,26 @@ class EpicStepTest(StepsCase):
     def test_epc_next_asks_for_no_review_of_an_epic_whose_features_all_went_upstream(
         self,
     ) -> None:
+        add_upstream(self)
         self.host.feature("owner/repo", 12, "feat/x")
         self.host.edit("owner/repo", 12, state="closed")
         self.epic(("repo", 12))
-        (line,) = self.next()
+        (line,) = [line for line in self.next() if line.startswith("owner/repo#33: ")]
         self.assertIn("`gh issue close 33 -R owner/repo`", line)
         self.assertNotIn("epc review view", line)
+
+    def test_epc_next_asks_for_the_review_of_an_epic_with_one_feature_upstream_and_one_unread(
+        self,
+    ) -> None:
+        add_upstream(self)
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.edit("owner/repo", 12, state="closed")
+        self.host.feature("owner/far", 5, "feat/far")
+        self.host.edit("owner/far", 5, state="closed")
+        self.host.epic("owner/repo", 33, ("owner/repo", 12), ("owner/far", 5))
+        self.host.deny("/repos/owner/far/pulls")
+        (line,) = [line for line in self.next() if line.startswith("owner/repo#33: ")]
+        self.assertIn("`epc review view owner/repo#33`", line)
 
     def test_epc_next_reads_no_sub_issues_of_an_issue_whose_sub_issues_are_plain_and_open(
         self,

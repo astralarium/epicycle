@@ -761,6 +761,12 @@ def repo_of(session: provider.Session, repo: str) -> tuple[layout.Workspace, str
     )
 
 
+def goes_upstream(session: provider.Session, repo: str) -> bool:
+    """Whether a feature of owner/repo goes to an upstream, without a PR in repo."""
+    held = repo_of(session, repo)
+    return held is not None and upstream_of(*held) is not None
+
+
 def owned_elsewhere(held: str, branch: str, ws: layout.Workspace, repo: str) -> str:
     return (
         f"{branch} is owned by {held}, its feature issue's Owner line says; leave the branch, or at the "

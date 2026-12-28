@@ -680,7 +680,6 @@ class ExitTest(PilotCase):
     ) -> None:
         self.host.feature(REPO, 12, "feat/x", owner=NAME)
         self.host.edit(REPO, 12, state="closed")
-        self.host.pull(REPO, 13, "alice", head="feat/x", merged=True)
         self.epic(("repo", 12))
         (before,) = self.next()
         record = (

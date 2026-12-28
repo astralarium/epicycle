@@ -188,7 +188,7 @@ One fix review of the feature then covers every fix that needs one.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once.
 
-Once `epc next` tells you that an epic is over, have the epic reviewed.
+Once `epc next` tells you that an epic is over, have the epic reviewed where the line asks for it.
 Its defects become patches or features of the epic.
 Raise an item on each question that is left, or close it.
 Close the epic once no sub-issue is open.
@@ -202,6 +202,8 @@ A feature's end differs in steps 4 and 6:
 - Write the commit's message in the first fenced block of a section `## Upstream`,
   above `## Tasks` of the feature issue, with `epc issue edit`.
 - Run `epc feature ready <branch>` in place of `epc pr ready`.
+
+An epic's review covers no feature sent upstream.
 
 The message under `## Upstream` names upstream's issues as they read there, such as `Closes #7`,
 and no issue, PR or task of the fork: upstream, that number is another issue.
