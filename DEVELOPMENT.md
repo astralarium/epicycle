@@ -105,10 +105,10 @@ Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
 A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
-Where a repo's checkout holds `epicycle.json`, its commands, commit rules
-and expected host settings hold.
-Without that file, the workspace's entry for the repo holds its check and checkout commands,
-and the repo keeps its own conventions.
+Where a repo's checkout holds `epicycle.json`, its commands and expected host settings hold,
+and `epc` refuses a commit or a PR whose words close an issue.
+Without that file, the workspace's entry for the repo holds its check and checkout commands.
+With or without it, each repo keeps its own commit rules.
 Each clone's git config names the kit's hooks, which its checkouts share.
 `pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.

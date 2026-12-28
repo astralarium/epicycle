@@ -3266,18 +3266,25 @@ class ReadyRecordsTest(ReviewCase):
             "stays as it is: no feature review round: run `epc review record", self.ready_refused()
         )
 
-    def retitled_check(self) -> None:
-        """A title check that failed, then passed in a later run of its workflow."""
+    def retitled_check(self, later: str = "feat/x") -> None:
+        """A title check that failed on feat/x, then passed in a later run of its workflow
+        on the branch later."""
         self.round()
         head = self.checked()
-        for suite, conclusion in ((1, "failure"), (2, "success")):
+        for suite, conclusion, branch in ((1, "failure", "feat/x"), (2, "success", later)):
             self.host.check_run(REPO, head, "title", conclusion=conclusion, suite=suite)
-            self.host.workflow_run(REPO, head, suite, 7, suite, "pull_request")
+            self.host.workflow_run(REPO, head, suite, 7, suite, "pull_request", branch)
 
     def test_epc_pr_ready_passes_a_check_that_a_later_run_of_its_workflow_passed(self) -> None:
         self.retitled_check()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_counts_a_failed_check_that_another_branch_of_the_head_passed(
+        self,
+    ) -> None:
+        self.retitled_check(later="release/2.x")
+        self.assertIn("checks failed: title failure;", self.ready_refused())
 
     def test_epc_pr_ready_counts_every_run_where_the_workflow_runs_go_unread(self) -> None:
         self.retitled_check()
@@ -3783,16 +3790,19 @@ class PrivateTermTest(WriteCase):
 
 
 class StandingRunsTest(unittest.TestCase):
-    def test_a_run_gives_way_only_to_a_later_run_of_its_workflow_and_event(self) -> None:
+    def test_a_run_gives_way_only_to_a_later_run_of_its_series(self) -> None:
         def run(suite: int, result: str, name: str = "test") -> provider.Check:
             return provider.Check(name, result, "", suite)
 
-        # check suite: (workflow, event, run number)
+        pulls = (7, "pull_request", "feat/x", 1)
+        # check suite: (series, run number)
         placed = {
-            1: (7, "pull_request", 1),
-            2: (7, "pull_request", 2),
-            3: (8, "pull_request", 1),
-            4: (7, "push", 3),
+            1: (pulls, 1),
+            2: (pulls, 2),
+            3: ((8, "pull_request", "feat/x", 1), 1),
+            4: ((7, "push", "feat/x", 1), 3),
+            5: ((7, "pull_request", "release/2.x", 1), 4),
+            6: ((7, "pull_request", "feat/x", 2), 5),
         }
         failed, passed = run(1, "failure"), run(2, "success")
         # (the runs, those kept by index, whether the workflow runs are read)
@@ -3806,6 +3816,8 @@ class StandingRunsTest(unittest.TestCase):
             ),
             "a later skipped run": ([failed, run(2, "skipped")], [0, 1], True),
             "push and pull_request": ([failed, run(4, "success")], [0, 1], True),
+            "two branches": ([failed, run(5, "success")], [0, 1], True),
+            "one branch name of two repositories": ([failed, run(6, "success")], [0, 1], True),
             "failure, then success": ([failed, passed], [1], True),
             "success, then failure": ([run(1, "success"), run(2, "failure")], [1], True),
             "a later run pending": ([failed, run(2, "in_progress")], [1], True),

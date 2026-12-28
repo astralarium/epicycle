@@ -1210,9 +1210,16 @@ sys.exit(answer["status"])
         )
 
     def workflow_run(
-        self, repo: str, sha: str, suite: int, workflow: int, number: int, event: str
+        self,
+        repo: str,
+        sha: str,
+        suite: int,
+        workflow: int,
+        number: int,
+        event: str,
+        branch: str,
     ) -> None:
-        """A run of workflow on sha, whose check runs stand in suite."""
+        """A run of workflow on sha, the head of branch of repo, whose check runs stand in suite."""
 
         def listed(params: dict[str, str]) -> Json:
             sought = (repo, params.get("head_sha"))
@@ -1228,6 +1235,8 @@ sys.exit(answer["status"])
                 "workflow_id": workflow,
                 "run_number": number,
                 "event": event,
+                "head_branch": branch,
+                "head_repository": {"id": 1},
             }
         )
 

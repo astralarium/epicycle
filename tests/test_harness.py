@@ -875,6 +875,8 @@ class HarnessTest(unittest.TestCase):
                 ask,
                 [
                     "Edit(/.epicycle/**)",
+                    "Edit(/AGENTS.md)",
+                    "Edit(/CLAUDE.md)",
                     "Edit(/epicycle.json)",
                     "Edit(/**/epicycle.json)",
                     "Edit(/.claude/settings.json)",
@@ -1097,6 +1099,16 @@ class InstructionsTest(unittest.TestCase):
             ("both", {"CLAUDE.md": own, "AGENTS.md": own}, ["CLAUDE.md", "AGENTS.md"]),
             ("an import", {"CLAUDE.md": imports, "AGENTS.md": own}, ["CLAUDE.md"]),
             (
+                "an import within a sentence",
+                {"CLAUDE.md": "See @AGENTS.md for the rules.\n", "AGENTS.md": own},
+                ["CLAUDE.md"],
+            ),
+            (
+                "an import in a list item, after a code span",
+                {"CLAUDE.md": "- `rules`: @./AGENTS.md\n", "AGENTS.md": own},
+                ["CLAUDE.md"],
+            ),
+            (
                 "an import in a code block",
                 {"CLAUDE.md": f"```\n{imports}```\n", "AGENTS.md": own},
                 ["CLAUDE.md", "AGENTS.md"],
@@ -1110,6 +1122,26 @@ class InstructionsTest(unittest.TestCase):
                 "an import commented out",
                 {"CLAUDE.md": "<!-- @AGENTS.md -->\n", "AGENTS.md": own},
                 ["CLAUDE.md", "AGENTS.md"],
+            ),
+            (
+                "an import in a comment of several lines",
+                {"CLAUDE.md": "<!-- old:\nSee @AGENTS.md now.\n-->\n", "AGENTS.md": own},
+                ["CLAUDE.md", "AGENTS.md"],
+            ),
+            (
+                "an import in an indented code block",
+                {"CLAUDE.md": "Example:\n\n    @AGENTS.md\n", "AGENTS.md": own},
+                ["CLAUDE.md", "AGENTS.md"],
+            ),
+            (
+                "an import in a code block of a list item",
+                {"CLAUDE.md": "- ```sh\n  cat @AGENTS.md\n  ```\n", "AGENTS.md": own},
+                ["CLAUDE.md", "AGENTS.md"],
+            ),
+            (
+                "an import after a comment",
+                {"CLAUDE.md": "<!-- the\nrules -->\n@AGENTS.md\n", "AGENTS.md": own},
+                ["CLAUDE.md"],
             ),
             ("CLAUDE.md a link", {"CLAUDE.md": "->AGENTS.md", "AGENTS.md": own}, ["CLAUDE.md"]),
             ("AGENTS.md a link", {"CLAUDE.md": own, "AGENTS.md": "->CLAUDE.md"}, ["CLAUDE.md"]),

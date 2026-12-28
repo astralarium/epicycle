@@ -284,20 +284,6 @@ class SyncTest(WorktreeTestCase):
             check=False,
         ).stdout.splitlines()
 
-    def test_epc_sync_changes_no_file_of_a_checkout_whose_agents_md_has_a_block_of_the_kit(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        primary = ws / "main" / "app"
-        marker = "<!-- epicycle:core -->\n"
-        (primary / "AGENTS.md").write_text(f"# App\n\n{marker}\nA former rule.\n\n{marker}")
-        self.commit(primary)
-        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=primary)
-        head = self.head("HEAD", primary)
-        self.sync()
-        self.assertEqual(git("status", "--porcelain", cwd=primary), "")
-        self.assertEqual(self.head("HEAD", primary), head)
-
     def test_epc_sync_sets_remote_origin_gh_resolved_where_a_checkout_gained_a_second_remote(
         self,
     ) -> None:

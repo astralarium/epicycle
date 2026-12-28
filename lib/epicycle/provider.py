@@ -232,31 +232,35 @@ def listed(runs: Iterable[Check]) -> str:
     return ", ".join(f"{run.name} {run.result}" for run in runs)
 
 
+# {check suite: (series, run number)} of a head's workflow runs, a series being the
+# (workflow, event, head branch, head repository) within which a later run replaces an earlier one.
+# Two PRs of one branch share a series: a run does not always name its PR.
+Placed = dict[int, tuple[tuple[int, str, str, int], int]]
+
+
 def standing_runs(
-    runs: tuple[Check, ...], workflow_runs: Callable[[], Mapping[int, tuple[int, str, int]]]
+    runs: tuple[Check, ...], workflow_runs: Callable[[], Placed]
 ) -> tuple[Check, ...]:
-    """runs less each one that a run of its name in a later run of its workflow, for the same
-    event, replaces; a skipped run replaces none.
-    workflow_runs reads {check suite: (workflow, event, run number)} of the head's workflow runs,
-    and only where a failed run shares its name with a run of another suite."""
+    """runs less each one that a run of its name in a later run of its series replaces;
+    a skipped run replaces none.
+    workflow_runs is read only where a failed run shares its name with a run of another suite."""
     suites: dict[str, set[int]] = {}
     for run in runs:
         suites.setdefault(run.name, set()).add(run.suite)
     if not any(run.result in FAILED and len(suites[run.name]) > 1 for run in runs):
         return runs
     placed = workflow_runs()
-    newest: dict[tuple[str, int, str], int] = {}
+    newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
     for run in runs:
         if run.suite in placed and run.result != "skipped":
-            workflow, event, number = placed[run.suite]
-            key = run.name, workflow, event
-            newest[key] = max(number, newest.get(key, 0))
+            series, number = placed[run.suite]
+            newest[run.name, series] = max(number, newest.get((run.name, series), 0))
 
     def stands(run: Check) -> bool:
         if run.suite not in placed:
             return True
-        workflow, event, number = placed[run.suite]
-        return number >= newest.get((run.name, workflow, event), 0)
+        series, number = placed[run.suite]
+        return number >= newest.get((run.name, series), 0)
 
     return tuple(filter(stands, runs))
 
@@ -1814,10 +1818,17 @@ class GitHub:
             name, data.get("conclusion") or "neutral", data.get("completed_at") or "", suite
         )
 
-    def workflow_runs(self, data: list[Any]) -> dict[int, tuple[int, str, int]]:
-        """{check suite: (workflow, event, run number)} of the workflow runs in data."""
+    def workflow_runs(self, data: list[Any]) -> Placed:
         return {
-            run["check_suite_id"]: (run["workflow_id"], run["event"], run["run_number"])
+            run["check_suite_id"]: (
+                (
+                    run["workflow_id"],
+                    run["event"],
+                    run["head_branch"] or "",
+                    (run.get("head_repository") or {}).get("id", 0),
+                ),
+                run["run_number"],
+            )
             for run in data
         }
 
@@ -3003,7 +3014,7 @@ class Session:
             status = self.get(self.host.statuses_url(repo, sha))[0]
         return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
 
-    def workflow_runs(self, repo: str, sha: str) -> dict[int, tuple[int, str, int]]:
+    def workflow_runs(self, repo: str, sha: str) -> Placed:
         """GitHub.workflow_runs of sha; none where the host refuses the list."""
         try:
             found = self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs")

@@ -39,7 +39,12 @@ if TYPE_CHECKING:
 # The rules of every agent, which a workspace's AGENTS.md has in full.
 RULES = "lib/epicycle/rules.md"
 MARKER = "<!-- epicycle:workspace -->"
-IMPORT = re.compile(r" {0,3}@(?:\./)?AGENTS\.md\s*")
+# An import, at the start of a line or after a blank. A line that is indented or quoted
+# may be code, so it counts as none: a missed import loads a file twice,
+# a wrong one leaves the agents without its rules.
+IMPORT = re.compile(r"^(?:[^\s>].*[ \t])?@(?:\./)?AGENTS\.md(?!\S)", re.MULTILINE)
+# A code span or an HTML comment, whose import Claude Code does not follow.
+UNREAD = re.compile(r"(`+)[^\n]*?\1|<!--.*?(?:-->|\Z)", re.DOTALL)
 AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
 # How the kit's guard hook opens in each release: `epc sync` finds a hook of another form by it.
@@ -104,14 +109,17 @@ from epicycle import agent  # noqa: E402
 
 sys.exit(agent.gh(sys.argv[1:], __file__))
 """
-# Required Claude permissions: ask before edits to .epicycle/, the kit config, each repo's config
-# in every checkout, the agent settings and the gh shim. An Edit rule covers every edit tool.
+# Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
+# CLAUDE.md, which hold the rules, the kit config, each repo's config in every checkout,
+# the agent settings and the gh shim. An Edit rule covers every edit tool.
 # And before the command that adds a repo, whose setup, hooks and agent instructions run here.
 ASK = (
     *(
         f"Edit({path})"
         for path in (
             "/.epicycle/**",
+            f"/{AGENTS_MD}",
+            f"/{CLAUDE_MD}",
             "/epicycle.json",
             "/**/epicycle.json",
             "/.claude/settings.json",
@@ -177,7 +185,8 @@ def read_lines(path: Path) -> list[str]:
 
 
 def imports_agents_md(lines: list[str]) -> bool:
-    return any(IMPORT.fullmatch(lines[index]) for index in body.unfenced(lines))
+    text = "\n".join(lines[index].rstrip("\r\n") for index in body.unfenced(lines))
+    return bool(IMPORT.search(UNREAD.sub("`", text)))
 
 
 def guides(primary: Path) -> list[Path]:

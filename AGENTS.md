@@ -111,7 +111,7 @@ a program parses the prose (an agent's front matter, a template);
 the test checks the prose against the program
 (each `epc` command and option a skill names, the role table's sizes).
 A review reads every other sentence of kit prose.
-A test builds a throwaway repository from `tests/fixtures/` where the test needs a repository.
+A test that needs a repository builds a throwaway one.
 
 ## Commits
 

@@ -1050,7 +1050,6 @@ def recorded(
             if rounds
             else {
                 "size": next(size for size in SIZES if size in {size for size, _ in outputs}),
-                "reviewers": len(outputs),
             }
         ),
         "findings": [
