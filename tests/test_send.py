@@ -457,13 +457,10 @@ class ReadyTest(ReadyCase):
 
     def test_a_message_without_the_mark_of_a_breaking_commit_refuses(self) -> None:
         (self.feature / "epicycle.json").write_text('{"check": "true"}')
-        gone = "BREAKING CHANGE: the field goes."
-        sha = self.work(message=f"feat!: drop the field\n\n{gone}\n\nTask: #12.1")
+        sha = self.work(message="feat!: drop the field\n\nTask: #12.1")
         self.pass_gates(sha)
         self.assert_refused("lacks `!`", sha[:12])
-        self.write(f"feat!: drop the field\n\n{gone}\nTask: #12.1")
-        self.assert_refused("the trailer `Task: #12.1`", "run `epc issue edit 12 ")
-        self.write(f"feat!: drop the field\n\n{gone}")
+        self.write("feat!: drop the field")
         self.ready()
         self.assertIsNotNone(self.asked())
 
@@ -472,7 +469,7 @@ class ReadyTest(ReadyCase):
         self.assertNotEqual(text, self.text())
         self.host.edit(REPO, 12, body=text)
         self.host.review_record(REPO, 12, self.head(), review="#12.1")
-        self.write("feat!: a feature\n\nBREAKING CHANGE: the field goes.")
+        self.write("feat!: a feature")
         self.assert_refused("one reviewer read the breaking", "run `epc review record 12 ")
 
     def test_an_upstream_pr_with_the_features_files_takes_the_item_away_until_a_new_commit(

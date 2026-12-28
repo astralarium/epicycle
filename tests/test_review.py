@@ -2675,10 +2675,9 @@ class OneTaskTest(ReadyCase):
         self.assertIn(later[:12], self.ready_refused())
 
     def finish_breaking(self, reviewers: int, marked: bool = True) -> None:
-        gone = "BREAKING CHANGE: the field goes."
-        message = f"feat!: drop the field\n\n{gone}" if marked else "feat: drop the field"
+        message = "feat!: drop the field" if marked else "feat: drop the field"
         self.finish_reviewed_task("2", message, reviewers)
-        self.host.edit(REPO, 13, title="feat!: a feature", body=f"- Closes #12\n\n{gone}\n")
+        self.host.edit(REPO, 13, title="feat!: a feature")
         self.checked()
 
     def test_a_breaking_one_task_feature_one_reviewer_read_is_refused_until_a_feature_round(
@@ -2708,9 +2707,8 @@ class OneTaskTest(ReadyCase):
         self.epc("review", "record", "repo#12.2", *outputs)
         self.commit(checkout, "fix: x", name="fix.txt")
         self.epc("review", "record", "repo#12.2", "--md", self.file("c", CLEAN))
-        self.epc("task", "finish", "repo#12.2", "-m", "feat!: x\n\nBREAKING CHANGE: it goes.")
-        text = "- Closes #12\n\nBREAKING CHANGE: it goes.\n"
-        self.host.edit(REPO, 13, title="feat!: a feature", body=text)
+        self.epc("task", "finish", "repo#12.2", "-m", "feat!: x")
+        self.host.edit(REPO, 13, title="feat!: a feature")
         self.checked()
         self.ready()
 

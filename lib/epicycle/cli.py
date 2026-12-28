@@ -51,10 +51,12 @@ Setup changes nothing: run it again after each step.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Build an empty workspace."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
-A rerun keeps them.
+A rerun keeps them and runs `checkout.setup` in every repo of the workspace.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
-CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
+CONVERT = """Convert the checkout holding a path in place, or gather several into --dir.
+A rerun on a workspace runs `checkout.setup` in every repo."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
+A rerun keeps them and runs their `checkout.setup` again.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 --fork makes the user's fork where none exists,
 gives a listed upstream or fork both remotes,
@@ -101,6 +103,7 @@ In an agent session, and without a terminal or --yes, it changes nothing on the 
 The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch that start or take began in this workspace resumes.
+One checked out in its folder `<branch>/<repo>` becomes a feature there.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"
@@ -299,8 +302,7 @@ its issue's Needs attention gets `Ready once #<n> merges`,
 and epc autopilot marks the PR after the merge.
 Ready refuses
 for a draft in a repo holding epicycle.json, a title that with ` (#<n>)` is no commit header,
-there, a title without `!` where a commit of the feature or the description is breaking,
-there, a breaking change without `BREAKING CHANGE:` text in the description,
+there, a title without `!` where a commit of the feature is breaking,
 there, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own merged PR,
 a base besides the default without an open PR,
@@ -311,7 +313,7 @@ a task of it waiting for another repo's open issue, unless that issue's tasks wa
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
-a head lacking the commit that merged a PR whose commits it holds,
+a head lacking the commit that a squash or a rebase made of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
@@ -735,7 +737,7 @@ def parser() -> Root:
         "convert",
         "Convert a checkout, or several, into a workspace",
         CONVERT,
-        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run, a.worktrees),
+        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run),
     )
     command.argument(
         "paths",
@@ -744,9 +746,6 @@ def parser() -> Root:
         help="a path in a checkout, with its repo's name; default: here",
     )
     command.argument("--dir", metavar="<dir>", help="the workspace's folder for several checkouts")
-    command.argument(
-        "--worktrees", action="store_true", help="move linked worktrees in as features"
-    )
     command.argument(
         "--dry-run", action="store_true", help="print the plan, each refusal with its fix"
     )

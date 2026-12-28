@@ -321,6 +321,8 @@ and one naming the settings its token cannot read; the lines leave its result un
 PRs merge by any method: squash, rebase or merge commit;
 GitHub refuses a rebase where its result would differ from a merge,
 such as for a branch that resolved a conflict with its base.
+A branch ends with its merge, and new work takes a new branch:
+a branch that merges again and again, such as `develop`, is not supported.
 
 | Setting | Why |
 | -- | -- |
@@ -460,38 +462,32 @@ Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Act
 gh workflow run release            # add -f major=true for the next major (v1.0.0 from 0.x)
 ```
 
-Its jobs run in this order; `lib/epicycle/release.py` holds their steps:
+Its jobs run in this order; `.github/release.py` holds the steps of `build`:
 
 1. `check` runs `./check --full` on `main` through the check workflow.
-2. `build` tags `main` as the next `vMAJOR.MINOR.PATCH` in its own clone and builds two wheels:
+2. `build` picks the next `vMAJOR.MINOR.PATCH` and builds two wheels of `main`:
    the release's, `epicycle-<version>-py3-none-any.whl`, in the artifact `dist`,
    and the same kit as `<version>rc<run number>` in the artifact `trial`, which is never published.
    It installs the release's wheel, checks what `epc --version` prints,
    makes a workspace with it, and commits there against a failing check.
-   The run's page then shows both versions and the message of the tag.
+   The run's page then shows both versions, how to try the wheel
+   and a link to the changes since the last release.
 3. `tag` waits for your approval, which the environment `release` asks.
-   It then makes the tag again, refuses where the tag or its message differs from the build's,
-   and pushes it with `RELEASE_KEY`.
+   It then pushes the tag with `RELEASE_KEY`, and runs none of the repo's code.
+   It refuses where another run released since the build,
+   and a tag that stands on another commit.
 4. `publish` sends the wheel in `dist`, and no source archive,
    through PyPI trusted publishing, from the environment `pypi`.
+5. `notes` makes the GitHub release, with GitHub's generated notes since the release below it.
 
 An installed `epc` reads its release from the package's metadata.
-The commits since the previous tag pick the bump,
-each read as the title and description of the PR merged as it, its fenced blocks left out.
-A commit that no PR merged gives its own message.
-Where the released commit holds `releases/<tag>.md`, its text is the tag message,
-the release's notes; an empty file is refused.
-Else the tag message holds each `BREAKING CHANGE:` footer,
-and the title of a breaking change without a readable one.
-A footer opening with `none` is left out.
-A release refuses where a PR it needs goes unread.
+Merge this repo's PRs by squash, with the PR's title:
+the titles of the commits since the last tag give the version,
+a `!` raises the major, or the minor below 1.0, a `feat` the minor, and anything else the patch.
 
 From v0.2.0 on, a release still reads a field of `epicycle.json` that it drops or renames,
 until the next minor release:
 all repos meet a new release at once, and an unknown field stops every commit.
-
-The bump rules and what it refuses:
-`release`, `changes` and `next_version` in `lib/epicycle/release.py`.
 
 ### Try the wheel
 
@@ -518,9 +514,9 @@ GitHub fails a run that waits 30 days, and a waiting run holds back the next one
 ### When a job fails
 
 - `check` or `build`: there is no tag. Fix the cause on `main` and start another run.
-- `build` or `tag`, where a PR went unread: do what the job's last line says.
-- `tag`, where its tag or message differs from the build's: start another run.
-- `tag` for another reason, or `publish`: choose "Re-run failed jobs",
+- `tag`, where the tag stands on another commit or another run released since the build:
+  start another run.
+- `tag` for another reason, `publish` or `notes`: choose "Re-run failed jobs",
   which sends the same wheel, up to 30 days after the run started.
   A re-run of `tag` asks for your approval again.
 

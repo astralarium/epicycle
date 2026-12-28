@@ -28,7 +28,7 @@ MODEL_NAME = re.compile(
     re.IGNORECASE,
 )
 # The `lib/` modules run as commands: their docstrings hold a Usage and an Environment too.
-COMMAND_MODULES = {"check.py", "release.py"}
+COMMAND_MODULES = {"check.py"}
 
 
 def load_lint() -> types.ModuleType:

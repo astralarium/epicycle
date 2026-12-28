@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -211,10 +211,11 @@ def write_hooks(workspace: layout.Workspace) -> list[str]:
     return failed
 
 
-def finish(root: str | Path) -> int:
+def finish(root: str | Path, repos: Collection[str]) -> int:
     """Completes the workspace at root around its primary checkouts:
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
-    then runs each present primary's setup and makes origin gh's default repo;
+    makes origin gh's default repo in each present primary,
+    and runs the setup of those in repos;
     a failing setup raises Failure once every setup has run."""
     workspace = config.load_workspace(Path(root).resolve())
     if config.read_object(workspace.root).get(config.USER.name) is None:
@@ -228,7 +229,8 @@ def finish(root: str | Path) -> int:
     harness.write(workspace.root)
     for repo, primary in primaries.items():
         try:
-            setup(workspace, repo, primary)
+            if repo in repos:
+                setup(workspace, repo, primary)
         except Failure as error:
             failed.append(str(error))
         try:
@@ -321,7 +323,7 @@ def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
     if not write_config(root, {}):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
     print(f"epc: wrote {root / CONFIG}")
-    return finish(root)
+    return finish(root, [])
 
 
 def clone(
@@ -375,7 +377,7 @@ def clone(
             )
             url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
             listed_repo(workspace, found.name, url, cwd, root)
-        return finish(root)
+        return finish(root, workspace.repos)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise Failure(
             f"{root} exists and is no empty folder; move it aside or name another with --dir"
@@ -403,7 +405,7 @@ def clone(
             f"`epc repo add {'--fork ' if fork else ''}{' '.join(found)}` in {root}"
         )
     print(f"epc: wrote {root / CONFIG}")
-    return finish(root)
+    return finish(root, added)
 
 
 def listed_repo(
@@ -555,15 +557,9 @@ def check_listed(
         raise Failure(f"{primary} exists and holds no checkout")
 
 
-def folder_clash(
-    root: Path,
-    branch: str,
-    folders: Iterable[str],
-    leaves: Callable[[Path], bool] = lambda _: False,
-) -> tuple[str, bool] | None:
-    """(what branch's folder under root clashes with, whether that is a path on disk), or None.
-    folders are the other branch folders.
-    leaves tells whether the command moves a path away, which is then no clash."""
+def folder_clash(root: Path, branch: str, folders: Iterable[str]) -> str | None:
+    """What branch's folder under root clashes with, or None.
+    folders are the other branch folders."""
     parts = branch.split("/")
     for other in sorted(set(folders) - {branch}):
         differing = next(
@@ -571,23 +567,21 @@ def folder_clash(
         )
         # No differing part: one folder holds the other.
         if differing is None or differing[0].lower() == differing[1].lower():
-            return f"the folder of the branch {other}", False
+            return f"the folder of the branch {other}"
     path = root
     for part in parts:
         path /= part
-        if leaves(path):
-            continue
         # Behind a symlink the worktree would sit outside its place, or outside the workspace.
         if path.is_symlink():
-            return f"the symlink {path}", True
+            return f"the symlink {path}"
         if not path.exists():
             break
         if not path.is_dir():
-            return f"the file {path}", True
+            return f"the file {path}"
         if (path / ".git").exists():
-            return f"the checkout {path}", True
+            return f"the checkout {path}"
         if is_bare(path):
-            return f"the bare repo {path}", True
+            return f"the bare repo {path}"
     return None
 
 
@@ -624,23 +618,86 @@ def start_command(primary: str | Path, branch: str, start: str) -> str:
     return f"git -C {shlex.quote(str(primary))} config {key} {start}"
 
 
+def hosted(checkout: str | Path) -> bool:
+    """Whether a provider serves the origin of checkout, where a feature takes an issue."""
+    from . import provider
+
+    return provider.provider(provider.origin_url(checkout))[0] is not None
+
+
+def feature_starts(
+    root: Path, branch: str, checkouts: Mapping[str, str | Path], named: str | None = None
+) -> list[str]:
+    """The `epc feature start` commands for branch in the workspace at root, for any folder:
+    the repos whose feature issue is still to open take --title, in a command of their own.
+    checkouts: what --repo names -> a checkout to read; "" in a workspace of one repo.
+    named: what the commands call branch, where a step before them renames it."""
+    from . import tracking
+
+    out = []
+    for title in (tracking.UNTITLED.flags(), []):
+        repos = [
+            repo
+            for repo, at in checkouts.items()
+            if bool(title) == (hosted(at) and branch_config(at, branch, config.START_KEY) is None)
+        ]
+        if repos:
+            flag = ["--repo", ",".join(repos)] if any(repos) else []
+            words = ["epc", "feature", "start", named or branch, *flag, *title]
+            out.append(f"cd {shlex.quote(str(root))} && {tracking.quoted(words)}")
+    return out
+
+
+def switch_steps(checkout: str | Path, primary: Path, default: str) -> list[str]:
+    """The commands that put the primary checkout at primary, read in checkout, on default,
+    origin's default branch; git switches to no branch that another worktree holds."""
+    from . import worktree  # worktree imports this module
+
+    at = f"git -C {shlex.quote(str(primary))} switch"
+    if not has_ref(checkout, f"refs/heads/{default}"):
+        return [f"{at} --track {shlex.quote(f'origin/{default}')}"]
+    steps = [f"{at} {shlex.quote(default)}"]
+    held = worktree.checked_out(checkout, default)
+    if held:
+        # A worktree inside checkout goes along to primary.
+        inside = Path(checkout) in Path(held).parents
+        held = primary / Path(held).relative_to(checkout) if inside else held
+        steps.insert(0, f"git -C {shlex.quote(str(held))} switch --detach")
+    return steps
+
+
 def work_branch_line(
     checkout: str | Path, primary: Path, repo: str | None, default: str | None
 ) -> str | None:
     """The user's steps that move the work branch of the primary checkout at primary,
-    read in checkout, to its own folder; None for no work branch and for one that takes no folder.
+    read in checkout, to its own folder; None for no work branch,
+    and for main, which may be a former default branch or hold releases.
     repo: what --repo names, in a workspace of several repos.
     default: origin's default branch."""
+    from . import feature  # feature imports this module
+    from . import tracking
+
     held = work_branch(checkout, default)
-    if default is None or held is None or held.split("/")[0].lower() == layout.PRIMARY:
+    if default is None or held is None or held.lower() == layout.PRIMARY:
         return None
-    add = ["epc", "feature", "start", held, *(["--repo", repo] if repo else [])]
-    commands = [f"git -C {shlex.quote(str(primary))} switch {shlex.quote(default)}"]
+    at = f"git -C {shlex.quote(str(primary))}"
+    named, commands = held, []
+    try:
+        feature.check_startable(held, hosted(checkout))
+    except (Failure, layout.LayoutError):
+        named = tracking.Placeholder("<type>/<slug>")
+        # Else the new name tracks origin's branch of the old one until its first push.
+        if branch_config(checkout, held, "merge") is not None:
+            commands.append(f"{at} branch --unset-upstream {shlex.quote(held)}")
+        commands.append(f"{at} branch -m {shlex.quote(held)} {named}")
     if branch_config(checkout, held, config.START_KEY) is None:
         head = f"refs/heads/{held}"
         start = start_commit(checkout, head, f"refs/remotes/origin/{default}")
-        commands.append(start_command(primary, held, start))
-    steps = ", then ".join(f"`{command}`" for command in [*commands, shlex.join(add)])
+        commands.append(start_command(primary, named, start))
+    # Once the switch is made no command prints these steps again: what start needs comes before it.
+    commands += switch_steps(checkout, primary, default)
+    commands += feature_starts(primary.parent.parent, held, {repo or "": checkout}, named)
+    steps = ", then ".join(f"`{command}`" for command in commands)
     return f"{primary} is on {held}, not {default}; the user commits any changes, then runs {steps}"
 
 
@@ -1064,7 +1121,7 @@ def repo_add(
         print(f"epc: added {', '.join(added)} to {root / CONFIG}")
     failed = []
     try:
-        finish(root)
+        finish(root, [*listed, *added])
     except (Failure, config.ConfigError, layout.LayoutError) as error:
         failed.append(str(error))
     from . import worktree  # worktree imports this module

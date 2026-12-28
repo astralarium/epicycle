@@ -1300,6 +1300,38 @@ class SquashedParentStepTest(StepsCase):
             self.assertEqual(self.commands([line]), ["epc feature merge feat/x"])
             self.assertIn("lines.txt", line)
 
+    def test_epc_next_names_the_merge_of_main_that_a_squashed_pr_brought_commits_of(self) -> None:
+        self.host.git_remote("owner/repo", self.origin())
+        checkout, _ = self.make("feat/x", 12, pull=13)
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
+        self.commit(scratch, "feat: main", name="main.txt")
+        git("push", "-q", "origin", "main", cwd=scratch)
+        git("checkout", "-q", "-b", "feat/z", cwd=scratch)
+        self.commit(scratch, "feat: z", name="z.txt")
+        git("push", "-q", "origin", "feat/z", cwd=scratch)
+        sha = git("rev-parse", "HEAD", cwd=scratch)
+        git("checkout", "-q", "feat/x", cwd=scratch)
+        squash = land(git, scratch, sha, "squash", "feat: z (#11)")
+        git("push", "-q", "origin", "feat/x", cwd=scratch)
+        git("fetch", "-q", "origin", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/main", cwd=self.primary)
+        git("merge", "-q", "--ff-only", "origin/feat/x", cwd=checkout)
+        self.host.pulls["owner/repo"][13]["head"]["sha"] = squash
+        self.host.commit("owner/repo", squash, "2026-01-01T00:00:00Z")
+        self.host.pull(
+            "owner/repo",
+            11,
+            "alice",
+            base="feat/x",
+            head="feat/z",
+            merged=True,
+            sha=sha,
+            merge_commit=squash,
+        )
+        self.host.stamp("owner/repo", 11, "2999-01-01T00:00:00Z")
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
+
     def test_steps_due_raises_unread_where_a_squashed_parents_head_goes_unfetched(self) -> None:
         self.squashed()
         self.host.pulls["owner/repo"][11]["head"]["sha"] = "ab" * 20

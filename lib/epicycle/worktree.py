@@ -353,7 +353,8 @@ def task_peers(ws: layout.Workspace, feature: str, task: str, repos: Iterable[st
 
 
 def check_folder(ws: layout.Workspace, branch: str) -> None:
-    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses."""
+    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses.
+    Where the branch's own worktree is what clashes, the refusal is check_moved's."""
     another = "name the feature another branch"
     try:
         layout.folder(ws, branch)
@@ -362,7 +363,12 @@ def check_folder(ws: layout.Workspace, branch: str) -> None:
     folders = [found.folder for found in layout.checkouts(ws) if found.folder is not None]
     found = workspace.folder_clash(ws.root, branch, folders)
     if found:
-        raise Failure(f"the folder of {branch} clashes with {found[0]}; {another}")
+        for repo in ws.repos:
+            at = layout.path(ws, repo, branch)
+            held = held_elsewhere(layout.path(ws, repo), branch, at)
+            if held and around(held, at):
+                check_moved(ws, repo, branch)
+        raise Failure(f"the folder of {branch} clashes with {found}; {another}")
 
 
 def check_branch(branch: str, primary: Path) -> None:
@@ -447,6 +453,13 @@ def relock(target: Path, reason: str) -> None:
     os.replace(admin / "locked.new", admin / "locked")
 
 
+def user_locked(target: Path) -> bool:
+    """Whether git holds the worktree at target locked, and not by epc."""
+    admin = layout.gitdir_of(target)
+    assert admin is not None
+    return layout.Record(admin, target, target).user_locked
+
+
 def adding(target: Path) -> str | None:
     """Names the live process, other than this one, that is still adding the worktree at target;
     None for no such process."""
@@ -481,7 +494,7 @@ def unfinished(primary: Path, target: Path) -> bool:
 
 def create(plan: Plan) -> None:
     """Adds plan's worktree, or takes the peer or unfinished worktree at its target,
-    locked as unfinished.
+    locked as unfinished; a lock of the user's stays in its place.
     The branch's config comes first: a rerun takes an existing branch as it is.
     It holds what --track would write inside git's longer command,
     which leaves the branch half made where another process holds the config's lock."""
@@ -492,7 +505,8 @@ def create(plan: Plan) -> None:
     if plan.branch is not None and plan.start is not None:
         branch = [plan.branch, plan.start]
     if plan.held:
-        relock(plan.target, reason)
+        if not user_locked(plan.target):
+            relock(plan.target, reason)
         if plan.branch is not None and is_peer(plan.target):
             made = ["--no-track", "-c", *branch] if branch else [plan.branch]
             git("switch", "-q", *made, cwd=plan.target)
@@ -584,7 +598,9 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
             relock(plan.target, layout.PEER_LOCK)
     else:
         for plan in plans:
-            if plan.branch not in (None, task_branch(base or "", MERGE_TASK)):
+            if plan.branch in (None, task_branch(base or "", MERGE_TASK)):
+                continue
+            if not user_locked(plan.target):
                 git("worktree", "unlock", str(plan.target), cwd=plan.primary)
     return failed
 
@@ -690,9 +706,44 @@ def switch_by_user(at: str | Path, branch: str) -> str:
     return f"the user runs `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
 
 
+def move_commands(primary: Path, held: str | Path, at: Path) -> list[str]:
+    """The commands that move the linked worktree of primary at held to at, which is free
+    once held has moved: git moves no folder into itself, so one around at first makes way."""
+    move, steps = f"git -C {shlex.quote(str(primary))} worktree move", []
+    if around(held, at):
+        beside = (Path(f"{held}-{number}") for number in itertools.count(1))
+        parked = next(path for path in beside if not os.path.lexists(path))
+        steps.append(f"{move} {shlex.quote(str(held))} {shlex.quote(str(parked))}")
+        held = parked
+    return [
+        *steps,
+        f"mkdir -p {shlex.quote(str(at.parent))}",
+        f"{move} {shlex.quote(str(held))} {shlex.quote(str(at))}",
+    ]
+
+
+def around(folder: str | Path, at: Path) -> bool:
+    return any(workspace.same_path(folder, parent) for parent in at.parents)
+
+
+def immovable(admin: Path, held: str | Path, at: Path, trees: Iterable[Path]) -> str | None:
+    """Why the linked worktree at held, whose git dir is admin, cannot move to at, else None.
+    A lock is no reason here: git's own refusal names the way on.
+    trees: the linked worktrees of all repos. git moves one with another inside it,
+    or into another, and loses the inner one with the next move."""
+    if (admin / "modules").is_dir():
+        return "it holds submodules, and git moves no such worktree"
+    for tree in trees:
+        if around(held, tree):
+            return f"it holds the worktree {tree}"
+        if around(tree, at) and not workspace.same_path(tree, held):
+            return f"the worktree {tree} is in the way of {at}"
+    return None
+
+
 def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
     """Refuses a feature git records in a linked worktree outside its folder,
-    naming the command for that worktree."""
+    naming the commands for that worktree."""
     at = layout.path(ws, repo, feature)
     held = held_elsewhere(layout.path(ws, repo), feature, at)
     if not held:
@@ -706,9 +757,15 @@ def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
         raise Failure(
             f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
         )
-    raise Failure(
-        f"{feature} of {repo} has its worktree at {held}, not {at}; run `epc convert --worktrees`"
-    )
+    has = f"{feature} of {repo} has its worktree at {held}, not {at}"
+    admin = layout.gitdir_of(real)
+    trees = [r.path for name in ws.repos for r in layout.records(ws, name) if not r.gone]
+    why = immovable(admin, held, at, trees) if admin else None
+    if why:
+        raise Failure(f"{has}, and it stays there: {why}")
+    moves = run_steps(move_commands(layout.path(ws, repo), held, at))
+    free = os.path.lexists(at) and not around(held, at)
+    raise Failure(f"{has}; {'move what is there away, then ' if free else ''}run {moves}")
 
 
 def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: str) -> None:
@@ -2249,12 +2306,19 @@ def single_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -
     return {commit: parent for commit, parent in single.items() if commit not in unheld}
 
 
-def commits_past(primary: Path, heads: Sequence[str], ref: str) -> dict[str, set[str]]:
-    """head -> the commits it holds that ref lacks."""
+def commits_past(
+    primary: Path, heads: Sequence[str], ref: str, merges: Sequence[tuple[str, str]] = ()
+) -> dict[str, set[str]]:
+    """head -> the commits it holds that ref lacks, for each of heads.
+    merges: (a commit, the one of heads it merged), whose commits a holder of the commit holds too.
+    """
     if not heads:
         return {}
     lines = git("rev-list", "--parents", *heads, "--not", ref, cwd=primary).splitlines()
     parents = {commit: rest for commit, *rest in map(str.split, lines)}
+    for commit, head in merges:
+        if commit in parents:
+            parents[commit].append(head)
     past = {}
     for head in heads:
         past[head], ahead = set(), [head]
@@ -2312,9 +2376,7 @@ class Graft(NamedTuple):
 
     commit: str
     parents: list[str]  # to read the commit with: its own, then the PR's head or the commit sent
-    # The commits past the default branch that the PR and the sides hold; none for a send.
-    shared: set[str]
-    pull: provider.Details | None  # None for a send
+    before: str  # the commit that the PR's own follow on its base; empty for a send
 
 
 def fetch_heads(
@@ -2339,39 +2401,54 @@ def fetch_head(ws: layout.Workspace, repo: str, pull: provider.Details) -> None:
 
 
 def grafts(ws: layout.Workspace, repo: str, *sides: str) -> list[Graft]:
-    """Each PR squashed or rebased into the default branch that a merge of sides must know:
-    a side holds the PR's last commit there, and the PR's head shares a commit with sides.
+    """The PRs squashed or rebased into their base that a merge of sides must know:
+    sides hold, past the default branch, the PR's last commit on its base or a commit of its head.
+    A side that holds that last commit counts as holding the head's commits,
+    as after a merge commit.
     With an upstream, also what sent_grafts gives.
     Fetches such a head the primary lacks, raising Unread where that fails.
     A side naming no commit is left out.
     None where merged_of finds no merged PRs to read. Raises HostError and Failure."""
     primary = layout.path(ws, repo)
-    held = [side for side in sides if has_commit(primary, side)]
-    merged = merged_of(ws, repo) if held else None
+    known = [side for side in sides if has_commit(primary, side)]
+    merged = merged_of(ws, repo) if known else None
     if merged is None:
         return []
     ref = merged.ref
-    outside = commit_times(primary, *held, "--not", ref)
-    if not outside:
-        return []
-    pulls = [
-        pull
-        for pull in merged.pulls(primary, min(outside.values()))
-        if pull.base == merged.default and pull.merge_commit_sha not in ("", pull.sha)
+    held = commit_times(primary, *known, "--not", ref)
+    pulls: list[provider.Details] = []
+    taken: list[provider.Details] = []
+    while held:
+        # A PR's head may hold older commits than the sides do, so read again from the oldest.
+        pulls = [
+            pull
+            for pull in merged.pulls(primary, min(held.values()))
+            if pull.merge_commit_sha not in ("", pull.sha)
+        ]
+        new = [pull for pull in pulls if pull.merge_commit_sha in held and pull not in taken]
+        if not new:
+            break
+        fetch_heads(primary, repo, new)
+        held |= commit_times(primary, *(pull.sha for pull in new), "--not", ref)
+        taken += new
+    found: list[tuple[provider.Details, str]] = []
+    left, fresh = pulls, known
+    # After a squash of a feature, only its PR's head holds the commits of the PRs merged into it.
+    while fresh:
+        parents = single_parents(primary, [pull.merge_commit_sha for pull in left], fresh)
+        new = [pull for pull in left if pull.merge_commit_sha in parents]
+        fetch_heads(primary, repo, new)
+        found += [(pull, parents[pull.merge_commit_sha]) for pull in new]
+        left = [pull for pull in left if pull not in new]
+        fresh = [pull.sha for pull in new]
+    merges = [(pull.merge_commit_sha, pull.sha) for pull, _ in found]
+    past = commits_past(primary, [head for _, head in merges], ref, merges)
+    out = [
+        Graft(pull.merge_commit_sha, [parent, pull.sha], parent)
+        for pull, parent in found
+        if held.keys() & {pull.merge_commit_sha, *past[pull.sha]}
     ]
-    parents = single_parents(primary, [pull.merge_commit_sha for pull in pulls], held)
-    found = [
-        (pull, parents[pull.merge_commit_sha]) for pull in pulls if pull.merge_commit_sha in parents
-    ]
-    heads = [pull.sha for pull, _ in found]
-    fetch_heads(primary, repo, [pull for pull, _ in found])
-    past = commits_past(primary, heads, ref)
-    out = []
-    for pull, parent in found:
-        shared = outside.keys() & past[pull.sha]
-        if shared:
-            out.append(Graft(pull.merge_commit_sha, [parent, pull.sha], shared, pull))
-    return out + sent_grafts(ws, repo, merged, held, set(outside))
+    return out + sent_grafts(ws, repo, merged, known, set(held))
 
 
 def records(primary: Path, *held: str) -> dict[str, str]:
@@ -2535,9 +2612,7 @@ def sent_grafts(
 
     def add(pairs: Sequence[tuple[str, str]]) -> None:
         parents.update(known_parents(primary, [send for send, _ in pairs]))
-        out.update(
-            (send, Graft(send, [*parents[send], commit], set(), None)) for send, commit in pairs
-        )
+        out.update((send, Graft(send, [*parents[send], commit], "")) for send, commit in pairs)
 
     for branch, head in heads.items():
         tip = tips.get(branch)
@@ -2553,14 +2628,13 @@ def sent_grafts(
         end, ref = sent_range(primary, pull, head)
         last = sent_into(primary, head, pull, merged.ref)
         brought = commits_past(primary, [pull.sha, *([last] if last else [])], merged.ref)
-        shared = outside & set().union(*brought.values())
-        if not shared:
+        if outside.isdisjoint(set().union(*brought.values())):
             continue
         add(sends(primary, end, pull.sha, ref))
         own = out[merge].parents if merge in out else known_parents(primary, [merge])[merge]
         if len(own) == 1 and merge != pull.sha:
             own = [*own, pull.sha]
-        out[merge] = Graft(merge, own, shared, pull)
+        out[merge] = Graft(merge, own, ref)
     return list(out.values())
 
 
@@ -2692,11 +2766,15 @@ def replacing(primary: Path, known: list[Graft]) -> Generator[dict[str, str]]:
     folder = f"{GRAFTS}{os.getpid()}-{next(REPLACINGS)}/"
     env = {"GIT_REPLACE_REF_BASE": folder}
     try:
+        parents: dict[str, list[str]] = {}
         for graft in known:
-            args = ["--graft", graft.commit, *graft.parents]
-            shown("replace", "-f", *args, cwd=primary, echo=False, env=env)
+            # Two PRs may share one merge commit: it takes both heads.
+            named = parents.setdefault(graft.commit, [])
+            named += [parent for parent in graft.parents if parent not in named]
+        for commit, named in parents.items():
+            shown("replace", "-f", "--graft", commit, *named, cwd=primary, echo=False, env=env)
         first = git("rev-list", "--parents", "-n", "1", known[0].commit, cwd=primary, env=env)
-        if first.split()[1:] != known[0].parents:
+        if first.split()[1:] != parents[known[0].commit]:
             raise Failure(
                 f"git reads no replacement in {primary}; unset GIT_NO_REPLACE_OBJECTS and "
                 "core.useReplaceRefs"
@@ -2722,18 +2800,28 @@ def stale(ws: layout.Workspace, repo: str, pull: provider.Details) -> bool:
 
 def lacked_grafts(ws: layout.Workspace, repo: str, pull: provider.Details) -> list[str]:
     """The grafted commits the base of pull holds and its head lacks,
-    each of a PR whose commits the head holds. None where the primary lacks the head or base.
+    each of a PR that brought the base a commit the head holds.
+    None where the primary lacks the head or base.
     Raises HostError and Failure."""
     primary = layout.path(ws, repo)
     base = host_base(primary, pull.base)
     if not (has_commit(primary, pull.sha) and has_ref(primary, base)):
         return []
-    return [
-        commit
-        for commit, _, shared, _ in grafts(ws, repo, pull.sha, base)
-        if is_ancestor(primary, commit, base)
-        and not is_ancestor(primary, commit, pull.sha)
-        # A shared commit the head holds.
-        and shared
-        and shared - set(git("rev-list", *shared, "--not", pull.sha, cwd=primary).split())
+    known = grafts(ws, repo, pull.sha, base)
+    lacked = [
+        graft
+        for graft in known
+        if graft.before
+        and is_ancestor(primary, graft.commit, base)
+        and not is_ancestor(primary, graft.commit, pull.sha)
     ]
+    if not lacked:
+        return []
+    # Read as merges, so that no PR counts as bringing what an earlier one brought.
+    with replacing(primary, known) as env:
+
+        def brought(graft: Graft, *others: str) -> str:
+            args = (graft.commit, "--not", graft.before, *others)
+            return git("rev-list", *args, cwd=primary, env=env)
+
+        return [graft.commit for graft in lacked if brought(graft) != brought(graft, pull.sha)]
