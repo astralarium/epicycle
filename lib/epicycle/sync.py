@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import agent
 from . import config
+from . import environment
 from . import epic
 from . import harness
 from . import hooks
@@ -25,6 +26,7 @@ from . import items
 from . import launcher
 from . import layout
 from . import provider
+from . import style
 from . import tracking
 from . import workspace
 from . import worktree
@@ -51,6 +53,11 @@ WORK_NUMBER = re.compile(r"[1-9][0-9]*")
 # <ws>/.notes/.closed/<date> holds the working files moved on that day, for this many days.
 CLOSED = ".closed"
 CLOSED_DAYS = 30
+NO_HOOKS = (
+    "epc: the kit's hooks do not run in this session; ask the user to put "
+    "`epc agent settings > ~/.claude/settings.json` in the environment's setup script "
+    "and to start a new session"
+)
 
 
 def shared_records(primary: Path) -> Iterator[tuple[Path, Path, Path]]:
@@ -991,6 +998,9 @@ def sync(cwd: str | Path | None = None) -> int:
     refuse_shared(ws)
     sessions = {}
     updated = update_own_code(ws, sessions)
+    # The start hook sets EPICYCLE_AGENT.
+    if environment.REMOTE_SESSION.read() and not environment.AGENT.read().strip():
+        style.say(NO_HOOKS, style.NEEDS)
     failed = clone_missing(ws)
     failed += workspace.write_hooks(ws)
     primaries = present_primaries(ws)

@@ -88,7 +88,7 @@ BYTECODE = "__pycache__"
 GH_SHIM = ".claude/shims/gh"
 # The gh shim loads epicycle.agent from the kit's lib, {lib}, relative to the workspace root.
 GH_SHIM_TEXT = """#!/usr/bin/env python3
-# Written by epc: runs the next gh on PATH with the token of the agents' app for the command's repo.
+# Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
 import sys
 from pathlib import Path
 
@@ -244,6 +244,8 @@ SESSION_HOOKS = (
     ("SessionStart", COMPACT_HOOK, "compact"),
     ("PreCompact", COMPACTING_HOOK, None),
 )
+# Claude Code's setting that keeps its own lines out of commits and PRs.
+NO_ATTRIBUTION = {"commit": "", "pr": "", "sessionUrl": False}
 
 
 def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) -> T:
@@ -254,10 +256,9 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
     return value
 
 
-def with_guard(data: dict[str, Any], excludes: list[str]) -> dict[str, Any]:
+def with_hooks(data: dict[str, Any]) -> dict[str, Any]:
     """data, Claude's settings object, with the guard hook beside the user's hooks,
-    in place of the kit's guard hooks of another form,
-    with the session hooks, the ask entries and the claudeMdExcludes of excludes."""
+    in place of the kit's guard hooks of another form, and with the session hooks."""
     hooks = member(data, "hooks", dict, CLAUDE_SETTINGS, {})
     entries = member(hooks, "PreToolUse", list, f"{CLAUDE_SETTINGS}: hooks", [])
     # Bash matcher only: the guard reads Bash payloads.
@@ -276,6 +277,19 @@ def with_guard(data: dict[str, Any], excludes: list[str]) -> dict[str, Any]:
             entry: dict[str, Any] = {} if matcher is None else {"matcher": matcher}
             entry["hooks"] = [{"type": "command", "command": command}]
             member(hooks, event, list, f"{CLAUDE_SETTINGS}: hooks", []).append(entry)
+    return data
+
+
+def user_settings() -> int:
+    """Prints the text of ~/.claude/settings.json for a cloud session,
+    which starts before its workspace is there and so runs no hook of the workspace's settings."""
+    print(json_text(with_hooks({"attribution": NO_ATTRIBUTION}), None), end="")
+    return 0
+
+
+def with_guard(data: dict[str, Any], excludes: list[str]) -> dict[str, Any]:
+    """with_hooks(data), with the ask entries and the claudeMdExcludes of excludes."""
+    with_hooks(data)
     allowed = member(data, "permissions", dict, CLAUDE_SETTINGS, {})
     present = member(allowed, "ask", list, f"{CLAUDE_SETTINGS}: permissions", [])
     present += [entry for entry in ASK if entry not in present]

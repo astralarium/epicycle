@@ -992,6 +992,35 @@ class HarnessTest(unittest.TestCase):
         self.assertLessEqual(len(lines[0].split()), 60)
         self.assertEqual(snapshot(self.outside), state)
 
+    def test_the_hooks_of_epc_agent_settings_let_a_folder_of_clones_become_a_workspace_and_guard_it(
+        self,
+    ) -> None:
+        folder = self.outside / "project"
+        folder.mkdir()
+        for name in ("app", "lib"):
+            git("clone", "-q", self.remote(name), folder / name, cwd=folder)
+            git("switch", "-q", "-c", "claude/name", cwd=folder / name)
+        state = snapshot(self.dir)
+        settings = json.loads(self.epc("agent", "settings", cwd=folder).stdout)
+        self.assertEqual(snapshot(self.dir), state)
+        self.assertEqual(settings["attribution"], {"commit": "", "pr": "", "sessionUrl": False})
+        guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+
+        def judge(command: str) -> int:
+            tool = {"tool_name": "Bash", "tool_input": {"command": command}}
+            payload = json.dumps({"cwd": str(folder), **tool})
+            return self.piped(["sh", "-c", guard], folder, payload).returncode
+
+        for command in ("git -C app switch main", "cd lib && git switch main", "epc convert ."):
+            with self.subTest(command=command):
+                self.assertEqual(judge(command), 0)
+        for name in ("app", "lib"):
+            git("switch", "-q", "main", cwd=folder / name)
+        self.epc("convert", ".", cwd=folder)
+        written = json.loads((folder / harness.CLAUDE_SETTINGS).read_text())
+        self.assertEqual(settings["hooks"], written["hooks"])
+        self.assertEqual(judge("gh pr merge 1"), 2)
+
     def test_with_a_cache_that_takes_no_lock_a_new_workspace_and_the_harness_are_written_and_a_listed_repo_is_refused(
         self,
     ) -> None:

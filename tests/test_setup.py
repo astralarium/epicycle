@@ -28,11 +28,13 @@ from test_epicycle import release_epc
 from test_epicycle import run
 from test_worktree import follow
 
+from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
 from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import setup  # noqa: E402
 
 FEATURE = setup.FEATURE
@@ -148,6 +150,36 @@ class LoginTest(SetupTest):
         self.host.revoked.add(self.env["GH_TOKEN"])
         self.assertIn("`gh auth login`", self.step(self.outside))
 
+    def test_a_cloud_session_gets_past_the_login_as_its_account_alone(self) -> None:
+        env = {**self.env, **self.host.cloud_env("cse_first")}
+        self.assertIn("`epc init`", self.step(self.outside, env))
+        for name, changed in (
+            ("no identity", {"XDG_CONFIG_HOME": str(self.dir / "none")}),
+            ("another login", {"GH_TOKEN": "gho_other"}),
+        ):
+            with self.subTest(name):
+                agent.ACCOUNT_USERS.clear()
+                line = self.step(self.outside, {**env, **changed})
+                self.assertTrue(line.startswith("user: "), line)
+                self.assertIn(provider.CLOUD_SESSIONS, line)
+                self.assertNotRegex(line, "gh auth|agent setup")
+
+    def test_a_cloud_session_with_a_broken_identity_config_names_that_files_cause(self) -> None:
+        env = {**self.env, **self.host.cloud_env("cse_first")}
+        path = Path(env["XDG_CONFIG_HOME"]) / "epicycle" / "agent.json"
+        for text, cause in (
+            ('{"account": "<account>"}', "account must be a GitHub login"),
+            ('{"acount": "octo-agent"}', "unknown field 'acount'"),
+            ("{nope", "is no valid JSON"),
+        ):
+            with self.subTest(text):
+                path.write_text(text)
+                line = self.step(self.outside, env)
+                self.assertTrue(line.startswith("user: "), line)
+                self.assertIn(str(path), line)
+                self.assertIn(cause, line)
+                self.assertNotRegex(line, "gh auth|agent setup")
+
     def test_an_app_without_its_key_names_that_keys_fix(self) -> None:
         folder = self.dir / "config" / "epicycle"
         folder.mkdir(parents=True, mode=0o700)
@@ -259,14 +291,14 @@ class WorkspaceTest(SetupTest):
         data = json.loads(path.read_text())
         del data["user"]
         # The environment's app counts for nothing beside an account.
-        for login, agent, proposed in (
+        for login, held, proposed in (
             ("dana", None, True),
             ("ci[bot]", None, False),
             ("dana", {"account": "Dana"}, False),
         ):
-            with self.subTest(login=login, agent=agent):
+            with self.subTest(login=login, held=held):
                 self.host.login = login
-                path.write_text(json.dumps({**data, **({"agent": agent} if agent else {})}))
+                path.write_text(json.dumps({**data, **({"agent": held} if held else {})}))
                 line = self.step(self.ws)
                 self.assertTrue(line.startswith("user: "), line)
                 self.assertIn(str(path), line)

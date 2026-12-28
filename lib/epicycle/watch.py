@@ -96,10 +96,10 @@ def is_bot(login: str | None) -> bool:
     return login is not None and login.lower().endswith("[bot]")
 
 
-def body_at(current: str, edits: list[provider.Edit], time: str) -> str:
+def body_at(current: str, edits: list[provider.Edit] | None, time: str) -> str:
     """The body at time, from edits (oldest first): the earliest edit's body
-    where time precedes every edit; current where there are no edits."""
-    before = [edit for edit in edits if edit.time < time]
+    where time precedes every edit; current without edits, or where edits is None."""
+    before = [edit for edit in edits or () if edit.time < time]
     return (before[-1] if before else edits[0]).body if edits else current
 
 
@@ -182,6 +182,8 @@ class Target:
     awaiting: set[int] = field(
         default_factory=set
     )  # numbers of PRs whose kept verdict the host judges anew
+    # number -> the item's body at the last lists, for a proxy that hides the edit history
+    bodies: dict[int, str] = field(default_factory=dict)
     # The host's time once the start state is read. The state holds each change up to then,
     # so until the window passes it a start item's events are read too.
     read: str = ""
@@ -396,6 +398,7 @@ class Watch:
         else:
             found = [session.details(target.repo, number) for number in sorted(target.prs)]
         target.start = {details.number: details for details in found}
+        target.bodies = {details.number: details.body for details in found}
         if self.began is None:
             self.began = self.host_time(session.started)
             # A caller's clock may run ahead of the host's.
@@ -463,6 +466,7 @@ class Watch:
                 details = self.completed(details)
                 if not self.goes_upstream(details):
                     lines += self.examine(target, details, upper, events=True)
+                    target.bodies[details.number] = details.body
         self.window = upper
         return self.returned(lines)
 
@@ -515,10 +519,11 @@ class Watch:
         )
         if before is None or replayed:
             changes += self.read_through(details, lower or self.since, upper)
+        last = target.bodies.get(details.number)
         handed = (
-            self.handed(details, before.body, self.began, upper)
+            self.handed(details, before.body, self.began, upper, last)
             if before is not None and lower is None
-            else self.handed(details, None, lower or self.since, upper)
+            else self.handed(details, None, lower or self.since, upper, last)
         )
         parts = [
             (
@@ -529,7 +534,7 @@ class Watch:
             for part in self.session.parts(details, self.since)
             if part.time < upper and self.trusted(details, part.author)
         ]
-        edited = self.edited(details, lower or self.since, upper)
+        edited = self.edited(details, lower or self.since, upper, last)
         whats = self.counting(details, changes + edited) + handed + self.counting(details, parts)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
@@ -563,7 +568,7 @@ class Watch:
         or nobody's that a feature of this workspace is based on.
         BASE: another orchestrator's that a feature of this workspace is based on.
         OTHER: another orchestrator's. NOBODY: none of these, as a PR without its one issue."""
-        if self.bot is None:
+        if self.login is None:
             return NOBODY
         if details.kind == "issue":
             issue = details if self.trusted(details, details.author) else None
@@ -624,15 +629,18 @@ class Watch:
         return changes
 
     def edited(
-        self, details: provider.Details, lower: str, upper: str
+        self, details: provider.Details, lower: str, upper: str, last: str | None = None
     ) -> list[tuple[str, str | None, str | None]]:
         """[(what, writer, time)] of each edit of the text, dated from lower to upper,
         of a PR or of a core author's issue.
+        last: the issue's body at the last lists.
+        Where a proxy hides the edits, the change since last counts as one, by nobody known,
+        also where it is dated from upper on: only this poll can tell it.
         An edit of an issue gives `checked <text>` for each box it checks.
         `title edited` and `description edited` report a person of the core trust level,
         the latter not for an edit that only checks boxes.
         A core bot is agents', of this workspace or of another.
-        Without the agents' app neither: agents and the user write as one login."""
+        Where agents have no identity neither: agents and the user write as one login."""
         issue = details.kind == "issue"
         if issue and not self.trusted(details, details.author):
             return []
@@ -643,17 +651,22 @@ class Watch:
             for then, edit in zip(history or (), (history or ())[1:])
             if lower <= edit.time < upper and not self.own(edit.editor)
         ]
+        if issue and history is None and last is not None:
+            pairs = [(last, provider.Edit(details.updated, "", details.body))]
         changes = self.checked(details, pairs, upper)
-        if self.bot is None:
+        if self.login is None:
             return changes
+        if not issue:
+            history = self.session.body_history(details, lower)[1]
         reworded = {
             (edit.time, edit.editor) for then, edit in pairs if not only_checks(then, edit.body)
         }
         return changes + [
             (f"{edit.field} edited", edit.editor, edit.time)
-            for edit in self.session.text_edits(details, lower, history)
+            for edit in self.session.text_edits(details, history, lower)
             if edit.time < upper
             and not is_bot(edit.editor)
+            and not self.own(edit.editor)
             and self.trusted(details, edit.editor)
             and (not issue or edit.field == "title" or (edit.time, edit.editor) in reworded)
         ]
@@ -667,8 +680,8 @@ class Watch:
         found = [(text, edit) for then, edit in pairs for text in newly_checked(then, edit.body)]
         if not found:
             return []
-        edits = self.session.body_edits(issue.repo, issue.number)[1]
-        authors = adders(edits, upper, lambda text: set().union(*body.boxes(text)))
+        edits = self.session.body_history(issue)[1]
+        authors = adders(edits or [], upper, lambda text: set().union(*body.boxes(text)))
         changes = []
         for text, edit in found:
             author = authors[text][0] if text in authors else None
@@ -680,11 +693,17 @@ class Watch:
         return changes
 
     def handed(
-        self, details: provider.Details, start: str | None, lower: str, upper: str
+        self,
+        details: provider.Details,
+        start: str | None,
+        lower: str,
+        upper: str,
+        last: str | None = None,
     ) -> list[str]:
         """[`owner <name>`] for a core author's feature issue whose Owner line names this workspace
         at lower or in an edit from lower to upper, and another name, or none, at upper.
         start: the body at lower where already read.
+        last: the body at the last lists, which alone counts where a proxy hides the edits.
         Reads the edit history only where the Owner line names another than this workspace."""
         if (
             self.name is None
@@ -695,28 +714,29 @@ class Watch:
         ):
             return []
         current, edits = self.history(details)
-        owner = tracking.owner_of(body_at(current, edits, upper))
-        held = [start if start is not None else body_at(current, edits, lower)]
-        held += [edit.body for edit in edits if lower <= edit.time < upper]
+        if edits is None:
+            owner, held = tracking.owner_of(details.body), [last or ""]
+        else:
+            owner = tracking.owner_of(body_at(current, edits, upper))
+            held = [start if start is not None else body_at(current, edits, lower)]
+            held += [edit.body for edit in edits if lower <= edit.time < upper]
         if self.owns(owner) or not any(self.owns(tracking.owner_of(text)) for text in held):
             return []
         return [f"owner {owner or 'none'}"]
 
     def other_bot(self, details: provider.Details, writer: str | None) -> bool:
         return (
-            self.bot is not None
+            self.login is not None
             and writer is not None
             and is_bot(writer)
             and not self.own(writer)
             and self.trusted(details, writer)
         )
 
-    def history(self, issue: provider.Details) -> tuple[str, list[provider.Edit]]:
-        """The issue's body and its edits from since on, read once per lists."""
+    def history(self, issue: provider.Details) -> tuple[str, list[provider.Edit] | None]:
+        """Session.body_history of issue from since on, read once per lists."""
         if issue.key not in self.histories:
-            self.histories[issue.key] = self.session.body_edits(
-                issue.repo, issue.number, self.since
-            )
+            self.histories[issue.key] = self.session.body_history(issue, self.since)
         return self.histories[issue.key]
 
     def feature(self, pull: provider.Details) -> provider.Details | None:
@@ -766,9 +786,11 @@ class Watch:
     def by(
         self, details: provider.Details, what: str, writer: str | None, time: str | None
     ) -> tuple[str, str | None, str | None]:
-        """(what, writer, time); what names writer where writer is a bot
-        or outside the core trust level."""
-        if writer is None or not is_bot(writer) and self.trusted(details, writer):
+        """(what, writer, time); what names writer where writer is a bot,
+        the agents' account or outside the core trust level."""
+        if writer is None:
+            return what, writer, time
+        if not is_bot(writer) and not self.own(writer) and self.trusted(details, writer):
             return what, writer, time
         return f"{what} by {self.writer(details, writer)}", writer, time
 
@@ -777,12 +799,13 @@ class Watch:
         return self.named(details, login, details.association if opener else "")
 
     @functools.cached_property
-    def bot(self) -> str | None:
-        return tracking.app_bot(self.session).lower() if self.session.app() else None
+    def login(self) -> str | None:
+        """The agents' login, lowercased; None where agents have no identity."""
+        return tracking.agents_login(self.session).lower() if self.session.identified() else None
 
     def own(self, writer: str | None) -> bool:
-        """Whether writer, a login, is the agents' bot."""
-        return writer is not None and self.bot is not None and writer.lower() == self.bot
+        """Whether writer, a login, is the agents'."""
+        return writer is not None and self.login is not None and writer.lower() == self.login
 
     def owns(self, owner: str | None) -> bool:
         """Whether owner, the name in an Owner line, is this workspace's."""
@@ -841,7 +864,7 @@ class Watch:
         """time: of the runs' finish, or of the turn to ready, that brings the line;
         "" for now."""
         draft_failed = details.state == "draft" and checks.verdict == "failed"
-        if self.bot is None:
+        if self.login is None:
             return not draft_failed
         whose = self.whose(details, time or None)
         if draft_failed:
@@ -897,6 +920,7 @@ class Watch:
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
+            bodies = dict(target.bodies)
             awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
@@ -910,6 +934,7 @@ class Watch:
                 # The list may hold a change dated from upper on; the next lists hold the item.
                 ahead = stamp >= upper
                 lines += self.examine(target, details, upper, events=ahead, lower=late)
+                bodies[details.number] = details.body
                 if not ahead and details.number in start:
                     start[details.number] = replace(
                         start[details.number], state=details.state, assignees=details.assignees
@@ -947,14 +972,10 @@ class Watch:
                         if details.sha != found.head:
                             found = session.checks(target.repo, details)
                     checks[number] = self.settle(details, found, checks[number], upper, lines)
-            kept.append((target, start, advanced, latest, checks, awaiting & latest.keys()))
-        for target, start, advanced, latest, checks, awaiting in kept:
-            target.start, target.advanced, target.latest, target.checks = (
-                start,
-                advanced,
-                latest,
-                checks,
-            )
+            kept.append((target, start, advanced, bodies, latest, checks, awaiting & latest.keys()))
+        for target, start, advanced, bodies, latest, checks, awaiting in kept:
+            target.start, target.advanced, target.bodies = start, advanced, bodies
+            target.latest, target.checks = latest, checks
             target.awaiting = awaiting
         self.window, self.changed, self.seen = upper, bool(seen - self.seen), seen
         heads = {found.head for target in self.targets for found in target.checks.values()}

@@ -806,7 +806,7 @@ OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
 MINE = OWNED.replace("other[bot]", NAME)
 ELSEWHERE = (
     "repo#12.2 is In progress and this workspace lacks its task branch; leave the task, "
-    "or at the user's word run `epc task start repo#12.2 --take` from the head of feat/x"
+    "or run `epc task start repo#12.2 --take` to start it again from the head of feat/x"
 )
 OWNED_ELSEWHERE = (
     "feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at "
@@ -957,7 +957,7 @@ class TaskTakeTest(TaskStartCase):
         run = self.start("repo#12.2")
         self.assertRegex(
             run.stdout,
-            r"(?m)^epc: the agents' bot went unread: .*; repo#12\.2 goes on feat/x, its "
+            r"(?m)^epc: the agents' login went unread: .*; repo#12\.2 goes on feat/x, its "
             r"Owner line unchecked$",
         )
         self.assertEqual(
@@ -1382,24 +1382,24 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         with self.subTest("an agents' app the host lacks"):
             stopped(
-                r"^epc task cancel: the agents' bot went unread: the host has no agents' app .*; "
+                r"^epc task cancel: the agents' login went unread: the host has no agents' app .*; "
                 rf"then {re.escape(again)}\n$"
             )
             unchanged(owned)
         self.host.answers["/app"] = app
         self.host.deny("/app", 502, "bad gateway")
-        with self.subTest("a failed read of the agents' bot"):
+        with self.subTest("a failed read of the agents' login"):
             stopped(
-                r"^epc task cancel: the agents' bot went unread: the host gave no app: 502 .*; "
+                r"^epc task cancel: the agents' login went unread: the host gave no app: 502 .*; "
                 rf"{re.escape(again)} once the host answers\n$"
             )
             unchanged(owned)
         self.host.deny("/app", None)
         del self.host.answers["/app"]
         struck = holding(CANCELLED)
-        with self.subTest("a struck line while the agents' bot goes unread"):
+        with self.subTest("a struck line while the agents' login goes unread"):
             stopped(
-                rf"^epc task cancel: the agents' bot went unread: .*; then {re.escape(again)}\n$"
+                rf"^epc task cancel: the agents' login went unread: .*; then {re.escape(again)}\n$"
             )
             unchanged(struck)
 

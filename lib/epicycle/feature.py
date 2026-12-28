@@ -400,7 +400,7 @@ def start(
     peers: the --peers value, limiting the feature folder's peers.
     take: takes over a feature origin holds (feature_plan, forward_of);
     refuses one no chosen repo's origin holds, unless an orchestrator owns it.
-    With the agents' app, the claim (tracking.Based.claim) is the last refusal:
+    Where agents have an identity, the claim (tracking.Based.claim) is the last refusal:
     a plain start refuses a feature another orchestrator owns.
     Every other refusal comes before any issue is posted and any worktree added.
     A claim whose worktree then fails stays, and the same command finishes it.
@@ -445,7 +445,7 @@ def start(
     if peers is not None and fresh:
         peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
         check_choice(ws, branch, [repo for repo in fresh if not on_branch(ws, repo, branch)], peers)
-    for repo in chosen if take or agent.has_app(ws.root) else fresh:
+    for repo in chosen if take or agent.has_identity(ws.root) else fresh:
         git("fetch", "-q", "--prune", "origin", cwd=layout.path(ws, repo))
     based = tracking.Based(ws, chosen, branch, rerun, take, found, titled)
     check_owners(ws, chosen, branch, based, take)
@@ -920,12 +920,10 @@ class Writer:
     """How a task commit is written and pushed.
     All None: the user authors the commits and the push goes to origin as configured.
 
-    author   [name, email] of the agents' bot, the commits' author; the name is the bot's login
+    author   [name, email] of the agents' login, the commits' author; the name is the login
     url      the HTTPS URL on GitHub the push goes to with token; None for none
-    token    function that reads the app's installation token of the repo, called at each push
-    waiting  why the push and host steps wait: no app, or no token for the account,
-             in an agent session
-    outside  whether only a run outside the agent's session ends the wait
+    token    function that reads the token of the agents' login for the repo, called at each push
+    waiting  why the push and host steps wait: no agents' identity, in an agent session
     at_work  the check of the feature's PRs (check_at_work), called directly ahead of the push;
              set by the steps that push
     """
@@ -936,19 +934,13 @@ class Writer:
         url: str | None = None,
         token: Callable[[], environment.Secret] | None = None,
         waiting: str | None = None,
-        outside: bool = False,
     ) -> None:
         self.author, self.url, self.token, self.waiting = author, url, token, waiting
-        self.outside = outside
         self.at_work: Callable[[], object] | None = None
 
     def waits(self, held: str, rerun: str, again: str = "") -> str:
         """The line that held waits, with the run of rerun that ends the wait."""
-        if self.outside:
-            step = f"the user runs `{rerun}` in a terminal outside the agent's session"
-        else:
-            step = f"then run `{rerun}`{again}"
-        return f"{held}: {self.waiting}; {step}"
+        return f"{held}: {self.waiting}; then run `{rerun}`{again}"
 
     def author_env(self) -> dict[str, str]:
         return (
@@ -987,7 +979,9 @@ class Writer:
         try:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
-            raise Unpushed(f"the app's token for the push went unread: {error}") from None
+            raise Unpushed(
+                f"the token of the agents' login for the push went unread: {error}"
+            ) from None
         with push_folder() as folder:
             path = folder / "credentials"
             password = urllib.parse.quote(token.reveal(), safe="")
@@ -1049,20 +1043,16 @@ def pushed_to(cwd: str | Path, url: str, env: dict[str, str]) -> tuple[str, str 
 
 def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
     """The Writer of a task commit in ws's repo.
-    With the agents' app: its bot, pushing to the entry's HTTPS URL whatever form origin takes.
-    Without the app: the user, waiting in an agent session.
+    Where agents have an identity: its login, pushing to the entry's HTTPS URL
+    whatever form origin takes. Without one: the user, waiting in an agent session.
     Off GitHub: the user, pushing as configured.
-    Refuses where the host lacks the app, its bot goes unread or the app gives no token;
+    Refuses where the agents' login goes unread or gives no token;
     rerun names the command to run again."""
     host, served = tracking.served(ws, repo)
     if host is not provider.PROVIDERS[0]:
         return Writer()
     try:
         token = agent.token(served, ws.root)
-    except agent.NamesAccount as error:
-        if environment.agent_session():
-            return Writer(waiting=error.reason, outside=True)
-        return Writer()
     except agent.NoApp as error:
         return Writer(waiting=str(error)) if environment.agent_session() else Writer()
     except agent.Missing as error:
@@ -1075,7 +1065,7 @@ def writer_of(ws: layout.Workspace, repo: str, rerun: str) -> Writer:
         raise Failure(str(error)) from None
     except agent.Failure as error:
         raise Failure(
-            f"the agents' bot, the commit's author, went unread: {error}; run `{rerun}` again once it reads"
+            f"the agents' login, the commit's author, went unread: {error}; run `{rerun}` again once it reads"
         ) from None
     return Writer(author, host.git_url(served), functools.partial(agent.token, served, ws.root))
 
@@ -1099,7 +1089,7 @@ def push_commit(
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
     Refuses, as Unpushed, where a commit the push would send holds a private term.
-    With the agents' app, raises for a feature another orchestrator owns (check_owner).
+    Where agents have an identity, raises for a feature another orchestrator owns (check_owner).
     Returns the push's Failure, origin fetched; None where origin holds commit."""
     primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
     cwd = cwd if cwd.is_dir() else primary
@@ -1250,7 +1240,7 @@ def unmoved(
 
 
 def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -> None:
-    """Refuses, with the agents' app,
+    """Refuses, where agents have an identity,
     a feature whose issue's Owner line names another orchestrator than this workspace's.
     An unread issue warns and the push goes on."""
     if not writer.author:

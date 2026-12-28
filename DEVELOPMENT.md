@@ -114,15 +114,8 @@ Each clone's git config names the kit's hooks, which its checkouts share.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
 `user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
 `epc` assigns issues to it and requests its review.
-It gives no trust, and names another login than `agent.account`.
-`agent` of the same file names the agents' one identity:
-an app, as `app` and `key`, over the machine's `agent.json`,
-or `account`, the GitHub login of a machine account.
-An app's token opens the repos of one owner that the workspace lists, where the app is installed,
-and GitHub refuses a write with it to any other repo.
-In an agent's session `gh` reads no other private repo with it.
-With an `account` the workspace uses no app.
-`epc` holds no token for the account: in an agent's session its writes wait for the user.
+It gives no trust, and names another login than the agents' account.
+Whom agents write as: Agents' login, below.
 In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep Claude Code
 from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
@@ -140,9 +133,10 @@ A file without them gets them at its top.
 `epc sync` refuses a file with one such line or more than two,
 and a link in place of the workspace's `AGENTS.md` or `CLAUDE.md`,
 unless the `CLAUDE.md` leads to the `AGENTS.md`.
-With the agents' app, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
+With the agents' login, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
 which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
+In a cloud session the ID comes from the session's own ID, and no file holds it.
 A copy of a workspace that holds the file is the same orchestrator:
 delete the file in a copy that runs beside its original.
 A feature sent upstream leaves in the fork the branches `<branch>` and `send/<branch>`,
@@ -229,6 +223,41 @@ A release may change the rest:
 - The serving order, the wording of its lines,
   files a later release adds to `lock/` and locks taken after `lock/check`.
 
+### Agents' login
+
+The agents' login is the bot of the agents' app or a machine account, never both.
+`agent` of the workspace's `epicycle.json` names it, over the machine's
+`$XDG_CONFIG_HOME/epicycle/agent.json`:
+
+- an app, as `{"app": <ID>, "key": <path>}`, which `epc agent setup` makes;
+- a machine account, as `{"account": "<login>"}`, the login spelled as GitHub spells it.
+
+Each rule of `epc` holds for both: claims, owner checks, commits, pushes and the watch.
+
+An app's token opens the repos of one owner that the workspace lists, where the app is installed,
+and GitHub refuses a write with it to any other repo.
+In an agent's session `gh` reads no other private repo with it.
+
+An account's token opens each repo the account can reach.
+So `epc` gives it to the repos the workspace lists alone,
+refuses a write to any other repo, and reads one with the user's token.
+Where `gh` holds no login of the user, as in a cloud session,
+`epc` reads the `upstream` of a listed repo with the account's token.
+The `gh` shim gives a command the account's token, never the user's,
+where the command acts on a repo the workspace lists or is known to only read.
+It refuses every other command, such as `gh auth token`, `gh gist create`, a GraphQL mutation
+and a GraphQL query that `gh` reads from a file.
+`epc` takes the token that `gh` holds for the account,
+else `GH_TOKEN` where it is that account's.
+Without one, `epc` refuses to write, and reads only where it has the user's token.
+To give `gh`, 2.40 or later, the account's login beside yours:
+
+1. Run `gh auth login`, and log in as the account in the browser.
+   Where agents change workflow files, run `gh auth login -s workflow`.
+2. Run `gh auth switch --user <your login>`: `gh` in your own terminal acts as you again.
+3. Give the account the role Write on each repo the workspace lists,
+   and no access to any other private repo: its token opens each repo the account can reach.
+
 ## Git hooks and agent guard
 
 | Hook | Refuses |
@@ -260,12 +289,13 @@ git runs them after the kit's.
 The user's override `git push --no-verify` skips them all, and with them the Git LFS upload.
 
 The agent guard, `epc guard`,
-runs from the workspace's `.claude/settings.json`.
+runs from the workspace's `.claude/settings.json`,
+and in a cloud session from `~/.claude/settings.json`, which `epc agent settings` prints.
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run.
 Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:
 that marks the session as an agent's
-and puts the `gh` of the agents' app first on its `PATH`.
+and puts the `gh` of the agents' login first on its `PATH`.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
@@ -273,7 +303,7 @@ A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDECODE` is 
 whether or not its start hook ran.
 There the commands only the user runs refuse,
 `epc` takes the user's token from `gh`, not from `GH_TOKEN`,
-and without the agents' app its writes wait for the user.
+and without the agents' login its writes wait for the user.
 
 ## Repository settings
 
@@ -310,8 +340,9 @@ and each secret of an environment deploying from any branch,
 from protected branches, from a branch besides the default, or from a tag.
 The fix moves the secret to an environment deploying only from the default branch.
 
-The agent account is the identity `agent` of the workspace's `epicycle.json` names:
+The agent account is the agents' login of the workspace:
 the agents' app, where installed on the repo, or the machine account.
+The machine account that `epc doctor --account <login>` names counts beside it.
 On a repo holding `epicycle.json` that is no fork, the kit also expects:
 
 | Setting | Why |
@@ -322,11 +353,14 @@ On a repo holding `epicycle.json` that is no fork, the kit also expects:
 | Where the machine account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
 | The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
 
-A repo owned by a person takes one agents' identity over all workspaces,
-which `epc doctor` cannot check, as it knows only its own workspace's.
+A repo owned by a person takes one agents' identity over all workspaces.
+`epc doctor` knows only its own workspace's:
+`epc doctor --account <login>` checks another workspace's machine account beside it,
+and names each such repo that both can write to.
 
 Doctor finds the team by the ID in the ruleset, so it has any name.
-An account without write access to a repo gives no line there.
+An account without write access to a repo gives no line there;
+the one `--account` names gives one line where it can write to none of the repos.
 A repo has the name and the owner of the host's answer, whatever its origin says.
 
 A repo whose origin is a fork, with or without `epicycle.json`,

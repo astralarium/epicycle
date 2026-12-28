@@ -179,7 +179,10 @@ REPO_FIELDS = (
 APP = Field("app", "the app ID, a positive integer")
 KEY = Field("key", "the path to the app's key")
 APP_FIELDS = (APP, KEY)
-ACCOUNT = Field("account", "the GitHub login of a machine account, in place of app and key")
+ACCOUNT = Field(
+    "account",
+    "the GitHub login of a machine account, spelled as on GitHub, in place of app and key",
+)
 MODELS = Field(
     "models",
     "harness -> size -> model name or alias at launch; overrides the kit's tables",
@@ -438,33 +441,28 @@ ACCOUNT_SHAPE = '{"account": "<login>"}'
 LOGIN = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def agent_field_problems(value: object) -> list[str]:
-    """The problems of a workspace's agent field."""
+def agent_problems(value: object, prefix: str = "agent.") -> list[str]:
+    """The problems of the agents' identity: the agent field's, or with no prefix agent.json's."""
+    label, forms = prefix.rstrip(".") or "the file", f"{AGENT_SHAPE} or {ACCOUNT_SHAPE}"
     if not isinstance(value, dict):
-        return [f"agent must be an object: {AGENT_SHAPE} or {ACCOUNT_SHAPE}"]
+        return [f"{label} must be an object: {forms}"]
     if ACCOUNT.name not in value:
         if any(field.name in value for field in APP_FIELDS):
-            return agent_problems(value)
-        forms = f"{AGENT_SHAPE} or {ACCOUNT_SHAPE}"
-        unknown = [unknown_field(f"agent.{key}", "agent", forms) for key in value]
-        return unknown or [f"agent is empty; it holds {forms}"]
+            return app_problems(value, prefix)
+        unknown = [unknown_field(f"{prefix}{key}", label, forms) for key in value]
+        return unknown or [f"{label} is empty; it holds {forms}"]
     held = " and ".join(field.name for field in APP_FIELDS if field.name in value)
     if held:
-        return [f"agent holds account beside {held}; remove account, or remove {held}"]
+        return [f"{label} holds account beside {held}; remove account, or remove {held}"]
     out = [
-        unknown_field(f"agent.{key}", ACCOUNT_SHAPE, "account")
+        unknown_field(f"{prefix}{key}", ACCOUNT_SHAPE, "account")
         for key in value
         if key != ACCOUNT.name
     ]
     login = value[ACCOUNT.name]
     if not isinstance(login, str) or not LOGIN.fullmatch(login):
-        out.append(f"agent.account must be a GitHub login: {ACCOUNT_SHAPE}")
+        out.append(f"{prefix}account must be a GitHub login: {ACCOUNT_SHAPE}")
     return out
-
-
-def agent_account(data: dict[str, Any]) -> str | None:
-    """The machine account a workspace's config names, its agent field checked."""
-    return (data.get(AGENT.name) or {}).get(ACCOUNT.name)
 
 
 def no_user(root: Path | None) -> str:
@@ -482,16 +480,18 @@ def user_problems(data: dict[str, Any]) -> list[str]:
     if not isinstance(login, str) or not LOGIN.fullmatch(login):
         return ['user must be a GitHub login: "user": "<login>"']
     account = agent.get(ACCOUNT.name) if isinstance(agent, dict) else None
-    if isinstance(account, str) and account.lower() == login.lower():
-        return [f"user and agent.account both name {login}; set user to your own GitHub login"]
+    return same_login(login, account, "agent.account")
+
+
+def same_login(user: object, account: object, named: str) -> list[str]:
+    """The problem of a user who is the agents' account, which the field named holds."""
+    if isinstance(user, str) and isinstance(account, str) and user.lower() == account.lower():
+        return [f"user and {named} both name {user}; set user to your own GitHub login"]
     return []
 
 
-def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
-    """The problems of an app and its key: the agent field's, or with no prefix agent.json's."""
-    if not isinstance(entry, dict):
-        label = prefix.rstrip(".") or "the agents' app"
-        return [f"{label} must be an object: {AGENT_SHAPE}"]
+def app_problems(entry: dict[str, Any], prefix: str) -> list[str]:
+    """The problems of an app and its key, the fields of entry, each named after prefix."""
     known = field_names(APP_FIELDS)
     out = [
         unknown_field(f"{prefix}{key}", AGENT_SHAPE, " and ".join(known))
@@ -633,7 +633,7 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         out.append("version takes no release; delete the field, then run `epc sync`")
     out += user_problems(data)
     if AGENT.name in data:
-        out += agent_field_problems(data[AGENT.name])
+        out += agent_problems(data[AGENT.name])
     if MODELS.name in data:
         out += models_problems(data[MODELS.name])
     repos = data.get(REPOS.name)

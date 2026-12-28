@@ -29,6 +29,8 @@ Agents write to GitHub as the app's bot,
 so you see what they wrote and can approve their pull requests.
 Install the app on the repos the agents work in.
 Its key stays on your machine.
+A machine account, a second GitHub login for agents, can take the app's place
+([Agents' login](DEVELOPMENT.md#agents-login)).
 
 Then open a Claude Code session in a repo's clone, a folder of clones or an empty folder,
 and prompt:
@@ -108,6 +110,110 @@ Stashes and uncommitted files stay in the clone: look there before you delete it
 To keep another remote of the clone, list it under the repo's `remotes`
 in the workspace's `epicycle.json`; `epc sync` adds it.
 List commands with `epc`; print usage with `epc <command> -h`.
+
+## Cloud sessions
+
+An agent in a [cloud session](https://code.claude.com/docs/en/claude-code-on-the-web) of Claude Code
+works as a machine account, a second GitHub login for agents.
+Then you, not the agent, are the one who can approve its pull requests.
+Below, `<account>` is that account's login and `<login>` yours.
+
+1. Connect the machine account.
+   Give it the role Write on the repos of the workspace, and access to no other private repo.
+   Then run in a terminal, logging in as the account in the browser:
+
+   ```sh
+   gh auth login -s workflow
+   ```
+
+   In Claude Code on your machine, send `/web-setup`.
+   It connects your cloud sessions as the account and prints `Connected as <account>`.
+   Then let `gh` act as you again, and check the account's roles in the workspace's folder:
+
+   ```sh
+   gh auth switch --user <login>
+   epc doctor --account <account>
+   ```
+
+   Put no token into a file, a variable or a message: cloud sessions need none from you.
+
+2. At [claude.ai/code](https://claude.ai/code), add an environment
+   with the default network access and this setup script:
+
+   ```sh
+   #!/bin/bash
+   set -e
+   curl -fsS 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF911AB184317630C59970973E363C90F8F1B6217' \
+     -o /etc/apt/keyrings/git-core.asc
+   echo 'deb [signed-by=/etc/apt/keyrings/git-core.asc] http://ppa.launchpad.net/git-core/ppa/ubuntu noble main' \
+     > /etc/apt/sources.list.d/git-core.list
+   apt-get update
+   apt-get install -y git
+   UV_TOOL_BIN_DIR=/usr/local/bin uv tool install epicycle
+   mkdir -p ~/.config/epicycle ~/.claude
+   echo '{"account": "<account>"}' > ~/.config/epicycle/agent.json
+   epc agent settings > ~/.claude/settings.json
+   ```
+
+   The last line sets up the kit's hooks before a session starts.
+   Once step 4 has made the workspace, they stop the agent from merging a pull request by mistake.
+
+3. Give the environment these variables;
+   `gh api users/<account> --jq .id` prints the account's `<number>`:
+
+   ```
+   GIT_AUTHOR_NAME=<account>
+   GIT_AUTHOR_EMAIL=<number>+<account>@users.noreply.github.com
+   GIT_COMMITTER_NAME=<account>
+   GIT_COMMITTER_EMAIL=<number>+<account>@users.noreply.github.com
+   ```
+
+4. Start a session in that environment with every repo of the workspace,
+   and with the `upstream` of each repo that has one. Then send:
+
+   ```
+   Switch each checkout to its default branch.
+   Then go back to the folder this session started in and run `epc convert .` there.
+   Add "user": "<login>" to the workspace's `epicycle.json`.
+   ```
+
+   For each fork, put these lines at the top of that message, `<url>` being the upstream's URL:
+
+   ```
+   In the clone of <fork>, run `git remote add upstream <url>`.
+   Then delete the clone of <url>.
+   ```
+
+   `epc convert .` then lists the upstream under the fork;
+   it would list a clone of the upstream as one more repo that agents write to.
+
+   If you keep a list of private terms ([Configure](#configure)),
+   paste its lines below that message and ask the agent to write them to `.epicycle/private-terms`:
+   the list is a file on your machine, which the session does not have.
+
+5. Send `/clear`, which loads the workspace's rules and skills
+   and gives the session its variables.
+   Then ask for work, and open that message with this line,
+   since Claude Code starts the session on a branch of its own:
+
+   ```
+   Work on the branches that `epc` makes, not on the session's own `claude/` branch.
+   ```
+
+Several sessions can run at once: each owns the features it starts.
+A session's machine can end while the session waits.
+The session may then lose its one open task, and nothing else:
+finished tasks are on GitHub.
+Send the messages of steps 4 and 5 again, and the agent takes its feature back.
+In a cloud session `epc` trusts the people with write access and the machine account,
+and no app's bot.
+So an agent there cannot work on an issue that an app wrote: have it done on your own machine.
+After you merge a pull request or check a box while the session waits, send the agent a message:
+it may not see that itself.
+In a cloud session `epc` cannot tell who edited a description or checked a box,
+so it follows the edits of everyone with write access.
+`epc doctor` there leaves out the settings that need admin access:
+run it on your own machine for those.
 
 ## Configure
 

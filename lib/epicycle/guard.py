@@ -124,6 +124,38 @@ def sends(
     return next((ref for ref in arguments[1:] if re.match(pushed, ref)), None)
 
 
+def api_path(arguments: list[str], path: str) -> str | None:
+    """The path of a `gh api` request that ends as the pattern path, a query aside."""
+    return next((word for word in arguments if re.search(rf"{path}/?(\?.*)?$", word)), None)
+
+
+def marks_ready(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    """The path of a cloud session's proxy that marks a PR ready (provider.proxy_draft_url)."""
+    return api_path(arguments, "/ccr/ready_for_review")
+
+
+def api_writes(found: list[tuple[str, str]], arguments: list[str], path: str) -> str | None:
+    """api_path of a request besides a GET."""
+    return api_path(arguments, path) if api_method(found) != "GET" else None
+
+
+def merges(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    return api_writes(found, arguments, r"/pulls/[^/]+/merge")
+
+
+def approves(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    """The path of a request that makes or submits a review with the event APPROVE."""
+    if ("event", "APPROVE") not in api_fields(found):
+        return None
+    return api_writes(found, arguments, r"/pulls/[^/]+/reviews(/[^/]+/events)?")
+
+
 def rebasing(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
@@ -177,8 +209,10 @@ PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: 
 SEND_FIX = "the user sends a feature upstream: run `epc feature ready <branch>`"
 READY = "`epc pr ready <pr>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
-NO_APP_REASON = "writes to the host, which takes the agents' app"
+NO_APP_REASON = "writes to the host, which takes the agents' login"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
+MERGES = "merges a pull request", f"the user merges; run {READY}"
+APPROVES = "approves a pull request", f"the user approves; run {READY}"
 MERGE_REASON = "without --ff-only can make a merge commit"
 
 RULES = (
@@ -202,17 +236,19 @@ RULES = (
         STASH_FIXES,
         allow=("list", "show"),
     ),
-    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
+    Rule("gh pr", ("merge",), EVERY, *MERGES),
+    Rule("gh api", (), EVERY, *MERGES, match=merges),
     Rule(
         "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
     ),
+    Rule("gh api", (), EVERY, "marks a pull request ready", f"run {READY}", match=marks_ready),
     Rule(
         "gh pr review",
         ("-a", "--approve"),
         EVERY,
-        "approves a pull request",
-        f"the user approves; run {READY}",
+        *APPROVES,
     ),
+    Rule("gh api", (), EVERY, *APPROVES, match=approves),
     Rule(
         "gh pr create",
         (),
@@ -443,6 +479,21 @@ SUBCOMMAND_OPTIONS = {
         short="bFmRt", long=frozenset({"--body", "--body-file", "--repo", "--title"})
     ),
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
+    "gh repo edit": Options(
+        short="dh",
+        long=frozenset(
+            {
+                "--description",
+                "--homepage",
+                "--default-branch",
+                "--add-topic",
+                "--remove-topic",
+                "--visibility",
+                "--squash-merge-commit-message",
+            }
+        ),
+    ),
+    "gh repo sync": Options(short="bs", long=frozenset({"--branch", "--source"})),
     "gh api": GH_API_OPTIONS,
 }
 
@@ -478,6 +529,46 @@ GH_WRITES = {
     "upload",
 }
 WORKFLOW_WRITES = {"run", "enable", "disable"}
+# The gh groups that work on a repo: the one a command names, else the checkout's.
+GH_REPO_GROUPS = {
+    "pr",
+    "issue",
+    "discussion",
+    "release",
+    "run",
+    "workflow",
+    "label",
+    "secret",
+    "variable",
+    "cache",
+    "ruleset",
+    "repo",
+}
+# The gh subcommands that only read, in these groups;
+# GH_READ_COMMANDS are whole groups and commands of one group that only read the host.
+GH_READS = {
+    "view",
+    "list",
+    "ls",
+    "status",
+    "diff",
+    "checks",
+    "watch",
+    "download",
+    "item-list",
+    "field-list",
+}
+GH_READ_GROUPS = GH_REPO_GROUPS | {"gist", "org", "project"}
+GH_READ_COMMANDS = {
+    "search",
+    "status",
+    "browse",
+    "co",
+    "pr checkout",
+    "repo clone",
+    "gist clone",
+    "extension list",
+}
 # The gh commands switching the checkout they run in.
 GH_CHECKOUTS = {"gh pr checkout", "gh co"}
 # gh groups acting only on local config.
@@ -985,6 +1076,27 @@ def gh_write(args: list[str]) -> str | None:
     return f"{group} {action[0]}" if action and action[0] in writes else None
 
 
+def gh_read(args: list[str]) -> bool:
+    """Whether `gh <args>` is known to only read the host.
+    False also for a command that gh_write does not know as a write,
+    such as one of an extension, or a GraphQL query that gh reads from a file."""
+    arguments = read_options(args, GH_OPTIONS, first=True)[1]
+    group, rest = "".join(arguments[:1]), arguments[1:]
+    if group == "api":
+        found, path = read_options(rest, GH_API_OPTIONS)
+        if path[:1] != ["graphql"]:
+            return api_method(found) == "GET"
+        queries = [value for name, value in api_fields(found) if name == "query"]
+        in_file = options_named(found, ("--input",)) or any(q.startswith("@") for q in queries)
+        return bool(queries) and not in_file and not api_mutations(found)
+    action = "".join(read_options(rest, GH_OPTIONS, first=True)[1][:1])
+    return (
+        group in GH_READ_GROUPS
+        and action in GH_READS
+        or not GH_READ_COMMANDS.isdisjoint((group, f"{group} {action}"))
+    )
+
+
 class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task;
     OTHER for a linked worktree of a workspace repo outside the workspace folder,
@@ -1003,8 +1115,8 @@ class Checkouts:
         self.warnings = []
         # Directories made repos by an earlier `git init` or `git clone` in the command.
         self.initialized = []
-        # Directory -> whether its workspace's agents have an app.
-        self.apps = {}
+        # Directory -> whether its workspace's agents have an identity.
+        self.identities = {}
 
     def __call__(self, directory: str | None) -> str | None:
         if directory is None:
@@ -1046,12 +1158,12 @@ class Checkouts:
                 self.cache[str(found)] = "primary" if primary else OTHER
         return self.cache[str(found)]
 
-    def app(self, directory: str) -> bool:
-        if directory not in self.apps:
+    def identified(self, directory: str) -> bool:
+        if directory not in self.identities:
             from . import agent
 
-            self.apps[directory] = agent.has_app(directory)
-        return self.apps[directory]
+            self.identities[directory] = agent.has_identity(directory)
+        return self.identities[directory]
 
     @staticmethod
     def read(directory: str | Path) -> str | None:
@@ -1158,12 +1270,11 @@ def judge(
         return f"{named} {rule.reason}{where}; {fix}", here, stack
     form = gh_write(words[1:]) if name == "gh" else None
     folder = target if checkouts(target) else checkouts.session
-    if form and folder and place() and not checkouts.app(folder):
+    if form and folder and place() and not checkouts.identified(folder):
         from . import agent
+        from . import provider
 
-        account = agent.account_refusal(folder)
-        reason = f"writes to the host; {account}" if account else f"{NO_APP_REASON}; {agent.SETUP}"
-        return f"gh {form} {reason}", here, stack
+        return f"gh {form} {NO_APP_REASON}; {provider.login_fix(agent.SETUP)}", here, stack
     return None, here, stack
 
 

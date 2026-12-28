@@ -14,6 +14,7 @@ from typing import TextIO
 
 from epicycle import body
 from epicycle import config
+from epicycle import environment
 from epicycle import fields
 from epicycle import layout
 from epicycle import provider
@@ -138,13 +139,18 @@ def threaded(parts: list[provider.Part]) -> list[provider.Part]:
     ]
 
 
-def last_edits(session: provider.Session, item: provider.Details) -> dict[str, provider.TextEdit]:
-    """The newest edit of item's title and of its description, by its field,
-    leaving out the agents' bot's: its later edit hides nobody else's."""
+def last_edits(
+    session: provider.Session, item: provider.Details
+) -> tuple[dict[str, provider.TextEdit], bool]:
+    """(the newest edit of item's title and of its description, by its field,
+    leaving out the agents' login's: its later edit hides nobody else's;
+    whether the host refused to give the description's edits)."""
     from epicycle import tracking
 
-    bot = tracking.app_bot(session).lower() if session.app() else None
-    return {edit.field: edit for edit in session.text_edits(item) if edit.editor.lower() != bot}
+    own = tracking.agents_login(session).lower() if session.identified() else None
+    history = session.body_history(item)[1]
+    edits = session.text_edits(item, history)
+    return {edit.field: edit for edit in edits if edit.editor.lower() != own}, history is None
 
 
 def render(
@@ -152,11 +158,12 @@ def render(
     parts: list[provider.Part],
     trust: Callable[[str, str], str],
     edits: Mapping[str, provider.TextEdit],
+    unread: bool = False,
 ) -> list[str]:
     """trust(author, association) gives an author's trust level.
     A core author's text prints as written, the others' fenced.
     A title or description of a core author's item counts as its last editor's,
-    whom edits, as last_edits gives them, names.
+    whom edits, as last_edits gives them and unread, names.
     A review comment's file and line, which the head branch's pushers chose,
     go in the heading where the opener and the commenter are core and
     the head is in the repo itself,
@@ -177,6 +184,11 @@ def render(
         lines.append(f"{field} last edited by {named}, {edit.time}")
         if level != provider.CORE:
             outside[field] = named
+    if unread:
+        lines.append(
+            "description edits unread: the host refused to give them; "
+            "another than the author may have changed the text"
+        )
     if opener == provider.CORE:
         lines += [] if "title" in outside else [f"title: {details.title}"]
         lines += [*base, *head]
@@ -237,7 +249,7 @@ def view(
             details,
             parts,
             lambda author, association: session.trust_level(repo, author, association),
-            last_edits(session, details),
+            *last_edits(session, details),
         )
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -300,7 +312,7 @@ def comment_reason(
     rerun: the command a host failure tells the user to run."""
     try:
         held = any(
-            (comment.get("body") or "").strip() == reason
+            session.host.text(comment).strip() == reason
             and session.trusted(item.repo, provider.login(comment.get("user")))
             for comment in session.pages(session.host.comments_url(item.repo, item.number))
         )
@@ -1118,7 +1130,8 @@ def ready(
     and the gates held names.
     A draft that holders names a PR for stays a draft: its issue gets a waiting line for each,
     and nothing else changes.
-    Then the issue loses its waiting lines, as settled does;
+    Then, outside a cloud session, the PR's description loses the footers of such a session;
+    the issue loses its waiting lines, as settled does;
     a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
     the waiting lines return where either of these two fails;
     the feature issue's status turns In review, best effort;
@@ -1197,6 +1210,8 @@ def ready(
                 file=out,
             )
             return 0
+        if not environment.REMOTE_SESSION.read():
+            session.drop_footer(repo, number)
         session.edit_body(repo, issue.number, Edit(issue.reference, settled, again))
         user = session.user
         if user is None:

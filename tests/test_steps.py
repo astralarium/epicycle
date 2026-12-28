@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 from typing import Any
 from unittest import mock
 
@@ -41,6 +42,9 @@ from epicycle import tracking  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.git import stale_base  # noqa: E402
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CHECKED = "epc-checked"
 
@@ -748,8 +752,9 @@ class OverTest(unittest.TestCase):
             for name, issue, subs, comments, wanted in cases:
                 with self.subTest(name):
                     session = mock.Mock(
+                        host=provider.GitHub(),
                         trusted=lambda repo, author: author == "alice",
-                        app=lambda: True,
+                        identified=lambda: True,
                         pages=mock.Mock(return_value=comments),
                     )
                     step = steps.over(steps.Epic(session, issue, list(subs), {}))
@@ -842,6 +847,65 @@ class AppStepTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False, owner="agents[bot]/33333333")
         self.host.edit("owner/repo", 12, state="closed")
         self.assertEqual(self.next(), [])
+
+    def test_epc_next_names_the_start_of_an_own_feature_without_a_folder_whatever_its_state(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.host.feature("owner/repo", 12, "feat/x", owner=NAME)
+
+        text = self.host.issues["owner/repo"][12]["body"]
+
+        def pull() -> None:
+            self.host.pull("owner/repo", 13, "alice", head="feat/x", draft=False)
+
+        def finish() -> None:
+            nonlocal text
+            self.host.end_tasks("owner/repo", 12)
+            text = self.host.issues["owner/repo"][12]["body"]
+
+        def upstream() -> None:
+            del self.host.pulls["owner/repo"][13]
+            add_upstream(self)
+            git("fetch", "-q", "upstream", cwd=self.primary)
+            git("push", "-q", "origin", "main:refs/heads/feat/x", cwd=self.primary)
+
+        def ask() -> None:
+            link = f"/compare/{'a' * 40}...{'b' * 40}"
+            asks = f"## Needs attention\n\n- [ ] **Send.** Read [it]({link})\n\n"
+            asked = text.replace("## Tasks", f"{asks}## Tasks")
+            self.host.edit("owner/repo", 12, body=asked, assignees=[{"login": "alice"}])
+
+        def send() -> None:
+            self.host.edit("owner/repo", 12, body=text, assignees=[])
+            git("push", "-q", "origin", "main:refs/heads/send/feat/x", cwd=self.primary)
+
+        # Each state adds to the ones before it.
+        states: tuple[tuple[str, Callable[[], object]], ...] = (
+            ("tasks planned", lambda: None),
+            ("tasks finished, no PR", finish),
+            ("a ready PR", pull),
+            ("no PR, in a fork", upstream),
+            ("the user asked to send it", ask),
+            ("sent", send),
+        )
+        for name, enter in states:
+            with self.subTest(name):
+                enter()
+                self.assertEqual(self.commands(), ["epc feature start 'owner/repo#12'"])
+
+    def test_epc_next_takes_an_issue_whose_title_names_no_branch_folder_for_no_feature(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.host.feature("owner/repo", 12, "feat/x", owner=NAME)
+        self.host.feature("owner/repo", 14, "docs/", owner=NAME)
+        self.host.issue("owner/repo", 30, "alice", title="`main/x`: tidy the guides")
+        (line,) = self.next()
+        self.assertIn("`epc plan move 'owner/repo#12' --backlog` gives it up", line)
+        self.assertTrue(line.endswith("run `epc feature start 'owner/repo#12'`"), line)
 
     def test_epc_next_names_no_retitle_of_a_well_titled_issue_nor_of_anothers(self) -> None:
         self.host.app(installed=True)
@@ -1703,9 +1767,9 @@ class OwnerTest(StepsCase):
             text = f"- Owner: `{owner}`\n\n## Needs attention\n\n- [ ] A"
             title = f"`feat/n{number}`: a feature"
             self.host.issue("owner/repo", number, "alice", title=title, body=text)
-        (line,) = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
+        lines = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
+        (line,) = (line for line in lines if line.endswith("run `epc sync`"))
         self.assertTrue(line.startswith("owner/repo#6: "), line)
-        self.assertTrue(line.endswith("run `epc sync`"), line)
 
     def test_epc_next_names_no_draft_for_a_feature_without_a_worktree_in_the_workspace(
         self,
@@ -1839,7 +1903,10 @@ class FeatureLineTest(StepsCase):
         ]
         issue = item(12, "issue", "open", "\n".join(["## Tasks", "", *lines]))
         comments = [{"id": 1, "body": record, "user": {"login": "alice"}} for record in records]
-        session = mock.Mock(**{"trusted.return_value": True, "pages.return_value": comments})
+        session = mock.Mock(
+            host=provider.GitHub(),
+            **{"trusted.return_value": True, "pages.return_value": comments},
+        )
         ws = config.load_workspace(self.ws)
         root = self.ws / "feat/x" / "repo"
         feature = steps.Feature(ws, "repo", "owner/repo", "feat/x", root, session, [])

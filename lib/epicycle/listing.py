@@ -200,8 +200,8 @@ def pull_field(pull: provider.Details, name: str) -> str:
 
 
 def orchestrator_line(ws: layout.Workspace) -> str | None:
-    """None without the agents' app, where nothing is owned."""
-    if not agent.has_app(ws.root):
+    """None where agents have no identity and nothing is owned."""
+    if not agent.has_identity(ws.root):
         return None
     try:
         held = orchestrator.read_id(ws.root)
@@ -219,7 +219,7 @@ def orchestrator_line(ws: layout.Workspace) -> str | None:
 def other_rows(ws: layout.Workspace) -> list[Row]:
     """The open features of the workspace's repos whose Owner line names another orchestrator,
     each with its owner and the date of its last change; a repo that goes unread says so."""
-    if not agent.has_app(ws.root):
+    if not agent.has_identity(ws.root):
         return []
     host, rows = provider.PROVIDERS[0], []
     try:

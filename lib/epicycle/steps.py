@@ -260,7 +260,7 @@ class Reading:
 
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
-        With the agents' app, a feature issue's Owner line names its orchestrator,
+        Where agents have an identity, a feature issue's Owner line names its orchestrator,
         and an open PR without an open issue is this workspace's where owned_body passes it;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
@@ -276,7 +276,7 @@ class Reading:
                 )
             except tracking.Doubled as error:
                 feature.doubled = error
-            if not session.app():
+            if not session.identified():
                 feature.owned = any((feature.pull, feature.issue, feature.doubled))
             elif feature.doubled:
                 feature.owned = all(
@@ -410,10 +410,29 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
     return "; ".join(filter(None, parts))
 
 
+def unplaced(
+    ws: layout.Workspace, session: provider.Session, issue: provider.Details
+) -> Step | None:
+    """The step of an open feature of this orchestrator that has no worktree here,
+    whatever its PR, its tasks or its send; None for any other feature."""
+    if not orchestrator.same(tracking.owner_of(issue.body), tracking.own_name(session)):
+        return None
+    repo, branch = worktree.origin_repo(ws, issue.repo), epic.feature_head(session, issue)
+    assert repo is not None and branch is not None  # an open feature of a repo of ws
+    primary, root = layout.path(ws, repo), layout.path(ws, repo, branch)
+    if not (primary / ".git").is_dir() or ((root / ".git").exists() and not worktree.is_peer(root)):
+        return None
+    item = tracking.fix_item(ws, issue)
+    drop = shlex.join(["epc", "plan", "move", item, "--backlog"])
+    reason = f"your feature {branch} has no worktree here (`{drop}` gives it up)"
+    return Step(NOTE, issue.reference, reason, ["feature", "start", item], True)
+
+
 def notes(
     ws: layout.Workspace, reading: Reading, epics: list[Epic], quiet_times: list[str]
 ) -> list[Step]:
-    """A step for each epic that is over, then for each quiet feature of the workspace's repos.
+    """A step for each epic that is over, then for each unplaced and each quiet feature
+    of the workspace's repos.
     quiet_times gets the next time one falls quiet, where one does."""
     out = [step for step in map(over, epics) if step is not None]
     known = [sub for held in epics for sub in held.subs]
@@ -424,6 +443,7 @@ def notes(
         if not issues:
             continue
         session = reading.session(host)
+        out += filter(None, (unplaced(ws, session, issue) for issue in issues))
         found, falls = quiet.quiet_features(
             session, issues, functools.partial(reading.pulls, session), known
         )

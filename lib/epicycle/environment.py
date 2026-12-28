@@ -80,7 +80,8 @@ MODELS = Variable(
 )
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
-    "the user's token; default: `gh auth token`, which an agent's session always takes",
+    "the user's token; default: `gh auth token`, which an agent's session always takes; "
+    "or the token of the agents' account, where gh holds no login of it",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -104,6 +105,10 @@ CHECK_INDEX = Variable(
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
 CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
+REMOTE_SESSION = Variable(
+    "CLAUDE_CODE_REMOTE_SESSION_ID",
+    "set by Claude Code in a cloud session: the session's ID, whose hash names the orchestrator",
+)
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )
@@ -127,6 +132,7 @@ VARIABLES = (
     CHECK_BASE,
     CHECK_INDEX,
     CLAUDECODE,
+    REMOTE_SESSION,
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
     PATH,

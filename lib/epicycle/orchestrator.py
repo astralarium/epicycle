@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import re
 import secrets
 import tempfile
 from pathlib import Path
 
+from . import environment
 from . import items
 from . import layout
 
@@ -43,6 +45,10 @@ def names(held: str | None) -> bool:
 
 
 def read_id(root: Path) -> str | None:
+    """The ID that the workspace's file holds; in a cloud session, whose machine and files may go,
+    the session's: 8 digits of a hash, as the session's ID itself gives the link to it."""
+    if session := environment.REMOTE_SESSION.read():
+        return hashlib.sha256(session.encode()).hexdigest()[:8]
     path = root / FILE
     with refusing(path):
         try:

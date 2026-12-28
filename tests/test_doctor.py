@@ -28,6 +28,7 @@ from test_settings import on_terminal
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
 
@@ -463,6 +464,34 @@ class AppTest(HostCase):
         run = self.epc(self.ws, "doctor")
         self.assertIn(self.NO_APP, run.stdout)
         self.assertEqual(run.stderr, "")
+
+    def test_epc_doctor_in_a_cloud_session_reads_the_settings_as_its_account(self) -> None:
+        tools = self.dir / "tools"
+        tools.mkdir()
+        self.host.cli(tools)
+        self.env["PATH"] = f"{tools}{os.pathsep}{self.env['PATH']}"
+        self.env.update(self.host.cloud_env("cse_first"))
+        self.host.settings(REPO, reported=["test"], delete_branch_on_merge=None)
+        self.host.permission(REPO, "octo-agent", "write")
+        run = self.epc(self.ws, "doctor")
+        (unread,) = [line for line in run.stdout.splitlines() if "settings unread" in line]
+        self.assertTrue(unread.startswith("epc doctor: note: "), unread)
+        self.assertIn("run `epc doctor` on the user's machine", unread)
+        self.assertNotRegex(run.stdout, "gh auth|agent setup")
+        with self.subTest("a path the session's proxy refuses"):
+            self.host.organization(REPO.split("/")[0])
+            run = self.epc(self.ws, "doctor")
+            lines = [line for line in run.stdout.splitlines() if "membership (no owner)" in line]
+            self.assertTrue(lines, run.stdout)
+            for line in lines:
+                self.assertIn("run the command on the user's machine", line)
+            run = self.epc(self.ws, "doctor", "--account", "octo-agent", ok=False)
+            self.assertIn("run the command on the user's machine", run.stderr)
+        with self.subTest("another login than the account's"):
+            self.env["GH_TOKEN"] = "gho_other"
+            run = self.epc(self.ws, "doctor")
+            self.assertIn(provider.CLOUD_SESSIONS, run.stdout)
+            self.assertNotRegex(run.stdout + run.stderr, "gh auth|agent setup")
 
     def test_epc_doctor_names_a_missing_key_and_fails(self) -> None:
         key = self.configure()

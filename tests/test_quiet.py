@@ -206,7 +206,9 @@ class JudgeTest(unittest.TestCase):
 class QuietFeaturesTest(unittest.TestCase):
     def test_no_feature_is_quiet_without_the_agents_app(self) -> None:
         feature = replace(item(12, text("Planned")), title="`feat/x`: a feature")
-        session = mock.Mock(now=at(DAY), trusted=lambda repo, author: True, app=lambda: False)
+        session = mock.Mock(
+            now=at(DAY), trusted=lambda repo, author: True, identified=lambda: False
+        )
         found, later = quiet.quiet_features(session, [feature], lambda repo: [], [])
         self.assertEqual((found, later), ([], None))
 

@@ -325,7 +325,7 @@ def held_records(review: Review) -> list[Record]:
     if comments is None:
         comments = comments_of(session, holder)
     for comment in comments:
-        match = RECORD.match(comment.get("body") or "")
+        match = RECORD.match(text := session.host.text(comment))
         if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
         try:
@@ -333,7 +333,6 @@ def held_records(review: Review) -> list[Record]:
         except ValueError:
             continue
         if valid(data) and data.get("review") == review.key:
-            text = comment.get("body") or ""
             read_openings(text, data["rounds"])
             found.append(Record(comment.get("id"), text, data["rounds"]))
     return found

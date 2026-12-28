@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
@@ -271,6 +272,63 @@ class WatchTest(WatchCase):
         self.assertEqual(
             self.changes(lambda: self.host.edit(REPO, 3, body=checked)),
             ["owner/repo#3 issue open: checked Try the login page"],
+        )
+
+    def cloud_polls(self, *steps: tuple[float, Callable[[], object]]) -> list[list[str]]:
+        """The lines of a cloud session's polls, one a minute from the first on,
+        each after its step (the seconds before the poll, the act)."""
+        env = self.host.cloud_env("cse_first")
+        self.host.permission(REPO, "octo-agent", "write")
+        self.host.now = T0
+        polls = []
+        with mock.patch.dict(os.environ, env):
+            session = provider.session_of(provider.GitHub(), self.ws)
+            held = watch.Watch(session, None, self.ws)
+            held.targets = [watch.Target(REPO)]
+            held.snapshot(held.targets[0])
+            self.assertEqual(held.begin(), [])
+            for minute, (seconds, act) in enumerate(steps, 1):
+                self.host.now = at(minute - seconds / 60)
+                act()
+                self.host.now = at(minute)
+                polls.append(held.poll())
+        return polls
+
+    def test_epc_watch_in_a_cloud_session_reports_a_checked_box_at_once_and_only_once(
+        self,
+    ) -> None:
+        body = "## Needs attention\n\n- [ ] Try the login page\n"
+        checked = body.replace("[ ]", "[x]")
+        self.host.issue(REPO, 3, "octo-agent", body=body, created=at(-60))
+        self.assertEqual(
+            self.cloud_polls(
+                (30, lambda: self.host.edit(REPO, 3, body=body + "\nMore.\n")),
+                # Dated in the last 15 seconds before the poll, whose window ends before it.
+                (8, lambda: self.host.edit(REPO, 3, body=checked)),
+                (30, lambda: self.host.comment(REPO, 3, "bob", "A question.", self.host.now)),
+            ),
+            [
+                [],
+                ["owner/repo#3 issue open: box checked"],
+                ["owner/repo#3 issue open: comment by bob (core)"],
+            ],
+        )
+
+    def test_epc_watch_in_a_cloud_session_reports_once_the_take_of_a_feature_claimed_meanwhile(
+        self,
+    ) -> None:
+        with mock.patch.dict(os.environ, self.host.cloud_env("cse_first")):
+            own = watch.orchestrator.name("octo-agent", self.ws)
+        other = "octo-agent/99999999"
+        title = "`feat/x`: a feature"
+        self.host.issue(REPO, 3, "octo-agent", title=title, body="", created=at(-60))
+        self.assertEqual(
+            self.cloud_polls(
+                (30, lambda: self.host.edit(REPO, 3, body=f"- Owner: `{own}`\n")),
+                (8, lambda: self.host.edit(REPO, 3, body=f"- Owner: `{other}`\n")),
+                (30, lambda: None),
+            ),
+            [[], [f"owner/repo#3 issue open: owner {other}"], []],
         )
 
     def test_epc_watch_takes_a_box_checked_inside_a_fenced_block_under_needs_attention_for_no_change(
@@ -1494,6 +1552,29 @@ class WatchTest(WatchCase):
             )
             self.assertEqual(sorted(self.changes(since=T0)), sorted(lines))
 
+    def test_epc_watch_leaves_out_each_write_of_the_account_and_reports_the_users(self) -> None:
+        account = "octo-agent"
+        self.host.permission(REPO, account, "write")
+        self.feature(1, f"{account}/{ID}")
+        self.host.pull(REPO, 3, account, draft=True, head="fix/x1", created=at(-60))
+
+        def write(login: str) -> None:
+            self.edited(login)
+            self.host.comment(REPO, 3, login, "Done.", self.host.now)
+            self.host.edit(REPO, 1, body=f"- Owner: `{account}/{ID}`\n\n{login}", editor=login)
+
+        with mock.patch.dict(os.environ, self.host.account_env()):
+            self.assertWaits(partial(write, account))
+            self.assertEqual(
+                sorted(self.changes(partial(write, "alice"))),
+                [
+                    "owner/repo#1 issue open: description edited",
+                    "owner/repo#3 pr draft: comment by alice (core)",
+                    "owner/repo#3 pr draft: description edited",
+                    "owner/repo#3 pr draft: title edited",
+                ],
+            )
+
     def test_epc_watch_leaves_out_an_edit_by_the_agents_or_outside_core_and_each_without_the_app(
         self,
     ) -> None:
@@ -2211,6 +2292,29 @@ class WatchTest(WatchCase):
             )
             self.assertWaits(since=T0, ws=third)
 
+    def test_epc_watch_names_the_account_on_another_orchestrators_item_and_leaves_out_its_edit(
+        self,
+    ) -> None:
+        account = "octo-agent"
+        self.host.permission(REPO, account, "write")
+        self.feature(1, f"{account}/{ID}", base=2)
+        self.feature(2, f"{account}/22222222")
+        self.host.pull(REPO, 4, account, draft=True, head="fix/x2", created=at(-60))
+
+        body = f"{owned(f'{account}/22222222')}\n## Needs attention\n\n- [ ] Try it\n"
+        self.host.edit(REPO, 2, at(-30), body=body, editor="alice")
+
+        def write() -> None:
+            checked = body.replace("[ ]", "[x]") + "\nMore.\n"
+            self.host.edit(REPO, 2, body=checked, editor=account)
+            self.host.edit(REPO, 4, draft=False, body="Closes #2\n\nMore.", editor=account)
+            self.host.event(REPO, 4, "ready_for_review", actor=account)
+
+        with mock.patch.dict(os.environ, self.host.account_env()):
+            self.assertEqual(
+                self.changes(write), ["owner/repo#4 pr open: ready by octo-agent (core)"]
+            )
+
     def test_epc_watch_leaves_out_its_own_writes_on_a_feature_taken_after_them(self) -> None:
         self.feature(1, NAME, pull=3)
         self.host.comment(REPO, 1, BOT, "Planned.", at(-9))
@@ -2639,7 +2743,9 @@ class WatchTest(WatchCase):
         self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
         self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
         with mock.patch.dict(os.environ, self.host.env()):
-            body, edits = provider.Session(provider.GitHub(), TOKEN).body_edits(REPO, 3)
+            session = provider.Session(provider.GitHub(), TOKEN)
+            edits = session.body_history(session.details(REPO, 3))[1]
+        assert edits is not None
         self.assertEqual(
             [(edit.time, edit.editor, edit.body) for edit in edits],
             [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")],

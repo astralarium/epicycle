@@ -64,6 +64,9 @@ to write the issue files to a folder in the session scratchpad.
 
 ## Posting
 
+In a cloud session, `gh issue` and `gh pr` fail:
+use `epc`, else `gh api repos/<owner>/<repo>/…`, never the session's own GitHub tools.
+
 1. Make a new epic's issue with `gh issue create`, one issue in one repo of the workspace,
    from `templates/epic.md.tmpl`, of type Epic where the host offers types.
 2. Post the features in merge order with `epc plan add`.

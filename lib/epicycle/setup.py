@@ -18,10 +18,6 @@ from .git import has_ref
 from .sync import origin_default
 from .workspace import work_branch_line
 
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    from typing import Any
-
 # The branch of the patch that adopts the workflow in a repo.
 FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
@@ -60,13 +56,19 @@ def main() -> int:
 
 
 def login(cwd: Path) -> provider.Session | None:
-    """The user's Session on GitHub, once gh, the login and the agents' app hold;
+    """The Session on GitHub that agent.read_token gives, once gh, the login
+    and the agents' identity hold;
     else None, the step that is missing printed."""
     if not shutil.which("gh", path=provider.cli_env()["PATH"]):
         step(USER, f"install gh from {GH_INSTALL}")
         return None
+    problem = agent.app_problem(cwd)
+    # A missing identity waits for the login, which its setup needs; a broken one does not.
+    if problem and agent.has_identity(cwd):
+        step(USER, problem)
+        return None
     host = provider.PROVIDERS[0]
-    token = host.token()
+    token = agent.read_token(host, cwd)
     session = provider.Session(host, token) if token else None
     if session is not None:
         try:
@@ -76,9 +78,8 @@ def login(cwd: Path) -> provider.Session | None:
                 raise
             session = None
     if session is None:
-        step(USER, f"in a terminal, {host.token_fix()}")
+        step(USER, provider.login_fix(f"in a terminal, {host.token_fix()}"))
         return None
-    problem = agent.app_problem(cwd)
     if problem:
         step(USER, problem)
         return None
@@ -110,9 +111,8 @@ def workspace(root: Path, session: provider.Session) -> None:
     then, where no adoption is under way, the steps of each primary checkout on a work branch
     and the last step."""
     held = config.load_workspace(root)
-    data = config.read_object(root)
-    if data.get(config.USER.name) is None:
-        step(USER, user_step(root, data, session))
+    if config.read_object(root).get(config.USER.name) is None:
+        step(USER, user_step(root, session))
         return
     if not held.repos:
         step(AGENT, "run `epc repo add <url>...` with the URLs the user gives")
@@ -162,12 +162,12 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(USER, "the folder is set up: give an agent work", again=False)
 
 
-def user_step(root: Path, data: dict[str, Any], session: provider.Session) -> str:
+def user_step(root: Path, session: provider.Session) -> str:
     """The step that names the user: with the token's login where it is a person's
     and not the agents' account."""
     login = session.host.person(session.token_user)
-    account = config.agent_account(data)
-    if login is None or account is not None and account.lower() == login.lower():
+    account = agent.find_account(root)
+    if login is None or account is not None and account.login.lower() == login.lower():
         login = "<your GitHub login>"
     return f'add "{config.USER.name}": "{login}" to {root / config.CONFIG}'
 
