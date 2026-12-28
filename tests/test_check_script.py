@@ -43,7 +43,7 @@ class CheckScriptTest(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def env(self) -> dict[str, str]:
-        unset = ("TMPDIR", "EPICYCLE_CHECK_INDEX", "KIT_PACKAGE_TESTS")
+        unset = ("TMPDIR", "EPICYCLE_CHECK_BASE", "EPICYCLE_CHECK_INDEX", "KIT_PACKAGE_TESTS")
         env = {k: v for k, v in os.environ.items() if k not in unset and not k.startswith("GIT_")}
         return dict(env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
@@ -167,27 +167,78 @@ class CheckScriptTest(unittest.TestCase):
         self.run_check("--changed", "HEAD~1")
         self.assertEqual(self.linted(), ["committed.md", "staged.md"])
 
-    def test_a_failing_first_step_still_runs_the_later_steps_and_exits_1(self) -> None:
-        self.stub_blocks(1)
-        result, ran = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("run-tests", ran)
+    def test_a_failed_step_ends_the_check_and_is_named_last(self) -> None:
+        for name, steps in (
+            ("script tests", ["blocks", "lint", "run-tests"]),
+            ("lint", ["blocks", "lint"]),
+            ("marked blocks", ["blocks"]),
+        ):
+            with self.subTest(name):
+                if name == "marked blocks":
+                    self.stub_blocks(1)
+                else:
+                    self.stub(steps[-1], 1)
+                result, ran = self.run_check()
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual([step for step in ran if step != "ran"], steps)
+                self.assertIn(name, result.stderr.splitlines()[-1])
 
-    def test_the_last_line_names_each_failed_step(self) -> None:
-        self.stub_blocks(1)
-        self.stub("run-tests", 1)
-        result, _ = self.run_check()
-        last = result.stderr.splitlines()[-1]
-        self.assertIn("marked blocks", last)
-        self.assertIn("script tests", last)
-        self.assertNotIn("lint", last)
+    def task_tests(self, *paths: str) -> list[str] | None:
+        """The names the stub runner gets for a change to paths, none for the whole suite;
+        None where it does not run."""
+        self.git("reset", "-q", "--hard", self.base)
+        for path in paths:
+            self.write(path, "changed\n")
+            self.git("add", path)
+        (self.root / "run-tests.args").unlink(missing_ok=True)
+        result, _ = self.run_check("--task", EPICYCLE_CHECK_BASE=self.base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.root / "run-tests.args"
+        return sorted(args.read_text().split()) if args.exists() else None
 
-    def test_a_failing_lint_step_is_named_last_and_the_script_tests_still_run(self) -> None:
-        self.stub("lint", 1)
-        result, ran = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("lint", result.stderr.splitlines()[-1])
+    def test_task_runs_the_test_modules_of_the_change_and_all_for_a_shared_file(self) -> None:
+        self.repo(
+            "README.md",
+            "lib/epicycle/one.py",
+            "lib/epicycle/untested.py",
+            "tests/fixtures/file",
+            "tests/hoststub.py",
+            "tests/test_epicycle.py",
+            "tests/test_one.py",
+            "tests/test_two.py",
+        )
+        self.git("add", "check", "lib", "tests")
+        self.git("commit", "-q", "-m", "steps")
+        self.base = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.root,
+            env=self.env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        for paths, tests in (
+            (("lib/epicycle/one.py", "tests/test_two.py"), ["test_one", "test_two"]),
+            (("tests/test_new.py",), ["test_new"]),
+            (("README.md", "lib/epicycle/untested.py"), None),
+            (("tests/test_one.py", "tests/test_epicycle.py"), []),
+            (("tests/fixtures/file",), []),
+            (("tests/hoststub.py",), []),
+        ):
+            with self.subTest(paths):
+                self.assertEqual(self.task_tests(*paths), tests)
+        (self.root / "run-tests.args").unlink()
+        # The stub runner stays runnable with a line more.
+        with open(self.root / "tests" / "run-tests", "a") as runner:
+            runner.write("# changed\n")
+        self.run_check("--task", EPICYCLE_CHECK_BASE=self.base)
+        self.assertEqual((self.root / "run-tests.args").read_text(), "\n")
+
+    def test_task_without_a_base_runs_the_whole_suite(self) -> None:
+        result, ran = self.run_check("--task")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("run-tests", ran)
+        self.assertEqual((self.root / "run-tests.args").read_text(), "\n")
 
     def test_all_steps_passing_exits_0(self) -> None:
         result, _ = self.run_check()
@@ -198,7 +249,7 @@ class CheckScriptTest(unittest.TestCase):
         result, ran = self.run_check("-h")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(ran, [])
-        self.assertIn("./check [-h | --full | --changed [<base>]]", result.stdout)
+        self.assertIn("./check [-h | --full | --task | --changed [<base>]]", result.stdout)
         self.assertNotIn("set -euo pipefail", result.stdout)
 
     def test_full_alone_sets_kit_package_tests_for_the_script_tests(self) -> None:

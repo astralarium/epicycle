@@ -1511,6 +1511,10 @@ class GitHub:
             permissions.get(role) is True for role in ("admin", "maintain", "push")
         )
 
+    def epic_room(self, subs: Sequence[Details]) -> int:
+        """How many more features an epic takes whose sub-issues, closed ones included, are subs."""
+        return max(0, 100 - len(subs))
+
     def sub_issues_base(self, repo: str, number: int) -> str:
         return f"{self.item_url(repo, number)}/sub_issues"
 
@@ -3294,7 +3298,13 @@ class Session:
     def add_sub_issue(
         self, repo: str, number: int, sub: Details, before: Details | None = None
     ) -> None:
-        self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
+        """Makes sub the issue's last sub-issue, or places it ahead of before;
+        it leaves a parent it had in the same write."""
+        self.get(
+            self.host.sub_issues_base(repo, number),
+            "POST",
+            {"sub_issue_id": sub.id, "replace_parent": True},
+        )
         if before is not None:
             self.move_sub_issue(repo, number, sub, before_id=before.id)
 

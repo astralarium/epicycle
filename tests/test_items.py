@@ -2751,13 +2751,15 @@ class ReadyRecordsTest(ReviewCase):
         self.assertTrue(self.host.pulls[REPO][13]["draft"])
         return stderr
 
-    def finish_task(self, k: int | str, output: str | None = None) -> str:
+    def finish_task(self, k: int | str, output: str | None = None, ruled: str = "") -> str:
         """Returns the task commit."""
         self.task(k, number=12)
         if output is not None:
             read = self.head(f"task/feat/x/repo-12.{k}")
             path = self.file(f"task-{k}", output)
             self.epc("review", "record", f"repo#12.{k}", "--commit", read, "--md", path)
+        if ruled:
+            self.rule(f"repo#12.{k}", ruled)
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         return self.head("feat/x")
 
@@ -3150,16 +3152,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round()
         self.finish_task("2", CLEAN)
-        self.finish_task("3", FINDINGS)
-        self.epc(
-            "review",
-            "record",
-            "repo#12.3",
-            "--round",
-            "1",
-            "--file",
-            self.file("rulings", "1. refuted: moot\n"),
-        )
+        self.finish_task("3", FINDINGS, "1. refuted: moot\n")
         self.checked()
         del self.host.requests[:]
         self.ready()
@@ -3168,17 +3161,18 @@ class ReadyRecordsTest(ReviewCase):
             read = [path for path in self.host.requests if f"/repos/{REPO}{once}" in path]
             self.assertEqual(len(read), 1, read)
 
-    def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_defect(
+    def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_ruled_fixed(
         self,
     ) -> None:
         self.round()
         second = self.finish_task("2")
-        third = self.finish_task("3", FINDINGS)
+        third = self.finish_task("3", FINDINGS, "1. refuted: moot\n")
+        self.rule("repo#12.3", "1. fixed\n")
         self.checked()
         refused = self.ready_refused()
         for part in (
             f"{second[:12]} (repo#12.2, its task review unrecorded)",
-            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 unruled",
+            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 ruled fixed",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
             "`epc review record 12 --commit <sha> --md <file>`",
         ):

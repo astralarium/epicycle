@@ -11,7 +11,8 @@ Its pull request is the adoption's record, and the user's merge approves it.
    and `epc install` in its task worktree.
 2. Propose `check.feature` and `checkout.setup` in the repo's `epicycle.json`,
    from its CI, scripts and docs, and run both in the task worktree before the finish.
-   A new checkout lacks ignored files such as `.env`, so the setup installs what the check needs.
+   The setup runs in each new checkout, which lacks ignored files such as `.env`,
+   and before `epc feature check` runs check.pr, so it installs what the check needs and is cheap to repeat.
 3. Go on as with any patch.
    After the merge, run `epc setup` again.
 

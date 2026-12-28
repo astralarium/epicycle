@@ -87,6 +87,10 @@ USER = Variable(
     "EPICYCLE_USER", "the user's login; default: the agents' app's owner, else the token's"
 )
 AGENT = Variable("EPICYCLE_AGENT", "makes a session an agent's; `epc agent env` sets it")
+MODELS = Variable(
+    "EPICYCLE_MODELS",
+    "set in an agent session by `epc agent env`: the model of each agent size, `<size>=<model> …`",
+)
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
     "the user's token; default: `gh auth token`, "
@@ -145,6 +149,7 @@ VARIABLES = (
     GITHUB_GIT,
     USER,
     AGENT,
+    MODELS,
     GH_TOKEN,
     GH_REPO,
     XDG_CACHE_HOME,

@@ -105,7 +105,7 @@ commit rules and expected host settings hold.
 Without that file, the workspace's entry for the repo holds its check and checkout commands,
 and the repo keeps its own conventions.
 Each clone's git config names the kit's hooks, which its checkouts share.
-They run only in a checkout that holds `epicycle.json`.
+`pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
 `agent` of the workspace's `epicycle.json` names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
@@ -115,9 +115,6 @@ and GitHub refuses a write with it to any other repo.
 In an agent session `gh` reads no other private repo with it.
 With an `account` the workspace uses no app.
 `epc` holds no token for the account: in an agent session its writes wait for the user.
-Where a repo's default branch holds `epicycle.json`,
-only branches without the file still use the check and checkout commands of its entry:
-`epc doctor` names them, and `epc doctor --fix` removes them.
 In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
 from loading a second copy of an imported repo's instructions from a checkout,
 a `SessionStart` hook of `compact` runs `epc agent compacted`,
@@ -204,7 +201,8 @@ A repo's `check` in `epicycle.json` names up to three shell commands, run from t
 A pass of `check.feature` or `check.pr` counts for files that stood still:
 `epc task finish`, `epc feature merge --continue` and `epc feature check` fail
 where `HEAD`, the index or a file changed during the check.
-So the check leaves no uncommitted file: have git ignore what the check writes.
+So the check, and the setup that `epc feature check` runs before it, leave no uncommitted file:
+have git ignore what they write.
 
 A plain `"check": "<command>"` names `check.feature`.
 A workspace entry's `check` holds no `commit`.
@@ -295,7 +293,7 @@ the pinned release's `bin/epc` runs the same arguments in the process's place.
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit that neither `origin` nor `upstream` holds |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
 
 In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
 In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
@@ -305,8 +303,16 @@ and `epc pr ready` a PR head's.
 write the hooks to each clone's git config, as `hook.epc-pre-commit` and `hook.epc-pre-push`.
 Each starts `epc hook <name>` of the release that the checkout pins.
 So a kit passes a hook name that it lacks.
-A checkout that holds an `epicycle.json` refuses each commit and push
-of a git that finds no `epc` on its `PATH`, such as a GUI client's.
+The scan for private terms leaves out what the repo pushed to holds:
+the commits under the tracking refs of each remote whose fetch URL or first push URL git pushes to,
+and under the hashes it reports for the refs pushed.
+`origin` and `upstream` count together.
+The private terms bind each clone of the workspace;
+the other rules bind a checkout that holds an `epicycle.json`.
+So where git finds no `epc` on its `PATH`, every push is refused,
+and each commit in a checkout that holds an `epicycle.json`.
+Another git older than 2.54, or a client without git, runs none of the hooks:
+commit and push with the git that `epc` uses.
 
 A repo's own hooks, `core.hooksPath` and Git LFS's hooks stay the repo's:
 git runs them after the kit's.
@@ -408,9 +414,13 @@ Fixture marker pairs stay empty;
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
 `--durations <n>` prints the slowest tests, on Python 3.12 and later.
-Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`
-and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`.
-The jobs share the bytecode of `lib/`, the tests and their imports,
+A job ends after ten minutes and names the line it stood on.
+Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`.
+The runner sets the tests' environment:
+it drops the caller's `GH_*`, `GITHUB_*`, `GIT_*` and `EPICYCLE_*` variables
+and those of an agent's session,
+and gives `HOME` an empty folder and git the config `tests/fixtures/gitconfig`.
+The jobs share the bytecode of `lib/`, the test modules they run and their imports,
 compiled once, through `PYTHONPYCACHEPREFIX`;
 a test that reads a tree's bytecode unsets the variable.
 The environments `tests/test_environments.py` reads resolve the check lock in a temporary folder:

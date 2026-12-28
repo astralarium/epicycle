@@ -548,16 +548,33 @@ def check_owners(
     raise Failure(f"origin holds no {branch} in {', '.join(chosen)}; run `{plain}`")
 
 
-def patch_id(cwd: str | Path, diff: bytes) -> bytes:
-    """Empty for an empty diff."""
-    run = subprocess.run(
-        ["git", "patch-id", "--stable"],
-        cwd=cwd,
-        input=diff,
-        capture_output=True,
-        env=config.project_env(),
-    )
-    return run.stdout.split(b" ", 1)[0]
+# What a user's config changes in the diff of git diff-tree, set to git's defaults.
+DIFF_CONFIG = (
+    *("-c", "core.quotePath=true"),
+    *("-c", "core.attributesFile=/dev/null"),
+    *("-c", "diff.suppressBlankEmpty=false"),
+)
+DIFF_OPTIONS = ("-p", "--binary", "--indent-heuristic", "--diff-algorithm=default")
+
+
+def change_id(primary: Path, old: str, new: str, around: int = 3) -> str:
+    """The patch id of the change from old to new, whitespace and the lines around it included;
+    the same in each clone, and on another base that holds those lines. Empty for no change.
+    around: how many lines on each side count; with 0, the place of a change does not."""
+    # The options below decide alone, in each environment.
+    env = environment.copy(without=(*config.HOOK_GIT_VARIABLES, "GIT_DIFF_OPTS"))
+
+    def read(*args: str, given: bytes = b"") -> bytes:
+        run = subprocess.run(["git", *args], cwd=primary, input=given, capture_output=True, env=env)
+        if run.returncode != 0:
+            raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+        return run.stdout
+
+    # The .gitattributes files of the empty tree: none, whatever files the primary holds.
+    empty = read("hash-object", "-t", "tree", "--stdin").decode().strip()
+    options = (f"--attr-source={empty}", *DIFF_CONFIG, "diff-tree", f"-U{around}", *DIFF_OPTIONS)
+    diff = read(*options, old, new)
+    return read("patch-id", "--verbatim", given=diff).split(b" ", 1)[0].decode()
 
 
 def in_progress(checkout: str | Path, name: str) -> bool:
@@ -771,9 +788,14 @@ def uncommitted_paths(checkout: Path) -> list[str]:
 
 def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> str:
     """run_check for the files checkout holds; returns their HEAD.
+    For "pr", checkout.setup runs first where the repo names the check, its writes judged as the
+    check's are.
     A pass counts for files that stood still: raises Disturbed where HEAD or the index
     changed meanwhile, or where a file differs from the index."""
     before = standing(checkout)
+    # The worktree's install dates from its creation, or from the last PR check.
+    if kind == "pr" and commands_at(ws, repo, checkout).check_pr:
+        workspace.setup(ws, repo, checkout)
     run_check(ws, repo, checkout, kind)
     after = standing(checkout)
     if after == before and not after.loose:
@@ -783,7 +805,7 @@ def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = 
         paths.insert(0, f"HEAD, now {after.head[:12]}")
     raise Disturbed(
         f"{some(dict.fromkeys(paths))} changed during the check; "
-        "have git ignore, or commit, what the check wrote; commit in the task what someone changed"
+        "have git ignore, or commit, what the setup or the check wrote; commit in the task what someone changed"
     )
 
 
@@ -801,7 +823,8 @@ def build(
 ) -> tuple[str, str]:
     """Commits the net change of branch onto head, the feature's, in the task worktree at checkout.
     The merged files become a commit before the worktree changes, noted in report as built,
-    with the tip of branch it holds: git then refuses a switch to it that would overwrite a file.
+    with the start and the tip of the change it holds:
+    git then refuses a switch to it that would overwrite a file.
     The check sees the change staged on head.
     Refuses a conflict, a result whose change differs from the task's, and a failing check;
     raises Disturbed for files that changed meanwhile or that block the switch.
@@ -811,17 +834,14 @@ def build(
     start, tip, tree, conflicts = merged_task(checkout, feature, branch, head)
     if conflicts:
         raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}")
-    wanted, made = (
-        patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", old, new, cwd=primary))
-        for old, new in ((start, tip), (head, tree))
-    )
-    if made != wanted:
+    # The feature may have changed the lines around the task's.
+    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
         raise Failure(
             f"the change {branch} makes on {feature} differs from the task's own, "
             f"{start[:12]}..{branch}"
         )
     built = plain_commit(checkout, tree, head)
-    report.note(built=built, tip=tip)
+    report.note(built=built, start=start, tip=tip)
     try:
         shown(*SWITCH, "--detach", built, cwd=checkout, echo=True)
     except Failure as error:
@@ -1296,7 +1316,8 @@ def squash_task(
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
-    Refuses a feature another orchestrator owns (check_owner).
+    Refuses a feature another orchestrator owns (check_owner),
+    and a task whose review stands against it (review.check_finish).
     Opens the feature's PR where it has none.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)
@@ -1331,6 +1352,10 @@ def squash_task(
         raise Failure(f"{branch} holds no changes to commit onto {feature}")
     pulls = open_pulls(ws, repo, feature, warn=False)
     check_draft(pulls, rerun)
+    # review imports this module.
+    from . import review
+
+    passed = review.check_finish(ws, task, feature, rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
@@ -1369,6 +1394,9 @@ def squash_task(
         if left:
             print(f"epc: {left}", file=sys.stderr, flush=True)
         raise
+    if passed and not author.waiting:
+        start, tip, built = (report.values[name] for name in ("start", "tip", "built"))
+        review.keep_change(passed, primary, start, tip, built)
     return after_squash(
         ws,
         repo,
@@ -1428,8 +1456,8 @@ def finish_steps(
             raise Failure(
                 f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout} and "
                 "fix the failure there; if you resolved a conflict, have a `reviewer` read how and record "
-                f"that round; then run `{rerun}` again; `epc check` in {feature_at} shows whether the "
-                "failure is the feature's"
+                f"that round; then run `{rerun}` again; `epc check --pr` in {feature_at} shows whether "
+                "the failure is the feature's"
             ) from None
         report.note(commit=commit)
         git(
@@ -2131,7 +2159,7 @@ def commit_merge(
     git_in = f"git -C {shlex.quote(str(checkout))}"
     fix = (
         f"take it out of the files in {checkout}, or out of the message, then run "
-        f"`{git_in} add -A && {git_in} commit --amend -m {tracking.MESSAGE}`"
+        f"`{git_in} add -A && {git_in} commit --amend --reset-author -m {tracking.MESSAGE}`"
     )
     # The merge sits on the head a rewrite replaces, so it is dropped and made again.
     check_private(
@@ -2269,10 +2297,10 @@ def record_passed(
 
 
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
-    """Runs check.pr in the feature worktree of feature,
+    """Runs checkout.setup, then check.pr, in the feature worktree of feature,
     recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
     Where the repo's own epicycle.json names check.pr and the record holds the head's files,
-    records the head and runs nothing.
+    records the head and runs neither.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes, and a config commands_at refuses.
     A repo without check.pr says so and records its head.
@@ -2326,13 +2354,13 @@ def check_steps(ws: layout.Workspace, report: Report, repo: str, feature: str) -
     head = git("rev-parse", "HEAD", cwd=at)
     try:
         return check_standing(ws, repo, at, kind="pr")
-    except Disturbed as error:
-        raise Failure(
-            f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc feature check "
-            f"{shlex.quote(feature)}` again"
-        ) from None
     except CheckFailed as error:
         raise Failure(
             f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "
             f"run `epc feature check {shlex.quote(feature)}` again"
+        ) from None
+    except Failure as error:  # A failed setup, or files that did not stand still.
+        raise Failure(
+            f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc feature check "
+            f"{shlex.quote(feature)}` again"
         ) from None

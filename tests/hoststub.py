@@ -248,7 +248,10 @@ class Handler(BaseHTTPRequestHandler):
                 for action in self.server.between.pop(path, ()):
                     action()
             repo = re.match(r"/repos/([^/]+/[^/]+)", path)
-            if repo and not stub.opens(token, repo[1]):
+            if len(self.server.writes) == self.server.failing:
+                self.server.failing = None
+                answered = 500, {"message": "failed"}
+            elif repo and not stub.opens(token, repo[1]):
                 answered = 403, {"message": "Resource not accessible by integration"}
             elif path in self.server.refused:
                 status, stub.reply_headers = self.server.refused[path]
@@ -305,6 +308,7 @@ class Server(HTTPServer):
     patch: Callable[[str, Json], None]
     refused: dict[str, tuple[int, dict[str, str]]]
     status_refused: set[str]
+    failing: int | None
     # path -> [status, answer, GETs still served, headers]
     denied: dict[str, list[Any]]
     unserved: dict[str, int]
@@ -330,6 +334,7 @@ class HostStub:
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
+        self.server.failing = None
         self.server.unserved, self.server.media = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
@@ -418,6 +423,10 @@ class HostStub:
             self.server.refused.pop(path, None)
         else:
             self.server.refused[path] = status, headers or {}
+
+    def fail_write(self, number: int) -> None:
+        """Answers the number-th write from now 500; each other write passes."""
+        self.server.failing = len(self.server.writes) + number
 
     def deny(
         self,
@@ -1531,16 +1540,17 @@ sys.exit(answer["status"])
         if ended != text:
             self.edit(repo, number, body=ended)
 
-    def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
+    def review_record(
+        self, repo: str, number: int, sha: str, review: str = "feature", change: str | None = None
+    ) -> None:
         """The record of review, the feature's or a task's, on issue number that lets
         the review gates of epc pr ready pass on sha, in place of an earlier record.
-        The feature's comes once each task ended (end_tasks)."""
+        The feature's comes once each task ended (end_tasks).
+        change: the patch id of a task's change."""
         if review == "feature":
             self.end_tasks(repo, number)
-        data = {
-            "review": review,
-            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
-        }
+        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}
+        data = {"review": review, "rounds": [held if change is None else held | {"change": change}]}
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
         listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
         self.comment(
@@ -1577,10 +1587,13 @@ sys.exit(answer["status"])
 
     def add_sub(self, repo: str, number: int, data: Json) -> Reply:
         """POST /repos/<repo>/issues/<n>/sub_issues: adds the issue sub_issue_id names last;
-        422 for an unknown id or one that has a parent."""
+        422 for an unknown id, or one that has a parent without replace_parent."""
         ref = self.sub_ref(data)
-        if ref is None or any(ref in subs for subs in self.subs.values()):
+        held = [subs for subs in self.subs.values() if ref in subs]
+        if ref is None or (held and not data.get("replace_parent")):
             return 422, {"message": "Validation Failed"}
+        for subs in held:
+            subs.remove(ref)
         if (repo, number) not in self.subs:
             self.sub_issues(repo, number)
         self.subs[(repo, number)].append(ref)
