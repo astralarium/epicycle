@@ -581,6 +581,9 @@ class Watch:
         return BASE if built_on else OTHER
 
     def owner_at(self, issue: provider.Details, time: str | None) -> str | None:
+        """The name in a feature issue's Owner line; None for another issue."""
+        if tracking.title_branch(issue.title) is None:
+            return None
         return tracking.owner_of(
             issue.body if time is None else body_at(*self.history(issue), time)
         )
@@ -679,13 +682,14 @@ class Watch:
     def handed(
         self, details: provider.Details, start: str | None, lower: str, upper: str
     ) -> list[str]:
-        """[`owner <name>`] for a core author's issue whose Owner line names this workspace
+        """[`owner <name>`] for a core author's feature issue whose Owner line names this workspace
         at lower or in an edit from lower to upper, and another name, or none, at upper.
         start: the body at lower where already read.
         Reads the edit history only where the Owner line names another than this workspace."""
         if (
             self.name is None
             or details.kind != "issue"
+            or tracking.title_branch(details.title) is None
             or not self.trusted(details, details.author)
             or self.owns(tracking.owner_of(details.body))
         ):

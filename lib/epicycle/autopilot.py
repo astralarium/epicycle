@@ -6,7 +6,6 @@ import contextlib
 import fcntl
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -44,9 +43,6 @@ SINCE = "autopilot.since"
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
-RUN = re.compile(r"run `([^`]*)`")
-# An epic's close or reopen, the lines of its own step that stay.
-EPIC_NOTICE = re.compile(r"^\S+ (?:closed|reopened):")
 
 
 class Stop(Exception):
@@ -124,25 +120,15 @@ def error_of(stderr: str, code: int) -> str:
     return lines[-1] if lines else f"exited {code}"
 
 
-def covered(line: str, item: str, found: Sequence[steps.Step]) -> bool:
-    """Whether a due step runs the command that a step's line on item names."""
-    match = RUN.search(line)
-    try:
-        words = shlex.split(match.group(1))[1:3] if match else None
-    except ValueError:
-        words = None
-    return any(item == step.item and words == step.args[:2] for step in found)
-
-
 class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
-    standing           line -> its item or branch, for each line printed whose item is still due
+    standing           line -> its item or branch, for each line printed whose item is still due;
+                       a note stands under its item, since its text changes with each step taken
     failures           command -> the `failed` line printed for it, for each command still due
     relayed            the lines of steps' output printed in this run
     last_reason        command -> the reason of its last run, for each command still due
-    held_lines         the lines a step printed, held until the plan after it drops those
-                       that plan runs
+    held_lines         the lines a step printed, held until the plan after it
     held_failure       the last step and its `failed` line, held until the plan after it says
                        whether the step is still due for the same reason; else None
     branch_tips        what read_branch_tips gave at the last plan; None where it went unread
@@ -185,13 +171,15 @@ class Autopilot:
     def say(self, text: str) -> None:
         print(text, file=self.out, flush=True)
 
-    def notice(self, item: str, line: str) -> None:
-        """Prints a line for the orchestrator once; one not due at the start ends the run."""
-        if line in self.standing:
+    def notice(self, item: str, line: str, known: str | None = None) -> None:
+        """Prints a line for the orchestrator once; one not due at the start ends the run.
+        known: what the line stands under, else the line itself."""
+        known = known or line
+        if known in self.standing:
             return
         # A signal between the two prints the line twice rather than never.
         self.say(line)
-        self.standing[line] = item
+        self.standing[known] = item
         self.has_news = self.has_news or self.caught_up
 
     def report(self, lines: Sequence[str]) -> None:
@@ -269,11 +257,8 @@ class Autopilot:
         }
 
     def print_due(self, found: list[steps.Step]) -> None:
-        """Prints the lines and the failure held that no due step stands for,
+        """Prints the lines held and the failure held that no due step stands for,
         then each step left."""
-        self.held_lines = [
-            (line, item) for line, item in self.held_lines if not covered(line, item, found)
-        ]
         if self.held_failure is not None:
             failed, line = self.held_failure
             due = [
@@ -289,7 +274,8 @@ class Autopilot:
         self.print_held()
         for step in found:
             if step.for_orchestrator and (step.none_in_progress or step.kind != steps.START):
-                self.notice(step.item, step.line())
+                known = step.item if step.kind == steps.NOTE else None
+                self.notice(step.item, step.line(), known)
 
     def print_held(self) -> None:
         """Prints the lines and the failure held."""
@@ -309,10 +295,10 @@ class Autopilot:
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
         A clean merge waits while a printed line stands, except that of a failed default branch,
-        of an epic's order, of a task that can start or of a failed step:
+        of a note, of a task that can start or of a failed step:
         a failure holds back only its own command."""
         aside = {
-            step.item for step in found if step.kind in (steps.BROKEN, steps.ORDER, steps.START)
+            step.item for step in found if step.kind in (steps.BROKEN, steps.NOTE, steps.START)
         }
         for step in found:
             if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
@@ -371,10 +357,8 @@ class Autopilot:
     def read(self, step: steps.Step, stdout: str, stderr: str, code: int) -> None:
         """Holds the step's lines for the orchestrator; the rest of its output goes to stderr."""
         for line in stdout.splitlines():
-            opening = OPENING.match(line) if step.kind in (steps.SYNC, steps.REFRESH) else None
-            if opening and (
-                step.kind == steps.SYNC or opening.group(1) != step.item or EPIC_NOTICE.match(line)
-            ):
+            opening = OPENING.match(line) if step.kind == steps.SYNC else None
+            if opening:
                 self.held_lines.append((line, opening.group(1)))
             else:
                 print(line, file=self.err)

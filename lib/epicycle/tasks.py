@@ -524,6 +524,17 @@ def waits_for(lines: list[str], task: layout.Task) -> list[str]:
     return fields.waits_for(unfenced_within(lines, held[0] + 1, held[1])) if held else []
 
 
+def wait_items(lines: list[str], task: layout.Task, own: str) -> list[tuple[tuple[str, int], str]]:
+    """((owner/repo, number), task name) of each task that task names in its Waits for.
+    own: the owner/repo of the issue lines are of."""
+    found = (fields.WAIT.fullmatch(named) for named in waits_for(lines, task))
+    return [
+        ((entry["own"] or own, int(entry["name"][1:].split(".")[0])), entry["name"])
+        for entry in found
+        if entry
+    ]
+
+
 def read_wait(
     ws: layout.Workspace,
     task: layout.Task,

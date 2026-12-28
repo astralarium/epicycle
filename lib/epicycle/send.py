@@ -74,7 +74,7 @@ def gates(
     if sent:
         change = replace(change, state="open")
     rest = replace(issue, body=body.drop_need(issue.body, items.SEND))
-    found = items.gates(session, change, rest, ws.root)
+    found, _ = items.gates(session, change, rest, ws.root)
     found += [
         f"{pull.reference} is open for {change.head}, which goes upstream without a PR here: "
         f"run `gh pr close {pull.number} -R {pull.repo}`"

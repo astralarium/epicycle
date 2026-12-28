@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     import epicycle.autopilot
     import epicycle.convert
     import epicycle.doctor
-    import epicycle.epic
     import epicycle.feature
     import epicycle.harness
     import epicycle.install
@@ -75,13 +74,11 @@ in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
 On each open issue by a core author that has a section Needs attention,
 it assigns the user where an item is unchecked, nobody is assigned
-and the Owner line names no other orchestrator,
+and no other orchestrator owns the feature,
 and unassigns them where none is unchecked.
-Sync writes nothing else on the host: it names each task line, PR, PR base, issue
-or epic list that differs, with its fix.
+Sync writes nothing else on the host: it names each task line, PR, PR base
+or issue that differs, with its fix.
 A feature another orchestrator owns gets one line, its owner, in place of its fixes.
-An epic no orchestrator leads gets one line, its take,
-and so does another's epic whose Needs attention lacks a feature quiet for two days.
 It names each task in progress in the workspace.
 A primary checkout's marked block that differs from the running kit's fails, naming the fix."""
 INSTALL = """In a task or feature worktree: fill the marked blocks from this release,
@@ -223,14 +220,18 @@ WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author, in the repo or its upstream;
 then the checkouts in trouble.
 With the agents' app, the name this workspace takes in an Owner line comes first,
-and each open issue another orchestrator owns last, with its owner and the date of its last change."""
+and each open feature another orchestrator owns last, with its owner and the date of its last change."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
-epc epic refresh, epc plan move where an epic you lead orders a feature ahead of one it waits for,
-epc pr draft, or epc feature ready where a feature to send no longer passes or is sent,
+the notes, epc pr draft, or epc feature ready where a feature to send no longer passes or is sent,
 the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
+A note names the review and the close of an epic whose features are all closed, one of them merged,
+to the orchestrator that owns the one completed last,
+or a quiet feature, with its owner and the date of its last change:
+another orchestrator owns it, wrote on none of its features for a day,
+and the feature has nothing to wait for.
 After them, without a command, it names the next task of an epic that can start:
 `<repo>#<n>.<k>: can start`.
 Then, under `Under way:`, a line for each feature this workspace has under way:
@@ -264,7 +265,7 @@ the steps it leaves as epc next prints them,
 `failed <command>: <error>` for a failure left to you, any other on stderr,
 the lines of a step that open with an issue, a PR or a branch, and the watch's lines.
 It plans again too once a pending check of a default branch finishes
-and once a feature of an epic you lead falls quiet.
+and once a feature falls quiet.
 A line left to you that is due at the start is printed and does not end the run:
 run epc next first and act on its lines.
 One that comes up later ends the run with exit 0, as any line of the watch does.
@@ -301,6 +302,7 @@ a base besides the default without an open PR,
 a failed check,
 a PR without its one open issue,
 a task of that issue neither finished nor cancelled,
+a task of it waiting for another repo's open issue, unless that issue's tasks wait for this one,
 a recorded base that is stale, which epc sync sets again,
 a conflict with its base,
 for a draft, a conflict in text with a ready PR,
@@ -355,7 +357,7 @@ each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
 and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes.
-With the agents' app, a feature another orchestrator owns refuses, and an epic it leads."""
+With the agents' app, a feature another orchestrator owns refuses."""
 REVIEW_VIEW = """Print the rules of the review due, those of a fix review where the range holds only fixes;
 then the range since the last round, rulings and Decisions, of a task what epc task view prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
@@ -363,10 +365,9 @@ an epic's open sub-issues in order and their epic's Decisions;
 with --code, the rules of a code review alone, without the host."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
-else of the repo a bare issue number would name,
-in that repo's milestone of the epic, typed Feature where offered,
+else of the repo a bare issue number would name, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
-An epic with no room for the new features refuses before any write.
+A closed epic, and one with no room for the new features, refuses before any write.
 A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
 the issue gains the Epic line, Needs attention and a Planned task line for each section,
 and collapses its Decisions and each task section.
@@ -376,16 +377,13 @@ in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
-Where another orchestrator leads the epic, or none does, add names the lead
-and leaves the epic's lists as they are.
---backlog posts with no milestone, Epic line or sub-issue, status Backlog.
+--backlog posts with no Epic line and no parent, status Backlog.
 Rerun to finish a failed post."""
-PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
-its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins
-that this workspace leads, and name the lead of any other.
+PLAN_MOVE = """Place a feature as add does, status Todo,
+its Base the repo's base branch outside its own epic.
 Where the Base stays, so does a status of In progress or In review:
 within its own epic, and into another where the Base names the default branch already.
-An epic with no room for the feature refuses before any write.
+A closed epic, and one with no room for the feature, refuses before any write.
 Takes --epic, with --before, or --backlog.
 A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
@@ -393,7 +391,7 @@ its Base then the default branch.
 A move keeps each feature after the feature its Base names.
 The move refuses a local worktree or an open PR where the Base changes, and into the backlog.
 With the agents' app it refuses another orchestrator's feature,
-and a move to the backlog drops the Owner line."""
+save for a new place within its epic, and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
 Where another open issue names the branch, it closes this issue alone,
@@ -402,22 +400,6 @@ It refuses while another open feature's Base names it, in its epic or outside it
 naming the edit of that feature's Base line to the default branch,
 then its move to the backlog and its cancel.
 It refuses an open PR and, with the agents' app, another orchestrator's feature."""
-EPIC_REFRESH = """Rewrite the epic's lists
-(Open PRs, Needs attention and its milestones' other open issues)
-and its status.
-Needs attention names a quiet feature with its owner and the date of its last change:
-another orchestrator owns it, wrote nothing for a day and has nothing to wait for.
-Status: In progress at a first task, Backlog features Todo.
-Done, closing it, once each feature is done or dropped, one of them merged,
-its milestones hold no other open issue and its Needs attention no unchecked item;
-the line on the close names the epic review where none is recorded.
-A close or reopen the host refuses exits 1.
-It refuses an issue no milestone names as its epic.
-With the agents' app, the epic's Owner line names its lead, the one orchestrator that refreshes it;
---take, at the user's word, writes this workspace's name into the line first.
-The lead is an orchestrator that keeps running, on a person's machine where one exists,
-and its workspace lists each repo of the epic.
-The lead closes the epic's milestones after the epic and its review."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
@@ -1282,19 +1264,6 @@ def parser() -> Root:
     )
     command.argument("item", metavar="<issue>", help="the feature issue")
     command.text("--reason", required=True, metavar="<text>", help="why the feature is cancelled")
-    actions = add_group(top, "epic", "Epics")
-    command = add_command(
-        actions,
-        "refresh",
-        "Update epic status",
-        EPIC_REFRESH,
-        run=lambda a: epicycle.epic.main(a.item, a.repo, a.take, out=sys.stdout),
-    )
-    command.argument("item", metavar="<epic>", help="the epic issue")
-    command.argument(
-        "--take", action="store_true", help="make this workspace's orchestrator the epic's lead"
-    )
-    repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
     add_command(
         actions,
