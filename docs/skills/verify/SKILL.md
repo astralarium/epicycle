@@ -75,7 +75,7 @@ and `tests/lint <path>...` on the files changed.
 | Change | Check |
 | -- | -- |
 | any change | `epc check` |
-| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `lib/epicycle/release.py`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/release.py`, `.github/workflows/` | `./check --full` |
 
 ## User checks
 

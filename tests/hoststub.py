@@ -90,6 +90,30 @@ def orchestrator(ws: Path, held: str = ID) -> None:
     (ws / ".epicycle" / "orchestrator").write_text(f"{held}\n")
 
 
+METHODS = ("squash", "rebase", "merge")
+
+
+def land(git: Callable[..., str], clone: Path, head: str, method: str, title: str) -> str:
+    """Merges the PR at head into the branch clone has checked out, as the host does by method:
+    squash, rebase or merge; push is the user's own push of head.
+    Returns the commit the host names as the merge's."""
+    if method == "squash":
+        git("merge", "-q", "--squash", head, cwd=clone)
+        git("commit", "-qm", title, cwd=clone)
+    elif method == "merge":
+        git("merge", "-q", "--no-ff", "-m", title, head, cwd=clone)
+    else:
+        branch = git("branch", "--show-current", cwd=clone)
+        if method == "rebase":
+            # Another committer makes new commits; the variable wins over the environment's.
+            alias = "alias.host-rebase=!GIT_COMMITTER_NAME=Host git rebase -q --no-ff"
+            git("-c", alias, "host-rebase", branch, head, cwd=clone)
+            head = git("rev-parse", "HEAD", cwd=clone)
+            git("checkout", "-q", branch, cwd=clone)
+        git("merge", "-q", "--ff-only", head, cwd=clone)
+    return git("rev-parse", "HEAD", cwd=clone)
+
+
 def pushed(data: Json) -> str:
     """The role of a write's permission, which names Write push."""
     return "write" if data["permission"] == "push" else data["permission"]
@@ -1151,15 +1175,6 @@ sys.exit(answer["status"])
                     "content": base64.b64encode(text.encode()).decode(),
                 }
 
-    def commit_pulls(self, repo: str, sha: str) -> None:
-        """Answers with each PR, of any repo, whose head or merge commit is sha."""
-        self.answers[f"/repos/{repo}/commits/{sha}/pulls"] = lambda params: [
-            entry
-            for pulls in self.pulls.values()
-            for entry in pulls.values()
-            if sha in (entry["head"]["sha"], entry["merge_commit_sha"])
-        ]
-
     def push(self, repo: str, number: int, sha: str, pusher: str, time: str | None = None) -> None:
         time = time or self.now
         self.commit(repo, sha, time)
@@ -1266,11 +1281,6 @@ sys.exit(answer["status"])
         answer = self.answers[f"/repos/{repo}"]
         answer.update(
             default_branch=branch,
-            allow_merge_commit=False,
-            allow_squash_merge=True,
-            squash_merge_commit_title="PR_TITLE",
-            squash_merge_commit_message="BLANK",
-            allow_rebase_merge=False,
             delete_branch_on_merge=True,
             has_issues=True,
         )

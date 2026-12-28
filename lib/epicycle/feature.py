@@ -19,6 +19,7 @@ from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 from types import FunctionType
@@ -50,6 +51,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import plain_commit
+from .git import read_git
 from .git import same_files
 from .git import task_branch
 from .git import uncommitted_lines
@@ -83,12 +85,12 @@ from .worktree import check_peer
 from .worktree import check_places
 from .worktree import checked_out
 from .worktree import chosen_repos
-from .worktree import counted_squashes
 from .worktree import discard
 from .worktree import discarding
 from .worktree import existing
 from .worktree import feature_peers
 from .worktree import finished
+from .worktree import grafts
 from .worktree import has_origin
 from .worktree import held_config
 from .worktree import is_detached
@@ -97,6 +99,7 @@ from .worktree import is_peer
 from .worktree import item_of
 from .worktree import item_repo
 from .worktree import lasting_base
+from .worktree import listed_base
 from .worktree import live_record
 from .worktree import load
 from .worktree import merged_task
@@ -145,31 +148,6 @@ HELD = (
 )
 # The argv that runs HELD under MAP. No shell, which warns of a current directory that went.
 HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
-
-
-def upstream_start(ws: layout.Workspace, repo: str) -> str:
-    """Refuses a primary lacking the remote the workspace lists."""
-    primary = layout.path(ws, repo)
-    if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
-        raise Failure(
-            f"{primary} lacks the remote {config.UPSTREAM} the workspace's {layout.CONFIG} lists for "
-            f"{repo}; run `epc sync`"
-        )
-    git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    found = default_branch(config.UPSTREAM, cwd=primary)
-    if not found:
-        raise Failure(
-            f"cannot read the default branch of the upstream of {primary}; run "
-            f"`git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`"
-        )
-    ref = f"refs/remotes/{config.UPSTREAM}/{found}"
-    if not has_ref(primary, ref):
-        raise Failure(
-            f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
-            f"run `git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`, or start "
-            "from another base with --base <branch>"
-        )
-    return ref
 
 
 def check_feature_name(branch: str) -> None:
@@ -299,15 +277,8 @@ def feature_plan(
             },
         )
     check_feature_name(branch)
-    start_ref, source = found[1], None
-    if (
-        config.upstream(ws.repos[repo]) is not None
-        and found[1] == f"refs/remotes/origin/{found[0]}"
-        and found[0] == default_branch("origin", cwd=primary)
-    ):
-        start_ref = upstream_start(ws, repo)
-        source = start_ref[len("refs/remotes/") :]
-    start = git("rev-parse", start_ref, cwd=primary)
+    listed = listed_base(ws, repo, *found, fetch=True)
+    start = git("rev-parse", listed[1], cwd=primary)
     return Plan(
         repo,
         primary,
@@ -315,7 +286,7 @@ def feature_plan(
         branch,
         start=start,
         config={BASE_KEY: found[0], START_KEY: start},
-        source=source,
+        source=listed[0] if listed != found else None,
     )
 
 
@@ -386,17 +357,10 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
 
 
 def branch_pulls(ws: layout.Workspace, repo: str, branch: str) -> list[provider.Details]:
-    """The PRs of branch of ws's repo, in a repo listing upstream those into upstream too.
-    Raises provider.HostError."""
+    """tracking.branch_pulls of ws's repo. Raises provider.HostError."""
     host, own = tracking.served(ws, repo)
     assert host is not None
-    session = provider.session_of(host, ws.root)
-    pulls = session.head_pulls(own, branch)
-    listed = config.upstream(ws.repos[repo])
-    upstream = provider.provider(listed)[1] if listed is not None else None
-    if upstream is not None:
-        pulls += session.head_pulls(upstream, branch, fork=own)
-    return pulls
+    return tracking.branch_pulls(provider.session_of(host, ws.root), own, branch)
 
 
 def forward_of(ws: layout.Workspace, repo: str, branch: str) -> tuple[Path | None, str] | None:
@@ -1712,25 +1676,41 @@ def check_at_work(
     opened: the numbers of the PRs open as the command began; refuses where none is open now.
     A new branch may reuse a merged one's name: a merged PR is the feature's
     where it was open then or belongs to the issue of task.
-    task: None for a merge, which knows only the first.
+    A merged upstream PR refuses where it belongs to the branch's issue and none is open there;
+    an open one takes the push, whose commits a later send brings.
+    task: None for a merge, which knows only the first of origin's.
     Unread PRs warn. Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return []
     try:
         session = pulls_session(host, ws.root)
-        found = session.head_pulls(own, feature)
-        pulls = [pull for pull in found if session.trusted(own, pull.author)]
+        found = tracking.branch_pulls(session, own, feature)
+        found = [pull for pull in found if session.trusted(own, pull.author)]
+        pulls = [pull for pull in found if pull.repo == own]
+        sent = [pull for pull in found if pull.repo != own]
         merged = [pull for pull in pulls if pull.state == "merged"]
         issue = session.details(own, task.number) if merged and task else None
+        gone = [pull for pull in sent if pull.state == "merged"]
+        if gone and not {pull.state for pull in sent} & tracking.OPEN:
+            held = tracking.read_feature(tracking.Issues(session, [own]), feature, own)
+            gone = [pull for pull in gone if held and membership.belongs(session, pull, held)]
+        else:
+            gone = []
     except provider.HostError as error:
         warn_unread(feature, one_line(error))
         return list(opened)
+    except (layout.LayoutError, config.ConfigError) as error:
+        raise Failure(
+            f"{one_line(error)}; {feature} stays as it is: fix the failure, then run `{rerun}` again"
+        ) from None
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
     for pull in [] if now else merged:
         if pull.number in opened or (issue and membership.belongs(session, pull, issue)):
             raise Failure(f"{pull.reference}, the PR of {feature}, merged; {NEW_BRANCH}")
+    if gone:
+        raise Failure(f"{gone[-1].reference}, the PR of {feature}, merged; {NEW_BRANCH}")
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, closed meanwhile; "
@@ -1754,8 +1734,9 @@ def merge_base_of(
     feature: str,
     base: str | None,
     pulls: list[provider.Details],
+    fetch: bool = False,
 ) -> tuple[str, str]:
-    """(the base's branch name, its ref) to merge into feature: base,
+    """(the base's branch name, its ref), as listed_base gives it, to merge into feature: base,
     else the branch the feature's PR targets, else the base the branch holds,
     else origin's default branch.
     A held base whose PR merged gives way to that PR's base (tracking.feature_base);
@@ -1775,7 +1756,29 @@ def merge_base_of(
                 one_line(error),
                 error,
             ) from None
-    return base_of(primary, repo, base) if base else default_base(primary, repo)
+    found = base_of(primary, repo, base) if base else default_base(primary, repo)
+    return listed_base(ws, repo, *found, fetch)
+
+
+def change(
+    ws: layout.Workspace, repo: str, issue: provider.Details, base: str | None = None
+) -> provider.Details:
+    """The feature of issue in a repo with an upstream, to read as its draft PR:
+    issue with the feature's branch as head, origin's commit of it as sha, empty for none,
+    and as base the one that merge takes.
+    base: a branch to take in place of the base the issue names,
+    whose fault raises one of tracking.BASE_FAULTS."""
+    branch = tracking.title_branch(issue.title)
+    assert branch is not None
+    host, own = tracking.served(ws, repo)
+    assert host is not None
+    primary = layout.path(ws, repo)
+    issues = tracking.Issues(provider.session_of(host, ws.root), [own])
+    named = base_of(primary, repo, base or tracking.base_branch(issues, issue, ws, repo))
+    base, _ = lasting_base(ws, repo, *named)
+    ref = f"refs/remotes/origin/{branch}^{{commit}}"
+    sha = read_git("rev-parse", "--verify", "--quiet", ref, cwd=primary) or ""
+    return replace(issue, state="draft", head=branch, base=base, sha=sha)
 
 
 def merge_message(base: str, feature: str) -> str:
@@ -1956,19 +1959,20 @@ def merge_base_steps(
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, named = merge_base_of(ws, repo, primary, feature, base, pulls)
+    name, named = merge_base_of(ws, repo, primary, feature, base, pulls, fetch=True)
     head = f"refs/heads/{feature}"
     try:
         if not base:
-            name, named = lasting_base(ws, repo, name, named)
+            name, named = lasting_base(ws, repo, name, named, fetch=True)
         # One commit from here on: another epc's fetch may move the ref.
         ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
         default = default_branch("origin", cwd=primary)
         way_on = f"run `{shlex.join(['epc', 'feature', 'merge', feature, str(default), '--repo', repo])}`"
-        if is_ancestor(primary, f"refs/remotes/origin/{default}", head):
+        _, last = listed_base(ws, repo, str(default), f"refs/remotes/origin/{default}")
+        if is_ancestor(primary, last, head):
             way_on = f"{feature} holds {default} already, so it needs no merge"
         refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
-        squashes = counted_squashes(ws, repo, head, ref)
+        known = grafts(ws, repo, head, ref)
     except (provider.HostError, Failure) as error:
         raise Failure(
             f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
@@ -1989,9 +1993,9 @@ def merge_base_steps(
         if failed:
             raise Failure("; ".join(failed))
         return None
-    with replacing(primary, squashes) as env:
-        if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
-            raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
+    with replacing(primary, known) as env:
+        # A squashed PR brought ref's commits: the merge tells git so and keeps feature's files.
+        brought = not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env)
         paths = merge_tree(primary, head, ref, env=env)[1] if clean_only else []
     if paths:
         named = ["--repo", repo] if len(ws.repos) > 1 else []
@@ -2011,10 +2015,11 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        with replacing(primary, squashes) as env:
+        with replacing(primary, [] if brought else known) as env:
             shown(
                 *CONFLICT_STYLE,
                 "merge",
+                *(["-s", "ours"] if brought else []),
                 "-q",
                 "--no-ff",
                 "--no-commit",
@@ -2075,7 +2080,7 @@ def continue_command(feature: str) -> str:
 
 
 def merge_redo(ws: layout.Workspace, repo: str, feature: str, base: str) -> str:
-    """The fix that drops the merge and makes it again; a merge made by hand knows no squash."""
+    """The fix that drops the merge and makes it again; a merge made by hand knows no graft."""
     named = ["--repo", repo] if len(ws.repos) > 1 else []
     abort = shlex.join(["epc", "feature", "merge", "--abort", feature])
     redo = shlex.join(["epc", "feature", "merge", feature, base, *named])

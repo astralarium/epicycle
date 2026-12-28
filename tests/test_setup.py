@@ -39,11 +39,6 @@ FEATURE = setup.FEATURE
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
 # A repository's settings as epc doctor wants them.
 SETTINGS = {
-    "allow_merge_commit": False,
-    "allow_squash_merge": True,
-    "squash_merge_commit_title": "PR_TITLE",
-    "squash_merge_commit_message": "BLANK",
-    "allow_rebase_merge": False,
     "delete_branch_on_merge": True,
     "has_issues": True,
 }
@@ -389,7 +384,7 @@ class WorkspaceTest(SetupTest):
         self.assertIn("`epc doctor`", line)
 
     def test_a_setting_doctor_needs_changed_is_the_last_step(self) -> None:
-        self.host.answers["/repos/alice/consumer"]["allow_merge_commit"] = True
+        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
         self.assertIn("`epc doctor`", self.step(self.laid_out()))
 
     def test_each_adoption_under_way_gets_its_step(self) -> None:

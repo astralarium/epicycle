@@ -23,13 +23,17 @@ Where sources disagree, the first in this list wins:
 Write these sections: Commit, Trailers, PR title and body, Merge style, Required checks, Sources.
 Name the source of each rule.
 
+## The message for upstream
+
+Write the message under `## Upstream` of a feature issue in the note's style.
+If upstream has a PR template, fill it in as the section's second fenced block.
+
 ## Sign-off and CLA
 
-A sign-off is the user's own statement, so the kit never adds one.
-If the note records a required sign-off, raise the item `Sign-off` on each feature issue.
-Name the rule that asks for it.
-The user signs off the commits that go upstream.
-If the repo's entry lists no `upstream`,
-the item also gives the user `epc repo add --fork <upstream URL>` to run.
+A sign-off is the user's own statement.
+If the repo's entry lists an `upstream`, the user signs off as they run `epc feature send <branch>`:
+raise no item for it.
+Else, if the note records a required sign-off, raise the item `Sign-off` on each feature issue.
+Name the rule that asks for it, and give the user `epc repo add --fork <upstream URL>` to run.
 
 A required CLA is an item for the user too.

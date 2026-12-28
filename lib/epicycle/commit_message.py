@@ -24,55 +24,15 @@ HEADER = re.compile(
     rf"(?P<type>[a-z]+)(?:\((?P<scopes>{SCOPE}(?:,{SCOPE})*)\))?(?P<breaking>!)?: "
     r"(?P<summary>\S.*)"
 )
-# Any scope text, so check names each bad scope beside the header's other errors.
+# Any scope text, so check names each bad scope beside the header's other errors,
+# and a title with a bad scope keeps its `!`.
 LOOSE_HEADER = re.compile(
     r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)"
 )
-FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
-HEADING = re.compile(r"#{1,6}(\s|$)")
-TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
-NEEDS_FOOTER = (
-    "`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
-    "its text on that line or the next"
-)
-
-
-def breaking_change(lines: list[str]) -> tuple[list[str], list[str]]:
-    """(texts, problems) of a message's `BREAKING CHANGE:` footers.
-    A footer runs to the next blank line, heading or footer."""
-    footers, trailers, current = [], [], None
-    for line in lines[1:]:
-        opened = FOOTER.match(line)
-        if opened:
-            current = [opened.group(1).strip()]
-            footers.append(current)
-        elif current is not None and line.strip() and not HEADING.match(line):
-            current.append(line.strip())
-            if TRAILER.match(line):
-                trailers.append(line.strip())
-        else:
-            current = None
-    texts = [
-        text for text in (" ".join(part for part in footer if part) for footer in footers) if text
-    ]
-    problems = [NEEDS_FOOTER] if lines and marks_breaking(lines[0]) and not texts else []
-    problems += [
-        f"the `BREAKING CHANGE:` footer holds the trailer `{trailer}`; "
-        "put other trailers in a paragraph of their own"
-        for trailer in trailers
-    ]
-    return texts, problems
-
-
-def breaking(lines: list[str]) -> tuple[bool, list[str]]:
-    """(whether the change that lines describe is breaking, the texts of its footers).
-    A `!` or a footer without text makes it breaking too."""
-    marked = bool(lines) and marks_breaking(lines[0])
-    return marked or any(map(FOOTER.match, lines[1:])), breaking_change(lines)[0]
 
 
 def marks_breaking(header: str) -> bool:
-    match = HEADER.fullmatch(header)
+    match = LOOSE_HEADER.fullmatch(header)
     return bool(match and match["breaking"])
 
 
@@ -109,5 +69,4 @@ def check(message: str) -> list[str]:
         errors.append("summary ends with a period")
     if len(lines) > 1 and lines[1].strip():
         errors.append("second line must be blank")
-    errors += breaking_change(lines)[1]
     return errors

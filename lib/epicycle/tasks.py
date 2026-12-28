@@ -13,7 +13,6 @@ from typing import TextIO
 from . import body
 from . import commit_message
 from . import config
-from . import epic
 from . import fields
 from . import items
 from . import layout
@@ -659,6 +658,8 @@ def hold_waits(
         waited.repo == repo and held_issue.key != issue.key
         for waited, (_, held_issue, _), _ in waits
     )
+    # The merge of an upstream PR closes no issue of the fork.
+    upstream = tracking.upstream_of(ws, repo) is not None
     if others and worktree.has_origin(primary):
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
@@ -666,12 +667,19 @@ def hold_waits(
             raise Failure(
                 f"{str(error).splitlines()[0]}; run `{rerun}` again once origin answers"
             ) from None
+        if upstream:
+            try:
+                worktree.fetch_upstream(primary)
+            except Failure as error:
+                raise Failure(
+                    f"{str(error).splitlines()[0]}; run `{rerun}` again once upstream answers"
+                ) from None
     lacking = []
     for waited, (held_session, held_issue, held_branch), line in waits:
         if waited.repo != repo:
             continue
         commit = None
-        if held_issue.key != issue.key and held_issue.state != "open":
+        if held_issue.key != issue.key and (upstream or held_issue.state != "open"):
             try:
                 commit = merge_commit(held_session, held_issue)
             except provider.HostError as error:
@@ -684,7 +692,7 @@ def hold_waits(
             lacking.append((waited, commit))
     if not lacking:
         return
-    stack = stack_of(session, issue, primary, repo, rerun)
+    stack = stack_of(session, issue, ws, repo, rerun)
     held, lowest = [], -1
     for waited, commit in lacking:
         holders = [
@@ -709,7 +717,8 @@ def hold_waits(
 
 def merge_commit(session: provider.Session, issue: provider.Details) -> str | None:
     """Returns None until a PR merges."""
-    pulls = [pull for pull in epic.feature_pulls(session, issue) if pull.state == "merged"]
+    pulls = tracking.feature_pulls(session, issue, needed=True)
+    pulls = [pull for pull in pulls if pull.state == "merged"]
     return (pulls[-1].merge_commit_sha or None) if pulls else None
 
 
@@ -728,13 +737,14 @@ def commit_of(primary: Path, name: str) -> str | None:
 
 
 def stack_of(
-    session: provider.Session, issue: provider.Details, primary: Path, repo: str, rerun: str
+    session: provider.Session, issue: provider.Details, ws: layout.Workspace, repo: str, rerun: str
 ) -> list[tuple[str, str]]:
-    """Returns (branch, ref) of each branch in the stack of issue's feature in the repo of primary:
-    its Base, each Base below, then the repo's base branch.
+    """Returns (branch, ref) of each branch in the stack of issue's feature in ws's repo:
+    its Base, each Base below, then the repo's default branch, at upstream's ref with an upstream.
     A Base is skipped where its feature issue closed, it gives way (tracking.merged_base)
     or the repo lacks it."""
     issues, names, seen, current = tracking.Issues(session, [issue.repo]), [], set(), issue
+    primary = layout.path(ws, repo)
     default = default_base(primary, repo)
     try:
         named = tracking.base_named(issues, issue)
@@ -760,7 +770,7 @@ def stack_of(
             out.append((name, worktree.base_of(primary, repo, name)[1]))
         except Failure:
             continue
-    return out + [default]
+    return [*out, (default[0], worktree.listed_base(ws, repo, *default)[1])]
 
 
 def check_owner(
@@ -869,6 +879,19 @@ def check_trailers(task: str, branch: str | None, message: str | None) -> None:
     raise Failure(f"the message holds the trailer `{held[0]}`, which epc adds; run `{fix}`")
 
 
+def check_closing(checkout: Path, task: layout.Task, branch: str, message: str) -> None:
+    """Refuses a message that closes an issue, in a repo with epicycle.json:
+    a rebase and a merge commit bring it to the default branch, where the host acts on it."""
+    from . import review
+
+    if (checkout / layout.CONFIG).is_file() and (words := review.closing_words(message)):
+        named = ", ".join(f'"{word}"' for word in words)
+        fix = tracking.finish_command(task, branch, tracking.MESSAGE)
+        raise Failure(
+            f"the message holds {named}, which closes an issue at the merge; reword it: run `{fix}`"
+        )
+
+
 def finish(
     task: str,
     message: str | None = None,
@@ -878,7 +901,7 @@ def finish(
     """A task whose trailer the branch or origin holds is not committed again
     (feature.finish_squashed).
     Refuses, with the agents' app, a feature another orchestrator owns (check_owner),
-    a message holding a Task: trailer, a cancelled or blocked task,
+    a message holding a Task: trailer or closing words, a cancelled or blocked task,
     and an unfinished task without its task folder or message."""
     style.next_step("run `epc next`")
     ws = worktree.load(cwd)
@@ -927,7 +950,8 @@ def finish(
         raise Failure(
             f"{task} is unfinished; run `{tracking.finish_command(task, branch, tracking.MESSAGE)}`"
         )
-    if commit is None:
+    if commit is None and message is not None:
+        check_closing(layout.path(ws, repo, branch, task), task, branch, message)
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
     with finishing(ws, repo, branch, task, rerun):
         if commit is not None:

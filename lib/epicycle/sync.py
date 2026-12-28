@@ -145,7 +145,7 @@ def sync_fork(
     failed = []
     if config.UPSTREAM in git("remote", cwd=primary).splitlines():
         try:
-            git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
+            worktree.fetch_upstream(primary)
         except Failure as error:
             failed.append(str(error))
     host, fork = provider.provider(config.origin(entry))
@@ -341,6 +341,7 @@ class Work:
     removals   feature branch -> (the task Removals, the feature Removals) of its folder
     kept       feature branch -> why its folder stays
     unread     repo -> why origin went unread
+    behind     repo -> why upstream went unread, the primary's copy of it kept
     listed     repo -> the Listed of its worktrees
     folders    branch folder -> why it stays, or None; as feature_folders gives
     """
@@ -348,6 +349,7 @@ class Work:
     def __init__(self) -> None:
         self.fetch, self.forward, self.stuck, self.unread = {}, {}, {}, {}
         self.removals, self.kept, self.listed, self.folders = {}, {}, {}, {}
+        self.behind = {}
 
     def remove(self) -> list[str]:
         """The branches of the folders that stand to be removed."""
@@ -381,17 +383,18 @@ def ls_remote(primary: Path, *args: str) -> str:
             timeout=ORIGIN_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise Failure(f"git ls-remote origin: no answer in {ORIGIN_TIMEOUT} seconds") from None
+        why = f"no answer in {ORIGIN_TIMEOUT} seconds"
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {why}")) from None
     if run.returncode != 0:
         raise Failure(layout.bare_text(f"git {' '.join(args)}: {run.stderr.strip()}"))
     return run.stdout.strip()
 
 
-def origin_tips(primary: Path, branches: list[str]) -> dict[str, str]:
-    """branch -> origin's tip of each branch it holds, by git ls-remote."""
+def tips(primary: Path, remote: str, branches: list[str]) -> dict[str, str]:
+    """branch -> the remote's tip of each of branches it holds, by git ls-remote."""
     refs = [f"refs/heads/{branch}" for branch in branches]
     out = {}
-    for line in ls_remote(primary, "origin", *refs).splitlines():
+    for line in ls_remote(primary, remote, *refs).splitlines():
         commit, _, ref = line.partition("\t")
         out[ref.removeprefix("refs/heads/")] = commit
     return out
@@ -409,7 +412,6 @@ def origin_default(primary: Path, ask: bool = True) -> str | None:
 
 
 def fetch_reasons(
-    ws: layout.Workspace,
     repo: str,
     primary: Path,
     branches: list[str],
@@ -421,11 +423,34 @@ def fetch_reasons(
     for branch in branches:
         wanted.add(branch_config(primary, branch, worktree.BASE_KEY))
     wanted |= {branch for named, branch in heads if named == repo}
-    tips = origin_tips(primary, sorted(name for name in wanted if name))
+    held = tips(primary, "origin", sorted(name for name in wanted if name))
     return [
         f"origin's {branch} holds {commit[:12]}, a commit the primary lacks"
-        for branch, commit in tips.items()
+        for branch, commit in held.items()
         if not has_commit(primary, commit)
+    ]
+
+
+def upstream_reasons(primary: Path) -> list[str]:
+    """Why a fetch of upstream is due: its default branch, as its HEAD names it now,
+    differs from the primary's copy.
+    An upstream whose HEAD names no branch raises Failure, as one that gives no answer does."""
+    if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
+        return [f"the primary lacks the remote {config.UPSTREAM}"]
+    answer = ls_remote(primary, "--symref", config.UPSTREAM, "HEAD")
+    branch = symref_target(answer)
+    if branch is None:
+        raise Failure("its HEAD names no branch")
+    commit = answer.splitlines()[-1].split()[0]
+    # The primary can hold the commit through origin, its copy of upstream's branch behind.
+    head, copy = f"refs/remotes/{config.UPSTREAM}/HEAD", f"refs/remotes/{config.UPSTREAM}/{branch}"
+    if (
+        read_git("symbolic-ref", "-q", head, cwd=primary) == copy
+        and read_git("rev-parse", "--verify", "--quiet", copy, cwd=primary) == commit
+    ):
+        return []
+    return [
+        f"upstream's default branch {branch} is at {commit[:12]}, and the primary's copy is not"
     ]
 
 
@@ -487,10 +512,15 @@ def work(
         if fetching and worktree.has_origin(primary):
             branches = [branch for branch in held if has_ref(primary, f"refs/heads/{branch}")]
             try:
-                reasons = fetch_reasons(ws, repo, primary, branches, heads)
+                reasons = fetch_reasons(repo, primary, branches, heads)
             except Failure as error:
                 found.unread[repo] = str(error)
             else:
+                if tracking.upstream_of(ws, repo) is not None:
+                    try:
+                        reasons += upstream_reasons(primary)
+                    except Failure as error:
+                        found.behind[repo] = str(error)
                 if reasons:
                     found.fetch[repo] = "; ".join(reasons)
         if defaults is None:
