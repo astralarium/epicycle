@@ -27,7 +27,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from epicycle import commit_message
+import commit_message
+
 from epicycle import environment
 
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")

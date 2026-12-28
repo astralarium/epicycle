@@ -115,6 +115,8 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
 
 ## Commits
 
+- Commit messages and PR titles follow Conventional Commits, `type(scope): summary`.
+  CI checks each PR's title (`.github/commit_message.py`).
 - Scopes: `epicycle` (the `epc` command), `guard`, `hooks`,
   `rules`, `skills`, `agents`, `release`.
   Omit for kit-wide changes.

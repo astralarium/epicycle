@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 from typing import TextIO
 
 from . import body
-from . import commit_message
 from . import config
 from . import epic
 from . import fields
@@ -856,7 +855,7 @@ def check_trailers(task: str, branch: str | None, message: str | None) -> None:
     Names the message without it."""
     if message is None:
         return
-    lines = commit_message.message_lines(message)
+    lines = message.rstrip().splitlines()
     blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
     held = [line for line in lines[blank + 1 :] if blank and TASK_TRAILER.fullmatch(line)]
     if not held:

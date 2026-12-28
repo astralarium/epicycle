@@ -16,8 +16,9 @@ Defects:
 - a test that breaks a rule on tests in the repo's `AGENTS.md` or `CLAUDE.md`;
 - prose that leaves a condition of the goal unstated;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
-- in a repo without `epicycle.json`, a commit message or PR text breaking a rule
-  of its `AGENTS.md` or `CLAUDE.md`, or of its conventions note, `<ws>/.notes/conventions/<repo>.md`,
+- a commit message or PR text breaking a rule of the repo's `AGENTS.md` or `CLAUDE.md`,
+  or, in a repo without `epicycle.json`, a rule of its conventions note,
+  `<ws>/.notes/conventions/<repo>.md`,
   that its host enforces or its guide, template or default branch's files state;
   sign-off and the CLA are the user's items and no finding;
 - UI that departs from its acceptance entry, if `AGENTS.md` names accepted designs,
@@ -55,8 +56,7 @@ Defects:
   or the data a refused or failed run leaves untouched;
 - an acceptance test that breaks a rule on tests in the repo's `AGENTS.md` or `CLAUDE.md`;
 - a task that needs files outside its list, or work a later task holds;
-- a `!` missing from a change that breaks an interface, or set on one that breaks none,
-  as `AGENTS.md` defines `!`;
+- a change that breaks an interface and does not say so, or says so and breaks none;
 - a task that uses another task's work which its Waits for line leaves out;
 - a Base in another repo;
 - an order that builds a feature before work it uses;

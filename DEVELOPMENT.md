@@ -344,6 +344,7 @@ and `./check --full` runs on Python 3.11 and the latest 3.x.
 Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
 The 3.11 job holds what ruff and ty pass,
 such as a library call newer than 3.11.
+A job of `.github/workflows/title.yml` checks each PR's title with `.github/commit_message.py`.
 
 `tests/lint [<path>...]` runs the lint alone, on the tracked files or the paths given;
 ty reads every Python source either way.

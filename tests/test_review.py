@@ -2545,13 +2545,10 @@ class ReadyCase(ReviewCase):
         git("gc", "-q", "--prune=now", cwd=self.primary)
         self.assertFalse(all(has_commit(self.primary, sha) for sha in read))
 
-    def finish_reviewed_task(self, k: int | str, message: str = "", reviewers: int = 1) -> None:
+    def finish_reviewed_task(self, k: int | str) -> None:
         self.task(k, number=12)
-        outputs = [
-            arg for at in range(reviewers) for arg in ("--md", self.file(f"task-{k}-{at}", CLEAN))
-        ]
-        self.epc("review", "record", f"repo#12.{k}", *outputs)
-        self.epc("task", "finish", f"repo#12.{k}", "-m", message or f"feat: task {k}")
+        self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", CLEAN))
+        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
 
 
 class FixViewTest(ReadyCase):
@@ -2680,44 +2677,6 @@ class OneTaskTest(ReadyCase):
         later = self.commit(checkout, "feat: more\n\nTask: #12.3", name="more.txt")
         self.checked()
         self.assertIn(later[:12], self.ready_refused())
-
-    def finish_breaking(self, reviewers: int, marked: bool = True) -> None:
-        message = "feat!: drop the field" if marked else "feat: drop the field"
-        self.finish_reviewed_task("2", message, reviewers)
-        self.host.edit(REPO, 13, title="feat!: a feature")
-        self.checked()
-
-    def test_a_breaking_one_task_feature_one_reviewer_read_is_refused_until_a_feature_round(
-        self,
-    ) -> None:
-        self.finish_breaking(reviewers=1)
-        refused = self.ready_refused()
-        self.assertIn(self.head("feat/x")[:12], refused)
-        self.assertIn("run `epc review record 12 ", refused)
-        self.round()
-        self.ready()
-
-    def test_a_one_task_feature_whose_title_alone_marks_a_breaking_change_takes_two_reviewers(
-        self,
-    ) -> None:
-        self.finish_breaking(reviewers=1, marked=False)
-        self.assertIn("run `epc review record 12 ", self.ready_refused())
-        self.host.edit(REPO, 13, draft=False)
-        self.ready()
-        self.host.edit(REPO, 13, draft=True)
-        self.round()
-        self.ready()
-
-    def test_a_breaking_one_task_feature_counts_the_reviewers_of_its_first_round(self) -> None:
-        checkout = self.task("2", number=12)
-        outputs = [arg for name in "ab" for arg in ("--md", self.file(name, CLEAN))]
-        self.epc("review", "record", "repo#12.2", *outputs)
-        self.commit(checkout, "fix: x", name="fix.txt")
-        self.epc("review", "record", "repo#12.2", "--md", self.file("c", CLEAN))
-        self.epc("task", "finish", "repo#12.2", "-m", "feat!: x")
-        self.host.edit(REPO, 13, title="feat!: a feature")
-        self.checked()
-        self.ready()
 
 
 class ReadyChecksTest(ReadyCase):

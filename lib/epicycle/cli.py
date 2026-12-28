@@ -92,7 +92,7 @@ The user runs --fix; an agent runs `epc sync` for the local fixes it shares with
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch that start or take began in this workspace resumes.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
-A new branch is named `<type>/<slug>` with a commit type and starts at --base.
+A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"
 with the task `#<n>.1`, in each repo named.
 A rerun completes the issue; start refuses a branch whose issue has another title.
@@ -244,9 +244,7 @@ A draft holding another open PR's commits, or whose base is its branch, stays a 
 its issue's Needs attention gets `Ready once #<n> merges`,
 and epc autopilot marks the PR after the merge.
 Ready refuses
-for a draft in a repo holding epicycle.json, a title that with ` (#<n>)` is no commit header,
-there, a title without `!` where a commit of the feature is breaking,
-there, a title or description whose closing words stand ahead of an issue outside a Closes line,
+for a draft in a repo holding epicycle.json, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own merged PR,
 a base besides the default without an open PR,
 a failed check,
@@ -261,8 +259,7 @@ a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
 a head commit whose `epicycle.json` is wrong or needs a newer epc,
-no feature review, for which a feature of one task takes its task's review:
-by two reviewers for a breaking commit and, in a draft, for a breaking title,
+no feature review, for which a feature of one task takes its task's review,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
 a finished task whose change differs from the one its last round or ruling was recorded on,
 and another commit, other than a clean base merge, that no feature review round read.

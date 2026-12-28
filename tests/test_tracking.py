@@ -1292,21 +1292,6 @@ class FeaturePullTest(HostCase):
         )
         self.assertIn(" push -q origin ", run.stdout)
 
-    def test_the_prs_title_is_the_branchs_type_and_the_issues_summary(self) -> None:
-        self.workspace("repo")
-        self.host.issue(
-            REPO,
-            18,
-            "alice",
-            title="`fix/x`: mend the parser",
-            body="## Tasks\n\n- [ ] `#18.1` First: Planned",
-        )
-        self.epc("feature", "start", "fix/x")
-        self.epc("task", "start", "repo#18.1", "fix/x")
-        self.commit(self.ws / ".tasks" / "fix/x" / "repo-18.1" / "repo", "wip")
-        self.epc("task", "finish", "repo#18.1", "fix/x", "-m", "fix: mend it")
-        self.assertEqual(self.host.pulls[REPO][19]["title"], "fix: mend the parser")
-
     def test_the_prs_base_is_the_branch_of_the_issue_the_feature_issues_base_line_names_with_no_base_in_the_branchs_local_config(
         self,
     ) -> None:
@@ -1342,7 +1327,7 @@ class FeaturePullTest(HostCase):
         self.assertEqual(
             (pull["title"], pull["body"]),
             (
-                "feat: a feature",
+                "a feature",
                 "- Closes #12\n- Epic: #33",
             ),
         )
@@ -1877,7 +1862,7 @@ class FeaturePullTest(HostCase):
         run = self.finish_task()
         pull = self.host.pulls[REPO][19]
         self.assertFalse(pull["draft"])
-        self.assertEqual(pull["title"], "Draft: feat: a feature")
+        self.assertEqual(pull["title"], "Draft: a feature")
         self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
 
 

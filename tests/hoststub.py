@@ -416,6 +416,7 @@ class HostStub:
         # each git request's (method, path with query,
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
+        self.workflow_runs: list[Json] = []
         # owner/repo of a fork -> (its bare repo, its upstream's),
         # which merge-upstream fast-forwards.
         self.forks = {}
@@ -1192,17 +1193,42 @@ sys.exit(answer["status"])
         status: str = "completed",
         conclusion: str = "success",
         time: str | None = None,
+        suite: int = 0,
     ) -> None:
+        """Updates the run of name in the check suite, else adds one."""
         runs = self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["check_runs"]
-        run: Json | None = next((run for run in runs if run["name"] == name), None)
+        held: Json = {"name": name, "check_suite": {"id": suite}}
+        run: Json | None = next((run for run in runs if held.items() <= run.items()), None)
         if run is None:
-            run = {"name": name}
+            run = held
             runs.append(run)
             self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["total_count"] = len(runs)
         run.update(
             status=status,
             conclusion=conclusion if status == "completed" else None,
             completed_at=(time or self.now) if status == "completed" else None,
+        )
+
+    def workflow_run(
+        self, repo: str, sha: str, suite: int, workflow: int, number: int, event: str
+    ) -> None:
+        """A run of workflow on sha, whose check runs stand in suite."""
+
+        def listed(params: dict[str, str]) -> Json:
+            sought = (repo, params.get("head_sha"))
+            found = [run for run in self.workflow_runs if (run["repo"], run["head_sha"]) == sought]
+            return {"total_count": len(found), "workflow_runs": found}
+
+        self.answers[f"/repos/{repo}/actions/runs"] = listed
+        self.workflow_runs.append(
+            {
+                "repo": repo,
+                "head_sha": sha,
+                "check_suite_id": suite,
+                "workflow_id": workflow,
+                "run_number": number,
+                "event": event,
+            }
         )
 
     def status(
