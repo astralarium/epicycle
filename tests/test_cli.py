@@ -58,6 +58,7 @@ class PythonFloorTest(unittest.TestCase):
             (("doctor",), 1),
             (("hook", "pre-commit"), 1),
             (("guard",), 2),
+            (("lock", "--", "true"), 75),
         ):
             with self.subTest(args=args):
                 run = subprocess.run(
@@ -107,6 +108,11 @@ class HelpTest(unittest.TestCase):
                     self.assertTrue(
                         run.stdout.startswith(f"usage: epc {' '.join(words)} "), run.stdout
                     )
+
+    def test_a_command_given_as_one_argument_is_refused_naming_its_words(self) -> None:
+        run = epc("task finish", "-h")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("run `epc task finish` without quotes", run.stderr)
 
     def test_a_help_row_wraps_at_100_columns_keeping_each_backticked_span_on_one_line(self) -> None:
         text = cli.row("  NAME  ", "word " * 17 + "x `epc agent env` and more words after it")

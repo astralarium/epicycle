@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from typing import NamedTuple
 from typing import Optional
 from unittest import mock
@@ -61,7 +62,7 @@ CHECK = (
 # Runs the installed epc, whose own kit is this checkout.
 EPC = f"""#!/bin/sh
 PYTHONPATH="{ROOT / "lib"}" exec "{sys.executable}" -B -P -c \\
-    'import sys; from epicycle.launcher import main; sys.exit(main())' "$@"
+    'import sys; from epicycle import launch; sys.exit(launch())' "$@"
 """
 
 
@@ -155,6 +156,7 @@ FEATURE = [
 ]
 PUSHED = [*FEATURE, ["push", "-q", "-u", "origin", "epic/01-data"]]
 REWRITTEN = [*PUSHED, ["commit", "-q", "--amend", "--allow-empty", "-m", "feat: y2"]]
+TAGGED = [*FEATURE, ["tag", "v1"], ["push", "-q", "origin", "v1"]]
 ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
 FEATURE_PUSH = ["push", "-q", "-u", "origin", "epic/01-data"]
 CHECK_FAILS = (("KIT_TEST_CHECK_FAIL", "1"),)
@@ -280,6 +282,18 @@ HOOK_CASES = [
         "pre-push refuses a remote branch deletion",
         PUSHED,
         ["push", "-q", "origin", ":epic/01-data"],
+        "pre-push",
+    ),
+    HookCase(
+        "pre-push refuses the deletion of a tag",
+        TAGGED,
+        ["push", "-q", "origin", "--delete", "v1"],
+        "pre-push",
+    ),
+    HookCase(
+        "pre-push refuses a tag's move to a commit that lacks the tagged one",
+        [*TAGGED, ["tag", "-f", "v1", "main"]],
+        ["push", "-q", "--force", "origin", "v1"],
         "pre-push",
     ),
 ]
@@ -515,13 +529,21 @@ class HookTest(unittest.TestCase):
                 self.assertEqual((self.dir / "own.log").read_text(), "own\nown\n")
                 (self.dir / "own.log").unlink()
 
-    def test_only_a_checkout_that_holds_epicycle_json_needs_epc(self) -> None:
+    def test_without_epc_an_adopted_checkouts_commit_and_each_push_fail_naming_the_fix(
+        self,
+    ) -> None:
         primary, linked = app(self.dir, None), self.dir / "ws" / "feat/x" / "app"
+        self.remote(primary)
         git("worktree", "add", "-q", "-b", "feat/x", linked, cwd=primary)
         (linked / "epicycle.json").write_text(json.dumps(config()))
         env = dict(ENV, PATH=restricted_path(self.dir / "tools"))
         self.assertEqual(self.commit(primary, env=env).stderr, "")
-        self.assertIn("epc", self.commit(linked, ok=False, env=env).stderr)
+        self.assertIn(kit_hooks.INSTALL, self.commit(linked, ok=False, env=env).stderr)
+        for checkout in (primary, linked):
+            with self.subTest(checkout=checkout):
+                refused = git("push", "-q", "origin", "HEAD", cwd=checkout, env=env, check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(kit_hooks.INSTALL, refused.stderr)
 
     def test_a_linked_worktree_outside_the_workspace_runs_the_hooks_in_each_ref_format(
         self,
@@ -545,7 +567,7 @@ class HookTest(unittest.TestCase):
     ) -> None:
         checkout = app(self.dir, config())
         for field, value, named in (
-            ("gates", "true", ("'gates'", "`pipx upgrade epicycle`")),
+            ("gates", "true", ("'gates'", "`pipx install --force epicycle`")),
             ("minimum_version", "0.3.0", ("'0.3.0'", "vMAJOR.MINOR.PATCH")),
         ):
             with self.subTest(field):
@@ -558,14 +580,85 @@ class HookTest(unittest.TestCase):
         checkout = app(self.dir, config())
         run("epc", "hook", "post-merge", "0", cwd=checkout, env=ENV)
 
-    def test_epc_hook_passes_in_a_checkout_without_epicycle_json(self) -> None:
-        checkout = app(self.dir, None)
-        self.remote(checkout)
-        run("epc", "hook", "pre-commit", cwd=checkout, env=ENV)
-        head = git("rev-parse", "HEAD", cwd=checkout).stdout.strip()
-        update = f"refs/heads/main {head} refs/heads/task/x {'0' * 40}\n"
-        push = ("epc", "hook", "pre-push", "origin", self.dir / "remote.git")
-        run(*push, cwd=checkout, env=ENV, input=update)
+    def list_terms(self, terms: str) -> None:
+        (self.dir / "ws" / ".epicycle").mkdir(exist_ok=True)
+        (self.dir / "ws" / ".epicycle" / "private-terms").write_text(terms)
+
+    def test_a_checkout_without_epicycle_json_holds_a_push_to_the_private_terms_alone(self) -> None:
+        for name, data in (("a repo without it", None), ("a branch without it", config())):
+            with self.subTest(name):
+                self.setUp()
+                checkout = app(self.dir, data)
+                self.remote(checkout)
+                self.list_terms("acme\n")
+                if data is not None:
+                    git("switch", "-q", "--orphan", "bare", cwd=checkout)
+                    self.commit(checkout)
+                git("push", "-q", "origin", "HEAD:main", "HEAD:task/x", cwd=checkout)
+                self.commit(checkout)
+                git("push", "-q", "origin", "HEAD:main", cwd=checkout)
+                git("push", "-q", "origin", "--delete", "task/x", cwd=checkout)
+                git("commit", "-q", "--allow-empty", "-m", "feat: for Acme", cwd=checkout)
+                refused = git("push", "-q", "origin", "HEAD:feat/x", cwd=checkout, check=False)
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn("'acme'", refused.stderr)
+
+    def test_a_push_leaves_out_what_the_repo_at_its_url_holds(self) -> None:
+        checkout = app(self.dir, config())
+        origin, public = self.remote(checkout), self.dir / "public.git"
+        git("init", "-q", "--bare", public, cwd=self.dir)
+        git("remote", "add", "public", public, cwd=checkout)
+        git("remote", "add", "mirror", origin, cwd=checkout)
+        git("commit", "-q", "--allow-empty", "-m", "feat: for Acme", cwd=checkout)
+        git("push", "-q", "origin", "main:feat/x", cwd=checkout)
+        self.list_terms("acme\n")
+
+        def push(remote: object, branch: str, ok: bool) -> None:
+            with self.subTest(remote=remote, branch=branch):
+                pushed = git("push", "-q", remote, f"main:{branch}", cwd=checkout, check=False)
+                self.assertEqual(pushed.returncode, 0 if ok else 1, pushed.stderr)
+                if not ok:
+                    self.assertIn("'acme'", pushed.stderr)
+
+        for branch, remote in enumerate(("origin", origin, "mirror")):
+            push(remote, f"feat/{branch}", ok=True)
+        for remote in ("public", public):
+            push(remote, "feat/z", ok=False)
+        for pushed in (origin, public):
+            git("config", "--add", "remote.origin.pushurl", pushed, cwd=checkout)
+        push("origin", "feat/z", ok=False)
+        # public has the commit, and this clone has not fetched it.
+        git("fetch", "-q", checkout, "main:feat/held", cwd=public)
+        git("commit", "-q", "--allow-empty", "-m", "feat: clean", cwd=checkout)
+        for remote in ("public", public):
+            push(remote, "feat/held", ok=True)
+
+    def test_a_refusal_names_the_fetch_that_shows_what_the_remote_has(self) -> None:
+        checkout, fork = app(self.dir, None), self.dir / "fork.git"
+        git("commit", "-q", "--allow-empty", "-m", "feat: for Acme", cwd=checkout)
+        git("clone", "-q", "--bare", checkout, fork, cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "feat: clean", cwd=checkout)
+        self.list_terms("acme\n")
+
+        def push(remote: object, ref: str = "main:feat/new") -> subprocess.CompletedProcess[str]:
+            return git("push", "-q", remote, ref, cwd=checkout, check=False)
+
+        self.assertIn(f"run `git remote add <name> {fork}`", push(fork).stderr)
+        git("remote", "add", "fork", fork, cwd=checkout)
+        for remote in ("fork", fork):
+            self.assertIn("run `git fetch fork`", push(remote).stderr)
+        git("fetch", "-q", "fork", cwd=checkout)
+        for branch, remote in enumerate(("fork", fork)):
+            passed = push(remote, f"main:feat/{branch}")
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+        git("commit", "-q", "--allow-empty", "-m", "feat: Acme", cwd=checkout)
+        refused = push("fork")
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertNotIn("git fetch", refused.stderr)
+        (self.dir / "ws" / ".epicycle" / "private-terms").write_bytes(b"\xff\n")
+        refused = push(self.dir / "fork.git")
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertNotIn("git fetch", refused.stderr)
 
     def test_a_push_from_a_checkout_whose_config_is_broken_is_judged(self) -> None:
         checkout = app(self.dir, config())
@@ -686,6 +779,10 @@ class HookTest(unittest.TestCase):
         git("tag", "acme-4", cwd=work)
         (work / "latin").write_bytes(b"Caf\xe9 acme\n")
         git("tag", "-a", "-F", "latin", "v6", cwd=work)
+        tagger = dict(ENV, GIT_COMMITTER_EMAIL="jo@acme.example")
+        git("tag", "-a", "-m", "Seven", "v7", cwd=work, env=tagger)
+
+        git("tag", "-a", "-m", "Nine", "v9", "v2", cwd=work)
 
         def push(*refs: str) -> subprocess.CompletedProcess[str]:
             return git("push", "-q", "origin", *refs, cwd=work, check=False)
@@ -697,6 +794,10 @@ class HookTest(unittest.TestCase):
             ("acme-3", "refs/tags/acme-3"),
             ("acme-4", "refs/tags/acme-4"),
             ("v6", "refs/tags/v6"),
+            ("v7", "the tagger of refs/tags/v7"),
+            ("acme-3^{tag}:refs/tags/v8", "refs/tags/v8"),
+            ("v9", "refs/tags/v9"),
+            ("v2:refs/kept/v2", "refs/kept/v2"),
         ):
             with self.subTest(ref):
                 refused = push(ref)
@@ -723,6 +824,36 @@ class EntryTest(unittest.TestCase):
         )
         patched.start()
         self.addCleanup(patched.stop)
+
+    def test_the_holders_of_a_url_are_the_remotes_that_fetch_or_first_push_there(self) -> None:
+        https, ssh = "https://git.example.invalid/o/r.git", "git@git.example.invalid:o/r.git"
+        other, alias = "https://git.example.invalid/o/other.git", "git@work:o/r.git"
+        for remote, url in (("origin", https), ("fork", other), ("moved", other)):
+            git("remote", "add", remote, url, cwd=self.checkout)
+        for url in (alias, "git@work:o/second.git"):
+            git("config", "--add", "remote.moved.pushurl", url, cwd=self.checkout)
+        pair = ["origin", "upstream"]
+        rewritten = "url.git@git.example.invalid:.pushInsteadOf"
+        git("config", rewritten, "https://git.example.invalid/", cwd=self.checkout)
+        for name, url, held in (
+            ("a fetch URL", https, pair),
+            ("a push URL that pushInsteadOf gives", ssh, pair),
+            ("a fetch URL of two remotes", other, ["fork", "moved"]),
+            ("a first push URL", alias, ["moved"]),
+            ("a second push URL", "git@work:o/second.git", []),
+            ("an unknown URL", "https://git.example.invalid/o/new.git", []),
+        ):
+            with self.subTest(name):
+                self.assertEqual(kit_hooks.holders(self.checkout, url), held)
+
+    def test_a_push_without_a_list_of_terms_asks_nothing_about_the_remote(self) -> None:
+        head = git("rev-parse", "HEAD", cwd=self.checkout).stdout.strip()
+        unasked = mock.Mock(side_effect=AssertionError("asked"))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.checkout)
+        with mock.patch.multiple(kit_hooks, holders=unasked, object_types=unasked):
+            line = f"refs/heads/main {head} refs/heads/main {'0' * 40}\n"
+            self.assertEqual(kit_hooks.pre_push(["origin", "url"], line), 0)
 
     def test_a_missing_or_changed_entry_is_named_and_written_again_and_an_equal_one_kept(
         self,
@@ -751,6 +882,25 @@ class EntryTest(unittest.TestCase):
         before = self.config.read_bytes(), self.config.stat().st_mtime_ns
         kit_hooks.write_entries(self.checkout)
         self.assertEqual((self.config.read_bytes(), self.config.stat().st_mtime_ns), before)
+
+    def test_a_clone_has_both_hooks_at_every_moment_of_a_change_to_its_entries(self) -> None:
+        for event in kit_hooks.EVENTS:
+            git("config", f"hook.epc-{event}.command", "true", cwd=self.checkout)
+            git("config", f"hook.epc-{event}.enabled", "true", cwd=self.checkout)
+        run_real, writes = kit_hooks.git, []
+
+        def watched(*args: str, **options: Any) -> str:
+            out = run_real(*args, **options)
+            writes.append(args)
+            for event in kit_hooks.EVENTS:
+                for key in ("command", "event"):
+                    git("config", f"hook.epc-{event}.{key}", cwd=self.checkout)
+            return out
+
+        with mock.patch.object(kit_hooks, "git", watched):
+            kit_hooks.write_entries(self.checkout)
+        self.assertGreater(len(writes), 2)
+        self.assertEqual(kit_hooks.problems(self.checkout), [])
 
     def test_a_setting_outside_the_clones_config_is_named_with_the_file_that_holds_it(self) -> None:
         included, worktree = self.dir / "included", self.checkout / ".git" / "config.worktree"

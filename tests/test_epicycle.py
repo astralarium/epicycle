@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import compileall
 import contextlib
 import io
 import json
@@ -194,10 +195,18 @@ def merge_update(path: Path) -> None:
     git("merge", "-q", "--ff-only", "chore/update", cwd=path)
 
 
+def write_package(folder: Path, version: str) -> None:
+    """The metadata pip leaves in folder beside a package epicycle of version."""
+    beside = folder / f"epicycle-{version}.dist-info"
+    beside.mkdir()
+    (beside / "METADATA").write_text(f"Metadata-Version: 2.1\nName: epicycle\nVersion: {version}\n")
+
+
 def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "kit") -> Path:
     """The bin/epc of this checkout's code as the release version,
-    with the blocks, skills and agents of kit: in folder, made at the first call."""
-    release = folder / version
+    with the blocks, skills and agents of kit: in folder, made at the first call.
+    Its lib/ is compiled: each start of a test's epc then reads the bytecode."""
+    release = folder / version / "epicycle_kit"
     if not release.is_dir():
         for name in ("blocks", "skills", "agents"):
             copy_tree(kit / name, release / name)
@@ -205,7 +214,8 @@ def release_epc(folder: Path, version: str = "v0.10.0", kit: Path = FIXTURES / "
             copy_tree(ROOT / name, release / name)
         for name in ("workspace.md", "core.md"):
             shutil.copy2(ROOT / "blocks" / name, release / "blocks")
-        (release / launcher.RELEASES).write_text(json.dumps([{"version": version, "notes": ""}]))
+        write_package(release.parent, version.removeprefix("v"))
+        compileall.compile_dir(str(release / "lib"), quiet=2)
     return release / "bin" / "epc"
 
 
@@ -739,7 +749,7 @@ class ConfigProblemsTest(unittest.TestCase):
                 self.assertIn(problem, found)
 
     def test_minimum_text_writes_only_the_minimum_version_and_keeps_the_rest_as_it_is(self) -> None:
-        for held, pinned in (
+        for held, wanted in (
             (
                 '{ "minimum_version": "v1.0.0",\n\n "check": "true" }',
                 '{ "minimum_version": "v2.0.0",\n\n "check": "true" }',
@@ -752,7 +762,7 @@ class ConfigProblemsTest(unittest.TestCase):
         ):
             with self.subTest(held=held):
                 written = kit_config.minimum_text(held, json.loads(held), "v2.0.0")
-                self.assertEqual(written, pinned)
+                self.assertEqual(written, wanted)
 
     def test_a_minimum_version_newer_than_the_running_release_is_refused_with_the_upgrade(
         self,
@@ -777,8 +787,8 @@ class ConfigProblemsTest(unittest.TestCase):
                     for named in (
                         str(minimum),
                         str(own),
-                        "`pipx upgrade epicycle`",
-                        "`uv tool upgrade epicycle`",
+                        "`pipx install --force epicycle`",
+                        "`uv tool install --force epicycle`",
                     ):
                         self.assertIn(named, found)
                     self.assertEqual(kit_config.problems({**data, "future": 1}), [found])

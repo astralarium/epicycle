@@ -73,11 +73,11 @@ class RepoAddCase(unittest.TestCase):
         self.ws = self.outside / "ws"
 
     def remote(
-        self, name: str, pinned: bool = True, config: Mapping[str, object] | None = None
+        self, name: str, adopted: bool = True, config: Mapping[str, object] | None = None
     ) -> Path:
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        if pinned or config is not None:
+        if adopted or config is not None:
             (source / "epicycle.json").write_text(
                 json.dumps(
                     config
@@ -238,7 +238,7 @@ class RepoAddTest(RepoAddCase):
 
     def test_epc_repo_add_of_several_repos_clones_and_lists_each(self) -> None:
         ws = self.workspace("app")
-        lib, docs = self.remote("lib"), self.remote("docs", pinned=False)
+        lib, docs = self.remote("lib"), self.remote("docs", adopted=False)
         self.log.unlink()
         out = self.epc("repo", "add", lib, docs, cwd=ws).stdout
         for name, remote in (("lib", lib), ("docs", docs)):
@@ -281,7 +281,7 @@ class RepoAddTest(RepoAddCase):
     def test_a_repo_that_needs_a_newer_epc_is_refused_with_the_upgrade(self) -> None:
         ws = self.workspace("app")
         ahead = {"minimum_version": "v0.11.0", "other": 1}
-        upgrade = r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`"
+        upgrade = r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`"
         with self.subTest("epc repo add"):
             remote, before = self.remote("ahead", config=ahead), snapshot(self.outside)
             said = self.refused(remote, cwd=ws)
@@ -445,7 +445,13 @@ class ForkTest(RepoAddCase):
         self.github = self.dir / "github"
         upstream = self.github / "up" / "lib.git"
         run(
-            "git", "clone", "-q", "--bare", self.remote("lib", pinned=False), upstream, cwd=self.dir
+            "git",
+            "clone",
+            "-q",
+            "--bare",
+            self.remote("lib", adopted=False),
+            upstream,
+            cwd=self.dir,
         )
         run(
             "git",
@@ -562,10 +568,22 @@ class ForkTest(RepoAddCase):
                 git("fetch", "-q", ahead, "+main:main", cwd=upstream)
                 before = self.contents()
                 said = self.refused("--fork", UPSTREAM, cwd=self.ws)
-                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
                 self.assertEqual(self.host.writes, [])
                 self.assertEqual(self.contents(), before)
                 git("update-ref", "refs/heads/main", held, cwd=upstream)
+
+    def test_epc_clone_fork_of_a_repo_whose_config_is_refused_makes_no_fork(self) -> None:
+        refused = self.remote("refused", config={"check": "true", "version": "v0.1.0"})
+        shutil.copytree(refused, self.github / "up" / "refused.git")
+        self.host.repo("up/refused")
+        self.host.forkable("up/refused", "alice/refused")
+        url = "https://github.com/up/refused.git"
+        result = self.epc("clone", "--fork", url, "--dir", "new", cwd=self.outside, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stderr, "refused.*epicycle.json.*'version'")
+        self.assertEqual(self.host.writes, [])
+        self.assertFalse((self.outside / "new").exists())
 
     def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)

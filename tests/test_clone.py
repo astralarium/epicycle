@@ -166,7 +166,7 @@ class CloneTest(CloneCase):
 
     def test_epc_clone_builds_a_set_up_workspace(self) -> None:
         remote = self.configured()
-        self.clone(remote)
+        made = self.clone(remote).stdout
         ws = self.outside / "app"
         main = ws / "main" / "app"
         with self.subTest("the primary checkout sits under the repo's name"):
@@ -186,6 +186,14 @@ class CloneTest(CloneCase):
             before = snapshot(ws)
             self.clone(remote)
             self.assertEqual(snapshot(ws), before)
+        with self.subTest("a clone names the user field and its file while the field is missing"):
+            data, path = self.config(ws), ws.resolve() / "epicycle.json"
+            path.write_text(json.dumps({**data, "user": "alice"}))
+            named = self.clone(remote).stdout
+            for said, count in ((made, 1), (named, 0)):
+                lines = [line for line in said.splitlines() if '"user": ' in line]
+                self.assertEqual(len(lines), count, said)
+                self.assertTrue(all(str(path) in line for line in lines), said)
         with self.subTest("a clone names the setup command ahead of the command's output"):
             (main / "epicycle.json").unlink()
             data = self.config(ws)
@@ -358,7 +366,7 @@ class CloneTest(CloneCase):
     def test_epc_clone_of_a_repo_that_needs_a_newer_epc_leaves_nothing_behind(self) -> None:
         remote = self.remote({"minimum_version": "v0.11.0", "other": 1})
         stderr = self.refused(remote, "--dir", "ws")
-        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_a_failed_epc_clone_keeps_what_something_else_wrote_into_the_folder_meanwhile(
@@ -495,7 +503,7 @@ class ForkCloneTest(CloneCase):
         self.host.repo("up/tool")
         self.host.forkable("up/tool", "alice/tool")
         said = self.refused("--fork", "https://github.com/up/tool.git", "--dir", "ws")
-        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertEqual(self.host.writes, [])
         self.assertFalse((self.outside / "ws").exists())
 

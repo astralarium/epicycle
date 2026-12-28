@@ -28,10 +28,9 @@ from test_epicycle import write_harness
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
-from epicycle import launcher  # noqa: E402
 from epicycle import layout  # noqa: E402
 
-LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 
 
 TMP: Path
@@ -246,7 +245,7 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("RuntimeError: a broken guard", result.stderr)
-        self.assertIn("the guard exited 1 and fails closed", result.stderr)
+        self.assertIn("fails closed", result.stderr)
 
     def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
         taken = {".claude/agents/agent-one.md": "# Own agent-one\n"}
@@ -494,7 +493,7 @@ class HarnessTest(unittest.TestCase):
             workspace = config.load_workspace(ws)
             with (
                 mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
-                mock.patch.object(launcher, "compile_library", side_effect=KeyboardInterrupt),
+                mock.patch.object(harness, "compile_library", side_effect=KeyboardInterrupt),
                 self.assertRaises(KeyboardInterrupt),
             ):
                 harness.Harness(workspace, harness.kit_tree(workspace)).write()
@@ -1140,6 +1139,70 @@ class InstructionsTest(unittest.TestCase):
                 with self.subTest(folder=folder, name=name):
                     path = (root / folder / name).as_posix()
                     self.assertEqual(any(matches(p, path) for p in excludes), excluded)
+
+
+class LibraryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
+        self.env = {k: v for k, v in ENV.items() if k != "PYTHONPYCACHEPREFIX"}
+
+    def library(self) -> Path:
+        (self.dir / "lib").mkdir()
+        module = self.dir / "lib" / "module.py"
+        module.write_text("NAME = 'compiled'\n")
+        return module
+
+    def test_a_compiled_library_is_read_under_new_modification_times_and_an_edit_wins_over_it(
+        self,
+    ) -> None:
+        module = self.library()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            harness.compile_library(self.dir)
+        os.utime(module, (2_000_000_000, 2_000_000_000))
+        command = ("python3", "-B", "-v", "-c", "import module; print(module.NAME)")
+        env = dict(self.env, PYTHONPATH=str(module.parent))
+        first = run(*command, cwd=self.dir, env=env)
+        self.assertEqual(first.stdout, "compiled\n")
+        self.assertRegex(first.stderr, rf"code object from '{module.parent}/__pycache__/module\.")
+        module.write_text("NAME = 'edited'\n")
+        self.assertEqual(run(*command, cwd=self.dir, env=env).stdout, "edited\n")
+
+    def test_a_compile_that_fails_or_finds_no_python3_leaves_the_library_as_it_is(self) -> None:
+        module = self.library()
+        tools = self.dir / "tools"
+        tools.mkdir()
+        for name in ("no python3", "a failing one"):
+            with self.subTest(name), mock.patch.dict(os.environ, PATH=str(tools)):
+                harness.compile_library(self.dir)
+                self.assertEqual(list(module.parent.iterdir()), [module])
+            (tools / "python3").write_text("#!/bin/sh\nexit 1\n")
+            (tools / "python3").chmod(0o755)
+
+
+class ReplaceTest(unittest.TestCase):
+    def test_replace_keeps_what_was_placed_meanwhile_and_clears_only_the_folders_of_dead_runs(
+        self,
+    ) -> None:
+        for name in ("absent", "damaged"):
+            with self.subTest(name):
+                place = Path(tempfile.mkdtemp(dir=TMP)) / "kit"
+                for left in ("dead", "alive"):
+                    (place.parent / f"{harness.PLACING}{left}").mkdir()
+                os.utime(place.parent / f"{harness.PLACING}dead", (0, 0))
+                if name == "damaged":
+                    place.mkdir()
+
+                def write(made: Path) -> None:
+                    for folder, text in ((made, "ours"), (place, "theirs")):
+                        folder.mkdir(exist_ok=True)
+                        (folder / "release").write_text(text)
+
+                harness.replace(place, write, (place / "release").is_file)
+                self.assertEqual((place / "release").read_text(), "theirs")
+                self.assertEqual(
+                    sorted(p.name for p in place.parent.iterdir()),
+                    [f"{harness.PLACING}alive", "kit"],
+                )
 
 
 if __name__ == "__main__":

@@ -16,12 +16,11 @@ from .check import AGENTS_MD
 from .check import CLAUDE_MD
 from .check import CORE
 from .check import find_blocks
-from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
+from .launcher import KIT
 
-KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
 MARKER_TEXT = "<!-- epicycle:"
@@ -88,7 +87,7 @@ def checkout_place(directory: Path) -> layout.Place:
     """Refuses outside a workspace and in the kit's own checkout."""
     place = layout.locate(directory)
     root = place.root if place else layout.checkout_root(directory)
-    if root is not None and is_kit(root):
+    if root is not None and launcher.is_kit(root):
         raise Failure(
             "this checkout is the kit: it runs its own working tree; edit its blocks in place, "
             "then run `epc doctor`"
