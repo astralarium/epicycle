@@ -257,7 +257,8 @@ class HostCase(unittest.TestCase):
                             "check": "true",
                         }
                         for name in names
-                    }
+                    },
+                    "user": "alice",
                 }
             )
         )
@@ -1864,7 +1865,7 @@ class FeaturePullTest(HostCase):
             any(line.startswith(f"epc: kept {self.ws / 'feat/x'}: ") for line in lines), run.stdout
         )
 
-    def test_epc_sync_reports_writing_nothing_a_pushed_branch_without_a_pr_a_pr_whose_base_merged_and_an_assignment(
+    def test_epc_sync_reports_writing_nothing_a_pushed_branch_without_a_pr_and_a_pr_whose_base_merged(
         self,
     ) -> None:
         self.workspace("repo")
@@ -1880,8 +1881,6 @@ class FeaturePullTest(HostCase):
             16,
             "alice",
             title="`feat/w`: a feature",
-            assignees=["alice"],
-            body="## Needs attention\n\n- [x] **name.** Pick one.",
         )
         self.host.pull(REPO, 41, "alice", head="feat/w", body="- Closes #16", merged=True)
         self.host.pull(
@@ -1899,11 +1898,6 @@ class FeaturePullTest(HostCase):
         )
         self.assertIn(
             "owner/repo#42: its base feat/w merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            run.stdout,
-        )
-        self.assertIn(
-            "owner/repo#16 lists no unchecked item and alice is assigned; run "
-            "`gh issue edit 16 -R owner/repo --remove-assignee alice`\n",
             run.stdout,
         )
         self.assertEqual(self.host.writes, [])

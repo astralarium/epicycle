@@ -588,6 +588,31 @@ class DoctorTest(KitTest):
                 )
 
 
+class UserTest(HostCase):
+    def test_epc_doctor_names_a_missing_user_and_one_who_cannot_write_to_a_repo(self) -> None:
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        self.host.permission(REPO, "alice", "write")
+        self.host.permission(REPO, "erin", "triage")
+        # The user's own token gives no trust beside the agents' app.
+        self.host.login = "erin"
+        self.host.app(installed=True)
+        self.env.update(self.host.app_env())
+        for user, words in (
+            (None, ('"user": ', "epicycle.json")),
+            ("erin", ("main/consumer: ", "erin", REPO, "`user`", "epicycle.json")),
+            ("alice", ()),
+        ):
+            with self.subTest(user=user):
+                path.write_text(json.dumps({**data, **({"user": user} if user else {})}))
+                out = self.epc(self.ws, "doctor").stdout
+                lines = [line for line in out.splitlines() if 'user"' in line or "`user`" in line]
+                self.assertEqual(len(lines), 1 if words else 0, out)
+                for word in words:
+                    self.assertIn(word, lines[0])
+                    self.assertIn("needs user: ", lines[0])
+
+
 class AppTest(HostCase):
     NO_APP = (
         "epc doctor: needs user: no agents' app; the user runs `epc agent setup` in a terminal\n"
