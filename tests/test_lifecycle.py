@@ -42,9 +42,7 @@ class LifecycleTest(HostCase):
 
     def test_a_planned_feature_reaches_its_merge_and_sync_removes_its_worktree(self) -> None:
         self.workspace("repo")
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "alice", title="An epic", milestone="01 Kit")
-        self.host.sub_issues(REPO, 33)
+        self.host.issue(REPO, 33, "alice", title="An epic")
         stubs = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
         primary, feature = self.ws / "main" / "repo", self.ws / "feat/x" / "repo"
@@ -71,12 +69,10 @@ class LifecycleTest(HostCase):
         old, new = self.write("old.md", closes), self.write("new.md", f"It parses.\n\n{closes}")
         self.epc("pr", "edit", str(pull), "--old", old, "--new", new)
         described = self.body(f"/repos/{REPO}/pulls/{pull}")
-        self.assertEqual(described.strip(), f"It parses.\n\n{closes}")
+        self.assertEqual(described.strip(), f"It parses.\n\n{closes}\n- Epic: #33")
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
         self.epc("feature", "check", "feat/x")
-        self.epc("epic", "refresh", "33")
-        self.assertIn(f"## Open PRs\n\n- #{pull}\n", self.body(f"/repos/{REPO}/issues/33"))
         self.epc("pr", "ready", str(pull), env={"PATH": self.host.cli(stubs)})
         self.assertFalse(held["draft"])
 

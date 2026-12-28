@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import builtins
+import contextlib
 import json
 import os
 import re
@@ -15,21 +16,22 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
+from collections.abc import Generator
+from collections.abc import Iterable
 from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
 from test_clone import SETUP
-from test_clone import release_kit
 from test_clone import snapshot
 from test_epicycle import ENV
+from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import contents
 from test_epicycle import copy_tree
 from test_epicycle import epc_branch
 from test_epicycle import git
 from test_epicycle import git_reporting
-from test_epicycle import release_epc
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -46,6 +48,7 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import feature  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -63,21 +66,17 @@ STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
-# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
+# setUpModule's folder.
 TMP: Path
-INDEX: Path
-EPC: Path
 # For each set of repo names built: the folder each workspace of those repos copies,
 # and the files under that folder that name the folder.
 TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC, TEMPLATES
+    global TMP, TEMPLATES
     TEMPLATES = {}
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
-    INDEX = release_kit(TMP)
-    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -87,6 +86,7 @@ def tearDownModule() -> None:
 def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
     """TEMPLATES' entry for names, built at the first call:
     a test folder holding the sources, the remotes, the workspace, the cache and the setup log.
+    copy_tree leaves its bytecode out.
     """
     if names not in TEMPLATES:
         builder = WorktreeTestCase()
@@ -96,10 +96,31 @@ def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
         naming = [
             item.relative_to(builder.dir)
             for item, content in contents(builder.dir)
-            if path in content
+            if path in content and item.suffix != ".pyc"
         ]
         TEMPLATES[names] = builder.dir, naming
     return TEMPLATES[names]
+
+
+def follow(
+    epc: Iterable[object],
+    text: str,
+    cwd: Path,
+    env: Mapping[str, str],
+    until: str = "",
+    **values: str,
+) -> None:
+    """Runs each command text prints as a shell in cwd does, up to the one that holds until,
+    with values for the placeholders and epc the words that run `epc`."""
+    shell = f'epc() {{ {shlex.join(map(str, epc))} "$@"; }}'
+    commands = re.findall("`([^`]+)`", text)
+    assert commands, text
+    for command in commands:
+        for name, value in values.items():
+            command = command.replace(f"<{name}>", shlex.quote(value))
+        run("sh", "-c", f"{shell}; {command}", cwd=cwd, env=env)
+        if until and until in command:
+            return
 
 
 def unannounced(stderr: str) -> list[str]:
@@ -114,7 +135,6 @@ class WorktreeTestCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.set_up_env = dict(self.env)
@@ -137,7 +157,6 @@ class WorktreeTestCase(unittest.TestCase):
             (source / "epicycle.json").write_text(
                 json.dumps(
                     {
-                        "version": "v0.10.0",
                         "check": "true",
                         "checkout": checkout,
                     }
@@ -163,6 +182,11 @@ class WorktreeTestCase(unittest.TestCase):
         if check:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
+
+    def follow(self, line: str, until: str = "", cwd: Path | None = None) -> None:
+        """follow, by default from outside the workspace."""
+        epc = (sys.executable, "-B", EPC)
+        follow(epc, line, cwd or self.outside, self.env, until, type="feat", slug="x")
 
     def workspace(self, *names: str) -> Path:
         """A copy of the template for names.
@@ -579,7 +603,7 @@ while [ "$p" -gt 1 ]; do
     p=$(ps -o ppid= -p "$p" | tr -d ' '); ran=$(ps -o command= -p "$p")
   fi
   all="$p $all"
-  case "$ran" in *"bin/epc "*) kill -9 $all; break;; esac
+  case "$ran" in *"bin/epc lock "*) ;; *"bin/epc "*) kill -9 $all; break;; esac
 done; exit 1"""
         stopped = self.stop(command, ws, then=(first or ":") + kill, at=at)
         assert stopped is not None
@@ -1094,14 +1118,62 @@ class FeatureStartTest(WorktreeTestCase):
         refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False)
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn(str(elsewhere), refused.stderr)
-        self.assertIn("`epc convert --worktrees`", refused.stderr)
         self.assertFalse((ws / ".tasks").exists())
-        self.epc("convert", "--worktrees", cwd=ws)
+        self.follow(refused.stderr)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
         self.assertTrue((ws / ".tasks" / "feat/x" / "app-1.1" / "app").is_dir())
 
-    def test_epc_feature_start_and_remove_name_the_move_of_a_feature_worktree_that_convert_then_makes(
+    def test_the_steps_for_a_feature_worktree_in_the_folder_of_its_branch_move_it_to_its_place(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        primary, beside = ws / "main" / "app", self.outside / "beside"
+        git("worktree", "move", feature, beside, cwd=primary)
+        feature.parent.rmdir()
+        git("worktree", "move", beside, feature.parent, cwd=primary)
+        feature.mkdir()
+        (feature / "work.txt").write_text("work\n")
+        refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False).stderr
+        self.assertIn(f"not {feature}; run `", refused, "the place is free once the worktree moves")
+        self.follow(refused)
+        self.assertEqual((feature / "app" / "work.txt").read_text(), "work\n")
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+
+    def test_epc_feature_start_names_the_move_of_a_worktree_in_the_folder_of_its_branch(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        for branch, repo in (("feat/x", "app"), ("feat/y", "lib")):
+            with self.subTest(repo=repo):
+                folder = ws / branch
+                git("worktree", "add", "-q", "-b", branch, folder, cwd=ws / "main" / "app")
+                (folder / "work.txt").write_text("work\n")
+                self.follow(self.refused(branch, "--repo", repo, cwd=ws))
+                self.assertEqual((folder / "app" / "work.txt").read_text(), "work\n")
+                self.epc("feature", "start", branch, "--repo", repo, cwd=ws)
+                self.assertEqual(git("branch", "--show-current", cwd=folder / repo), branch)
+
+    def test_no_command_prints_the_move_of_a_worktree_into_or_around_another(self) -> None:
+        ws = self.workspace("app", "lib")
+        for case, branch, held, other in (
+            ("a detached one in the folder of the branch", "feat/x", "odd", "feat/x"),
+            ("one inside", "feat/y", "outer", "outer/inner"),
+            ("one inside, in the folder of the branch", "feat/z", "feat/z", "feat/z/inner"),
+        ):
+            git("worktree", "add", "-q", "-b", branch, ws / held, cwd=ws / "main" / "app")
+            git("worktree", "add", "-q", "--detach", ws / other, cwd=ws / "main" / "lib")
+            for command in (
+                ("feature", "start", branch, "--repo", "app"),
+                ("task", "start", "app#1.1", branch),
+            ):
+                with self.subTest(case=case, command=command[0]):
+                    refused = self.epc(*command, cwd=ws, check=False)
+                    self.assertEqual(refused.returncode, 1, refused.stderr)
+                    self.assertIn(str(ws / other), refused.stderr)
+                    self.assertNotIn("worktree move", refused.stderr)
+
+    def test_epc_feature_start_and_remove_name_the_move_of_a_feature_worktree(
         self,
     ) -> None:
         ws = self.workspace("app", "lib")
@@ -1114,10 +1186,11 @@ class FeatureStartTest(WorktreeTestCase):
         for action, args in (("start", ("--repo", "app")), ("remove", ())):
             with self.subTest(action=action):
                 stderr = self.refused("feat/x", *args, cwd=ws, action=action)
-                self.assertIn(str(elsewhere), stderr)
-                self.assertIn("`epc convert --worktrees`", stderr)
+                self.assertIn(f"worktree move {elsewhere} {feature}`", stderr)
         self.assertTrue((ws / "feat/x" / "lib").is_dir())
-        self.epc("convert", "--worktrees", cwd=ws)
+        out = self.epc("convert", "--dry-run", cwd=ws).stdout
+        (line,) = [t for t in out.splitlines() if "by hand: to bring in " in t]
+        self.follow(line)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
     def test_epc_task_start_names_the_switch_of_a_task_worktree_holding_the_feature(
@@ -1246,7 +1319,7 @@ class FeatureStartTest(WorktreeTestCase):
         )
         stderr = self.refused("feat/x", "--repo", "app", "--repo", "lib", cwd=ws)
         self.assertIn(f"feat/x of lib has its worktree at {ws / 'feat/y' / 'lib'}", stderr)
-        self.assertIn("`epc convert --worktrees`", stderr)
+        self.assertIn(f"worktree move {ws / 'feat/y' / 'lib'} {ws / 'feat/x' / 'lib'}`", stderr)
         self.assertFalse((ws / "feat/x").exists())
 
     def test_epc_feature_start_of_an_existing_branch_writes_a_base_it_lacks_and_refuses_another_base(
@@ -3193,6 +3266,27 @@ class WorktreeListTest(WorktreeTestCase):
                 self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
             )
 
+    def test_epc_worktree_list_looks_up_the_prs_of_all_features_with_one_token(self) -> None:
+        host, env = self.hosted("feat/y", "feat/z", "feat/w")
+        host.app(installed=["example/app"])
+        prs = dict(enumerate(("feat/x", "feat/y", "feat/z", "feat/w"), 7))
+        for number, branch in prs.items():
+            host.pull("example/app", number, "alice", head=branch)
+        cache = self.dir / "cache" / "agent"
+        # The command opens two sessions: for the other orchestrators' issues, and for the PRs.
+        for written, count in ((True, 1), (False, 2)):
+            with self.subTest(written=written):
+                if not written:
+                    shutil.rmtree(cache)
+                    cache.write_text("a file where the cache folder goes\n")
+                host.minted.clear()
+                host.requests.clear()
+                out = self.list(env={**env, **host.app_env()})
+                for number, branch in prs.items():
+                    self.assertIn(f"PR #{number} ready", self.row(out, f"{branch}/app"))
+                self.assertEqual(len(host.minted), count)
+                self.assertEqual(host.requests.count("/repos/example/app/installation"), count)
+
     def test_epc_worktree_list_reads_each_author_once_across_features(self) -> None:
         host, env = self.hosted("feat/y", "feat/z")
         bare = "no task finished, 0 ahead of main"
@@ -3338,7 +3432,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
         self.assertEqual(
             self.row(out, "feat/y"),
-            "feat/y/app holds feat/other, of another folder; run `epc convert --worktrees`",
+            "feat/y/app holds feat/other, of another folder; run `epc convert --dry-run`",
         )
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
@@ -3700,10 +3794,10 @@ class AgentCommitTest(HostCase):
         return run.stdout.strip() or None
 
     def git_log(self) -> tuple[str, Path]:
-        """Returns (its PATH, the file)."""
+        """Returns (its PATH, the file of its arguments and its variables with an app's token)."""
         folder, log = Path(tempfile.mkdtemp(dir=self.ws)), self.ws / "git-arguments.log"
         (folder / "git").write_text(
-            f'#!/bin/sh\nfor arg in "$@"; do printf \'%s\\n\' "$arg"; done >>"{log}"\n'
+            f'#!/bin/sh\n{{ for arg in "$@"; do printf \'%s\\n\' "$arg"; done; env | grep ghs_; }} >>"{log}"\n'
             f'exec {shutil.which("git")} "$@"\n'
         )
         (folder / "git").chmod(0o755)
@@ -3820,7 +3914,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.requests[-1], pulls)
 
     def checked(self, step: str) -> Path:
-        cache = agent_cache({**HOST_ENV, **self.host.env()}) / "1.owner.repo.json"
+        name = agent.cache_file(agent.App(1, Path()), [REPO]).name
+        cache = agent_cache({**HOST_ENV, **self.host.env()}) / name
         held = self.ws / ".scratch" / "held.json"
         check = self.script(
             "check", step.format(cache=shlex.quote(str(cache)), held=shlex.quote(str(held)))
@@ -4012,6 +4107,53 @@ class AgentCommitTest(HostCase):
         self,
     ) -> None:
         self.pushed_past(f'[url "http://127.0.0.1:9/o/r.git"]\n\tinsteadOf = {self.pushes_to}\n')
+
+    def test_epcs_push_carries_the_apps_token_past_a_users_credential_settings(
+        self,
+    ) -> None:
+        settings = 'username = another\n\tuseHttpPath = true\n\thelper = "!echo password=other;"\n'
+        self.pushed_past(
+            "[credential]\n\tusername = other\n\tuseHttpPath = true\n"
+            f'[credential "{self.pushes_to}"]\n\t{settings}'
+        )
+
+    def scratch_folder(self) -> Path:
+        """A new TMPDIR whose path holds a space."""
+        folder = self.ws / ".scratch" / "temporary files"
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_epcs_push_removes_its_tokens_file_whether_origin_refused_or_took_it(self) -> None:
+        self.app()
+        self.task()
+        scratch = self.scratch_folder()
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("pre-receive", self.finish(ok=False, env={"TMPDIR": str(scratch)}).stderr)
+        self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
+        hook.unlink()
+        self.finish(env={"TMPDIR": str(scratch)})
+        self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
+        self,
+    ) -> None:
+        self.app()
+        self.task()
+        scratch, held = self.scratch_folder(), self.ws / ".scratch" / "held.log"
+        folder = self.script(
+            "git",
+            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\nkill -TERM "$PPID"\n'
+            'for _ in 1 2 3 4 5 6 7 8 9 10; do\nsleep 0.3\nls "$TMPDIR" | grep -q epicycle-push || break\n'
+            f'done\nls "$TMPDIR" >"{held}.after"\nexit 1\n;;\nesac\nexec {shutil.which("git")} "$@"\n',
+        ).parent
+        path = f"{folder}{os.pathsep}{HOST_ENV['PATH']}"
+        run = self.finish(ok=False, env={"PATH": path, "TMPDIR": str(scratch)})
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("epicycle-push.", held.read_text())
+        self.assertNotIn("epicycle-push.", Path(f"{held}.after").read_text())
 
     def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(
         self,
@@ -4471,6 +4613,62 @@ class TaskNameTest(unittest.TestCase):
         ):
             with self.subTest(typed=typed), self.assertRaisesRegex(Failure, said):
                 worktree.task_named(self.workspace, typed, self.ws)
+
+
+class PushTokenTest(unittest.TestCase):
+    URL = "http://h.invalid:81/o/r.git"
+    TOKEN = "ghs_made/up%2B+@:"
+
+    @contextlib.contextmanager
+    def pushing(self) -> Generator[tuple[Path, dict[str, str]]]:
+        """(the token's file, git's environment) during a push."""
+        token = environment.Secret(self.TOKEN, "a test")
+        with (
+            tempfile.TemporaryDirectory(prefix="a folder.") as folder,
+            mock.patch.dict(os.environ, HOST_ENV, clear=True),
+            mock.patch.object(tempfile, "tempdir", folder),
+            feature.Writer(url=self.URL, token=lambda: token).push_env(folder) as added,
+        ):
+            (path,) = Path(folder).glob("epicycle-push.*/*")
+            yield path, {**HOST_ENV, **added}
+
+    def test_a_pushs_git_reads_the_token_from_a_private_file(self) -> None:
+        with self.pushing() as (path, env):
+            modes = [found.stat().st_mode & 0o777 for found in (path, path.parent)]
+            self.assertEqual(modes, [0o600, 0o700])
+            self.assertNotIn(self.TOKEN, " ".join(env.values()))
+            said = subprocess.run(
+                ["git", "credential", "fill"],
+                input="protocol=http\nhost=h.invalid:81\n\n",
+                capture_output=True,
+                text=True,
+                cwd=path.parent,
+                env=env,
+            ).stdout.splitlines()
+        self.assertIn("username=x-access-token", said)
+        self.assertIn(f"password={self.TOKEN}", said)
+
+    def test_the_tokens_file_goes_before_the_handler_of_a_signal_that_stops_the_push_runs(
+        self,
+    ) -> None:
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signum=signum):
+                held = []
+
+                def handler(number: int, frame: object) -> None:
+                    held.append((number, path.parent.exists()))
+
+                self.addCleanup(signal.signal, signum, signal.signal(signum, handler))
+                with self.pushing() as (path, _):
+                    signal.raise_signal(signum)
+                    self.assertEqual(held, [(signum, False)])
+                self.assertIs(signal.getsignal(signum), handler)
+
+    def test_a_signal_ignored_before_the_push_leaves_the_tokens_file(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        with self.pushing() as (path, _):
+            signal.raise_signal(signal.SIGHUP)
+            self.assertTrue(path.exists())
 
 
 class PushRuleTest(unittest.TestCase):

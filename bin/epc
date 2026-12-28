@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build and keep a workspace of checkouts pinned to a kit release, with its worktrees and hooks.
+"""Build and keep a workspace of checkouts, with its worktrees and hooks.
 
-Usage: epc [--kit <version>] <command> [<arguments>]
+Usage: epc <command> [<arguments>]
 Environment: epc -h lists each variable.
 """
 
@@ -10,77 +10,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 KIT = Path(__file__).resolve().parent.parent
+if (KIT / ".git").exists():
+    sys.dont_write_bytecode = True  # runs leave no __pycache__ in a checkout's lib/
 sys.path.insert(0, str(KIT / "lib"))
-from epicycle import python_refusal  # noqa: E402
-
-# Ahead of each further import of epicycle, so this file parses on an older Python.
-if __name__ == "__main__" and (refusal := python_refusal()):
-    guarding = sys.argv[1:2] == ["guard"]
-    print(refusal + (" (the guard fails closed)" if guarding else ""), file=sys.stderr)
-    sys.exit(2 if guarding else 1)  # an agent reads any guard status but 2 as a pass
-
-
-if __name__ == "__main__" and (
-    not sys.argv[1:]
-    or sys.argv[1:2] in (["guard"], ["hook"], ["lock"])
-    and sys.argv[2:] in (["-h"], ["--help"])
-):
-    from epicycle import cli
-
-    sys.exit(cli.main([sys.argv[1], "-h"] if sys.argv[1:] else []))
-
-# The launcher serves epc lock.
-if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
-    from epicycle import lock
-
-    print("epc lock: the installed epc serves this command; run `epc lock`", file=sys.stderr)
-    sys.exit(lock.REFUSED)
-
-# guard and hook run on every agent command and git hook: each loads only its own modules.
-if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
-    from epicycle import guard
-
-    sys.exit(guard.main(sys.argv[2:], sys.stdin.buffer))
-
-from epicycle import config as kit_config  # noqa: E402
-from epicycle import layout  # noqa: E402
-
-
-def hook(arguments: list[str]) -> int:
-    """Runs the hook that git's config names; the launcher has refused outside a workspace.
-    A hook this kit lacks passes, since another release may have written the entry,
-    and so does each hook in a checkout without epicycle.json."""
-    if not arguments:
-        raise kit_config.ConfigError("takes a hook's name")
-    name, args = arguments[0], arguments[1:]
-    if name not in ("pre-commit", "pre-push"):
-        return 0
-    if not (kit_config.checkout_root() / kit_config.CONFIG).is_file():
-        return 0
-    if name == "pre-commit":
-        from epicycle import check
-
-        return check.run()
-    from epicycle import hooks
-
-    return hooks.pre_push(args, sys.stdin.read())
-
-
-if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
-    try:
-        sys.exit(hook(sys.argv[2:]))
-    except (kit_config.ConfigError, layout.LayoutError) as error:
-        from epicycle import style
-
-        style.error("epc hook", str(error))
-        sys.exit(1)
-
-from epicycle import cli  # noqa: E402
+import epicycle  # noqa: E402
 
 if __name__ == "__main__":
-    try:
-        sys.exit(cli.main(sys.argv[1:]))
-    except KeyboardInterrupt:
-        sys.exit(130)
+    sys.exit(epicycle.main(sys.argv[1:]))

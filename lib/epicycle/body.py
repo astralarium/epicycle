@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
 # A section's opening line: a # or ## heading, or a collapsed section's.
 HEADING = re.compile(rf"#{{1,2}}\s|(?:{fields.COLLAPSED.pattern})\Z")
-COMMENT = re.compile(r"<!--.*-->\s*")
 # Backticks after the opening ones make a code span.
 FENCE = re.compile(r"\s{0,3}(`{3,}(?!.*`)|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
@@ -168,38 +167,6 @@ def check_closed(lines: list[str], of: str) -> None:
         )
 
 
-def marker_lines(lines: list[str], marker: str) -> list[int]:
-    """The marker line indexes; refuses a count other than 0 or 2."""
-    found = [index for index in unfenced(lines) if lines[index].strip() == marker]
-    if len(found) not in (0, 2):
-        raise ValueError(
-            f"the body holds {len(found)} {marker} lines; keep one above the part and one below"
-        )
-    return found
-
-
-def marked(body: str, marker: str) -> str | None:
-    lines, _ = lines_of(body)
-    found = marker_lines(lines, marker)
-    return "\n".join(lines[found[0] + 1 : found[1]]) if found else None
-
-
-def put_marked(body: str, marker: str, text: str) -> str:
-    """The body with text between its marker lines.
-    A body without them gains the marked text after its first section."""
-    lines, newline = lines_of(body)
-    found = marker_lines(lines, marker)
-    part = [marker, *text.split("\n"), marker]
-    if found:
-        out = lines[: found[0]] + part + lines[found[1] + 1 :]
-    else:
-        starts = sections(lines)
-        cut = starts[1] if len(starts) > 1 else len(lines)
-        head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        out = head + ([""] if head else []) + part + ([""] if tail else []) + tail
-    return newline.join(out)
-
-
 def trimmed(lines: list[str]) -> list[str]:
     start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
     end = next((i for i in range(len(lines), start, -1) if lines[i - 1].strip()), start)
@@ -229,9 +196,9 @@ def boxes(text: str) -> tuple[set[str], set[str]]:
 
 
 def pending(text: str) -> bool | None:
-    """Whether an item is unchecked; None for no list."""
+    """Whether an item is unchecked under Needs attention; None without the section."""
     found = needs(lines_of(text)[0])
-    return any(not checked for _, checked, _ in found) if found else None
+    return None if found is None else any(not checked for _, checked, _ in found)
 
 
 MARKER = re.compile(r"[-*+]\s+")
@@ -319,11 +286,6 @@ def put_first(text: str, first: Sequence[str], last: Sequence[str] = ()) -> str:
             if lines[index].startswith("## ") or fields.COLLAPSED.fullmatch(lines[index])
         ]
         cut = heads[0] if heads else len(lines)
-        # put_marked rewrites a marked part: the section goes above one that opens the body.
-        above = next((index for index in reversed(range(cut)) if lines[index].strip()), None)
-        if above is not None and COMMENT.fullmatch(lines[above]):
-            if lines[:above].count(lines[above]) == 0:
-                cut = above
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
         return (
             newline.join(

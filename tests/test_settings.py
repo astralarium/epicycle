@@ -21,21 +21,22 @@ import hoststub
 import test_epicycle
 from hoststub import HostStub
 from hoststub import Json
-from test_epicycle import EPC
 from test_epicycle import KitTest
 from test_epicycle import git
+from test_epicycle import release_epc
 
 from epicycle import doctor
+from epicycle import environment
 from epicycle import hooks
 from epicycle import provider
+
+TOKEN = environment.Secret("token", "the test")
 
 REPO = "owner/consumer"
 SHA = "f" * 40
 PULL_REQUESTS = "Settings > General > Pull Requests"
 RULESETS = "Settings > Rules > Rulesets"
-SQUASH_DEFAULT = (
-    f"set the default squash merge message to Pull request title and description in {PULL_REQUESTS}"
-)
+SQUASH_DEFAULT = f"set Default commit message under Allow squash merging to Pull request title in {PULL_REQUESTS}"
 WORKFLOW = f"/repos/{REPO}/actions/permissions/workflow"
 APPROVING_ACTIONS = (
     f"{REPO}'s Actions approve pull requests; turn off Allow GitHub Actions to create and approve "
@@ -94,7 +95,7 @@ class SessionCase(unittest.TestCase):
     @property
     def session(self) -> provider.Session:
         """A Session that has read nothing."""
-        return provider.Session(provider.GitHub(), "token")
+        return provider.Session(provider.GitHub(), TOKEN)
 
     def differs(self) -> list[str]:
         """The settings that differ, then the line naming the unread ones; asserts no write."""
@@ -130,8 +131,8 @@ class SettingsTest(HostCase):
                 f"epc doctor: needs user: main/consumer: {REPO} refuses squash merging; allow it in {PULL_REQUESTS}",
                 f"epc doctor: needs user: main/consumer: {REPO} takes a squash commit's title from elsewhere than the PR's title; "
                 f"{SQUASH_DEFAULT}",
-                f"epc doctor: needs user: main/consumer: {REPO} takes a squash commit's message from elsewhere than the PR's "
-                f"description; {SQUASH_DEFAULT}",
+                f"epc doctor: needs user: main/consumer: {REPO} puts a message below a squash commit's title; "
+                f"{SQUASH_DEFAULT}",
                 f"epc doctor: needs user: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
                 f"epc doctor: needs user: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
                 f"branches in {PULL_REQUESTS}",
@@ -727,7 +728,7 @@ class DoctorFixTest(FixLines, HostCase):
     def fix(
         self, *args: str, answer: str | None = None, ok: bool = True
     ) -> subprocess.CompletedProcess[str]:
-        command = [str(EPC), "doctor", "--fix", *args]
+        command = [str(release_epc(test_epicycle.TMP, self.release)), "doctor", "--fix", *args]
         env = dict(self.env, NO_COLOR="1")
         run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, env, answer))
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
@@ -735,7 +736,7 @@ class DoctorFixTest(FixLines, HostCase):
 
     def piped(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         run = subprocess.run(
-            [str(EPC), "doctor", "--fix", *args],
+            [release_epc(test_epicycle.TMP, self.release), "doctor", "--fix", *args],
             cwd=self.ws,
             env=self.env,
             capture_output=True,
@@ -868,7 +869,7 @@ class DoctorFixTest(FixLines, HostCase):
                 reader.start()
                 try:
                     run = subprocess.run(
-                        [str(EPC), "doctor", "--fix"],
+                        [release_epc(test_epicycle.TMP, self.release), "doctor", "--fix"],
                         cwd=self.ws,
                         env=self.env,
                         stderr=subprocess.PIPE,
@@ -898,7 +899,6 @@ class DoctorFixTest(FixLines, HostCase):
             ("EPICYCLE_AGENT", "--yes", lambda: self.fix("--yes")),
             ("EPICYCLE_AGENT", "--yes piped", lambda: self.piped("--yes")),
             ("CLAUDECODE", "--yes piped", lambda: self.piped("--yes")),
-            ("CODEX_THREAD_ID", "--yes piped", lambda: self.piped("--yes")),
         ):
             with self.subTest(name, session=session):
                 self.env = {**env, session: "1"}
@@ -1010,7 +1010,7 @@ class DoctorFixTest(FixLines, HostCase):
         self.assertLessEqual(set(self.DONE[2:]), set(run.stdout.splitlines()))
         self.assertNotIn("✓ v", run.stdout)
 
-    def test_epc_doctor_fix_sets_the_merge_settings_to_squash_merging_alone_with_the_prs_title_and_description(
+    def test_epc_doctor_fix_sets_the_merge_settings_to_squash_merging_alone_with_the_prs_title_as_the_whole_message(
         self,
     ) -> None:
         self.host.settings(
@@ -1018,7 +1018,14 @@ class DoctorFixTest(FixLines, HostCase):
             reported=["test"],
             allow_merge_commit=True,
             allow_squash_merge=False,
-            squash_merge_commit_message="COMMIT_MESSAGES",
+            squash_merge_commit_message="PR_BODY",
+        )
+        self.assertEqual(
+            [line for line in self.doctor() if SQUASH_DEFAULT in line],
+            [
+                f"epc doctor: needs user: main/consumer: {REPO} puts a message below a squash "
+                f"commit's title; {SQUASH_DEFAULT}"
+            ],
         )
         self.fix(answer="y\n")
         self.assertEqual(
@@ -1030,7 +1037,7 @@ class DoctorFixTest(FixLines, HostCase):
                         "allow_merge_commit": False,
                         "allow_squash_merge": True,
                         "squash_merge_commit_title": "PR_TITLE",
-                        "squash_merge_commit_message": "PR_BODY",
+                        "squash_merge_commit_message": "BLANK",
                     },
                 )
             ],

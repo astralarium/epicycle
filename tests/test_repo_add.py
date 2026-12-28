@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -22,8 +23,6 @@ from unittest import mock
 from hoststub import HostStub
 from hoststub import Json
 from test_clone import SETUP
-from test_clone import other_release
-from test_clone import release_kit
 from test_clone import snapshot
 from test_convert import unstamped
 from test_epicycle import ENV
@@ -45,17 +44,15 @@ FORK = "https://github.com/alice/lib.git"
 USER_TOKEN = "usertoken"
 
 
-# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
+# setUpModule's folder, and release_epc's epc.
 TMP: Path
-INDEX: Path
 EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC
+    global TMP, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-repo-add-test.")).resolve()
-    INDEX = release_kit(TMP)
-    EPC = release_epc(TMP / "kit")
+    EPC = release_epc(TMP)
 
 
 def tearDownModule() -> None:
@@ -69,7 +66,6 @@ class RepoAddCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.outside = self.dir / "outside"
@@ -77,17 +73,17 @@ class RepoAddCase(unittest.TestCase):
         self.ws = self.outside / "ws"
 
     def remote(
-        self, name: str, pinned: bool = True, config: Mapping[str, object] | None = None
+        self, name: str, adopted: bool = True, config: Mapping[str, object] | None = None
     ) -> Path:
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        if pinned or config is not None:
+        if adopted or config is not None:
             (source / "epicycle.json").write_text(
                 json.dumps(
                     config
                     if config is not None
                     else {
-                        "version": "v0.10.0",
+                        "minimum_version": "v0.10.0",
                         "check": "true",
                         "checkout": {"setup": SETUP},
                     }
@@ -132,15 +128,14 @@ class RepoAddTest(RepoAddCase):
         lib_remote = self.remote("lib")
         self.epc("repo", "add", lib_remote, cwd=ws)
         lib = ws / "main" / "lib"
-        with self.subTest("the new repo is cloned and set up"):
+        with self.subTest("the new repo is cloned, and it alone is set up"):
             self.assertTrue((lib / ".git").is_dir())
             self.assertEqual((lib / "README.md").read_text(), "# lib\n")
             self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
             self.assertEqual(
-                self.log.read_text().splitlines()[-2:],
+                self.log.read_text().splitlines(),
                 [f"setup {ws / 'main' / 'app'}", f"setup {lib}"],
             )
-            self.assertEqual(self.epc("doctor", cwd=lib).returncode, 0)
         with self.subTest("the workspace config lists it"):
             self.assertEqual(
                 self.config(),
@@ -149,13 +144,14 @@ class RepoAddTest(RepoAddCase):
                         "app": {"remotes": {"origin": app_remote}},
                         "lib": {"remotes": {"origin": str(lib_remote)}},
                     },
-                    "version": "v0.10.0",
                 },
             )
-        with self.subTest("a second add changes no file"):
+        with self.subTest("a second add changes no file and runs the setup of that repo again"):
             before = snapshot(self.outside)
+            self.log.unlink()
             self.epc("repo", "add", lib_remote, cwd=lib)
             self.assertEqual(snapshot(self.outside), before)
+            self.assertEqual(self.log.read_text(), f"setup {lib}\n")
 
     def test_epc_repo_add_of_a_url_git_cannot_clone_leaves_the_workspace_as_it_was(self) -> None:
         ws = self.workspace("app")
@@ -224,7 +220,9 @@ class RepoAddTest(RepoAddCase):
             GIT_CONFIG_KEY_0=f"url.{self.dir / 'app.git'}.insteadOf",
             GIT_CONFIG_VALUE_0=url,
         )
+        self.log.unlink()
         self.assertIn(f"cloned {url} into", self.epc("repo", "add", ssh, cwd=ws).stdout)
+        self.assertEqual(self.log.read_text(), f"setup {ws / 'main' / 'app'}\n")
 
     def test_epc_repo_add_lists_an_https_url_without_its_user_part(self) -> None:
         ws, bare = self.workspace("app"), "https://example.invalid/lib.git"
@@ -244,7 +242,7 @@ class RepoAddTest(RepoAddCase):
 
     def test_epc_repo_add_of_several_repos_clones_and_lists_each(self) -> None:
         ws = self.workspace("app")
-        lib, docs = self.remote("lib"), self.remote("docs", pinned=False)
+        lib, docs = self.remote("lib"), self.remote("docs", adopted=False)
         self.log.unlink()
         out = self.epc("repo", "add", lib, docs, cwd=ws).stdout
         for name, remote in (("lib", lib), ("docs", docs)):
@@ -284,36 +282,32 @@ class RepoAddTest(RepoAddCase):
         self.assertEqual(unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main"))
         self.assertEqual(list(self.config()["repos"]), ["app"])
 
-    def test_a_repo_that_pins_a_newer_release_than_the_workspace_names_the_workspaces_update(
-        self,
-    ) -> None:
+    def test_a_repo_that_needs_a_newer_epc_is_refused_with_the_upgrade(self) -> None:
         ws = self.workspace("app")
-        update = f"run `epc update v0.11.0` in {ws}"
-        pin = {"version": "v0.11.0", "check": "true"}
-        with self.subTest("a field that the workspace's release does not know"):
-            before = self.config()
-            ahead = self.remote("ahead", config={**pin, "other": 1})
-            self.assertTrue(self.refused(ahead, cwd=ws).endswith(f"{update}\n"))
-            self.assertEqual(self.config(), before)
-            self.assertFalse((ws / "main" / "ahead").exists())
+        ahead = {"minimum_version": "v0.11.0", "other": 1}
+        upgrade = r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`"
+        with self.subTest("epc repo add"):
+            remote, before = self.remote("ahead", config=ahead), snapshot(self.outside)
+            said = self.refused(remote, cwd=ws)
+            self.assertRegex(said, upgrade)
+            self.assertNotIn("other", said)
+            # Only ws/main changes its mtime: the clone came and went.
+            self.assertEqual(
+                unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main")
+            )
         with self.subTest("in a new worktree"):
             source = self.dir / "app-source"
-            (source / "epicycle.json").write_text(json.dumps({**pin, "other": 1}))
+            (source / "epicycle.json").write_text(json.dumps(ahead))
             git("commit", "-qam", "chore: update epicycle", cwd=source)
             git("push", "-q", self.dir / "app.git", "main", cwd=source)
             added = self.epc("feature", "start", "fix/x", cwd=ws, check=False)
             self.assertEqual(added.returncode, 1, added.stdout)
-            self.assertIn(update, added.stderr)
+            self.assertRegex(added.stderr, upgrade)
         with self.subTest("a missing primary checkout that epc sync clones"):
             shutil.rmtree(ws / "main" / "app")
             synced = self.epc("sync", cwd=ws, check=False)
             self.assertEqual(synced.returncode, 1, synced.stdout)
-            self.assertIn(update, synced.stderr)
-        with self.subTest("a config that it reads"):
-            other_release(EPC, self.dir / "cache", "v0.11.0")
-            added = self.epc("repo", "add", self.remote("lib", config=pin), cwd=ws, check=False)
-            self.assertIn(update, added.stdout)
-            self.assertIn("lib", self.config()["repos"])
+            self.assertRegex(synced.stderr, upgrade)
 
     def test_epc_repo_add_outside_a_workspace_refuses_naming_epc_clone(self) -> None:
         remote = self.remote("lib")
@@ -325,7 +319,7 @@ class RepoAddTest(RepoAddCase):
     def test_epc_repo_add_to_an_empty_workspace_clones_the_repo_into_main(self) -> None:
         ws = self.outside / "empty"
         ws.mkdir()
-        (ws / "epicycle.json").write_text(json.dumps({"repos": {}, "version": "v0.10.0"}))
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
         remote = self.remote("lib")
         self.epc("repo", "add", remote, cwd=ws)
         self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
@@ -426,7 +420,7 @@ class RepoAddTest(RepoAddCase):
         self,
     ) -> None:
         app = os.path.relpath(self.remote("app"), self.outside)
-        theirs = {"repos": {}, "version": "v0.10.0"}
+        theirs = {"repos": {}}
         for name, *args in (("one", "init", "one"), ("two", "clone", app, "--dir", "two")):
             ws = self.outside / name
             with self.subTest(args[0]):
@@ -455,7 +449,13 @@ class ForkTest(RepoAddCase):
         self.github = self.dir / "github"
         upstream = self.github / "up" / "lib.git"
         run(
-            "git", "clone", "-q", "--bare", self.remote("lib", pinned=False), upstream, cwd=self.dir
+            "git",
+            "clone",
+            "-q",
+            "--bare",
+            self.remote("lib", adopted=False),
+            upstream,
+            cwd=self.dir,
         )
         run(
             "git",
@@ -548,7 +548,7 @@ class ForkTest(RepoAddCase):
         self.epc("repo", "add", "https://github.com/alice/tool.git", cwd=self.ws)
         self.host.authorizations.clear()
         before, env = self.contents(), self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
@@ -560,25 +560,34 @@ class ForkTest(RepoAddCase):
             self.refused("--fork", UPSTREAM, cwd=self.outside),
         )
 
-    def test_epc_repo_add_fork_of_a_repo_that_pins_a_newer_release_than_the_installed_changes_nothing(
-        self,
-    ) -> None:
+    def test_epc_repo_add_fork_of_a_repo_that_needs_a_newer_epc_changes_nothing(self) -> None:
         self.host.forkable("up/lib", "alice/lib")
-        ahead = self.remote("ahead", config={"version": "v0.11.0", "check": "true"})
-        git("fetch", "-q", ahead, "+main:main", cwd=self.github / "up" / "lib.git")
-        env = self.env
+        upstream = self.github / "up" / "lib.git"
+        ahead = self.remote("ahead", config={"minimum_version": "v0.11.0", "other": 1})
         for listed in (False, True):
             with self.subTest(listed=listed):
                 if listed:
-                    self.env = env
-                    self.epc("repo", "add", UPSTREAM, cwd=self.ws, check=False)
-                    self.assertIn("lib", self.config()["repos"])
+                    self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+                held = git("rev-parse", "main", cwd=upstream)
+                git("fetch", "-q", ahead, "+main:main", cwd=upstream)
                 before = self.contents()
-                self.env = {**env, "EPICYCLE_INSTALLED": "v0.10.0"}
                 said = self.refused("--fork", UPSTREAM, cwd=self.ws)
-                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
                 self.assertEqual(self.host.writes, [])
                 self.assertEqual(self.contents(), before)
+                git("update-ref", "refs/heads/main", held, cwd=upstream)
+
+    def test_epc_clone_fork_of_a_repo_whose_config_is_refused_makes_no_fork(self) -> None:
+        refused = self.remote("refused", config={"check": "true", "version": "v0.1.0"})
+        shutil.copytree(refused, self.github / "up" / "refused.git")
+        self.host.repo("up/refused")
+        self.host.forkable("up/refused", "alice/refused")
+        url = "https://github.com/up/refused.git"
+        result = self.epc("clone", "--fork", url, "--dir", "new", cwd=self.outside, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertRegex(result.stderr, "refused.*epicycle.json.*'version'")
+        self.assertEqual(self.host.writes, [])
+        self.assertFalse((self.outside / "new").exists())
 
     def test_epc_repo_add_fork_makes_the_fork_where_the_user_holds_none(self) -> None:
         self.host.forkable("up/lib", "alice/lib", unserved=2)
@@ -781,7 +790,7 @@ class ForkTest(RepoAddCase):
             self.refused("--fork", UPSTREAM, cwd=self.ws)
             self.assertEqual(git("config", "--local", "--list", cwd=primary), before)
 
-    def test_epc_repo_add_fork_of_an_upstream_and_its_fork_listed_as_two_repos_names_combining_them(
+    def test_epc_repo_add_fork_of_an_upstream_and_its_fork_listed_as_two_repos_names_removing_one(
         self,
     ) -> None:
         self.host.repo("up/other")
@@ -802,9 +811,61 @@ class ForkTest(RepoAddCase):
                 before = snapshot(self.outside)
                 refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
                 self.assertIn(f"mv {self.ws.resolve() / 'main' / 'mine'} <new folder>", refusal)
-                self.assertIn("epc repo combine <new folder> --repo lib", refusal)
+                self.assertIn("delete repos.mine from", refusal)
+                self.assertIn(f"`epc repo add --fork {UPSTREAM}` again", refusal)
                 self.assertEqual(snapshot(self.outside), before)
                 self.assertEqual(self.host.writes, [])
+
+    def test_the_printed_steps_for_a_fork_listed_as_its_own_repo_leave_one_repo_with_its_branches(
+        self,
+    ) -> None:
+        self.held_fork()
+        self.list_as("mine", FORK)
+        tree = self.ws / "feat" / "open" / "mine"
+        mine = self.ws / "main" / "mine"
+        git("worktree", "add", "-q", "-b", "feat/open", tree, cwd=mine)
+        git("commit", "-q", "--allow-empty", "-m", "feat: open", cwd=tree)
+        opened = git("rev-parse", "HEAD", cwd=tree)
+        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+        aside = self.dir / "aside"
+        for value, filled in (
+            ("<new folder>", str(aside)),
+            ("<branch>", "feat/open"),
+            ("<type>/<slug>", "feat/brought"),
+        ):
+            refusal = refusal.replace(value, filled)
+        move, repair, rerun, fetch = re.findall(r"`([^`]+)`", refusal)
+        run(*shlex.split(move), cwd=self.ws)
+        run(*shlex.split(repair), cwd=self.ws)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=tree), opened)
+        data = self.config()
+        del data["repos"]["mine"]
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        self.epc(*shlex.split(rerun)[1:], cwd=self.ws)
+        run(*shlex.split(fetch), cwd=self.ws, env=self.env)
+        lib = self.ws / "main" / "lib"
+        self.assertEqual(self.remotes("lib"), (FORK, UPSTREAM))
+        self.assertEqual(git("rev-parse", "feat/brought", cwd=lib), opened)
+
+    def test_epc_repo_add_fork_drops_the_push_url_the_listed_origin_had(self) -> None:
+        self.held_fork()
+        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        lib = self.ws / "main" / "lib"
+        git("config", "remote.origin.pushurl", UPSTREAM, cwd=lib)
+        self.add()
+        self.assertEqual(git("remote", "get-url", "--push", "origin", cwd=lib), FORK)
+
+    def test_epc_repo_add_fork_of_an_upstream_git_cannot_read_is_refused_and_changes_nothing(
+        self,
+    ) -> None:
+        self.held_fork()
+        self.list_as("mine", FORK)
+        (self.github / "up" / "lib.git").rename(self.github / "unreadable.git")
+        before = self.contents()
+        refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+        self.assertIn(f"git ls-remote {UPSTREAM}", refusal)
+        self.assertEqual(self.contents(), before)
 
     def test_epc_repo_add_fork_of_an_upstream_a_repo_lists_already_names_the_repo_and_fetches_it(
         self,

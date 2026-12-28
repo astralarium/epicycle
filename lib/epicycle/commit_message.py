@@ -29,6 +29,7 @@ LOOSE_HEADER = re.compile(
     r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)"
 )
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
+HEADING = re.compile(r"#{1,6}(\s|$)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
 NEEDS_FOOTER = (
     "`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
@@ -38,14 +39,14 @@ NEEDS_FOOTER = (
 
 def breaking_change(lines: list[str]) -> tuple[list[str], list[str]]:
     """(texts, problems) of a message's `BREAKING CHANGE:` footers.
-    A footer runs to the next blank line or footer."""
+    A footer runs to the next blank line, heading or footer."""
     footers, trailers, current = [], [], None
     for line in lines[1:]:
         opened = FOOTER.match(line)
         if opened:
             current = [opened.group(1).strip()]
             footers.append(current)
-        elif current is not None and line.strip():
+        elif current is not None and line.strip() and not HEADING.match(line):
             current.append(line.strip())
             if TRAILER.match(line):
                 trailers.append(line.strip())
@@ -61,6 +62,13 @@ def breaking_change(lines: list[str]) -> tuple[list[str], list[str]]:
         for trailer in trailers
     ]
     return texts, problems
+
+
+def breaking(lines: list[str]) -> tuple[bool, list[str]]:
+    """(whether the change that lines describe is breaking, the texts of its footers).
+    A `!` or a footer without text makes it breaking too."""
+    marked = bool(lines) and marks_breaking(lines[0])
+    return marked or any(map(FOOTER.match, lines[1:])), breaking_change(lines)[0]
 
 
 def marks_breaking(header: str) -> bool:

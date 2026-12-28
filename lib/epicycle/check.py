@@ -21,17 +21,16 @@ from . import launcher
 from . import layout
 from .git import branch_config
 from .git import read_git
+from .launcher import KIT
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-KIT = Path(__file__).resolve().parent.parent.parent
 CORE = "core"
-STYLE = "style"
 AGENTS_MD = "AGENTS.md"
 # blocks that only AGENTS.md holds
-AGENTS_MD_BLOCKS = (CORE, STYLE)
+AGENTS_MD_BLOCKS = (CORE,)
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
@@ -120,10 +119,6 @@ def outside_code(lines: list[str]) -> list[tuple[int, str]]:
     return split_code(lines)[0]
 
 
-def is_kit(root: Path) -> bool:
-    return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
-
-
 def copy_block(name: str) -> str:
     """The fix for a block epc install does not write."""
     return f"copy the block's text from the kit's blocks/{name}.md between its markers"
@@ -138,7 +133,7 @@ def block_fix(
     own, a head compared with its own blocks/ as the kit's is.
     epc install refuses in the kit's own checkout and a lacked block,
     and skips a git-ignored file."""
-    own = own or is_kit(primary)
+    own = own or launcher.is_kit(primary)
     where = "" if own else f" in a task worktree of {of or primary.name}"
     if lacks:
         return f"delete its markers{where}"
@@ -245,24 +240,6 @@ def kit_blocks(kit: str | Path) -> dict[str, str]:
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.md"))}
 
 
-def pinned_blocks(workspace: layout.Workspace, version: str | None) -> tuple[dict[str, str], str]:
-    """({block name: text}, where they come from) of the kit at version;
-    with no version, of the kit the workspace pins."""
-    if version:
-        tree = launcher.version_tree(workspace.root, version)
-        if tree is None:
-            raise config.ConfigError(
-                f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is "
-                "missing; run `epc install` in the checkout"
-            )
-    else:
-        try:
-            tree = launcher.pinned_tree(workspace)
-        except launcher.Failure as error:
-            raise config.ConfigError(str(error)) from None
-    return kit_blocks(tree), f"the kit's blocks/ at {tree}"
-
-
 def decoded(rel: str, data: bytes) -> str:
     try:
         return data.decode("utf-8")
@@ -326,18 +303,17 @@ def commit_blocks(repository: str | Path, commit: str) -> tuple[dict[str, str], 
     )
 
 
-def commit_pin(repository: str | Path, commit: str) -> tuple[str | None, bool]:
-    """(the version commit's epicycle.json pins or None,
-    whether commit holds the kit itself: bin/epc and an epicycle.json pinning nothing)."""
+def commit_kit(repository: str | Path, commit: str) -> tuple[str | None, bool]:
+    """(config.too_new of commit's epicycle.json,
+    whether commit holds the kit itself: bin/epc and an epicycle.json)."""
     kit = launcher.COMMAND.as_posix()
     files = commit_files(repository, commit, [layout.CONFIG, kit])
     try:
         data = json.loads(files.get(layout.CONFIG, b"{}").decode("utf-8"))
     except ValueError:
         data = {}
-    version = data.get("version") if isinstance(data, dict) else None
-    version = version if isinstance(version, str) and version else None
-    return version, version is None and layout.CONFIG in files and kit in files
+    refused = config.too_new(data) if isinstance(data, dict) else None
+    return refused, layout.CONFIG in files and kit in files
 
 
 def held_files(

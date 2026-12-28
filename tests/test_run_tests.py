@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -17,6 +19,7 @@ import time
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "tests" / "run-tests"
@@ -57,7 +60,7 @@ class Two(unittest.TestCase):
 """
 
 # Passes when neither gh nor a variable gives a token, outside an agent session,
-# and the index is out of reach.
+# the index is out of reach, and git reads a config that parses.
 LOGIN_SUITE = """import os
 import subprocess
 import unittest
@@ -66,10 +69,23 @@ import unittest
 class Login(unittest.TestCase):
     def test_finds_no_login(self):
         self.assertIsNone(os.environ.get("GH_TOKEN"))
+        self.assertIsNone(os.environ.get("GH_REPO"))
         self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
-        self.assertIsNone(os.environ.get("EPICYCLE_INSTALLED"))
-        self.assertRegex(os.environ["EPICYCLE_INDEX"], "^file://.*/no-index$")
         self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
+        subprocess.run(["git", "config", "--list"], capture_output=True, check=True)
+"""
+
+# Logs its import.
+IMPORT_SUITE = """import os
+import unittest
+
+with open(os.environ["RUN_TESTS_LOG"], "a") as out:
+    out.write("0 imported\\n")
+
+
+class Imported(unittest.TestCase):
+    def test_passes(self):
+        pass
 """
 
 # Passes when one of the process's descriptors is open on the file named by RUN_TESTS_TURN.
@@ -131,6 +147,15 @@ class Slow(unittest.TestCase):
     def test_returns_at_once(self):
         pass
 """
+
+
+def load(runner: Path) -> ModuleType:
+    loader = importlib.machinery.SourceFileLoader("run_tests_module", str(runner))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 class RunTestsTest(unittest.TestCase):
@@ -218,6 +243,18 @@ class RunTestsTest(unittest.TestCase):
         self.assertIn("run-tests: ran 0 tests of 1 discovered", result.stdout)
         self.assertRegex(result.stdout.splitlines()[-1], r"^ran 0 tests, 0 skipped, in .*: FAILED$")
 
+    def test_a_job_past_its_limit_fails_and_names_the_line_its_test_stood_on(self) -> None:
+        _, env = self.command("hangup")
+        module = load(self.suite / "run-tests")
+        job = module.Job("test_waits", ["test_waits.Waits.test_waits"], limit=3)
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            passed = module.run([("test_waits", [job])], 1, dict(env, XDG_CACHE_HOME=str(self.tmp)))
+        self.assertFalse(passed)
+        lines = (self.suite / "test_waits.py").read_text().splitlines()
+        line = next(n for n, text in enumerate(lines, 1) if "time.sleep(60)" in text)
+        self.assertRegex(printed.getvalue(), rf'test_waits\.py", line {line} in test_waits')
+        self.assertIn("rerun: ", printed.getvalue())
+
     def test_run_tests_splits_a_class_above_the_job_size_into_jobs_that_each_run_the_modules_setup(
         self,
     ) -> None:
@@ -243,22 +280,29 @@ class RunTestsTest(unittest.TestCase):
             ["setup test_big", "setup WithClassSetup", *WITH_CLASS_SETUP],
         )
 
-    def test_run_tests_given_a_module_name_runs_that_module_alone(self) -> None:
+    def test_run_tests_given_a_module_name_loads_and_runs_that_module_alone(self) -> None:
+        (self.suite / "test_other.py").write_text(IMPORT_SUITE)
         result = self.run_tests("passing", "test_small")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(sorted(label for _, label in self.logged()), SMALL)
         self.assertEqual(result.stdout.splitlines()[0].split()[:3], ["ok", "test_small", "2"])
-        unknown = self.run_tests("passing", "test_missing")
-        self.assertEqual(unknown.returncode, 1)
-        self.assertIn("run-tests: no tests named test_missing", unknown.stderr)
 
     def test_run_tests_given_a_test_id_runs_that_test_alone(self) -> None:
         result = self.run_tests("passing", "test_small.Small.test_logs")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([label for _, label in self.logged()], ["test_small.Small.test_logs"])
-        unknown = self.run_tests("passing", "test_small.Small.test_missing")
-        self.assertEqual(unknown.returncode, 1)
-        self.assertIn("run-tests: no tests named test_small.Small.test_missing", unknown.stderr)
+
+    def test_run_tests_refuses_an_unknown_name_with_the_nearest_names(self) -> None:
+        for name, nearest in (
+            ("test_smal", "test_small"),
+            ("test_small.Smal", "test_small.Small"),
+            ("test_small.Small.test_log", "test_small.Small.test_logs"),
+        ):
+            with self.subTest(name):
+                unknown = self.run_tests("passing", name)
+                self.assertEqual(unknown.returncode, 1)
+                [line] = unknown.stderr.splitlines()
+                self.assertRegex(line, rf"{re.escape(name)}; .*{re.escape(nearest)}\b")
 
     def test_run_tests_asked_for_help_prints_its_usage_and_runs_nothing(self) -> None:
         for option in ("-h", "--help"):
@@ -317,7 +361,7 @@ class RunTestsTest(unittest.TestCase):
             self.assertEqual((root.parent, cache.parent.name), (self.tmp, "cache"))
             self.assertTrue(root.name.startswith("epc-tests."), cache)
 
-    def test_a_test_finds_no_login_no_agent_session_no_installed_release_and_no_index_of_the_machine(
+    def test_a_test_finds_no_login_no_git_config_no_agent_session_no_installed_release_and_no_index_of_the_machine(
         self,
     ) -> None:
         (self.suite / "test_login.py").write_text(LOGIN_SUITE)
@@ -325,12 +369,15 @@ class RunTestsTest(unittest.TestCase):
         tools.mkdir()
         (tools / "gh").write_text("#!/bin/sh\necho token\n")
         (tools / "gh").chmod(0o755)
+        (self.dir / ".gitconfig").write_text("[broken\n")
         command, env = self.command(None)
+        for name in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"):
+            env.pop(name, None)
         env.update(
+            HOME=str(self.dir),
+            GH_REPO="owner/repo",
             GH_TOKEN="token",
             EPICYCLE_AGENT="1",
-            EPICYCLE_INSTALLED="v0.1.0",
-            EPICYCLE_INDEX="https://index.invalid/",
             PATH=f"{tools}{os.pathsep}{env['PATH']}",
         )
         result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
@@ -433,11 +480,7 @@ class RunTestsTest(unittest.TestCase):
     def test_the_durations_version_check_refuses_python_3_11_in_one_line_naming_3_12_and_passes_3_12(
         self,
     ) -> None:
-        loader = importlib.machinery.SourceFileLoader("run_tests_module", str(RUNNER))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load(RUNNER)
         refusal = module.durations_refusal((3, 11, 9))
         self.assertEqual(len(refusal.splitlines()), 1)
         self.assertIn("3.12", refusal)

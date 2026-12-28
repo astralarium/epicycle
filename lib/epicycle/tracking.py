@@ -384,19 +384,7 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
         unwritten(issue, task, error, f"epc task start {task}")
-    progress(session, issue)
-
-
-def progress(session: provider.Session, issue: provider.Details) -> None:
-    """Fails silently."""
-    if not session.advance(issue, "In progress"):
-        return
-    try:
-        found = epic_of(session, issue)
-        if found:
-            epic.start(session, epic.epic_issue(session, *found), session.sub_issues(*found))
-    except (provider.HostError, items.Failure):
-        pass
+    session.advance(issue, "In progress")
 
 
 def finish(
@@ -661,16 +649,8 @@ def owned_issue(session: provider.Session, held: str, branch: str, issue: provid
     )
 
 
-def lead_command(session: provider.Session, issue: provider.Details) -> str:
-    """The take of the epic issue."""
-    root = session.tokens.root if session.tokens is not None else None
-    item = items.fix_item(issue, root) if root is not None else issue.reference
-    return shlex.join(["epc", "epic", "refresh", item, "--take"])
-
-
 class Owned(items.Failure):
-    """Refuses a write to a body another orchestrator owns (owned_body),
-    or to the text of an epic this one does not lead (epic.unled)."""
+    """Refuses a write to a body another orchestrator owns (owned_body)."""
 
 
 def owned_after(failed: Iterable[str]) -> None:
@@ -684,7 +664,7 @@ def owned_body(
     session: provider.Session, item: provider.Details, issues: Issues | None = None
 ) -> str | None:
     """Returns None unless, with the agents' app, another orchestrator owns the body of item:
-    an issue whose Owner line names it, or a PR of such a feature issue, open or closed.
+    a feature issue whose Owner line names it, or a PR of such an issue, open or closed.
     issues: as for pull_feature."""
     if not session.app():
         return None
@@ -695,16 +675,11 @@ def owned_body(
         return next(
             (owned_issue(session, held, pull.head, issue) for held, issue in found if held), None
         )
-    held = other_owner(session, item.body)
-    if held is None:
-        return None
     branch = title_branch(item.title)
-    if branch is not None:
-        return owned_issue(session, held, branch, item)
-    return (
-        f"{item.reference} is led by {held}, its Owner line says; leave its text to the lead, or "
-        f"at the user's word run `{lead_command(session, item)}`"
-    )
+    if branch is None:
+        return None
+    held = other_owner(session, item.body)
+    return owned_issue(session, held, branch, item) if held else None
 
 
 def check_owner(
@@ -1197,12 +1172,21 @@ class Based:
             print(f"{issue.reference} Owner: {held}", flush=True)
 
 
-def epic_of(session: provider.Session, item: provider.Details) -> tuple[str, int] | None:
-    """The epic of an issue: its parent, where an open milestone names that as an epic."""
-    if item.parent is None:
+def epic_of(session: provider.Session, item: provider.Details) -> provider.Details | None:
+    """The epic of an issue: its parent, whoever wrote it.
+    None for a parent that is a feature or that the host does not show."""
+    try:
+        found = session.item(*item.parent) if item.parent else None
+    except provider.HostError as error:
+        if not error.lasting:
+            raise
         return None
-    named = epic.milestone_epics(session, [item.repo, item.parent[0]])
-    return item.parent if membership.key(item.parent) in named else None
+    return None if found is None or title_branch(found.title) else found
+
+
+def short(repo: str, number: int, where: str) -> str:
+    """Returns #<n> where repo is where, else owner/repo#<n>."""
+    return f"#{number}" if repo == where else f"{repo}#{number}"
 
 
 def open_pull(
@@ -1216,7 +1200,7 @@ def open_pull(
     """Opens the feature's draft PR of branch into base; prints the PR made.
     Returns None where a PR of the repo belongs to issue
     and for an open PR of branch by an author outside the core trust level, which it names.
-    The body: `- Closes #<n>`."""
+    The body: `- Closes #<n>`, then the Epic line of a feature in an epic."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
     if any(membership.belongs(session, pull, issue) for pull in pulls):
@@ -1234,7 +1218,11 @@ def open_pull(
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = f"{branch.partition('/')[0]}: {issue.title[named.end() :].strip()}"
-    pull = session.create_pull(own, branch, base, title, fields.closes_line(issue.number))
+    text = fields.closes_line(issue.number)
+    held = epic_of(session, issue)
+    if held:
+        text += "\n" + fields.epic_line(short(held.repo, held.number, issue.repo))
+    pull = session.create_pull(own, branch, base, title, text)
     print(
         f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}"
     )

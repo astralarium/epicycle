@@ -14,18 +14,19 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
-from test_epicycle import EPC
+from test_epicycle import ENV
 from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import block
 from test_epicycle import commit
 from test_epicycle import git
+from test_epicycle import merge_update
+from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import serve
-from test_epicycle import served
 from test_epicycle import update_worktree
 from test_epicycle import without_blocks
 from test_epicycle import workspace
+from test_epicycle import write_harness
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import check  # noqa: E402
@@ -33,32 +34,18 @@ from epicycle import doctor  # noqa: E402
 
 PAIR = "<!-- epicycle:core -->\n<!-- epicycle:core -->\n"
 SHAPES = FIXTURES / "core-block"
-KIT_PATHS = ("bin", "lib", "blocks", "agents", "skills")
 CORE = (ROOT / "blocks" / "core.md").read_text()
 SET_OFF = "\n" + CORE + "\n"
-STYLE = (ROOT / "blocks" / "style.md").read_text()
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
-CONFIG = {"version": "", "check": "true"}
+CONFIG = {"check": "true"}
 
 
 TMP: Path
-KIT: Path
-RELEASES: dict[str, str]
 
 
 def setUpModule() -> None:
-    global TMP, KIT, RELEASES
+    global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-core-block."))
-    KIT = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
-    for name in KIT_PATHS:
-        shutil.copytree(
-            ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__")
-        )
-    git("add", "-A", cwd=KIT)
-    git("commit", "-qm", "feat: kit", cwd=KIT)
-    git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
-    RELEASES = served(serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule() -> None:
@@ -125,29 +112,28 @@ class BlockFixTest(unittest.TestCase):
         hand = "from the kit's blocks/verify.md"
         core, claude = "blocks/core.md", "add CLAUDE.md with the line @AGENTS.md"
         rows = (
-            # checkout, its kit version or None for a consumer, git-ignored, then the commands of a
+            # checkout, whether it is the kit's, git-ignored, then the commands of a
             # differing block, a lacked one, a missing AGENTS.md and a missing CLAUDE.md
-            ("consumer", None, False, (task, "delete its markers in a task worktree", task, task)),
-            ("kit", "", False, (hand, "delete its markers", core, claude)),
-            ("kit with a version", "v0.1.0", False, (hand, "delete its markers", core, claude)),
+            ("consumer", False, False, (task, "delete its markers in a task worktree", task, task)),
+            ("kit", True, False, (hand, "delete its markers", core, claude)),
             (
                 "ignored skill",
-                None,
+                False,
                 True,
                 (hand, "delete its markers in a task worktree", task, task),
             ),
         )
-        for checkout, version, ignored, commands in rows:
+        for checkout, kit, ignored, commands in rows:
             with self.subTest(checkout=checkout):
                 root = Path(tempfile.mkdtemp(dir=TMP)) / "repo"
                 git("init", "-q", root, cwd=TMP)
                 if ignored:
                     (root / ".gitignore").write_text(".claude/\n")
-                if version is not None:
+                if kit:
                     (root / "bin").mkdir()
                     (root / "bin" / "epc").write_text("")
                     (root / "lib" / "epicycle").mkdir(parents=True)
-                    (root / "epicycle.json").write_text(json.dumps({"version": version}))
+                    (root / "epicycle.json").write_text(json.dumps(CONFIG))
                 lines = [
                     "<!-- epicycle:verify -->\n",
                     "old\n",
@@ -174,11 +160,17 @@ class BlockFixTest(unittest.TestCase):
                 for (line, file, name), command in zip(named, commands):
                     for value in (file, name, command):
                         self.assertIn(value, line)
-                    if version is not None or command == hand:
+                    if kit or command == hand:
                         self.assertNotIn("epc install", line)
 
 
 class CoreBlockTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.env = dict(ENV, EPICYCLE_CACHE=str(TMP / "cache"))
+
+    def harness(self, path: Path) -> None:
+        write_harness(path.parent.parent, release_epc(TMP, "v0.1.0", ROOT), self.env)
+
     def consumer(self, shape: Path) -> Path:
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
@@ -187,19 +179,34 @@ class CoreBlockTest(unittest.TestCase):
         verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent.parent, "install", "v0.1.0")
+        self.harness(path)
         return path
 
     def epc(
         self, cwd: str | Path, *args: object, ok: bool = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = run(EPC, *args, cwd=cwd, env=env or RELEASES, check=False)
+        epc = release_epc(TMP, "v0.1.0", ROOT)
+        result = run(epc, *args, cwd=cwd, env=env or self.env, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
+    def install(self, path: Path) -> str:
+        """The output of epc install in a worktree of the primary checkout path.
+        Path then holds the change, and the workspace's harness follows it."""
+        if git("status", "--porcelain", cwd=path):
+            commit(path, "docs: edit")
+        worktree = update_worktree(path)
+        result = self.epc(worktree, "install")
+        if git("status", "--porcelain", cwd=worktree):
+            merge_update(path)
+        git("worktree", "remove", worktree, cwd=path)
+        git("branch", "-q", "-D", "chore/update", cwd=path)
+        self.harness(path)
+        return result.stdout
+
     def installed(self, shape: str = "titled") -> Path:
         path = self.consumer(SHAPES / shape)
-        self.epc(path, "install", "v0.1.0")
+        self.install(path)
         return path
 
     def test_each_consumer_shape_takes_the_core_block_once_in_agents_md_and_passes_doctor(
@@ -211,7 +218,7 @@ class CoreBlockTest(unittest.TestCase):
                 names = sorted(p.name for p in shape.glob("*.md"))
                 before = {name: (path / name).read_text() for name in names}
 
-                self.epc(path, "install", "v0.1.0")
+                self.install(path)
                 self.epc(path, "doctor")
 
                 after = {name: (path / name).read_text() for name in names}
@@ -225,21 +232,8 @@ class CoreBlockTest(unittest.TestCase):
                 for name in names:
                     self.assertEqual(without_blocks(after[name]), before[name])
 
-                self.epc(path, "install", "v0.1.0")
+                self.install(path)
                 self.assertEqual({name: (path / name).read_text() for name in names}, after)
-
-    def test_epc_install_in_a_primary_checkout_rewrites_the_workspace_harness_and_leaves_doctor_passing(
-        self,
-    ) -> None:
-        path = self.consumer(SHAPES / "titled")
-        (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
-        commit(path, "docs: drop the core markers")
-        ws = path.parent.parent
-        self.epc(ws, "install", "v0.1.0")
-        self.assertIn("/blocks/core.md\n", (ws / "AGENTS.md").read_text())
-        self.epc(path, "install", "v0.1.0")
-        self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
-        self.epc(path, "doctor")
 
     def test_epc_install_adds_the_core_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(
         self,
@@ -249,14 +243,14 @@ class CoreBlockTest(unittest.TestCase):
         (path / "AGENTS.md").write_text(before)
         commit(path, "docs: drop the core markers")
 
-        result = self.epc(path, "install", "v0.1.0")
-        self.assertIn("added the core block to AGENTS.md", result.stdout)
+        said = self.install(path)
+        self.assertIn("added the core block to AGENTS.md", said)
         after = (path / "AGENTS.md").read_text()
         self.assertEqual(block(after, "core"), SET_OFF)
         self.assertEqual(without_blocks(after).replace(PAIR + "\n", ""), before)
         self.assertNotRegex(without_blocks(after), r"\S\n" + re.escape(PAIR))
         self.epc(path, "doctor")
-        self.epc(path, "install", "v0.1.0")
+        self.install(path)
         self.assertEqual((path / "AGENTS.md").read_text(), after)
 
     def test_epc_install_creates_agents_md_holding_the_core_block_in_a_consumer_without_one(
@@ -265,8 +259,8 @@ class CoreBlockTest(unittest.TestCase):
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
         commit(path, "docs: drop AGENTS.md")
-        result = self.epc(path, "install", "v0.1.0")
-        self.assertIn("created AGENTS.md holding the core block", result.stdout)
+        said = self.install(path)
+        self.assertIn("created AGENTS.md holding the core block", said)
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), PAIR)
         self.assertEqual(block(agents, "core"), SET_OFF)
@@ -278,20 +272,10 @@ class CoreBlockTest(unittest.TestCase):
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
         commit(path, "docs: drop AGENTS.md")
-        self.epc(path, "install", "v0.1.0")
+        self.install(path)
         shutil.copy(ROOT / ".mdformat.toml", path / ".mdformat.toml")
         result = run("mdformat", "--check", path / "AGENTS.md", cwd=path, check=False)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-
-    def test_epc_update_on_the_newest_release_fills_a_style_block_placed_since_the_last_update(
-        self,
-    ) -> None:
-        path = self.installed()
-        with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:style -->\n<!-- epicycle:style -->\n")
-        result = self.epc(path, "update")
-        self.assertIn("already on the newest release v0.1.0\n", result.stdout)
-        self.assertEqual(block((path / "AGENTS.md").read_text(), "style"), "\n" + STYLE + "\n")
 
     def test_epc_doctor_fails_on_an_agents_md_without_the_core_block(self) -> None:
         path = self.installed()
@@ -325,8 +309,13 @@ class CoreBlockTest(unittest.TestCase):
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(f"AGENTS.md:{line}: block unheard-of is not in ", result.stderr)
         self.assertIn(f"delete its markers in a task worktree of {path.name}\n", result.stderr)
-        result = self.epc(path, "install", "v0.1.0", ok=False)
-        self.assertIn("epc install: AGENTS.md: kit v0.1.0 has no block unheard-of\n", result.stderr)
+        commit(path, "docs: add markers")
+        update = update_worktree(path)
+        result = self.epc(update, "install", ok=False)
+        self.assertIn(
+            "epc install: AGENTS.md: kit v0.1.0 has no block unheard-of; delete its markers\n",
+            result.stderr,
+        )
 
     def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self) -> None:
         path = self.installed()
@@ -337,27 +326,24 @@ class CoreBlockTest(unittest.TestCase):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_core_block_and_a_style_block_outside_agents_md(self) -> None:
+    def test_epc_doctor_names_a_core_block_outside_agents_md(self) -> None:
         path = self.installed("models-in-claude-md")
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(
             f"{claude}\n<!-- epicycle:core -->\n{CORE}<!-- epicycle:core -->\n"
-            f"<!-- epicycle:style -->\n{STYLE}<!-- epicycle:style -->\n"
         )
         core = len(claude.splitlines()) + 2
-        style = core + len(CORE.splitlines()) + 2
         result = self.epc(path, "doctor", ok=False)
-        for line, name in ((core, "core"), (style, "style")):
-            self.assertIn(
-                f"CLAUDE.md:{line}: block {name} belongs only in AGENTS.md, which every agent loads",
-                result.stderr,
-            )
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
+        self.assertIn(
+            f"CLAUDE.md:{core}: block core belongs only in AGENTS.md, which every agent loads",
+            result.stderr,
+        )
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()
         (path / "AGENTS.md").symlink_to("CLAUDE.md")
-        self.epc(path, "install", "v0.1.0")
+        self.install(path)
         self.assertEqual((path / "CLAUDE.md").read_text().count("<!-- epicycle:core -->"), 2)
         self.epc(path, "doctor")
 
@@ -373,8 +359,8 @@ class CoreBlockTest(unittest.TestCase):
         (path / "AGENTS.md").symlink_to("CLAUDE.md")
         commit(path, "docs: link AGENTS.md to CLAUDE.md")
 
-        result = self.epc(path, "install", "v0.1.0")
-        self.assertIn("added the core block to AGENTS.md", result.stdout)
+        said = self.install(path)
+        self.assertIn("added the core block to AGENTS.md", said)
         self.assertTrue((path / "AGENTS.md").is_symlink())
         after = (path / "CLAUDE.md").read_text()
         self.assertEqual(
@@ -382,32 +368,6 @@ class CoreBlockTest(unittest.TestCase):
         )
         self.assertEqual(block(after, "core"), SET_OFF)
         self.epc(path, "doctor")
-
-    def test_epc_update_refused_for_a_block_the_kit_lacks_prints_the_release_notes_since_the_pin(
-        self,
-    ) -> None:
-        folder = Path(tempfile.mkdtemp(dir=TMP))
-        kit = folder / "kit"
-        run("git", "clone", "-q", KIT, kit, cwd=folder)
-        git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
-        notes = "BREAKING CHANGE:\nreplace the prose block's markers with the core block's"
-        git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
-        env = served(serve(kit, folder), folder / "cache")
-        path = self.consumer(SHAPES / "titled")
-        self.epc(path, "install", "v0.1.0", env=env)
-        with open(path / "AGENTS.md", "a") as f:
-            f.write("\n<!-- epicycle:prose -->\n<!-- epicycle:prose -->\n")
-        commit(path, "chore: take epicycle")
-
-        path = update_worktree(path)
-        result = self.epc(path, "update", ok=False, env=env)
-        self.assertIn("AGENTS.md: kit v0.2.0 has no block prose\n", result.stderr)
-        self.assertEqual(
-            result.stdout,
-            "epc: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"
-            "  BREAKING CHANGE:\n  replace the prose block's markers with the core block's\n",
-        )
-        self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")
 
 
 if __name__ == "__main__":

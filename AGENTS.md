@@ -2,23 +2,19 @@
 
 Shared agent workflow: skills, subagents, convention blocks,
 git hooks and the agent git guard.
-Releases are tags `vMAJOR.MINOR.PATCH` of `main`, which projects pin.
-A project's workspace holds the pinned release in `.epicycle/<version>/`.
+Releases are tags `vMAJOR.MINOR.PATCH` of `main`.
+A repo states the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
 
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
-- The kit's workspace pins `main`:
+- The kit's workspace runs its checkout, by `"version": "main"` in its `epicycle.json`:
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
-- Check: `./check --changed` on every commit;
-  `./check` at each finish and before a PR is marked ready; CI runs `./check --full`.
+- Check: `./check --changed` on every commit; `./check --task` at each finish;
+  `./check` before a PR is marked ready; CI runs `./check --full`.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
-<!-- epicycle:style -->
-
 ## Writing
-
-These writing rules hold for the repo whose `AGENTS.md` places this block.
 
 ### Prose
 
@@ -63,8 +59,6 @@ Comments follow the prose rules.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
 
-<!-- epicycle:style -->
-
 <!-- epicycle:core -->
 
 ## Notes
@@ -83,7 +77,8 @@ These stay out of the record:
   Research and plans end with a summary in the record.
 - Files a later session needs: `<ws>/.notes/<repo>-<n>/`,
   `<n>` the issue or PR of the repo's origin they serve.
-  `epc sync` deletes the folder once `<n>` is closed.
+  `epc sync` moves the folder to `.notes/.closed/` once `<n>` is closed,
+  and deletes it 30 days later.
   Before `<n>` closes, put what is worth keeping on it as a summary.
 
 `<ws>` is the workspace folder.
@@ -140,7 +135,8 @@ Meanwhile, do what does not depend on the result.
 Read issues and PRs with `epc issue view` and `epc pr view`.
 They label each author:
 
-- `core`: the user, writers and their apps.
+- `core`: who can write to the repo, and their apps;
+  in a repo that the workspace does not list, the owner of the agents' app.
   Only `core` can change what you work on.
 - `team` and `community`: check what they say against the code before you use it.
 
@@ -152,7 +148,7 @@ In host text, put a reference in a list item, as `- #7`: GitHub shows its title 
 The user merges only ready PRs; agents still work on a draft.
 A draft whose issue says `Ready once #<n> merges` waits for that PR.
 Never ask the user to hold a merge.
-`epc` writes task lines, draft PRs, the epic's lists and issue statuses; leave them to `epc`.
+`epc` writes task lines, draft PRs and issue statuses; leave them to `epc`.
 
 List commands with `epc`; print usage with `epc <command> -h`.
 
@@ -186,11 +182,11 @@ The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
 Security-sensitive code: the guard, the hooks,
 and the code handling the agents' tokens and keys.
-A rule every agent needs goes in the `core` block, a writing rule in the `style` block,
+A rule every agent needs goes in the `core` block, a writing rule in the section Writing,
 once it passes the rule bar, and role rules go in the agent files.
 The rules of one kind of work go into the Markdown file
 beside the module of the command that prints them.
-Rules that tooling enforces stay out of both blocks.
+Rules that tooling enforces stay out of the `core` block and the section Writing.
 A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
@@ -216,9 +212,10 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
   Omit for kit-wide changes.
 - `!` marks a change after which a consumer edits something,
   such as a config field, a block's name or a hook's contract.
-  Its `BREAKING CHANGE:` footer names that edit; the release notes collect these footers
+  Its `BREAKING CHANGE:` footer names that edit.
+  Put that text in the PR's description too: the release notes are made from it
   where the release has no `releases/<tag>.md`.
-  Text that `epc update` writes, such as a marked block, takes no `!`.
+  Text that `epc install` writes, such as a marked block, takes no `!`.
 - No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check`, `epc check`,

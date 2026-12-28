@@ -14,9 +14,9 @@ from pathlib import Path
 
 import test_epicycle
 from test_clone import snapshot
-from test_epicycle import EPC
 from test_epicycle import KIT_BIN
 from test_epicycle import KitTest
+from test_epicycle import release_epc
 
 sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
 from epicycle import harness  # noqa: E402
@@ -36,28 +36,31 @@ def lock_folder(cache: str | Path) -> Path:
     return Path(os.path.realpath(cache)) / "lock"
 
 
-def roots_table(folder: Path) -> str:
-    return f'[sandbox_workspace_write]\nwritable_roots = ["{folder}"]\n'
-
-
 class SandboxSettingsTest(KitTest):
     def setUp(self) -> None:
         super().setUp()
         self.ws = self.consumer().parent.parent
         self.lock = lock_folder(self.env["EPICYCLE_CACHE"])
         self.claude = self.ws / harness.CLAUDE_SETTINGS
-        self.codex = self.ws / harness.CODEX_CONFIG
 
     def allowed(self) -> list[str]:
         return json.loads(self.claude.read_text())["sandbox"]["filesystem"]["allowWrite"]
 
-    def install(self) -> subprocess.CompletedProcess[str]:
-        return self.epc(self.ws, "install")
+    def write(self, env: Mapping[str, str] | None = None) -> str:
+        """Writes the harness; returns the output."""
+        epc = release_epc(test_epicycle.TMP, self.release)
+        return test_epicycle.write_harness(self.ws, epc, env or self.env)
 
     def doctor(
         self, ok: bool | None = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = test_epicycle.run(EPC, "doctor", cwd=self.ws, env=env or self.env, check=False)
+        result = test_epicycle.run(
+            release_epc(test_epicycle.TMP, self.release),
+            "doctor",
+            cwd=self.ws,
+            env=env or self.env,
+            check=False,
+        )
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
@@ -82,7 +85,7 @@ class SandboxSettingsTest(KitTest):
             "filesystem": {"allowWrite": ["/own/folder"], "denyRead": ["/own/secret"]},
         }
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
-        self.install()
+        self.write()
         data = json.loads(self.claude.read_text())
         self.assertEqual(data["model"], "own-model")
         self.assertEqual(
@@ -95,61 +98,6 @@ class SandboxSettingsTest(KitTest):
                 },
             },
         )
-
-    def test_the_harness_adds_the_table_to_a_codex_config_toml_without_it_and_keeps_the_files_text(
-        self,
-    ) -> None:
-        own = '# sandbox_workspace_write\nmodel = "own"\n\n[profiles.fast]\nmodel = "fast"'
-        self.codex.write_text(own)
-        self.install()
-        self.assertEqual(self.codex.read_text(), own + "\n\n" + roots_table(self.lock))
-
-    def test_the_harness_leaves_a_codex_config_naming_the_table_and_names_the_folder_to_add(
-        self,
-    ) -> None:
-        for shape, text, reported in (
-            ("no writable_roots", "sandbox_workspace_write.network_access = true\n", True),
-            (
-                "writable_roots lacking the lock folder",
-                'sandbox_workspace_write = { writable_roots = ["/own"] }\n',
-                True,
-            ),
-            (
-                "writable_roots holding the lock folder",
-                f'[sandbox_workspace_write]\nwritable_roots = ["/own", "{self.lock}"]\n',
-                False,
-            ),
-            (
-                "writable_roots holding the lock folder with a trailing slash",
-                f'[sandbox_workspace_write]\nwritable_roots = ["{self.lock}/"]\n',
-                False,
-            ),
-            ("the key is no table", f'sandbox_workspace_write = "{self.lock}"\n', True),
-            (
-                "the lock folder in a comment only",
-                f'[sandbox_workspace_write]\nwritable_roots = ["/own"]  # "{self.lock}"\n',
-                True,
-            ),
-            ("a config that does not parse", f'[sandbox_workspace_write\n"{self.lock}"\n', True),
-        ):
-            with self.subTest(shape):
-                self.codex.write_text(text)
-                result = self.install()
-                self.assertEqual(self.codex.read_text(), text)
-                doctor = self.doctor()
-                for out in (result.stdout, doctor.stdout):
-                    said = [line for line in out.splitlines() if harness.CODEX_CONFIG in line]
-                    self.assertEqual(len(said), int(reported), out)
-                    if reported:
-                        self.assertIn(f'"{self.lock}"', said[0])
-
-    def test_a_codex_config_holding_the_lock_folder_escaped_is_not_reported(self) -> None:
-        env = dict(self.env, EPICYCLE_CACHE=str(self.dir / 'a"b'))
-        self.codex.unlink()
-        test_epicycle.run(EPC, "install", cwd=self.ws, env=env)
-        self.assertIn('a\\"b', self.codex.read_text())
-        result = test_epicycle.run(EPC, "install", cwd=self.ws, env=env)
-        self.assertNotIn(harness.CODEX_CONFIG, result.stdout)
 
     def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self) -> None:
         cache = self.dir / "other-cache"
@@ -167,35 +115,21 @@ class SandboxSettingsTest(KitTest):
         ):
             with self.subTest(variable=label):
                 self.claude.write_text(json.dumps({}) + "\n")
-                self.codex.unlink()
-                test_epicycle.run(EPC, "install", cwd=self.ws, env=env)
+                self.write(env)
                 self.assertEqual(self.allowed(), [str(folder)])
-                self.assertEqual(self.codex.read_text(), roots_table(folder))
                 self.assertTrue(folder.is_dir())
 
-    def test_epc_doctor_names_a_missing_allow_entry_of_each_file(self) -> None:
+    def test_epc_doctor_names_a_missing_allow_entry(self) -> None:
         data = json.loads(self.claude.read_text())
         data["sandbox"]["filesystem"]["allowWrite"] = []
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
-        self.codex.write_text('model = "own"\n')
         result = self.doctor(ok=False)
-        fix = "; run `epc install` at the workspace root\n"
         self.assertIn(
             f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
-            f"entry {self.lock}{fix}",
+            f"entry {self.lock}; run `epc sync`\n",
             result.stderr,
         )
-        self.assertIn(
-            f"epc doctor: failed: the harness's {harness.CODEX_CONFIG} lacks the table [sandbox_workspace_write] "
-            f"holding the lock folder {self.lock} in writable_roots{fix}",
-            result.stderr,
-        )
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
-        self.codex.unlink()
-        self.assertIn(
-            f"epc doctor: failed: the harness's {harness.CODEX_CONFIG} is missing{fix}",
-            self.doctor(ok=False).stderr,
-        )
+        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
     def test_epc_doctor_reports_a_lock_that_refuses_in_one_line_holding_the_launchers_refusal(
         self,

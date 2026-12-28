@@ -11,6 +11,8 @@ Agentic development with the human outside the loop.
 ## Install
 
 Requirements: git 2.54+, Python 3.11+, pipx, gh, openssl.
+Commit and push with the git that `epc` uses:
+another git older than 2.54, or a client without git, runs none of the hooks.
 
 Run in a terminal:
 
@@ -38,6 +40,8 @@ Use `epc setup` to set up this folder
 The agent takes the steps and tells you each one that is yours.
 
 The folder becomes a workspace.
+Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
+`epc` assigns you what needs you and requests your review.
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
@@ -50,7 +54,6 @@ and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
 It makes a workspace and runs the setup command the repo names.
-Where a repo pins an older release than your `epc`, that release makes the workspace.
 
 ## Usage
 
@@ -64,6 +67,8 @@ Fix the typo on the login page
 
 - A plan becomes issues, each a feature with its decisions and tasks.
 - Agents implement, check and review one task at a time, on a draft pull request.
+- The issues assigned to you are what needs you,
+  and the ready pull requests are what you can merge.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
@@ -71,13 +76,26 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-To take a new release, run `pipx upgrade epicycle`, then `epc update` in the workspace's folder;
-then ask an agent to update the repos.
-`epc` refuses to run a release newer than itself.
-A new workspace takes the release of `epc`; each workspace keeps the release it pins.
-`epc repo add <url>` adds a repo, with `--fork` your fork of it,
-and `epc repo combine <path>` brings in another clone.
+To take a new release, run `pipx install --force epicycle`,
+then `epc sync` in each workspace.
+Where a repo should have the release's new blocks,
+ask an agent to run `epc install` there, through a pull request.
+A repo's `epicycle.json` may name a `minimum_version`:
+an older `epc` refuses to work in the repo and names the upgrade.
+`epc repo add <url>` adds a repo, with `--fork` your fork of it.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
+To bring in the branches of another clone of a repo, run in `main/<repo>` for each branch,
+`<folder>` being the clone's full path and `<type>/<slug>` a name the repo does not have:
+
+```sh
+git fetch <folder> <branch>:<type>/<slug>
+git push origin <type>/<slug>
+epc feature take <type>/<slug> --title <title>
+```
+
+Stashes and uncommitted files stay in the clone: look there before you delete it.
+To keep another remote of the clone, list it under the repo's `remotes`
+in the workspace's `epicycle.json`; `epc sync` adds it.
 List commands with `epc`; print usage with `epc <command> -h`.
 
 ## Configure
@@ -100,31 +118,16 @@ with an alias that Claude Code takes:
 
 The field takes effect in the next session.
 
-The kit's rules for writing prose and comments are opt-in.
-To adopt them, ask an agent to put two `<!-- epicycle:style -->` lines, one below the other,
-in a repo's `AGENTS.md` and run `epc install`.
-
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
-A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
+A push from any clone of the workspace is refused for a term in a commit,
+a new branch or tag name, or a tag's message;
+the names and emails of author, committer and tagger count.
+Binary and UTF-16 files are not read.
 A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
 is refused for a term;
 `epc issue edit` and `epc pr edit` pass one that the replaced text holds.
-
-## Codex
-
-The kit installs its skills, agents and guard hook for Codex too, untested in a Codex session.
-Approve the hook with `/hooks`, again after each change to it.
-Codex sessions have these limits:
-
-- The repos' rules do not load:
-  [#28](https://github.com/astralarium/epicycle/issues/28).
-- The agents' own `gh` commands write to GitHub as you; `epc` writes as the app's bot.
-  The guard blocks `gh pr merge`; a merge or approval through `gh api` passes with your rights.
-- Codex does not ask you before `epc repo add`.
-- Sizes have no effect: each agent runs on the session's model.
-- Agents have no tool limits: a reviewer can edit files.
 
 ## Contribute
 

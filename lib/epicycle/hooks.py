@@ -72,34 +72,110 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
     return out
 
 
+def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
+    """The type of each object of hashes that the clone holds."""
+    run = subprocess.run(
+        ["git", "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        cwd=root,
+        env=config.project_env(),
+        input="".join(f"{name}\n" for name in hashes),
+        capture_output=True,
+        text=True,
+    )
+    if run.returncode != 0:
+        raise OSError(run.stderr.strip())
+    pairs = (line.split() for line in run.stdout.splitlines())
+    return {name: kind for name, kind in pairs if kind != "missing"}
+
+
 def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
-    """(ref, text) of each line of refs, pre-push's stdin: a new ref's name,
-    and an annotated tag's message."""
-    for _, sha, ref, held in filter(None, map(str.split, refs.splitlines())):
+    """(place, text) of each line of refs, pre-push's stdin: a new ref's name,
+    and each tag object it sends, a tag of a tag included."""
+    lines = list(filter(None, map(str.split, refs.splitlines())))
+    types = object_types(root, [sha for _, sha, _, _ in lines])
+    for _, sha, ref, held in lines:
         text = re.sub(r"^refs/(heads|tags)/", "", ref) if ZERO.fullmatch(held) else ""
-        if ref.startswith("refs/tags/"):
-            # A message can be in another encoding than UTF-8.
-            tag = run_git(["cat-file", "tag", sha], root, errors="replace").stdout
-            text += "\n" + tag.partition("\n\n")[2]
         yield ref, text
+        if types.get(sha) != "tag":
+            continue
+        # A tag can be in another encoding than UTF-8. git fails on an object of another type.
+        read = ("--no-replace-objects", "cat-file", "tag")
+        while tag := run_git([*read, sha], root, errors="replace").stdout:
+            yield from privacy.tag_texts(ref, tag)
+            sha = tag.partition("\n")[0].removeprefix("object ")
+
+
+def holders(root: str | Path, url: str) -> list[str]:
+    """The remotes whose tracking refs show what the repo at url, where git pushes, holds:
+    each whose fetch URL or first push URL is url. origin and upstream count together."""
+    url = layout.bare_url(url)
+    fetched: dict[str, str] = {}
+    pushed: dict[str, str] = {}
+    for line in (read_git("remote", "-v", cwd=root) or "").splitlines():
+        name, _, rest = line.partition("\t")
+        held, _, kind = rest.rpartition(" (")
+        urls = pushed if kind.startswith("push") else fetched
+        urls.setdefault(name, layout.bare_url(held))
+
+    def same(origin: str) -> bool:
+        from .workspace import same_origin  # slow to load, and it imports this module
+
+        return same_origin(url, origin, root)
+
+    out = [name for name, held in fetched.items() if url in (held, pushed.get(name)) or same(held)]
+    pair = ["origin", config.UPSTREAM]
+    return list(dict.fromkeys(out + pair)) if set(out) & set(pair) else out
+
+
+def fetch_hint(names: list[str], url: str) -> str:
+    """How to show the scan the commits that the repo at url has. names: its holders."""
+    way = (
+        f"`git fetch {names[0]}`"
+        if names
+        else f"`git remote add <name> {layout.bare_url(url)}`, then `git fetch <name>`"
+    )
+    return f"if the remote has these commits already, run {way}, then push again"
 
 
 def pre_push(args: list[str], refs: str) -> int:
-    """Reads no field of the checkout's epicycle.json, so a broken one leaves the push judged."""
+    """The rules of push_refusals hold where the checkout has epicycle.json,
+    the private terms always.
+    Reads no field of that file, so a broken one leaves the push judged."""
     root = config.checkout_root()
     remote = args[0] if args else "the remote"
     url = args[1] if len(args) > 1 else None
-    refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
+    refusals = []
+    if (root / layout.CONFIG).is_file():
+        refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
     if not refusals:
-        tips = [f[1] for f in map(str.split, refs.splitlines()) if f and not ZERO.fullmatch(f[1])]
+        lines = list(filter(None, map(str.split, refs.splitlines())))
+        tips = [sha for _, sha, _, _ in lines if not ZERO.fullmatch(sha)]
+        names: list[str] | None = None  # until the scan asks
+        reported: list[str] = []
+
+        def known() -> Iterator[str]:
+            """What the remote holds, as revisions; the scan asks only where it has terms."""
+            nonlocal names
+            names = holders(root, url or remote)
+            types = object_types(root, [held for _, _, _, held in lines])
+            reported.extend(name for name, kind in types.items() if kind in ("commit", "tag"))
+            yield from (f"--remotes={name}" for name in names)
+            yield from reported
+
         refusals = privacy.refusals(
             root,
             tips,
             "rewrite that commit of your branch without the term, a later commit does not drop it; "
             "a branch or tag takes another name or message",
             "then push again; the user's override is `git push --no-verify`",
+            skipped=known(),
             named=ref_texts(root, refs),
+            remotes=(),
         )
+        if refusals and names is not None and not reported:
+            tracked = [f"refs/remotes/{name}" for name in names]
+            if not tracked or not read_git("for-each-ref", "--count=1", *tracked, cwd=root):
+                refusals.append(fetch_hint(names, url or remote))
     for reason in refusals:
         print(f"pre-push: {reason}", file=sys.stderr)
     return 1 if refusals else 0
@@ -111,9 +187,13 @@ def section(event: str) -> str:
 
 def entry(event: str) -> list[tuple[str, str]]:
     """The (key, value) lines of event's section.
-    The command comes first: git refuses a commit on an event without a command."""
+    The command comes first: git refuses a commit on an event without a command.
+    It ends in the call of epc, since git appends the hook's arguments."""
+    adopted = f"[ -f {layout.CONFIG} ] || exit 0; " if event == "pre-commit" else ""
+    missing = f"echo '{event}: epc is missing from PATH; run `{INSTALL}`' >&2; exit 1"
+    found = f"command -v epc >/dev/null 2>&1 || {{ {missing}; }}; "
     return [
-        (f"{section(event)}.command", f"[ ! -f {layout.CONFIG} ] || epc hook {event}"),
+        (f"{section(event)}.command", f"{adopted}{found}epc hook {event}"),
         (f"{section(event)}.event", event),
     ]
 
@@ -148,22 +228,25 @@ def settings(root: str | Path) -> list[Setting]:
 
 
 def held_entry(found: list[Setting], file: Path, event: str) -> list[tuple[str, str | None]]:
+    """event's section in file, its keys in entry's order."""
     prefix = f"{section(event)}."
-    return [(s.key, s.value) for s in found if s.file == file and s.key.startswith(prefix)]
+    held = [(s.key, s.value) for s in found if s.file == file and s.key.startswith(prefix)]
+    return sorted(held, key=lambda line: line[0])
 
 
 def write_entries(root: str | Path) -> None:
     """Puts the kit's hooks in the config of the clone at root, which its worktrees share.
-    A section that differs is written again whole; an equal one stays as it is."""
+    A section that differs is changed in place, so the clone has its hooks at every moment;
+    an equal one stays as it is."""
     found, file = settings(root), own_config(root)
     for event in EVENTS:
         held = held_entry(found, file, event)
         if held == entry(event):
             continue
-        if held:
-            git("config", "--local", "--remove-section", section(event), cwd=root)
         for key, value in entry(event):
-            git("config", "--local", key, value, cwd=root)
+            git("config", "--local", "--replace-all", key, value, cwd=root)
+        for key in {key for key, _ in held} - {key for key, _ in entry(event)}:
+            git("config", "--local", "--unset-all", key, cwd=root)
 
 
 def problems(root: str | Path) -> list[str]:

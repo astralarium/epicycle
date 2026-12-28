@@ -10,13 +10,17 @@ from . import config
 from . import convert
 from . import doctor
 from . import environment
-from . import harness
 from . import layout
 from . import provider
 from . import style
 from .git import Failure as GitFailure
 from .git import has_ref
+from .sync import origin_default
 from .workspace import work_branch_line
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
 
 # The branch of the patch that adopts the workflow in a repo.
 FEATURE = "chore/epicycle"
@@ -39,7 +43,8 @@ def step(who: str, text: str, again: bool = True) -> None:
 def main() -> int:
     cwd = Path.cwd().resolve()
     root = layout.find_workspace(cwd)
-    if root is not None and harness.session_harness() and not environment.agent_session():
+    # A harness without EPICYCLE_AGENT: its session ran no start hook of the workspace.
+    if root is not None and environment.session_harness() and not environment.AGENT.read().strip():
         style.say(NEW_SESSION.format(root=root))
     try:
         session = login(cwd)
@@ -91,18 +96,24 @@ def folder(cwd: Path) -> None:
         step(AGENT, "once the user agrees, run `epc init`")
         return
     try:
-        convert.convert(dry_run=True, worktrees=True)
+        convert.convert(dry_run=True)
     except GitFailure as error:
         style.say(f"epc: {error}")
         step(AGENT, "once the user agrees, make the fixes the refusals leave to you")
         return
-    step(AGENT, "once the user agrees, run `epc convert --worktrees`")
+    step(AGENT, "once the user agrees, run `epc convert`")
 
 
 def workspace(root: Path, session: provider.Session) -> None:
-    """The step of each adoption under way, then a line on the repos without the kit,
-    then the last step where no adoption is under way."""
+    """The user's step where the workspace names no user;
+    else the step of each adoption under way, then a line on the repos without the kit,
+    then, where no adoption is under way, the steps of each primary checkout on a work branch
+    and the last step."""
     held = config.load_workspace(root)
+    data = config.read_object(root)
+    if data.get(config.USER.name) is None:
+        step(USER, user_step(root, data, session))
+        return
     if not held.repos:
         step(AGENT, "run `epc repo add <url>...` with the URLs the user gives")
         return
@@ -135,6 +146,13 @@ def workspace(root: Path, session: provider.Session) -> None:
         )
     if pending:
         return
+    for name in held.repos:
+        primary = layout.path(held, name)
+        if not (primary / ".git").exists():
+            continue
+        several = name if len(held.repos) > 1 else None
+        if move := work_branch_line(primary, primary, several, origin_default(primary)):
+            step(USER, f"{name}: {move}", again=False)
     problems, notices, _ = doctor.doctor(root)
     passed = tuple(f"{layout.PRIMARY}/{name}: " for name in kitless)
     needs = [text for kind, text in notices if kind == style.NEEDS and not text.startswith(passed)]
@@ -142,6 +160,16 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, "run `epc doctor`, and fix what each line names")
     else:
         step(USER, "the folder is set up: give an agent work", again=False)
+
+
+def user_step(root: Path, data: dict[str, Any], session: provider.Session) -> str:
+    """The step that names the user: with the token's login where it is a person's
+    and not the agents' account."""
+    login = session.host.person(session.token_user)
+    account = config.agent_account(data)
+    if login is None or account is not None and account.lower() == login.lower():
+        login = "<your GitHub login>"
+    return f'add "{config.USER.name}": "{login}" to {root / config.CONFIG}'
 
 
 def unfit(session: provider.Session, url: str) -> str | None:
@@ -178,7 +206,7 @@ def adoption(
         # `epc sync` leaves a primary on a work branch where it is.
         move = cloned and work_branch_line(primary, primary, several, branch)
         if move:
-            step(USER, f"{name}: {move}, in a terminal in {held.root}")
+            step(USER, f"{name}: {move}")
         else:
             step(AGENT, f"{name}: the adoption is merged on GitHub; run `epc sync`")
         return True

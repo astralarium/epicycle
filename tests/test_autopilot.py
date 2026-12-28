@@ -28,12 +28,16 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
+from test_bootstrap import INSTALLED  # noqa: E402
+from test_epicycle import release_epc  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import autopilot  # noqa: E402
+from epicycle import launcher  # noqa: E402
+from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle.config import ConfigError  # noqa: E402
@@ -118,12 +122,6 @@ class PilotCase(StepsCase):
         owner: str | None = NAME,
     ) -> tuple[Path, str]:
         return super().make(branch, number, pull, draft, repo, name, owner)
-
-    def epic_led(self, *subs: tuple[str, int]) -> None:
-        """An open epic of REPO that this workspace leads, its sub-issues subs."""
-        self.host.epic(REPO, 33, *subs)
-        text = self.host.answers[f"/repos/{REPO}/issues/33"]["body"]
-        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n{text}")
 
     def pilot(
         self,
@@ -217,14 +215,14 @@ class RunTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
+        self.epic(("repo", 12))
         sha = self.advance(fetch=False)
         run = self.pilot()
         head = git("rev-parse", "feat/x", cwd=self.primary)
         with self.subTest("each due step, one line each"):
             self.assertEqual(
                 run.ran(),
-                ["epc sync", "epc epic refresh 33", "epc feature merge --clean-only feat/x"],
+                ["epc sync", "epc feature merge --clean-only feat/x"],
             )
             self.assertEqual(self.said(run), [])
             self.assertTrue(self.contains("feat/x", sha))
@@ -295,8 +293,7 @@ class StartableTaskTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12)
-        self.epic_led((REPO, 12))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.epic(("repo", 12))
 
         with self.subTest("a task that can start at the start"):
             run = self.pilot()
@@ -321,27 +318,22 @@ class StartableTaskTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.epic(("repo", 12))
         self.lines("Planned")()
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertIn("repo#12.1: can start", run.lines)
 
-    def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epics_order(self) -> None:
+    def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epic_that_is_over(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.host.feature(REPO, 14, "feat/y", owner=NAME)
-        section = "\n\n## `#12.1` T\n\n- **Waits for**: #14.1"
-        for number, held in ((12, section), (14, "")):
-            text = f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#{number}.1` T: Planned{held}"
-            self.host.edit(REPO, number, body=text)
-        self.epic_led((REPO, 12), (REPO, 14))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.host.edit(REPO, 14, state="closed")
+        self.epic(("repo", 14))
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
-        self.assertIn("reorder them with `epc plan move`", "\n".join(run.lines))
+        self.assertTrue(any(line.startswith("owner/repo#33: ") for line in run.lines), run.lines)
 
 
 class ExitTest(PilotCase):
@@ -351,6 +343,17 @@ class ExitTest(PilotCase):
         self.make("feat/x", 12, pull=13)
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
+
+    def test_epc_autopilot_unassigns_the_user_with_one_sync_after_a_box_is_ticked(self) -> None:
+        text = "## Needs attention\n\n- [ ] Pick a name\n"
+        self.host.issue(REPO, 5, "alice", assignees=["alice"], body=text)
+        ticked = text.replace("[ ]", "[x]")
+        run = self.pilot(lambda: self.host.edit(REPO, 5, body=ticked, editor="alice"))
+        self.assertEqual(
+            (run.status, run.lines[0]), (0, "owner/repo#5 issue open: checked Pick a name")
+        )
+        self.assertEqual((run.ran(), len(run.lines)), (["epc sync"], 2), run.lines)
+        self.assertEqual(self.host.issues[REPO][5]["assignees"], [])
 
     def test_epc_autopilot_returns_a_ready_pr_whose_issue_closed_to_draft_once_and_leaves_the_fix(
         self,
@@ -531,43 +534,38 @@ class ExitTest(PilotCase):
         self.assertEqual(len(mismatch), 1, run.lines)
         self.assertEqual(run.ran()[0], "epc sync")
 
-    def test_epc_autopilot_prints_no_line_of_its_epc_sync_naming_the_epc_epic_refresh_its_next_plan_runs(
-        self,
-    ) -> None:
+    def test_epc_autopilot_exits_once_an_epic_is_over(self) -> None:
         self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.advance(fetch=False)
-        run = self.pilot()
-        self.assertIn("epc epic refresh 33", run.ran())
-        self.assertEqual(
-            [
-                line
-                for line in run.lines
-                if "epc epic refresh" in line and not line.startswith("ran `")
-            ],
-            [],
-        )
-
-    def test_epc_autopilot_prints_the_close_of_an_epic_its_epc_epic_refresh_makes_and_exits(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.host.set_status(REPO, 33, "In progress")
-        self.host.set_status(REPO, 12, "In progress")
-        self.epc("epic", "refresh", f"{REPO}#33")
+        self.epic(("repo", 12))
 
         def merged() -> None:
             self.merged_origin()
             self.host.edit(REPO, 13, merged=True)
             self.host.edit(REPO, 12, state="closed")
-            self.host.set_status(REPO, 12, "Done")
 
         run = self.pilot(merged)
         self.assertEqual(run.status, 0)
-        self.assertTrue(
-            any(line.startswith("owner/repo#33 closed") for line in run.lines), run.lines
+        said = [line for line in run.lines if line.startswith("owner/repo#33: ")]
+        self.assertEqual(len(said), 1, run.lines)
+
+    def test_epc_autopilot_goes_on_past_the_recorded_review_of_an_epic_over_at_its_start(
+        self,
+    ) -> None:
+        self.host.feature(REPO, 12, "feat/x", owner=NAME)
+        self.host.edit(REPO, 12, state="closed")
+        self.epic(("repo", 12))
+        (before,) = self.next()
+        record = (
+            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
         )
+
+        def reviewed() -> None:
+            self.host.comment(REPO, 33, BOT, record, at(1))
+            self.host.edit(REPO, 33, time=at(1))
+
+        run = self.pilot(reviewed, polls=3)
+        self.assertNotEqual(self.next(), [before])
+        self.assertEqual((run.status, run.lines), (None, [before]))
 
     def test_epc_autopilot_prints_each_change_on_the_host_after_since_once(self) -> None:
         self.make("feat/x", 12, pull=13)
@@ -672,7 +670,7 @@ class KeptTimeTest(PilotCase):
 
 
 class LinesTest(PilotCase):
-    MISMATCH = "owner/repo#5: assignees differ; run `epc issue needs owner/repo#5 --assign`"
+    MISMATCH = "owner/repo#5: its base merged; run `gh pr edit 5 -R owner/repo --base main`"
 
     def test_epc_autopilot_survives_a_step_line_it_cannot_split(self) -> None:
         self.advance(fetch=False)
@@ -707,6 +705,29 @@ class LinesTest(PilotCase):
         run = self.pilot(epc=epc)
         self.assertEqual(run.failed(), ["failed `epc sync`: epc sync: check.commit failed"])
         self.assertIn("FAIL tests/test_a.py: detail", run.err)
+
+    def test_after_an_upgrade_a_failed_steps_line_gives_the_steps_own_error(self) -> None:
+        kit = release_epc(self.ws).parent.parent
+        copy = self.ws / launcher.SYNCED
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_text("v0.9.0\n")
+        (self.ws / "bin").mkdir()
+        command = shlex.join([sys.executable, "-B", *INSTALLED])
+        self.stub_epc(f'PYTHONPATH={shlex.quote(str(kit / "lib"))} exec {command} "$@"', "bin/epc")
+
+        def upgraded(env: Mapping[str, str]) -> dict[str, str]:
+            return dict(env, PATH=f"{self.ws / 'bin'}{os.pathsep}{env['PATH']}")
+
+        step = steps.Step(steps.SYNC, "repo", "due", ["worktree", "remove", "nothing"])
+        with (
+            mock.patch.object(launcher, "KIT", kit),
+            mock.patch(f"{__name__}.epc_env", upgraded),
+            mock.patch("epicycle.steps.due", return_value=[step]),
+        ):
+            run = self.pilot()
+        (line,) = run.failed()
+        self.assertRegex(line, "^failed `epc worktree remove nothing`: epc worktree remove: ")
+        self.assertNotIn("`epc sync`", run.err)
 
     def test_epc_autopilot_prints_a_refusal_no_retry_clears_as_a_line_and_exits(self) -> None:
         refusal = steps.Failure("repo: the workspace refuses; run `epc sync`")
@@ -796,6 +817,34 @@ class FailureTest(PilotCase):
         self.assertEqual(run.ran(), ["epc sync"])
         self.assertEqual(run.status, None)
 
+    def test_epc_autopilot_merges_beside_an_assignment_the_host_refuses_and_names_it_once(
+        self,
+    ) -> None:
+        self.host.no_access.add("alice")
+        self.host.issue(REPO, 5, "alice", body="## Needs attention\n\n- [ ] Pick a name\n")
+        bases = [self.advance()]
+        run = self.pilot(lambda: bases.append(self.advance(fetch=False)))
+        self.assertEqual((run.status, len(run.failed())), (None, 1), run.lines)
+        self.assertIn(f"{REPO}#5", run.failed()[0])
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/x"] * 2)
+        self.assertTrue(all(self.contains("feat/x", base) for base in bases))
+
+    def test_epc_autopilot_merges_into_one_feature_beside_the_failed_merge_into_another(
+        self,
+    ) -> None:
+        self.make("feat/y", 14, pull=15)
+        base = self.advance()
+        epc = self.stub_epc(
+            'case "$*" in *feat/x) echo "epc: refused" >&2; exit 1;; esac\n'
+            f'exec {sys.executable} -B {ROOT / "bin" / "epc"} "$@"'
+        )
+        run = self.pilot(epc=epc)
+        self.assertEqual(
+            run.failed(), ["failed `epc feature merge --clean-only feat/x`: epc: refused"]
+        )
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/y"])
+        self.assertTrue(self.contains("feat/y", base))
+
 
 class StateTest(PilotCase):
     def test_epc_autopilot_runs_no_step_from_a_plan_that_leaves_the_host_unread_notes_the_error_once_and_plans_again_at_the_next_poll(
@@ -803,10 +852,12 @@ class StateTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.advance(fetch=False)
-        # The plan alone reads the milestones.
-        milestones = f"/repos/{REPO}/milestones"
-        self.host.deny(milestones, 500)
-        run = self.pilot(lambda: None, lambda: self.host.deny(milestones, None), polls=2)
+        self.host.end_tasks(REPO, 12)
+        self.epic(("repo", 12))
+        # The plan alone reads an epic's sub-issues.
+        subs = f"/repos/{REPO}/issues/33/sub_issues"
+        self.host.deny(subs, 500)
+        run = self.pilot(lambda: None, lambda: self.host.deny(subs, None), polls=2)
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
@@ -833,8 +884,9 @@ class StateTest(PilotCase):
         self.make("feat/x", 12, pull=13)
         reset = datetime.datetime.strptime(at(20), "%Y-%m-%dT%H:%M:%S%z").timestamp()
         headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(reset))}
-        # The plan alone reads the milestones; the poll reads the issues.
-        paths = [f"/repos/{REPO}/milestones", f"/repos/{REPO}/issues"]
+        self.epic(("repo", 12))
+        # The plan alone reads an epic's sub-issues; the poll reads the issues.
+        paths = [f"/repos/{REPO}/issues/33/sub_issues", f"/repos/{REPO}/issues"]
 
         def planned() -> None:
             self.advance(fetch=False)
@@ -885,20 +937,16 @@ class StateTest(PilotCase):
     def test_epc_autopilot_plans_again_after_a_change_by_the_workspaces_own_bot_printing_no_watch_line_for_it(
         self,
     ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.epic_led((REPO, 12))
-        self.epc("epic", "refresh", f"{REPO}#33")
+        asks = "## Needs attention\n\n- [ ] **question.** Which one?"
 
         def own() -> None:
-            self.host.feature(REPO, 14, "feat/y", pull=15, owner=NAME, author=BOT)
-            self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
+            self.host.issue(REPO, 14, BOT, body=f"- Owner: `{NAME}`\n\n{asks}")
 
         def another() -> None:
-            self.host.feature(REPO, 16, "feat/z", pull=17, owner=BOT, author=BOT)
-            self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
+            self.host.issue(REPO, 16, BOT, body=asks)
 
         run = self.pilot(own, lambda: None, another, polls=2)
-        self.assertEqual((run.status, run.ran()), (None, ["epc epic refresh 33"] * 2))
+        self.assertEqual((run.status, run.ran()), (None, ["epc sync"] * 2))
         self.assertEqual(self.said(run), [])
 
     def test_epc_autopilot_plans_once_for_a_change_in_the_poll_that_first_lists_it(self) -> None:
@@ -1116,7 +1164,7 @@ class TwoRepoTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15, repo="lib")
-        for listed in ("issues", "pulls", "milestones"):
+        for listed in ("issues", "pulls"):
             self.host.deny(f"/repos/owner/lib/{listed}", 404)
 
         def assign() -> None:
@@ -1211,18 +1259,12 @@ class WaitingTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.merge_first()
         self.epc("sync")
-        self.host.edit(REPO, 14, assignees=["alice"])
-        for write, path in (
-            ("the unassignment", f"/repos/{REPO}/issues/14/assignees"),
-            ("the mark", "/graphql"),
-        ):
-            with self.subTest(write):
-                self.host.refuse(path)
-                self.assertEqual(self.epc("pr", "ready", "15", ok=False).returncode, 1)
-                self.host.refuse(path, None)
-                self.assertTrue(self.draft())
-                self.assertIn("- Ready once #13 merges", self.waiting_body())
-                self.assertIn("epc pr ready 15", self.commands())
+        self.host.refuse("/graphql")
+        self.assertEqual(self.epc("pr", "ready", "15", ok=False).returncode, 1)
+        self.host.refuse("/graphql", None)
+        self.assertTrue(self.draft())
+        self.assertIn("- Ready once #13 merges", self.waiting_body())
+        self.assertIn("epc pr ready 15", self.commands())
 
     def test_epc_pr_ready_after_the_awaited_merge_refuses_until_epc_sync_sets_the_base_again(
         self,
@@ -1365,7 +1407,7 @@ class WaitingTest(WaitingCase):
     ) -> None:
         self.waiting()
         self.make("feat/c", 16, pull=17)
-        self.epic_led((REPO, 12), (REPO, 14), (REPO, 16))
+        self.epic(("repo", 12), ("repo", 14), ("repo", 16))
         self.epc("pr", "ready", "15")
         self.advance()
         self.epc("sync")
@@ -1433,7 +1475,7 @@ class SquashedParentTest(WaitingCase):
             git("commit", "-qm", "chore: move", cwd=scratch)
         git("push", "-q", "origin", "main", cwd=scratch)
         self.host.edit(REPO, 13, "2999-01-01T00:00:00Z", merged=True, merge_commit_sha=squash)
-        # The host closes the issue the squash commit's message closes.
+        # The host closes the issue the PR's description closes.
         self.host.edit(REPO, 12, state="closed")
 
     def pushed_b(self) -> None:
@@ -1453,7 +1495,7 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         # An ordinary draft ahead in the merge order holds the taking of the base back no longer.
         self.make("feat/c", 16, pull=17)
-        self.epic_led((REPO, 16), (REPO, 12), (REPO, 14))
+        self.epic(("repo", 16), ("repo", 12), ("repo", 14))
         self.squash_first()
         run = self.pilot(self.pushed_b)
         self.assertIn("epc feature merge --clean-only feat/b", run.ran(), run.err)
@@ -1474,7 +1516,8 @@ class SquashedParentTest(WaitingCase):
         self.host.edit(
             REPO, 14, body=f"- Owner: `{NAME}`\n\n## Tasks\n\n- [x] `#14.1` Only: {head[:12]}\n"
         )
-        self.host.review_record(REPO, 14, head, review="#14.1")
+        change = review.commit_change(self.primary, head)
+        self.host.review_record(REPO, 14, head, review="#14.1", change=change)
         first = git("rev-parse", "origin/feat/a", cwd=self.primary)
         self.host.pulls[REPO][15]["base"].update(ref="feat/a", sha=first)
         return checkout, head

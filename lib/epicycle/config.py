@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from . import environment
+from . import launcher
 from . import layout
 
 TYPE_CHECKING = False
@@ -80,12 +81,11 @@ def non_empty(value: object) -> bool:
 
 REQUIRED = "required"
 OPTIONAL = "optional"
-PINNED = "pinned"
 UPSTREAM = "upstream"
 
 
 class Field:
-    """One config field: its need (required, optional or pinned) and its nested fields.
+    """One config field: its need (required or optional) and its nested fields.
     A map level is named by its placeholder, `names` the names it takes, any name where None.
     `command`: the field takes one command string in place of its nested fields."""
 
@@ -112,7 +112,6 @@ SIZES = ("sm", "md", "lg", "xl")
 # size -> model; a size left out runs the harness's default model.
 BUILT_IN_MODELS = {
     "claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"},
-    "codex": {},
 }
 
 # The shell commands, run from the checkout root.
@@ -132,7 +131,9 @@ CHECKOUT = Field(
     "commands run from a checkout's root",
     OPTIONAL,
     (
-        Field("setup", "after its creation", OPTIONAL),
+        Field(
+            "setup", "after its creation, and before `epc feature check` runs check.pr", OPTIONAL
+        ),
         Field("teardown", "before its removal", OPTIONAL),
         Field("prune", "sweep leftovers of removed checkouts", OPTIONAL),
     ),
@@ -149,8 +150,10 @@ ENTRY_CHECK = Field(
 )
 
 # A checkout's `epicycle.json`.
-VERSION = Field("version", "the pinned release; install writes it", PINNED)
-CHECKOUT_FIELDS = (VERSION, *COMMAND_FIELDS)
+MINIMUM = Field(
+    "minimum_version", "the oldest release that works in the repo; install writes it", OPTIONAL
+)
+CHECKOUT_FIELDS = (MINIMUM, *COMMAND_FIELDS)
 
 REMOTES = Field(
     "remotes",
@@ -200,25 +203,28 @@ AGENT = Field(
     OPTIONAL,
     tuple(Field(field.name, field.help, OPTIONAL) for field in (*APP_FIELDS, ACCOUNT)),
 )
+USER = Field(
+    "user",
+    "the GitHub login of the person who works here: takes assignments and review requests",
+    OPTIONAL,
+)
 REPOS = Field(
     "repos",
     "the workspace's repos",
     fields=(Field("<repo>", "the repo's entry", fields=REPO_FIELDS),),
 )
 
+VERSION = Field("version", "main: run the workspace's checkout of the kit", OPTIONAL)
+
 # A workspace's `epicycle.json`.
 WORKSPACE_FIELDS = (
     REPOS,
-    Field(
-        "version",
-        "the workspace's pin; version main runs the kit's primary checkout in place",
-        OPTIONAL,
-    ),
+    VERSION,
+    USER,
     AGENT,
     MODELS,
 )
 
-PIN = tuple(field.name for field in CHECKOUT_FIELDS if field.need == PINNED)
 GROUPS = tuple(field.name for field in COMMAND_FIELDS)
 
 
@@ -236,6 +242,13 @@ def field_problems(label: str, value: object, required: bool) -> list[str]:
     if value is None:
         return [f"{label} is required"] if required else []
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
+
+
+def unknown_field(field: str, holder: str, known: str) -> str:
+    return (
+        f"unknown field {field!r}; {holder} holds {known}: delete the field, "
+        f"or {launcher.UPGRADE} where a newer epc knows it"
+    )
 
 
 def group_problems(
@@ -260,7 +273,7 @@ def group_problems(
             out.append(f"{prefix}{group.name} holds no command; name {named}, or remove it")
         holder = f"a workspace entry's {group.name}" if group is ENTRY_CHECK else group.name
         out += [
-            f"unknown field '{prefix}{group.name}.{k}'; {holder} holds {', '.join(known)}"
+            unknown_field(f"{prefix}{group.name}.{k}", holder, ", ".join(known))
             for k in value
             if k not in known
         ]
@@ -271,13 +284,27 @@ def group_problems(
     return out
 
 
+def too_new(data: dict[str, Any]) -> str | None:
+    """The refusal of a repo whose config, data, asks for a newer release than this kit; else None.
+    A kit that is no release meets every minimum."""
+    minimum, own = data.get(MINIMUM.name), launcher.own_release()
+    asked, held = launcher.release_key(minimum), launcher.release_key(own)
+    if asked and held and asked > held:
+        return f"the repo needs epc {minimum} or later, and this epc is {own}; {launcher.UPGRADE}"
+    return None
+
+
 def problems(data: dict[str, Any]) -> list[str]:
+    """The problems of a repo's config.
+    too_new's stands alone: a newer release may know what this one would refuse."""
+    refused = too_new(data)
+    if refused:
+        return [refused]
     known = field_names(CHECKOUT_FIELDS)
-    out = [
-        f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}"
-        for key in data
-        if key not in known
-    ]
+    out = [unknown_field(key, CONFIG, ", ".join(known)) for key in data if key not in known]
+    minimum = data.get(MINIMUM.name)
+    if minimum is not None and not launcher.release_key(minimum):
+        out.append(f"{MINIMUM.name} {minimum!r} is not a release version (vMAJOR.MINOR.PATCH)")
     return out + group_problems(data)
 
 
@@ -394,6 +421,16 @@ def read_object(root: str | Path) -> dict[str, Any]:
     return as_object(read(root)[1])
 
 
+def checkout_too_new(root: str | Path) -> str | None:
+    """too_new of the checkout at root, opening with its file's path.
+    A config that fails to read is left to load."""
+    try:
+        refused = too_new(read_object(root))
+    except ConfigError:
+        return None
+    return f"{Path(root) / CONFIG}: {refused}" if refused else None
+
+
 def load(root: str | Path) -> Config:
     return Config(read_object(root))
 
@@ -411,13 +448,13 @@ def agent_field_problems(value: object) -> list[str]:
         if any(field.name in value for field in APP_FIELDS):
             return agent_problems(value)
         forms = f"{AGENT_SHAPE} or {ACCOUNT_SHAPE}"
-        unknown = [f"unknown field 'agent.{key}'; agent holds {forms}" for key in value]
+        unknown = [unknown_field(f"agent.{key}", "agent", forms) for key in value]
         return unknown or [f"agent is empty; it holds {forms}"]
     held = " and ".join(field.name for field in APP_FIELDS if field.name in value)
     if held:
         return [f"agent holds account beside {held}; remove account, or remove {held}"]
     out = [
-        f"unknown field 'agent.{key}'; {ACCOUNT_SHAPE} holds account"
+        unknown_field(f"agent.{key}", ACCOUNT_SHAPE, "account")
         for key in value
         if key != ACCOUNT.name
     ]
@@ -432,6 +469,26 @@ def agent_account(data: dict[str, Any]) -> str | None:
     return (data.get(AGENT.name) or {}).get(ACCOUNT.name)
 
 
+def no_user(root: Path | None) -> str:
+    """The message on a missing user field; root: the workspace, None outside one."""
+    if root is None:
+        return "no workspace here names its user; `epc setup` names the steps to a workspace"
+    return f'{root / CONFIG} names no user; the user adds "user": "<their GitHub login>" there'
+
+
+def user_problems(data: dict[str, Any]) -> list[str]:
+    """The problems of a workspace's user field."""
+    login, agent = data.get(USER.name), data.get(AGENT.name)
+    if login is None:
+        return []
+    if not isinstance(login, str) or not LOGIN.fullmatch(login):
+        return ['user must be a GitHub login: "user": "<login>"']
+    account = agent.get(ACCOUNT.name) if isinstance(agent, dict) else None
+    if isinstance(account, str) and account.lower() == login.lower():
+        return [f"user and agent.account both name {login}; set user to your own GitHub login"]
+    return []
+
+
 def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
     """The problems of an app and its key: the agent field's, or with no prefix agent.json's."""
     if not isinstance(entry, dict):
@@ -439,7 +496,7 @@ def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
         return [f"{label} must be an object: {AGENT_SHAPE}"]
     known = field_names(APP_FIELDS)
     out = [
-        f"unknown field '{prefix}{key}'; {AGENT_SHAPE} holds {' and '.join(known)}"
+        unknown_field(f"{prefix}{key}", AGENT_SHAPE, " and ".join(known))
         for key in entry
         if key not in known
     ]
@@ -491,7 +548,7 @@ def repo_problems(name: str, entry: object) -> list[str]:
         return [f"repos.{name} must be an object holding {holding(REPO_FIELDS)}"]
     known = field_names(REPO_FIELDS)
     out = [
-        f"unknown field 'repos.{name}.{key}'; a repos entry holds {', '.join(known)}"
+        unknown_field(f"repos.{name}.{key}", "a repos entry", ", ".join(known))
         for key in entry
         if key not in known
     ]
@@ -541,9 +598,7 @@ def models_problems(entry: object, prefix: str = "models") -> list[str]:
     out = []
     for harness, sizes in entry.items():
         if harness not in harness_level.names:
-            out.append(
-                f"unknown field '{prefix}.{harness}'; {prefix} holds {', '.join(harness_level.names)}"
-            )
+            out.append(unknown_field(f"{prefix}.{harness}", prefix, ", ".join(harness_level.names)))
         elif not isinstance(sizes, dict):
             out.append(f"{prefix}.{harness} must be an object of size to model: {MODELS_SHAPE}")
         else:
@@ -551,7 +606,7 @@ def models_problems(entry: object, prefix: str = "models") -> list[str]:
                 label = f"{prefix}.{harness}.{size}"
                 if size not in size_level.names:
                     out.append(
-                        f"unknown field '{label}'; {prefix}.{harness} holds {', '.join(size_level.names)}"
+                        unknown_field(label, f"{prefix}.{harness}", ", ".join(size_level.names))
                     )
                 elif not isinstance(model, str) or not model or re.search(r"\s", model):
                     out.append(
@@ -568,13 +623,13 @@ def resolved_models(harness: str | None, data: dict[str, Any]) -> dict[str, str]
 def workspace_problems(data: dict[str, Any]) -> list[str]:
     known = field_names(WORKSPACE_FIELDS)
     out = [
-        f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(known)}"
+        unknown_field(key, f"the workspace's {CONFIG}", ", ".join(known))
         for key in data
         if key not in known
     ]
-    for field in WORKSPACE_FIELDS:
-        if not field.fields:
-            out += field_problems(field.name, data.get(field.name), field.need == REQUIRED)
+    if data.get(VERSION.name, layout.MAIN) != layout.MAIN:
+        out.append("version takes no release; delete the field, then run `epc sync`")
+    out += user_problems(data)
     if AGENT.name in data:
         out += agent_field_problems(data[AGENT.name])
     if MODELS.name in data:
@@ -623,11 +678,13 @@ def nesting(text: str, at: int) -> int:
     return depth
 
 
-def pinned_text(text: str, config: dict[str, Any], version: str) -> str:
-    """The config text with the version set, keeping the project's layout where it can."""
-    want = dict(config, version=version)
+def minimum_text(text: str, config: dict[str, Any], version: str) -> str:
+    """The config text with version as its minimum_version,
+    keeping the project's layout where it can."""
+    field = MINIMUM.name
+    want = {**config, field: version}
     edited = text
-    pattern = re.compile(r'("version"\s*:\s*)"[^"\\]*"')
+    pattern = re.compile(rf'("{field}"\s*:\s*)"[^"\\]*"')
     top = next((m for m in pattern.finditer(text) if nesting(text, m.start()) == 1), None)
     opening = re.match(r"\s*\{(\s*)", text)
     if top:
@@ -635,12 +692,12 @@ def pinned_text(text: str, config: dict[str, Any], version: str) -> str:
     elif opening:
         # A missing key opens the object, followed by the space before its first key.
         space = opening.group(1) or " "
-        pin = f'"version": {json.dumps(version)},'
-        edited = text[: opening.end()] + pin + space + text[opening.end() :]
+        added = f'"{field}": {json.dumps(version)},'
+        edited = text[: opening.end()] + added + space + text[opening.end() :]
     try:
         if json.loads(edited) == want:
             return edited
     except ValueError:
         pass
-    ordered = {"version": version, **want}
+    ordered = {field: version, **want}
     return json.dumps(ordered, indent=2) + "\n"

@@ -35,11 +35,7 @@ from epicycle import sync  # noqa: E402
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
 atexit.register(shutil.rmtree, CACHE, True)
-ENV = {
-    k: v
-    for k, v in os.environ.items()
-    if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
-}
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))}
 ENV.update(
     GIT_CONFIG_GLOBAL=str(GITCONFIG),
     GIT_CONFIG_NOSYSTEM="1",
@@ -497,6 +493,44 @@ class LayoutTest(unittest.TestCase):
         ):
             layout.locate(self.ws)
 
+    def test_a_config_path_that_holds_no_file_is_refused_and_an_empty_one_is_no_workspace(
+        self,
+    ) -> None:
+        build(self.ws, ["app"])
+        path = self.ws / "epicycle.json"
+        path.unlink()
+        self.assertIsNone(layout.locate(self.ws / "main" / "app"))
+        for name, put in (
+            ("a broken link", lambda: path.symlink_to("absent.json")),
+            ("a folder", path.mkdir),
+        ):
+            with (
+                self.subTest(name),
+                self.assertRaisesRegex(layout.LayoutError, f"cannot read {path}"),
+            ):
+                put()
+                layout.locate(self.ws / "main" / "app")
+            if path.is_symlink():
+                path.unlink()
+
+    def test_a_config_in_a_checkout_that_cannot_be_read_hides_no_workspace_above_it(self) -> None:
+        build(self.ws, ["app"])
+        fixture = self.ws / "main" / "app" / "fixture"
+        (fixture / "main" / "app").mkdir(parents=True)
+        (fixture / "epicycle.json").write_text("{")
+        self.assertEqual(located(fixture / "main" / "app").kind, "primary")
+
+    def test_a_workspace_in_an_unrelated_git_repo_whose_config_cannot_be_read_is_refused(
+        self,
+    ) -> None:
+        home = self.tmp / "home"
+        home.mkdir()
+        git("init", "-q", cwd=home)
+        build(home / "ws", ["app"])
+        (home / "ws" / "epicycle.json").write_text("{")
+        with self.assertRaisesRegex(layout.LayoutError, str(home / "ws" / "epicycle.json")):
+            layout.locate(home / "ws" / "main" / "app")
+
     def test_a_workspace_candidate_whose_repos_is_no_object_is_refused_naming_the_file(
         self,
     ) -> None:
@@ -610,14 +644,13 @@ class LayoutTest(unittest.TestCase):
                 write_workspace(self.ws, data)
             self.assertIn(named, str(raised.exception))
 
-    def test_a_workspace_pin_breaking_its_shape_is_refused_naming_it(self) -> None:
-        cases = [
-            (dict(FIXTURE, version=""), "version must be a non-empty string"),
-        ]
-        for data, named in cases:
-            with self.subTest(named=named), self.assertRaises(config.ConfigError) as raised:
-                write_workspace(self.ws, data)
-            self.assertIn(named, str(raised.exception))
+    def test_a_workspace_version_other_than_main_is_refused_with_the_field_to_delete(self) -> None:
+        for version in ("v0.9.0", "", None, 7):
+            with (
+                self.subTest(version=version),
+                self.assertRaisesRegex(config.ConfigError, "version .*delete the field"),
+            ):
+                write_workspace(self.ws, dict(FIXTURE, version=version))
         self.assertEqual(write_workspace(self.ws, dict(FIXTURE, version="main")).version, "main")
 
     def test_a_repo_name_holding_a_character_outside_letters_digits_dot_underscore_and_hyphen_is_refused(
@@ -907,6 +940,10 @@ class RemoteUrlTest(unittest.TestCase):
         patched = mock.patch.dict(os.environ, env, clear=True)
         patched.start()
         self.addCleanup(patched.stop)
+        # install reads its environment at import.
+        kit_env = mock.patch.dict(install.KIT_ENV, env)
+        kit_env.start()
+        self.addCleanup(kit_env.stop)
 
     def test_a_remotes_url_is_read_without_the_user_part_the_config_or_an_insteadof_gives_it(
         self,

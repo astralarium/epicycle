@@ -20,12 +20,12 @@ sys.path.insert(0, str(HERE))
 from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator as claimed  # noqa: E402
-from test_clone import release_kit  # noqa: E402
-from test_epicycle import copy_tree  # noqa: E402
-from test_epicycle import release_epc  # noqa: E402
+from test_epicycle import EPC  # noqa: E402
+from test_epicycle import run  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 from test_tracking import overtaken  # noqa: E402
 
@@ -409,7 +409,9 @@ class TwoWorkspacesTest(HostCase):
     ) -> None:
         _, owner = self.started()
         self.host.edit(REPO, 18, "2026-02-03T04:05:06Z")
-        self.host.issue(REPO, 19, "mallory", title="mine", body=f"- Owner: `{owner}`")
+        body = f"- Owner: `{owner}`"
+        self.host.issue(REPO, 19, "mallory", title="`feat/m`: mine", body=body)
+        self.host.issue(REPO, 20, "alice", title="An epic", body=body)
         self.host.issue(REPO, 17, "alice", title="`feat/w`: a base", body=f"- Owner: `{BOT}`")
         out = self.run_in(self.first, "worktree", "list").stdout
         group, _, rows = out.partition("other orchestrators\n")
@@ -473,27 +475,23 @@ class TwoWorkspacesTest(HostCase):
 
 
 class SetupTest(HostCase):
-    def test_epc_convert_epc_install_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
+    def test_epc_convert_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
         self.host.app(installed=True)
-        index, cache = release_kit(self.ws), self.ws / "cache"
-        copy_tree(release_epc(self.ws / "kit").parent.parent, cache / "kit" / "v0.10.0")
-        env = {
-            **self.host.app_env(),
-            "EPICYCLE_INDEX": index.as_uri(),
-            "EPICYCLE_CACHE": str(cache),
-        }
+        env = {**self.host.app_env(), "EPICYCLE_CACHE": str(self.ws / "cache")}
         source, scratch = self.ws / "source", self.ws
         git("init", "-q", "-b", "main", str(source), cwd=scratch)
-        pinned = {"version": "v0.10.0", "check": "true"}
-        (source / "epicycle.json").write_text(json.dumps(pinned))
+        (source / "epicycle.json").write_text(json.dumps({"check": "true"}))
         self.commit(source, "chore: start")
         git("clone", "-q", "--bare", str(source), str(scratch / "repo.git"), cwd=scratch)
         self.ws = scratch / "project"
         git("clone", "-q", str(scratch / "repo.git"), str(self.ws), cwd=scratch)
         git("remote", "set-url", "origin", f"https://github.com/{REPO}.git", cwd=self.ws)
         self.feature_issue()
-        for command in ("convert", "install", "sync"):
-            self.epc(command, env=env)
+        for command in ("convert", "sync"):
+            if command == "convert":
+                run(EPC, command, cwd=self.ws, env=epc_env({**ENV, **self.host.env(), **env}))
+            else:
+                self.epc(command, env=env)
             env.update(
                 GIT_CONFIG_COUNT="1",
                 GIT_CONFIG_KEY_0=f"url.{scratch / 'repo.git'}.insteadOf",

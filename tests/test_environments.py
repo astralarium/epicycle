@@ -32,7 +32,7 @@ MODULE_LEVEL = (
     "test_guard",
     "test_tracking",
 )
-HOST_STUB = ("test_tracking", "test_items", "test_plan_add", "test_epic", "test_watch")
+HOST_STUB = ("test_tracking", "test_items", "test_plan_add", "test_watch")
 OWN = "/own/bin"
 
 # (module, class, the helper's call, the PATH entry the call puts first, from the case):
@@ -53,19 +53,6 @@ HELPER_CALLS = (
         lambda case: OWN,
     ),
     ("test_plan_add", "PlanAddTest", lambda case: case.epc(ok=False), None),
-    ("test_epic", "EpicTest", lambda case: case.epc(ok=False), None),
-    (
-        "test_epic",
-        "EpicTest",
-        lambda case: case.epc(ok=False, gh=True),
-        lambda case: str(case.scratch / "bin"),
-    ),
-    (
-        "test_epic",
-        "EpicTest",
-        lambda case: case.epc(ok=False, token=False),
-        lambda case: str(case.scratch / "bin"),
-    ),
     (
         "test_watch",
         "WatchTest",
@@ -150,7 +137,7 @@ class EnvironmentsTest(unittest.TestCase):
             with self.subTest(module=name):
                 self.assert_temporary(self.modules[name].ENV, name)
 
-    def test_each_environment_test_tracking_test_items_test_plan_add_test_epic_and_test_watch_build_for_epc_holds_tests_bin_first_on_path_and_a_cache_folder_under_a_temporary_folder(
+    def test_each_environment_test_tracking_test_items_test_plan_add_and_test_watch_build_for_epc_holds_tests_bin_first_on_path_and_a_cache_folder_under_a_temporary_folder(
         self,
     ) -> None:
         self.assertEqual(self.modules["test_tracking"].ENV["PATH"].split(os.pathsep)[0], BIN)
@@ -164,7 +151,7 @@ class EnvironmentsTest(unittest.TestCase):
         self,
     ) -> None:
         own = [(where, envs, first) for where, envs, first, _ in self.calls if first]
-        self.assertEqual(len(own), 5)
+        self.assertEqual(len(own), 3)
         for where, envs, first in own:
             with self.subTest(where=where, first=first):
                 self.assertEqual(envs[0]["PATH"].split(os.pathsep)[:2], [BIN, first])

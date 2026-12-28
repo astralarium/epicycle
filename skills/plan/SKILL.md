@@ -6,7 +6,7 @@ description: "Plan scope as Decisions, tasks, features or an epic in issues: siz
 # Plan
 
 You orchestrate planning; a `planner` researches and writes the plan and its issue files.
-The deliver skill's table gives the size and effort of each planner and reviewer.
+The deliver skill's table gives the size of each planner and reviewer.
 Plans follow the spec, increments and accepted designs `AGENTS.md` names.
 
 ## Sizing
@@ -64,19 +64,35 @@ to write the issue files to a folder in the session scratchpad.
 
 ## Posting
 
-1. Make a new epic's issue with `gh`, one issue in one repo, from `templates/epic.md.tmpl`.
-   Its type is Epic; where the host offers no types, its title opens with `Epic <nn>:`.
-2. Make a milestone for the epic in each repo it changes,
-   whose description holds `Epic: <owner>/<repo>#<n>`.
-3. At the user's word, run `epc epic refresh <epic> --take`: you lead the epic.
-4. Post the features in merge order with `epc plan add`.
-5. Post each question with `gh issue create`, from `templates/question.md.tmpl`,
-   in the milestone of its epic.
-6. If you lead the epic, check the order of its open features
-   when one is added, dropped or planned again.
+1. Make a new epic's issue with `gh issue create`, one issue in one repo of the workspace,
+   from `templates/epic.md.tmpl`, of type Epic where the host offers types.
+2. Post the features in merge order with `epc plan add`.
+   They become the epic's sub-issues, from any repo of the workspace.
+3. Post each question with `gh issue create --parent <epic>`, which needs gh 2.94,
+   from `templates/question.md.tmpl`; leave out `--parent` where no epic holds it.
+   Raise what the user can answer now with `epc issue needs`.
+4. Check the order of an epic's open features
+   when you add one, drop one or plan one again.
    What makes later work cheaper comes first.
    Give the reason for a new order in the epic's Decision on its order,
    and edit the epic's prose that names the feature, with `epc issue edit`.
+
+## A full epic
+
+A host limits the sub-issues of an epic, the closed ones included.
+Once `epc` says that an epic has no room, new features go into the next epic,
+and the full one closes after its last feature.
+
+1. If the full epic names no next epic, open one by step 1 of Posting,
+   and name each of the two in the other's text.
+2. Give the next epic each Decision that its features need:
+   an agent reads only the Decisions of its feature's own epic.
+3. Move the full epic's open sub-issues that are no features, such as a question,
+   to the next epic with `gh issue edit <n> --parent <next epic>`:
+   they would keep the full epic open.
+4. Leave the open features where they are.
+   Move one with `epc plan move` only if it belongs in the order of the next epic,
+   and correct the Epic line of its open PR with `epc pr edit`.
 
 ## Plan review
 

@@ -7,7 +7,9 @@ import functools
 import json
 import os
 import re
+import secrets
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -124,12 +126,8 @@ BASE_COMMIT_KEY = "epicycleBaseCommit"
 CHECKED_KEY = "epc-checked"
 # The file in git's record of a task worktree that its finish locks.
 FINISHING = "epicycle-finish.lock"
-PUSH_TOKEN = "EPICYCLE_PUSH_TOKEN"
-# git credential helper that gives the token in PUSH_TOKEN as the password.
-HELPER = (
-    f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "password=${PUSH_TOKEN}"; fi; }}; '
-    "f"
-)
+# The user name GitHub takes with an app's installation token.
+TOKEN_USER = "x-access-token"
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -185,6 +183,16 @@ def check_feature_name(branch: str) -> None:
         )
 
 
+def check_startable(branch: str, hosted: bool) -> None:
+    """Refuses a name `epc feature start` reads as an issue, one that takes no folder,
+    and where hosted, in a repo whose origin a provider serves, one check_feature_name refuses."""
+    if item_of(branch):
+        raise Failure(f"its branch {branch} reads as an issue")
+    layout.folder(layout.Workspace(Path(), {}), branch)
+    if hosted:
+        check_feature_name(branch)
+
+
 def feature_plan(
     ws: layout.Workspace,
     repo: str,
@@ -195,8 +203,10 @@ def feature_plan(
 ) -> Plan:
     """Fetches origin.
     A local branch resumes where its config holds a start commit, as start writes it.
-    take takes another where origin's branch holds its commits, and records its start commit.
-    Else start refuses it (taken_locally), but in its feature worktree or the primary checkout,
+    Another is adopted where its feature worktree holds it, unless it is origin's default branch;
+    with take, also where origin's branch holds its commits.
+    Its config then takes its start commit, and origin's default branch where it has no base.
+    Else start refuses it (taken_locally), but in a worktree or the primary checkout,
     where existing judges it.
     Its config takes the base on the feature issue's Base line,
     else base where the config holds none.
@@ -223,10 +233,19 @@ def feature_plan(
     if has_ref(primary, local):
         check_moved(ws, repo, branch)
         unstarted = branch_config(primary, branch, START_KEY) is None
-        adopted = unstarted and take and origin_holds(primary, branch)
+        placed = (
+            unstarted
+            and on_target(primary, branch, target)
+            and not default_taken(primary, repo, branch)
+        )
+        adopted = placed or unstarted and take and origin_holds(primary, branch)
         if unstarted and not adopted and checked_out(primary, branch) is None:
             raise Failure(taken_locally(ws, repo, branch, based))
-        plan = existing(ws, repo, branch, target)
+        if placed:
+            plan = Plan(repo, primary, target, branch)
+            plan.held = True
+        else:
+            plan = existing(ws, repo, branch, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
         elif base is not None:
@@ -236,8 +255,9 @@ def feature_plan(
             plan.config[BASE_KEY] = found
         if adopted:
             held = plan.config.get(BASE_KEY) or branch_config(primary, branch, BASE_KEY)
-            ref = (base_of(primary, repo, held) if held else default_base(primary, repo))[1]
-            plan.config[START_KEY] = workspace.start_commit(primary, local, ref)
+            found = base_of(primary, repo, held) if held else default_base(primary, repo)
+            start = workspace.start_commit(primary, local, found[1])
+            plan.config.update({BASE_KEY: found[0], START_KEY: start})
         return plan
     if base is not None:
         found = base_of(primary, repo, base)
@@ -406,7 +426,8 @@ def start(
     and completes one an earlier run opened (plan.open_features);
     epic places the issue, and section is the file of its task's section.
     Without title a branch without an issue is refused, on an origin with a provider.
-    A repo whose feature worktree is already on branch, with the base base names, takes no worktree;
+    A repo whose feature worktree is already on branch, with a start commit
+    and the base base names, takes no worktree;
     with take, or where the workspace owns the feature, it fast-forwards to origin's branch.
     peers: the --peers value, limiting the feature folder's peers.
     take: takes over a feature origin holds (feature_plan, forward_of);
@@ -444,6 +465,7 @@ def start(
         for repo in chosen
         if not unfinished(layout.path(ws, repo), layout.path(ws, repo, branch))
         and on_branch(ws, repo, branch)
+        and branch_config(layout.path(ws, repo), branch, START_KEY) is not None
         and (
             base is None
             or base_of(layout.path(ws, repo), repo, base)[0]
@@ -550,16 +572,33 @@ def check_owners(
     raise Failure(f"origin holds no {branch} in {', '.join(chosen)}; run `{plain}`")
 
 
-def patch_id(cwd: str | Path, diff: bytes) -> bytes:
-    """Empty for an empty diff."""
-    run = subprocess.run(
-        ["git", "patch-id", "--stable"],
-        cwd=cwd,
-        input=diff,
-        capture_output=True,
-        env=config.project_env(),
-    )
-    return run.stdout.split(b" ", 1)[0]
+# What a user's config changes in the diff of git diff-tree, set to git's defaults.
+DIFF_CONFIG = (
+    *("-c", "core.quotePath=true"),
+    *("-c", "core.attributesFile=/dev/null"),
+    *("-c", "diff.suppressBlankEmpty=false"),
+)
+DIFF_OPTIONS = ("-p", "--binary", "--indent-heuristic", "--diff-algorithm=default")
+
+
+def change_id(primary: Path, old: str, new: str, around: int = 3) -> str:
+    """The patch id of the change from old to new, whitespace and the lines around it included;
+    the same in each clone, and on another base that holds those lines. Empty for no change.
+    around: how many lines on each side count; with 0, the place of a change does not."""
+    # The options below decide alone, in each environment.
+    env = environment.copy(without=(*config.HOOK_GIT_VARIABLES, "GIT_DIFF_OPTS"))
+
+    def read(*args: str, given: bytes = b"") -> bytes:
+        run = subprocess.run(["git", *args], cwd=primary, input=given, capture_output=True, env=env)
+        if run.returncode != 0:
+            raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+        return run.stdout
+
+    # The .gitattributes files of the empty tree: none, whatever files the primary holds.
+    empty = read("hash-object", "-t", "tree", "--stdin").decode().strip()
+    options = (f"--attr-source={empty}", *DIFF_CONFIG, "diff-tree", f"-U{around}", *DIFF_OPTIONS)
+    diff = read(*options, old, new)
+    return read("patch-id", "--verbatim", given=diff).split(b" ", 1)[0].decode()
 
 
 def in_progress(checkout: str | Path, name: str) -> bool:
@@ -737,6 +776,9 @@ def held_main(payload: str) -> int:
     except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
         report.note(error=str(error))
         return 1
+    except OSError as error:
+        report.note(error=layout.os_reason(error))
+        return 1
     return 0
 
 
@@ -773,9 +815,14 @@ def uncommitted_paths(checkout: Path) -> list[str]:
 
 def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> str:
     """run_check for the files checkout holds; returns their HEAD.
+    For "pr", checkout.setup runs first where the repo names the check, its writes judged as the
+    check's are.
     A pass counts for files that stood still: raises Disturbed where HEAD or the index
     changed meanwhile, or where a file differs from the index."""
     before = standing(checkout)
+    # The worktree's install dates from its creation, or from the last PR check.
+    if kind == "pr" and commands_at(ws, repo, checkout).check_pr:
+        workspace.setup(ws, repo, checkout)
     run_check(ws, repo, checkout, kind)
     after = standing(checkout)
     if after == before and not after.loose:
@@ -785,7 +832,7 @@ def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = 
         paths.insert(0, f"HEAD, now {after.head[:12]}")
     raise Disturbed(
         f"{some(dict.fromkeys(paths))} changed during the check; "
-        "have git ignore, or commit, what the check wrote; commit in the task what someone changed"
+        "have git ignore, or commit, what the setup or the check wrote; commit in the task what someone changed"
     )
 
 
@@ -803,7 +850,8 @@ def build(
 ) -> tuple[str, str]:
     """Commits the net change of branch onto head, the feature's, in the task worktree at checkout.
     The merged files become a commit before the worktree changes, noted in report as built,
-    with the tip of branch it holds: git then refuses a switch to it that would overwrite a file.
+    with the start and the tip of the change it holds:
+    git then refuses a switch to it that would overwrite a file.
     The check sees the change staged on head.
     Refuses a conflict, a result whose change differs from the task's, and a failing check;
     raises Disturbed for files that changed meanwhile or that block the switch.
@@ -813,17 +861,14 @@ def build(
     start, tip, tree, conflicts = merged_task(checkout, feature, branch, head)
     if conflicts:
         raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}")
-    wanted, made = (
-        patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", old, new, cwd=primary))
-        for old, new in ((start, tip), (head, tree))
-    )
-    if made != wanted:
+    # The feature may have changed the lines around the task's.
+    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
         raise Failure(
             f"the change {branch} makes on {feature} differs from the task's own, "
             f"{start[:12]}..{branch}"
         )
     built = plain_commit(checkout, tree, head)
-    report.note(built=built, tip=tip)
+    report.note(built=built, start=start, tip=tip)
     try:
         shown(*SWITCH, "--detach", built, cwd=checkout, echo=True)
     except Failure as error:
@@ -875,6 +920,31 @@ def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> Non
         raise Failure(uncommitted(feature_at, "feature"))
 
 
+@contextlib.contextmanager
+def push_folder() -> Generator[Path]:
+    """A private folder for a push's token, gone once the context ends.
+    A signal that ends epc removes it first, then does what it did before the context."""
+    # Named ahead of its making, so that the handler knows it at any moment.
+    folder = Path(tempfile.gettempdir()) / f"epicycle-push.{secrets.token_hex(8)}"
+    saved = {signum: signal.getsignal(signum) for signum in ENDING}
+
+    def end(signum: int, frame: FrameType | None) -> None:
+        shutil.rmtree(folder, ignore_errors=True)
+        signal.signal(signum, saved[signum])
+        signal.raise_signal(signum)
+
+    try:
+        for signum, previous in saved.items():
+            if previous is not signal.SIG_IGN:
+                signal.signal(signum, end)
+        folder.mkdir(mode=0o700)
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        for signum, previous in saved.items():
+            signal.signal(signum, previous)
+
+
 class Writer:
     """How a task commit is written and pushed.
     All None: the user authors the commits and the push goes to origin as configured.
@@ -893,7 +963,7 @@ class Writer:
         self,
         author: list[str] | None = None,
         url: str | None = None,
-        token: Callable[[], str] | None = None,
+        token: Callable[[], environment.Secret] | None = None,
         waiting: str | None = None,
         outside: bool = False,
     ) -> None:
@@ -916,10 +986,16 @@ class Writer:
             else {}
         )
 
-    def push_env(self, cwd: str | Path) -> dict[str, str]:
-        """Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
+    @contextlib.contextmanager
+    def push_env(self, cwd: str | Path) -> Generator[dict[str, str]]:
+        """The variables of git's environment for one push, whose token is in a file
+        that lasts as long as the context.
+        Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
         the URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it;
-        the token, through the only credential helper left for the URL's host;
+        the token's file, through the only credential helper left for the URL's host;
+        the token's user name, over one the user's config sets;
+        no path in git's question, which the token's file would not answer,
+        over a user who sets useHttpPath to true;
         the URL's extra headers, emptied.
         Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first,
         then one whose token goes unread."""
@@ -936,17 +1012,23 @@ class Writer:
                 f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL"
             )
         url = urllib.parse.urlsplit(self.url)
-        host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
-        entries += [
-            (f"credential.{host}.helper", ""),
-            (f"credential.{host}.helper", HELPER),
-            (f"http.{self.url}.extraHeader", ""),
-        ]
+        host = f"{url.scheme}://{url.netloc}"
         try:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
             raise Unpushed(f"the app's token for the push went unread: {error}") from None
-        return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
+        with push_folder() as folder:
+            path = folder / "credentials"
+            password = urllib.parse.quote(token.reveal(), safe="")
+            agent.write_private(path, f"{url.scheme}://{TOKEN_USER}:{password}@{url.netloc}\n")
+            entries += [
+                (f"credential.{host}.helper", ""),
+                (f"credential.{host}.helper", f"store --file {shlex.quote(str(path))}"),
+                (f"credential.{host}.username", TOKEN_USER),
+                (f"credential.{host}.useHttpPath", "false"),
+                (f"http.{self.url}.extraHeader", ""),
+            ]
+            yield dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0")
 
 
 class Unpushed(Failure):
@@ -1053,18 +1135,17 @@ def push_commit(
     found = privacy.refusals(primary, [commit], HELD_FIX, workspace=ws.root)
     if found:
         return Unpushed("\n".join(found))
-    try:
-        env = writer.push_env(cwd) if writer.url is not None else None
-    except Failure as error:
-        return error
     assert writer.at_work is not None
     check_owner(ws, repo, feature, writer)
     writer.at_work()
+    ref = f"{commit}:refs/heads/{feature}"
     try:
-        ref = f"{commit}:refs/heads/{feature}"
-        shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
+        with writer.push_env(cwd) if writer.url is not None else contextlib.nullcontext() as env:
+            shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
         if writer.url is not None:
             shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
+    except Unpushed as error:
+        return error
     except Failure as error:
         # The push may have passed and its answer not come.
         with contextlib.suppress(Failure):
@@ -1263,7 +1344,8 @@ def squash_task(
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
-    Refuses a feature another orchestrator owns (check_owner).
+    Refuses a feature another orchestrator owns (check_owner),
+    and a task whose review stands against it (review.check_finish).
     Opens the feature's PR where it has none.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)
@@ -1298,6 +1380,10 @@ def squash_task(
         raise Failure(f"{branch} holds no changes to commit onto {feature}")
     pulls = open_pulls(ws, repo, feature, warn=False)
     check_draft(pulls, rerun)
+    # review imports this module.
+    from . import review
+
+    passed = review.check_finish(ws, task, feature, rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
@@ -1336,6 +1422,9 @@ def squash_task(
         if left:
             print(f"epc: {left}", file=sys.stderr, flush=True)
         raise
+    if passed and not author.waiting:
+        start, tip, built = (report.values[name] for name in ("start", "tip", "built"))
+        review.keep_change(passed, primary, start, tip, built)
     return after_squash(
         ws,
         repo,
@@ -1395,8 +1484,8 @@ def finish_steps(
             raise Failure(
                 f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout} and "
                 "fix the failure there; if you resolved a conflict, have a `reviewer` read how and record "
-                f"that round; then run `{rerun}` again; `epc check` in {feature_at} shows whether the "
-                "failure is the feature's"
+                f"that round; then run `{rerun}` again; `epc check --pr` in {feature_at} shows whether "
+                "the failure is the feature's"
             ) from None
         report.note(commit=commit)
         git(
@@ -2098,7 +2187,7 @@ def commit_merge(
     git_in = f"git -C {shlex.quote(str(checkout))}"
     fix = (
         f"take it out of the files in {checkout}, or out of the message, then run "
-        f"`{git_in} add -A && {git_in} commit --amend -m {tracking.MESSAGE}`"
+        f"`{git_in} add -A && {git_in} commit --amend --reset-author -m {tracking.MESSAGE}`"
     )
     # The merge sits on the head a rewrite replaces, so it is dropped and made again.
     check_private(
@@ -2236,10 +2325,10 @@ def record_passed(
 
 
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
-    """Runs check.pr in the feature worktree of feature,
+    """Runs checkout.setup, then check.pr, in the feature worktree of feature,
     recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
     Where the repo's own epicycle.json names check.pr and the record holds the head's files,
-    records the head and runs nothing.
+    records the head and runs neither.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes, and a config commands_at refuses.
     A repo without check.pr says so and records its head.
@@ -2293,13 +2382,13 @@ def check_steps(ws: layout.Workspace, report: Report, repo: str, feature: str) -
     head = git("rev-parse", "HEAD", cwd=at)
     try:
         return check_standing(ws, repo, at, kind="pr")
-    except Disturbed as error:
-        raise Failure(
-            f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc feature check "
-            f"{shlex.quote(feature)}` again"
-        ) from None
     except CheckFailed as error:
         raise Failure(
             f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "
             f"run `epc feature check {shlex.quote(feature)}` again"
+        ) from None
+    except Failure as error:  # A failed setup, or files that did not stand still.
+        raise Failure(
+            f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; run `epc feature check "
+            f"{shlex.quote(feature)}` again"
         ) from None
