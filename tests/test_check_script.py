@@ -185,6 +185,8 @@ class CheckScriptTest(unittest.TestCase):
 
     def test_task_runs_the_test_modules_of_the_change_and_all_for_a_shared_file(self) -> None:
         self.repo(
+            ".github/release.py",
+            ".github/workflows/release.yml",
             "README.md",
             "lib/epicycle/one.py",
             "lib/epicycle/untested.py",
@@ -192,9 +194,10 @@ class CheckScriptTest(unittest.TestCase):
             "tests/hoststub.py",
             "tests/test_epicycle.py",
             "tests/test_one.py",
+            "tests/test_release.py",
             "tests/test_two.py",
         )
-        self.git("add", "check", "lib", "tests")
+        self.git("add", ".github", "check", "lib", "tests")
         self.git("commit", "-q", "-m", "steps")
         self.base = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -207,6 +210,8 @@ class CheckScriptTest(unittest.TestCase):
         for paths, tests in (
             (("lib/epicycle/one.py", "tests/test_two.py"), ["test_one", "test_two"]),
             (("tests/test_new.py",), ["test_new"]),
+            ((".github/release.py",), ["test_release"]),
+            ((".github/workflows/release.yml",), ["test_release"]),
             (("README.md", "lib/epicycle/untested.py"), None),
             (("tests/test_one.py", "tests/test_epicycle.py"), []),
             (("tests/fixtures/file",), []),

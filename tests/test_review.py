@@ -17,7 +17,9 @@ from typing import cast
 from unittest import mock
 
 from hoststub import HOOKLESS
+from hoststub import METHODS
 from hoststub import NAME
+from hoststub import land
 from hoststub import orchestrator
 from test_tracking import ENV
 from test_tracking import LIB
@@ -28,6 +30,7 @@ from test_tracking import git
 from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import config  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -778,7 +781,7 @@ class ReviewRecordTest(ReviewCase):
         self.assertIn("### Epic review", comment["body"])
 
     def squashed(self, number: int, pull: int) -> tuple[str, str]:
-        """A feature squash-merged into main, its head unfetched.
+        """A feature squash-merged into main, its head on origin only.
         Returns (main's commit before the squash, the squash)."""
         self.host.issue(
             REPO,
@@ -789,6 +792,10 @@ class ReviewRecordTest(ReviewCase):
             state="closed",
         )
         before = self.head("main")
+        clone = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
+        head = self.commit(clone, "feat: work", name=f"{number}.txt")
+        git("push", "-q", "origin", f"HEAD:refs/pull/{pull}/head", cwd=clone)
         squash = self.commit(self.primary, f"feat: squash (#{pull})", name=f"{number}.txt")
         git("push", "-q", "origin", "main", cwd=self.primary)
         self.host.pull(
@@ -798,7 +805,7 @@ class ReviewRecordTest(ReviewCase):
             head=f"feat/s{number}",
             merged=True,
             body=f"- Closes #{number}",
-            sha="ab" * 20,
+            sha=head,
             merge_commit=squash,
         )
         return before, squash
@@ -823,6 +830,18 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
 
+    def test_an_epic_review_stops_where_the_head_of_a_merged_pr_goes_unread(self) -> None:
+        self.squashed(14, 15)
+        git("push", "-q", "origin", ":refs/pull/15/head", cwd=self.primary)
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.host.sub_issues(REPO, 33, (REPO, 14))
+        path = self.file("f", FINDINGS)
+        run = self.epc("review", "record", "33", "--md", path, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owner/repo#15", run.stderr)
+        self.assertRegex(run.stderr, "run `epc review record 33 [^`]*` again")
+        self.assertEqual(self.host.writes, [])
+
     def stacked_on_a_squash(self, held_by_child: bool, child_squashed: bool = False) -> str:
         """feat/p's PR 15, squash-merged into main, and feat/c's PR 17, which holds feat/p's commit:
         merged into feat/p before the squash where held_by_child is False,
@@ -842,24 +861,19 @@ class ReviewRecordTest(ReviewCase):
         git("checkout", "-q", "feat/p", cwd=self.primary)
         merge_commit = None
         if child_squashed:
-            git("merge", "-q", "--squash", "feat/c", cwd=self.primary)
-            git("commit", "-qm", "feat: child (#17)", cwd=self.primary)
-            merge_commit = self.head("feat/p")
+            merge_commit = land(git, self.primary, "feat/c", "squash", "feat: child (#17)")
             git("push", "-q", "origin", "feat/c:refs/pull/17/head", cwd=self.primary)
         elif not held_by_child:
-            git("merge", "-q", "--no-ff", "-m", "Merge feat/c", "feat/c", cwd=self.primary)
-            merge_commit = self.head("feat/p")
+            merge_commit = land(git, self.primary, "feat/c", "merge", "Merge feat/c")
         parent = self.head("feat/p")
         git("push", "-q", "origin", "feat/p:refs/pull/15/head", cwd=self.primary)
         git("checkout", "-q", "main", cwd=self.primary)
         before = self.head("main")
-        git("merge", "-q", "--squash", "feat/p", cwd=self.primary)
-        git("commit", "-qm", "feat: parent (#15)", cwd=self.primary)
-        squash = self.head("main")
+        squash = land(git, self.primary, "feat/p", "squash", "feat: parent (#15)")
         base = "feat/p"
         if held_by_child:
-            git("merge", "-q", "--no-ff", "-m", "Merge feat/c", "feat/c", cwd=self.primary)
-            base, merge_commit = "main", self.head("main")
+            base = "main"
+            merge_commit = land(git, self.primary, "feat/c", "merge", "Merge feat/c")
         git("push", "-q", "origin", "main", cwd=self.primary)
         for number, issue, branch, into, sha, commit in (
             (15, 14, "feat/p", "main", parent, squash),
@@ -922,8 +936,7 @@ class ReviewRecordTest(ReviewCase):
             sha = self.head(branch)
             git("push", "-q", "origin", f"{branch}:refs/pull/{number}/head", cwd=self.primary)
             git("checkout", "-q", base, cwd=self.primary)
-            git("merge", "-q", "--squash", branch, cwd=self.primary)
-            git("commit", "-qm", f"feat: {branch} (#{number})", cwd=self.primary)
+            landed = land(git, self.primary, branch, "squash", f"feat: {branch} (#{number})")
             title = f"`{branch}`: a feature"
             self.host.issue(REPO, number - 1, "alice", title=title, body=FEATURE, state="closed")
             self.host.pull(
@@ -935,7 +948,7 @@ class ReviewRecordTest(ReviewCase):
                 merged=True,
                 body=f"- Closes #{number - 1}",
                 sha=sha,
-                merge_commit=self.head(base),
+                merge_commit=landed,
             )
             self.host.stamp(REPO, number, "2999-01-01T00:00:00Z")
         git("push", "-q", "origin", "main", cwd=self.primary)
@@ -1906,6 +1919,35 @@ class TaskTakeRecordTest(ReviewCase):
         self.assertEqual(self.spans(self.record(12, "#12.2")[1]), [((start, read),)])
 
 
+class LandingsTest(ReviewCase):
+    def test_the_landing_of_a_pr_is_the_first_commit_its_merge_put_on_main(self) -> None:
+        for method in METHODS:
+            with self.subTest(method):
+                self.setUp()
+                clone = self.ws / "clone"
+                git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
+                git("checkout", "-q", "-b", "feat/x", cwd=clone)
+                for name in ("a", "b", "c"):
+                    head = self.commit(clone, f"feat: {name}", name=name)
+                git("push", "-q", "origin", "HEAD:refs/pull/13/head", cwd=clone)
+                git("checkout", "-q", "main", cwd=clone)
+                before = self.commit(clone, "feat: earlier", name="earlier")
+                landed = land(git, clone, head, method, "feat: x (#13)")
+                self.commit(clone, "feat: later", name="later")
+                git("push", "-q", "origin", "main", cwd=clone)
+                git("fetch", "-q", "origin", "main", cwd=self.primary)
+                self.host.pull(
+                    REPO, 13, "alice", head="feat/x", merged=True, sha=head, merge_commit=landed
+                )
+                with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
+                    ws = config.load_workspace(self.ws)
+                    session = provider.session_of(provider.PROVIDERS[0], self.ws)
+                    pull = session.pull(REPO, 13)
+                    found = review.landings(ws, session, pull, "main", "origin/main")
+                starts = {git("rev-parse", f"{commit}^1", cwd=clone) for commit in found}
+                self.assertEqual(starts, {before})
+
+
 class EpicReposTest(ReviewCase):
     repos = ("repo", "lib")
 
@@ -2066,12 +2108,8 @@ class EpicReposTest(ReviewCase):
         git("checkout", "-q", "-b", "fix/b", cwd=primary)
         sha = self.commit(primary, "fix: b", name="fix.txt")
         git("checkout", "-q", "main", cwd=primary)
-        merge = ("--squash",) if squashed else ("--no-ff", "-m", "Merge fix/b")
-        git("merge", "-q", *merge, "fix/b", cwd=primary)
-        if squashed:
-            git("commit", "-qm", "fix: b (#6)", cwd=primary)
+        after = land(git, primary, "fix/b", "squash" if squashed else "merge", "fix: b (#6)")
         git("push", "-q", "origin", "main", cwd=primary)
-        after = self.head("main", primary)
         self.host.pull(
             LIB,
             6,
@@ -2644,10 +2682,9 @@ class OneTaskTest(ReadyCase):
         self.assertIn(later[:12], self.ready_refused())
 
     def finish_breaking(self, reviewers: int, marked: bool = True) -> None:
-        gone = "BREAKING CHANGE: the field goes."
-        message = f"feat!: drop the field\n\n{gone}" if marked else "feat: drop the field"
+        message = "feat!: drop the field" if marked else "feat: drop the field"
         self.finish_reviewed_task("2", message, reviewers)
-        self.host.edit(REPO, 13, title="feat!: a feature", body=f"- Closes #12\n\n{gone}\n")
+        self.host.edit(REPO, 13, title="feat!: a feature")
         self.checked()
 
     def test_a_breaking_one_task_feature_one_reviewer_read_is_refused_until_a_feature_round(
@@ -2677,9 +2714,8 @@ class OneTaskTest(ReadyCase):
         self.epc("review", "record", "repo#12.2", *outputs)
         self.commit(checkout, "fix: x", name="fix.txt")
         self.epc("review", "record", "repo#12.2", "--md", self.file("c", CLEAN))
-        self.epc("task", "finish", "repo#12.2", "-m", "feat!: x\n\nBREAKING CHANGE: it goes.")
-        text = "- Closes #12\n\nBREAKING CHANGE: it goes.\n"
-        self.host.edit(REPO, 13, title="feat!: a feature", body=text)
+        self.epc("task", "finish", "repo#12.2", "-m", "feat!: x")
+        self.host.edit(REPO, 13, title="feat!: a feature")
         self.checked()
         self.ready()
 

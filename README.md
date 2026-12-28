@@ -45,9 +45,8 @@ Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
-It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
-From then on, the pull request titles and the commits of finished tasks follow Conventional Commits,
-and pull requests merge by squash.
+It asks before it changes a GitHub setting, such as the approval a merge needs.
+From then on, the pull request titles and the commits of finished tasks follow Conventional Commits.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
@@ -78,6 +77,8 @@ Fix the typo on the login page
 `epc doctor` names what is wrong and how to fix it.
 To take a new release, run `pipx install --force epicycle`,
 then `epc sync` in each workspace.
+The [releases page](https://github.com/astralarium/epicycle/releases)
+lists each release's pull requests; one with `!` in its title says what to edit.
 A repo's `epicycle.json` may name a `minimum_version`:
 an older `epc` refuses to work in the repo and names the upgrade.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it.

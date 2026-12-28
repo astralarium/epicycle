@@ -83,12 +83,12 @@ from .worktree import check_peer
 from .worktree import check_places
 from .worktree import checked_out
 from .worktree import chosen_repos
-from .worktree import counted_squashes
 from .worktree import discard
 from .worktree import discarding
 from .worktree import existing
 from .worktree import feature_peers
 from .worktree import finished
+from .worktree import grafts
 from .worktree import has_origin
 from .worktree import held_config
 from .worktree import is_detached
@@ -1944,7 +1944,7 @@ def merge_base_steps(
         if is_ancestor(primary, f"refs/remotes/origin/{default}", head):
             way_on = f"{feature} holds {default} already, so it needs no merge"
         refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
-        squashes = counted_squashes(ws, repo, head, ref)
+        known = grafts(ws, repo, head, ref)
     except (provider.HostError, Failure) as error:
         raise Failure(
             f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
@@ -1965,7 +1965,7 @@ def merge_base_steps(
         if failed:
             raise Failure("; ".join(failed))
         return None
-    with replacing(primary, squashes) as env:
+    with replacing(primary, known) as env:
         if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
             raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
         paths = merge_tree(primary, head, ref, env=env)[1] if clean_only else []
@@ -1987,7 +1987,7 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        with replacing(primary, squashes) as env:
+        with replacing(primary, known) as env:
             shown(
                 *CONFLICT_STYLE,
                 "merge",
@@ -2051,7 +2051,7 @@ def continue_command(feature: str) -> str:
 
 
 def merge_redo(ws: layout.Workspace, repo: str, feature: str, base: str) -> str:
-    """The fix that drops the merge and makes it again; a merge made by hand knows no squash."""
+    """The fix that drops the merge and makes it again; a merge made by hand knows no graft."""
     named = ["--repo", repo] if len(ws.repos) > 1 else []
     abort = shlex.join(["epc", "feature", "merge", "--abort", feature])
     redo = shlex.join(["epc", "feature", "merge", feature, base, *named])

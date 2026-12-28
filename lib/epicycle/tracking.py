@@ -1270,7 +1270,7 @@ def task_commits(
     """Returns (task, commit, summary) of each Task trailer of base..branch, oldest first,
     task's alone where given.
     Follows first parents only: the commits of a merged branch belong to another feature.
-    A squash-merged PR's commits count as base's. Raises HostError and Failure.
+    A merged PR's commits count as base's. Raises HostError and Failure.
     base: a ref, or a list of refs whose commits stay out."""
     from . import worktree
 
@@ -1290,10 +1290,10 @@ def task_commits(
     found = read({})
     # Read where they could take a commit out: one task alone is its own by its name.
     shared = found and task is None
-    squashes = worktree.counted_squashes(ws, repo, tip, *bases) if shared else []
-    if not squashes:
+    known = worktree.grafts(ws, repo, tip, *bases) if shared else []
+    if not known:
         return found
-    with worktree.replacing(primary, squashes) as env:
+    with worktree.replacing(primary, known) as env:
         return read(env)
 
 
@@ -1308,7 +1308,7 @@ def own_commits(
 ) -> list[tuple[layout.Task, str, str]]:
     """task_commits of branch, whose feature issue is issue,
     without the tasks of another branch's merged feature:
-    after a squash merge into base, branch still holds the commits it was stacked on."""
+    after a squash or a rebase into base, branch still holds the commits it was stacked on."""
     found = task_commits(ws, repo, base, branch, head)
     others = {task.number for task, _, _ in found} - {issue.number if issue else 0}
     own = served(ws, repo)[1]

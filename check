@@ -11,7 +11,8 @@
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
 # Beside staged paths, it names the tracked files whose changes the commit leaves out.
 # --task runs the script tests of the change from the commit EPICYCLE_CHECK_BASE:
-# each test module it adds or edits, and test_<name> of each lib/epicycle/<name>.py it changes.
+# each test module it adds or edits, test_<name> of each lib/epicycle/<name>.py it changes,
+# and test_release for .github/release.py or .github/workflows/release.yml.
 # Without EPICYCLE_CHECK_BASE, or for a change to bin/ or to a file of tests/ that is
 # test_epicycle.py or no test module, it runs them all.
 #
@@ -116,6 +117,7 @@ if [ -n "$task" ] && [ -n "${EPICYCLE_CHECK_BASE-}" ]; then
       tests/test_*.py) module="${path#tests/}" ;;
       tests/*) whole=1 ;;
       lib/epicycle/*.py) module="test_${path#lib/epicycle/}" ;;
+      .github/release.py | .github/workflows/release.yml) module=test_release.py ;;
     esac
     if [ -n "$module" ] && [ -f "$ROOT/tests/$module" ]; then
       tests+=("${module%.py}")
