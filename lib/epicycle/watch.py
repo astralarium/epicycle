@@ -96,10 +96,10 @@ def is_bot(login: str | None) -> bool:
     return login is not None and login.lower().endswith("[bot]")
 
 
-def body_at(current: str, edits: list[provider.Edit], time: str) -> str:
+def body_at(current: str, edits: list[provider.Edit] | None, time: str) -> str:
     """The body at time, from edits (oldest first): the earliest edit's body
-    where time precedes every edit; current where there are no edits."""
-    before = [edit for edit in edits if edit.time < time]
+    where time precedes every edit; current without edits, or where edits is None."""
+    before = [edit for edit in edits or () if edit.time < time]
     return (before[-1] if before else edits[0]).body if edits else current
 
 
@@ -235,7 +235,6 @@ class Watch:
         self.lists = {}  # owner/repo, lowered -> listing(owner/repo); per lists
         self.feature_issues = {}  # PR key -> Details of its feature issue, None for none; per lists
         self.histories = {}  # issue key -> history(issue); per lists
-        self.hidden = False  # whether a proxy refuses the edit history
         self.upstreams: list[Upstream] = []
         # (what went unread, the failure) of each failed read of an upstream yet to be noted.
         self.unread: list[tuple[str, provider.HostError]] = []
@@ -652,17 +651,19 @@ class Watch:
             for then, edit in zip(history or (), (history or ())[1:])
             if lower <= edit.time < upper and not self.own(edit.editor)
         ]
-        if issue and self.hidden and last is not None:
+        if issue and history is None and last is not None:
             pairs = [(last, provider.Edit(details.updated, "", details.body))]
         changes = self.checked(details, pairs, upper)
         if self.login is None:
             return changes
+        if not issue:
+            history = self.session.body_history(details, lower)[1]
         reworded = {
             (edit.time, edit.editor) for then, edit in pairs if not only_checks(then, edit.body)
         }
         return changes + [
             (f"{edit.field} edited", edit.editor, edit.time)
-            for edit in self.session.text_edits(details, lower, history)
+            for edit in self.session.text_edits(details, history, lower)
             if edit.time < upper
             and not is_bot(edit.editor)
             and not self.own(edit.editor)
@@ -679,8 +680,8 @@ class Watch:
         found = [(text, edit) for then, edit in pairs for text in newly_checked(then, edit.body)]
         if not found:
             return []
-        edits = self.session.body_edits(issue.repo, issue.number)[1]
-        authors = adders(edits, upper, lambda text: set().union(*body.boxes(text)))
+        edits = self.session.body_history(issue)[1]
+        authors = adders(edits or [], upper, lambda text: set().union(*body.boxes(text)))
         changes = []
         for text, edit in found:
             author = authors[text][0] if text in authors else None
@@ -713,11 +714,12 @@ class Watch:
         ):
             return []
         current, edits = self.history(details)
-        owner = tracking.owner_of(body_at(current, edits, upper))
-        held = [start if start is not None else body_at(current, edits, lower)]
-        held += [edit.body for edit in edits if lower <= edit.time < upper]
-        if self.hidden:
+        if edits is None:
             owner, held = tracking.owner_of(details.body), [last or ""]
+        else:
+            owner = tracking.owner_of(body_at(current, edits, upper))
+            held = [start if start is not None else body_at(current, edits, lower)]
+            held += [edit.body for edit in edits if lower <= edit.time < upper]
         if self.owns(owner) or not any(self.owns(tracking.owner_of(text)) for text in held):
             return []
         return [f"owner {owner or 'none'}"]
@@ -731,15 +733,10 @@ class Watch:
             and self.trusted(details, writer)
         )
 
-    def history(self, issue: provider.Details) -> tuple[str, list[provider.Edit]]:
-        """The issue's body and its edits from since on, read once per lists;
-        no edits where a proxy hides them."""
+    def history(self, issue: provider.Details) -> tuple[str, list[provider.Edit] | None]:
+        """Session.body_history of issue from since on, read once per lists."""
         if issue.key not in self.histories:
-            try:
-                found = self.session.body_history(issue.repo, issue.number, self.since)
-            except provider.NoGraphQL:
-                self.hidden, found = True, (issue.body, [])
-            self.histories[issue.key] = found
+            self.histories[issue.key] = self.session.body_history(issue, self.since)
         return self.histories[issue.key]
 
     def feature(self, pull: provider.Details) -> provider.Details | None:

@@ -205,7 +205,12 @@ class TwoWorkspacesTest(HostCase):
         head = git("rev-parse", "feat/x", cwd=self.first / "main/repo")
 
         body, self.ws = self.body(), self.second
+        named = "run `epc feature start 18`"
+        other = self.epc("next", env=self.host.cloud_env("cse_second")).stdout
+        self.assertNotIn(named, other)
+        self.assertIn(named, self.epc("next", env=env).stdout)
         self.epc("feature", "start", "18", env=env)
+        self.assertNotIn(named, self.epc("next", env=env).stdout)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.second / "feat/x/repo"), head)
         run = self.epc("task", "start", "repo#18.2", ok=False, env=env)
         self.assertIn("`epc task start repo#18.2 --take`", run.stderr)

@@ -2232,26 +2232,20 @@ class Session:
     def events(self, repo: str, number: int) -> list[Event]:
         return [self.host.event(data) for data in self.pages(self.host.events_url(repo, number))]
 
-    def body_edits(
-        self, repo: str, number: int, until: str | None = None
-    ) -> tuple[str, list[Edit]]:
-        """body_history; the body alone, with no edits, where a proxy refuses GraphQL."""
-        try:
-            return self.body_history(repo, number, until)
-        except NoGraphQL:
-            return self.host.text(self.get(self.host.item_url(repo, number))[0]), []
-
     def body_history(
-        self, repo: str, number: int, until: str | None = None
-    ) -> tuple[str, list[Edit]]:
+        self, item: Details, until: str | None = None
+    ) -> tuple[str, list[Edit] | None]:
         """(the item's body, its edits as Edit, oldest first,
         the earliest the original body where it was edited).
+        None in place of the edits where a proxy refuses GraphQL.
         Pages the edits, newest first, until one precedes until where given, else to the first."""
         edits, after = [], None
         while True:
-            body, page, after = self.host.history_page(
-                self.graphql(repo, self.host.body_history(repo, number, after))
-            )
+            query = self.host.body_history(item.repo, item.number, after)
+            try:
+                body, page, after = self.host.history_page(self.graphql(item.repo, query))
+            except NoGraphQL:
+                return item.body, None
             edits += page
             if after is None or until is not None and any(edit.time < until for edit in page):
                 break
@@ -2259,22 +2253,20 @@ class Session:
         return body, sorted(reversed(edits), key=lambda edit: edit.time)
 
     def text_edits(
-        self, item: Details, since: str | None = None, history: list[Edit] | None = None
+        self, item: Details, history: list[Edit] | None, since: str | None = None
     ) -> list[TextEdit]:
         """Each edit of item's title and description, oldest first, those from since on where given.
         The text item opened with is no edit, nor is a rename that moves DRAFT_PREFIX alone.
-        history: item's body edits where already read."""
+        history: the edits that body_history gives; None adds none of the description."""
         titles = [
             TextEdit("title", event.actor, event.time)
             for event in self.events(item.repo, item.number)
             if len({title.removeprefix(DRAFT_PREFIX) for title in event.rename}) > 1
         ]
         opening = item.created, item.author
-        if history is None:
-            history = self.body_edits(item.repo, item.number, since)[1]
         bodies = [
             TextEdit("description", edit.editor, edit.time)
-            for edit in history
+            for edit in history or ()
             if (edit.time, edit.editor) != opening
         ]
         found = [edit for edit in titles + bodies if since is None or edit.time >= since]

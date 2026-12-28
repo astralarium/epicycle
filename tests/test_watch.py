@@ -2743,7 +2743,9 @@ class WatchTest(WatchCase):
         self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
         self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
         with mock.patch.dict(os.environ, self.host.env()):
-            body, edits = provider.Session(provider.GitHub(), TOKEN).body_edits(REPO, 3)
+            session = provider.Session(provider.GitHub(), TOKEN)
+            edits = session.body_history(session.details(REPO, 3))[1]
+        assert edits is not None
         self.assertEqual(
             [(edit.time, edit.editor, edit.body) for edit in edits],
             [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")],

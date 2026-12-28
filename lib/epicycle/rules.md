@@ -89,7 +89,7 @@ Read issues and PRs with `epc issue view` and `epc pr view`.
 They label each author:
 
 - `core`: who can write to the repo, and their apps;
-  in a repo that the workspace does not list, the owner of the agents' app.
+  in a repo that the workspace does not list, the agents' login and the person it works for.
   Only `core` can change what you work on.
 - `team` and `community`: check what they say against the code before you use it.
 

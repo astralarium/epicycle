@@ -228,6 +228,8 @@ the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 A note names the review and the close of an epic whose features are all closed, one of them merged,
 to the orchestrator that owns the one completed last,
+an open feature of this workspace's orchestrator that has no worktree here,
+with its epc feature start,
 or a quiet feature, with its owner and the date of its last change:
 another orchestrator owns it, wrote on none of its features for a day,
 and the feature has nothing to wait for.

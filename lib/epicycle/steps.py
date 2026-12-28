@@ -410,10 +410,29 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
     return "; ".join(filter(None, parts))
 
 
+def unplaced(
+    ws: layout.Workspace, session: provider.Session, issue: provider.Details
+) -> Step | None:
+    """The step of an open feature of this orchestrator that has no worktree here,
+    whatever its PR, its tasks or its send; None for any other feature."""
+    repo, branch = worktree.origin_repo(ws, issue.repo), epic.feature_head(session, issue)
+    assert repo is not None and branch is not None  # an open feature of a repo of ws
+    primary, root = layout.path(ws, repo), layout.path(ws, repo, branch)
+    if (
+        not orchestrator.same(tracking.owner_of(issue.body), tracking.own_name(session))
+        or not (primary / ".git").is_dir()
+        or ((root / ".git").exists() and not worktree.is_peer(root))
+    ):
+        return None
+    args = ["feature", "start", tracking.fix_item(ws, issue)]
+    return Step(NOTE, issue.reference, f"your feature {branch} has no worktree here", args, True)
+
+
 def notes(
     ws: layout.Workspace, reading: Reading, epics: list[Epic], quiet_times: list[str]
 ) -> list[Step]:
-    """A step for each epic that is over, then for each quiet feature of the workspace's repos.
+    """A step for each epic that is over, then for each unplaced and each quiet feature
+    of the workspace's repos.
     quiet_times gets the next time one falls quiet, where one does."""
     out = [step for step in map(over, epics) if step is not None]
     known = [sub for held in epics for sub in held.subs]
@@ -424,6 +443,7 @@ def notes(
         if not issues:
             continue
         session = reading.session(host)
+        out += filter(None, (unplaced(ws, session, issue) for issue in issues))
         found, falls = quiet.quiet_features(
             session, issues, functools.partial(reading.pulls, session), known
         )

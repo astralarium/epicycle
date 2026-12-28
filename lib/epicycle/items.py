@@ -148,13 +148,9 @@ def last_edits(
     from epicycle import tracking
 
     own = tracking.agents_login(session).lower() if session.identified() else None
-    history, unread = [], False
-    try:
-        history = session.body_history(item.repo, item.number)[1]
-    except provider.NoGraphQL:
-        unread = True
-    edits = session.text_edits(item, history=history)
-    return {edit.field: edit for edit in edits if edit.editor.lower() != own}, unread
+    history = session.body_history(item)[1]
+    edits = session.text_edits(item, history)
+    return {edit.field: edit for edit in edits if edit.editor.lower() != own}, history is None
 
 
 def render(

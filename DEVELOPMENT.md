@@ -241,9 +241,11 @@ In an agent's session `gh` reads no other private repo with it.
 An account's token opens each repo the account can reach.
 So `epc` gives it to the repos the workspace lists alone,
 refuses a write to any other repo, and reads one with the user's token.
+Where `gh` holds no login of the user, as in a cloud session,
+`epc` reads the `upstream` of a listed repo with the account's token.
 The `gh` shim gives a command the account's token, never the user's,
 where the command acts on a repo the workspace lists or is known to only read.
-It refuses every other command, such as `gh gist create`, a GraphQL mutation
+It refuses every other command, such as `gh auth token`, `gh gist create`, a GraphQL mutation
 and a GraphQL query that `gh` reads from a file.
 `epc` takes the token that `gh` holds for the account,
 else `GH_TOKEN` where it is that account's.
@@ -292,7 +294,7 @@ Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" |
 `$1` the command about to run.
 Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:
 that marks the session as an agent's
-and puts the `gh` of the agents' app first on its `PATH`.
+and puts the `gh` of the agents' login first on its `PATH`.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 

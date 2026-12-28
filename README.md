@@ -165,11 +165,26 @@ Below, `<account>` is that account's login and `<login>` yours.
    GIT_COMMITTER_EMAIL=<number>+<account>@users.noreply.github.com
    ```
 
-4. Start a session in that environment with every repo of the workspace, and send:
+4. Start a session in that environment with every repo of the workspace,
+   and with the `upstream` of each repo that has one. Then send:
 
    ```
    Run `epc convert .`, then add "user": "<login>" to the workspace's `epicycle.json`.
    ```
+
+   For each fork, put these lines at the top of that message, `<url>` being the upstream's URL:
+
+   ```
+   In the clone of <fork>, run `git remote add upstream <url>`.
+   Then delete the clone of <url>.
+   ```
+
+   `epc convert .` then lists the upstream under the fork;
+   it would list a clone of the upstream as one more repo that agents write to.
+
+   If you keep a list of private terms ([Configure](#configure)),
+   paste its lines below that message and ask the agent to write them to `.epicycle/private-terms`:
+   the list is a file on your machine, which the session does not have.
 
 5. Send `/clear`, which loads the workspace's hooks and skills. Then ask for work.
 
@@ -178,10 +193,15 @@ A session's machine can end while the session waits.
 The session may then lose its one open task, and nothing else:
 finished tasks are on GitHub.
 Send the messages of steps 4 and 5 again, and the agent takes its feature back.
+In a cloud session `epc` trusts the people with write access and the machine account,
+and no app's bot.
+So an agent there cannot work on an issue that an app wrote: have it done on your own machine.
 After you check a box while the session waits, send the agent a message:
 it does not see the box itself.
 In a cloud session `epc` cannot tell who edited a description or checked a box,
 so it follows the edits of everyone with write access.
+`epc doctor` there leaves out the settings that need admin access:
+run it on your own machine for those.
 
 ## Configure
 
