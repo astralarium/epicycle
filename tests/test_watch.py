@@ -96,7 +96,8 @@ class WatchTest(unittest.TestCase):
                             }
                         }
                         for name, repo in origins.items()
-                    }
+                    },
+                    "user": "alice",
                 }
             )
         )
@@ -1212,8 +1213,6 @@ class WatchTest(unittest.TestCase):
                     contextlib.redirect_stdout(out),
                 ):
                     failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
-                # A refused user read names no missing login.
-                self.assertNotIn("EPICYCLE_USER", out.getvalue())
                 self.assertEqual(len(failed), 1, failed)
                 self.assertEqual(failed[0].count(said), 1, failed)
                 self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)
@@ -1270,7 +1269,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(failed[0].count("gh auth login"), 1, failed)
         self.assertIn(f"set the base main of {REPO}#3 again", out)
         self.assertIn(f"{REPO}#1 is open and its PR merged", out)
-        self.assertIn(f"{REPO}#1 lists no unchecked item", out)
+        self.assertIn(f"unassigned alice from {REPO}#1", out)
 
     def test_epc_syncs_host_steps_name_a_refused_app_key_in_one_failure(self) -> None:
         self.workspace(repo=REPO, lib=LIB)
@@ -2697,9 +2696,7 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_exits_1_without_a_token(self) -> None:
         env = {
-            k: v
-            for k, v in os.environ.items()
-            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(self.host.env(token=""), PATH="/nonexistent")
         run = subprocess.run(

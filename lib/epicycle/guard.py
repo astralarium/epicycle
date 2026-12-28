@@ -22,7 +22,8 @@ EVERY = "every checkout"
 ANYWHERE = "any folder"
 FAST_FORWARD = "the primary checkout, feature worktrees and peers"
 # Target kinds beside the layout's primary, feature, peer and task:
-# a linked worktree of a workspace repo outside the workspace folder,
+# a linked worktree of a workspace repo outside the workspace folder
+# or a folder outside the primary checkouts of a workspace whose config cannot be read,
 # and a workspace directory holding no checkout of the workspace.
 OTHER = "other"
 OUTSIDE = "outside"
@@ -967,11 +968,12 @@ def gh_write(args: list[str]) -> str | None:
 
 class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task;
-    OTHER for a linked worktree of a workspace repo outside the workspace folder;
+    OTHER for a linked worktree of a workspace repo outside the workspace folder,
+    and for a folder of a workspace whose epicycle.json cannot be read, its error kept in warnings,
+    unless a primary checkout holds the folder;
     OUTSIDE for another workspace directory;
     None elsewhere: for an unknown directory,
-    in and below a new repo a `git init` or `git clone` of the command makes,
-    and for a workspace whose epicycle.json is invalid, its error kept in warnings.
+    and in and below a new repo a `git init` or `git clone` of the command makes.
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
     A directory not yet created takes its nearest existing ancestor's kind."""
 
@@ -1020,7 +1022,9 @@ class Checkouts:
             except layout.LayoutError as error:
                 if str(error) not in self.warnings:
                     self.warnings.append(str(error))
-                self.cache[str(found)] = None
+                checkout = layout.checkout_root(found)
+                primary = checkout is not None and layout.is_primary(checkout)
+                self.cache[str(found)] = "primary" if primary else OTHER
         return self.cache[str(found)]
 
     def app(self, directory: str) -> bool:
@@ -1175,7 +1179,10 @@ def check(command: str, cwd: str | None, checkouts: Checkouts) -> str | None:
 
 
 NAME = "epc guard"
-WARNING = "{name}: {error}; the guard passes until the error is fixed"
+WARNING = (
+    "{name}: {error}; until that is fixed, "
+    "the rules for feature worktrees, task worktrees and peers do not hold"
+)
 USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
 
 

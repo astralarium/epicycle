@@ -634,6 +634,10 @@ class ListedTest(AgentCase):
         }
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": data}))
 
+    def name_user(self, login: object) -> None:
+        path = self.ws / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "user": login}))
+
     def checkout(self, repo: str) -> Path:
         folder = self.scratch / "checkout"
         subprocess.run(["git", "init", "-q", str(folder)], check=True)
@@ -742,9 +746,27 @@ class ListedTest(AgentCase):
         self.assertTrue(session.trusted(self.OTHER, "dana"))
         self.assertFalse(session.trusted(self.OTHER, "carol"))
 
+    def test_the_workspaces_user_field_gives_and_takes_no_trust(self) -> None:
+        self.host.permission(self.LISTED, "erin", "read")
+        for app, own in ((True, "alice"), (False, "dana")):
+            if not app:
+                (self.user_config / "agent.json").unlink()
+                self.host.login = own
+            self.list_repos({"repo": self.LISTED})
+            for user in (None, "erin", ["erin"]):
+                if user:
+                    self.name_user(user)
+                session = self.session()[0]
+                if not isinstance(user, list):
+                    self.assertEqual(session.user, user)
+                for repo in (self.LISTED, self.OTHER):
+                    with self.subTest(app=app, user=user, repo=repo):
+                        self.assertTrue(session.trusted(repo, own))
+                        self.assertFalse(session.trusted(repo, "erin"))
+
 
 class AppTest(AgentCase):
-    def test_the_agents_bot_is_the_apps_slug_with_bot_and_the_apps_owner_is_the_user(self) -> None:
+    def test_the_agents_bot_is_the_apps_slug_with_bot_beside_its_owners_login(self) -> None:
         self.host.app(7, slug="team-agents", owner="carol")
         with mock.patch.dict(
             os.environ,
@@ -774,6 +796,24 @@ class AppTest(AgentCase):
         self.assertEqual(
             config.workspace_problems({"repos": {}, "agent": {"app": 2, "key": "app.pem"}}), []
         )
+
+    def test_the_workspaces_user_is_one_github_login_and_not_the_agents_account(self) -> None:
+        account = {"account": "Octo-Agent"}
+        for data, words in (
+            ({"user": "alice"}, ()),
+            ({"user": "alice", "agent": account}, ()),
+            ({"user": "octo-agent", "agent": account}, ("user", "agent.account")),
+            ({"user": ""}, ("user",)),
+            ({"user": "agents[bot]"}, ("user",)),
+            ({"user": "alice, bob"}, ("user",)),
+            ({"user": ["alice"]}, ("user",)),
+        ):
+            with self.subTest(data=data):
+                found = config.workspace_problems({"repos": {}, **data})
+                self.assertEqual(len(found), 1 if words else 0, found)
+                for word in words:
+                    self.assertIn(word, found[0])
+        self.assertIn("'user'", "; ".join(config.problems({"user": "alice"})))
 
     def test_the_tests_run_epc_with_no_app_of_the_developers_config_and_no_token_of_its_cache(
         self,
@@ -949,7 +989,7 @@ class EnvTest(AgentCase):
 
     def test_the_workspace_config_names_models_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, agent, models", found)
+        self.assertIn("repos, version, user, agent, models", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,
@@ -980,6 +1020,22 @@ class EnvTest(AgentCase):
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
         )
         self.assertEqual(self.agent_env(self.scratch), ["export EPICYCLE_AGENT=1"])
+
+    def test_epc_agent_env_keeps_the_workspaces_shim_on_path_where_its_config_cannot_be_read(
+        self,
+    ) -> None:
+        ws = self.workspace("one").resolve()
+        checkout = ws / "main" / "one"
+        for folder in (ws, checkout):
+            (folder / ".claude" / "shims").mkdir(parents=True)
+            (folder / ".claude" / "shims" / "gh").touch()
+        (checkout / ".git").mkdir()
+        (ws / "epicycle.json").write_text("{")
+        for cwd in (ws, checkout):
+            with self.subTest(cwd.name):
+                self.assertIn(
+                    f'export PATH={ws / ".claude" / "shims"}:"$PATH"', self.agent_env(cwd)
+                )
 
 
 class LocalTest(unittest.TestCase):

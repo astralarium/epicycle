@@ -596,8 +596,8 @@ class Tokens:
         self.no_app = NO_APP
         self.refusals: dict[str | None, provider.HostError] | None = None
         try:
-            self.root, data = workspace_agent(self.cwd)
-            self.app = find_app(self.root, data)
+            self.root, self.data = workspace_agent(self.cwd)
+            self.app = find_app(self.root, self.data)
             check_key(self.app)
         except NoApp as error:
             self.app, self.no_app = None, str(error)
@@ -716,6 +716,14 @@ class Tokens:
         names = self.identity()
         assert names is not None
         return names[0]
+
+    def user_login(self) -> str | None:
+        """The login the workspace's user field gives; refuses a broken one."""
+        problems = config.user_problems(self.data)
+        if problems:
+            assert self.root is not None
+            raise provider.HostError(f"{self.root / config.CONFIG}: {'; '.join(problems)}")
+        return self.data.get(config.USER.name)
 
     def owner(self) -> str | None:
         names = self.identity()
@@ -917,10 +925,26 @@ def uninstalled(cwd: str | Path, repos: Iterable[str]) -> tuple[str, list[str]]:
     return slug, [repo for repo in repos if installation(session, repo) is None]
 
 
+def shim_root(directory: Path) -> Path | None:
+    """The nearest folder from directory up that holds the workspace's gh shim.
+    A checkout can hold a file of that name by a commit, so a folder in one counts for none."""
+    for folder in (directory, *directory.parents):
+        if (folder / harness.GH_SHIM).is_file() and layout.checkout_root(folder) is None:
+            return folder
+    return None
+
+
 def env(cwd: str | Path) -> int:
-    """A workspace config that breaks its schema gives the built-in table and a stderr warning."""
+    """A workspace config that cannot be read, or that breaks its schema,
+    keeps the shim on PATH and gives the built-in table and a stderr warning."""
     print("export EPICYCLE_AGENT=1")
-    root = layout.find_workspace(Path(cwd))
+    directory = Path(cwd).resolve()
+    try:
+        root = layout.find_workspace(directory)
+    except layout.LayoutError:
+        root = shim_root(directory)
+        if root is None:
+            raise
     if root is not None:
         print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
     found = harness.session_harness()

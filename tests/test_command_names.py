@@ -13,13 +13,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import cli  # noqa: E402
 
-# `--kit <version>` before the command and `--version` alone are the launcher's.
-SPAN = re.compile(r"`epc (?:--kit \S+ )?([^`]+)`")
+SPAN = re.compile(r"`epc ([^`]+)`")
 # A fenced block of Markdown, and in it a line that opens with `epc `, up to a comment.
 FENCE = re.compile(r"^ *(```+|~~~+).*?\n(.*?)^ *\1", re.M | re.S)
-LINE = re.compile(r"^ *epc (?:--kit \S+ )?(.*?)(?:\s#.*)?$", re.M)
+LINE = re.compile(r"^ *epc (.*?)(?:\s#.*)?$", re.M)
 # A string of code that is a command as a whole, to be quoted later: prose holds a `:` or a `;`.
-BARE = re.compile(r"epc (?:--kit \S+ )?([^`:;]+)\Z")
+BARE = re.compile(r"epc ([^`:;]+)\Z")
 
 
 def markdown_spans(text: str) -> list[str]:
