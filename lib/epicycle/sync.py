@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Collection
 from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
@@ -313,50 +314,47 @@ def folder_removals(
     ws: layout.Workspace,
     branch: str,
     listed: dict[str, list[worktree.Listed]],
-    unfinished: dict[tuple[str, str], str],
-) -> tuple[list[worktree.Removal], list[worktree.Removal]]:
+    opened: Collection[tuple[str, str]] = (),
+) -> tuple[list[worktree.Removal], list[worktree.Removal], list[Refusal]]:
     """The worktrees that removing branch's feature folder deletes:
-    (those of its task folders, those of the feature folder itself).
-    unfinished gets (branch, task) -> its head, of each task with work outside its feature.
-    Raises one Failure with every reason a worktree must stay, a missing folder among them."""
+    (those of its task folders, those of the feature folder itself,
+    (task or repo, a reason why a worktree of it must stay, a missing folder among them)).
+    opened: as for work."""
     refusals, tasks, features = [], [], []
 
-    def lost(found: worktree.Removal, name: str) -> list[str]:
+    def lost(found: worktree.Removal, name: str, removed: str) -> list[Refusal]:
         record = None if found.peer else worktree.gone_at(ws, found.repo, found.target)
-        remove = f"epc worktree remove {shlex.quote(name)}"
-        return [layout.gone_line(found.primary, record, remove)] if record else []
+        remove = f"epc worktree remove {shlex.quote(removed)}"
+        return [(name, layout.gone_line(found.primary, record, remove))] if record else []
 
     for task in task_names(ws, branch, listed):
         for repo in listed:
             try:
                 found = worktree.removal(ws, repo, branch, task, listed[repo])
             except Failure as error:
-                refusals.append(str(error))
-                if isinstance(error, worktree.Unfinished):
-                    unfinished[branch, task] = error.commit
+                refusals.append((task, error))
                 continue
             if found:
                 tasks.append(found)
-                refusals += lost(found, task)
+                refusals += lost(found, task, task)
     for repo in listed:
         try:
+            ended = () if (repo, branch) in opened else ("merged",)
             found = worktree.removal(
-                ws, repo, branch, None, listed[repo], fetch=False, remote_base=True
+                ws, repo, branch, None, listed[repo], fetch=False, remote_base=True, ended=ended
             )
         except Failure as error:
-            refusals.append(str(error))
+            refusals.append((repo, error))
             continue
         if found is None:
             continue
         features.append(found)
-        refusals += lost(found, branch)
+        refusals += lost(found, repo, branch)
         if found.branch is not None:
             reason = unstarted(layout.path(ws, repo), repo, branch)
             if reason:
-                refusals.append(reason)
-    if refusals:
-        raise Failure("; ".join(refusals))
-    return tasks, features
+                refusals.append((repo, reason))
+    return tasks, features, refusals
 
 
 def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[str], bool]:
@@ -377,22 +375,27 @@ def remove_folder(ws: layout.Workspace, branch: str, todo: Work) -> tuple[list[s
 
 
 def print_kept(
-    ws: layout.Workspace, todo: Work, elsewhere: set[tuple[str, str]], left: dict[str, str]
+    ws: layout.Workspace, todo: Work, elsewhere: set[tuple[str, str]], left: Left
 ) -> None:
     """Prints why each folder todo keeps stays.
     elsewhere: the (owner/repo, branch) of each feature another orchestrator owns,
     whose tasks only that one finishes or cancels.
     left: as steps.left_behind gives it."""
-    for branch, why in todo.kept.items():
-        for task in task_names(ws, branch, todo.listed):
-            found = layout.task(task)
-            if found is None or found.repo not in ws.repos:
-                continue
-            away = (tracking.served(ws, found.repo)[1], branch) in elsewhere
-            if away or task in left:
-                ways_out = f"; {left[task]}" if not away and left[task] else ""
-                why = why.replace(f"; {worktree.task_fixes(task, branch)}", ways_out)
-        print(f"epc: kept {layout.folder(ws, branch)}: {why}")
+    for branch, refusals in todo.kept.items():
+        said = []
+        for name in dict.fromkeys(name for name, _ in refusals):
+            task = layout.task(name)
+            known = task is not None and task.repo in ws.repos
+            away = known and (tracking.served(ws, task.repo)[1], branch) in elsewhere
+            errors = [error for held, error in refusals if held == name]
+            said.append(worktree.kept_text(errors, "" if away else left.get((branch, name))))
+        print(f"epc: kept {layout.folder(ws, branch)}: {'; '.join(said)}")
+
+
+# (task or repo, why a worktree of it must stay), and feature branch -> those of its folder.
+Refusal = tuple[str, Failure | str]
+Kept = dict[str, list[Refusal]]
+Left = dict[tuple[str, str], str]  # as steps.left_behind gives it
 
 
 class Work:
@@ -402,8 +405,7 @@ class Work:
     forward    repo -> the upstream a primary fast-forwards to
     stuck      repo -> why a primary cannot fast-forward
     removals   feature branch -> (the task Removals, the feature Removals) of its folder
-    kept       feature branch -> why its folder stays
-    unfinished (feature branch, task) -> its head, of each task with work outside its feature
+    kept       feature branch -> why its folder stays, as folder_removals gives
     unread     repo -> why origin went unread
     listed     repo -> the Listed of its worktrees
     folders    branch folder -> why it stays, or None; as feature_folders gives
@@ -412,7 +414,6 @@ class Work:
     def __init__(self) -> None:
         self.fetch, self.forward, self.stuck, self.unread = {}, {}, {}, {}
         self.removals, self.kept, self.listed, self.folders = {}, {}, {}, {}
-        self.unfinished: dict[tuple[str, str], str] = {}
 
     def remove(self) -> list[str]:
         """The branches of the folders that stand to be removed."""
@@ -520,11 +521,13 @@ def work(
     heads: Iterable[tuple[str, str]] = (),
     fetching: bool = True,
     defaults: dict[str, str | None] | None = None,
+    opened: Collection[tuple[str, str]] = (),
 ) -> Work:
     """What `epc sync` has to do, found without changing anything.
     heads: more (repo, branch) pairs to compare with origin.
     fetching=False skips asking origin.
     defaults: repo -> origin_default, where the caller has read it.
+    opened: the (repo, branch) of each feature known to have an open PR.
     Removals are judged by the commits already fetched."""
     found = Work()
     primaries = present_primaries(ws)
@@ -551,10 +554,11 @@ def work(
         if stuck:
             found.stuck[repo] = stuck
     for branch in held:
-        try:
-            found.removals[branch] = folder_removals(ws, branch, found.listed, found.unfinished)
-        except Failure as error:
-            found.kept[branch] = str(error)
+        *removals, refusals = folder_removals(ws, branch, found.listed, opened)
+        if refusals:
+            found.kept[branch] = refusals
+        else:
+            found.removals[branch] = removals
     return found
 
 
@@ -711,22 +715,19 @@ def reading_of(ws: layout.Workspace, issues: tracking.Issues) -> steps.Reading:
     return reading
 
 
-def left_tasks(
-    reading: steps.Reading, unfinished: dict[tuple[str, str], str]
-) -> tuple[dict[str, str], list[str]]:
-    """(steps.left_behind of the features with unfinished tasks, the failures)."""
+def left_tasks(reading: steps.Reading, kept: Kept) -> tuple[Left, list[str]]:
+    """(steps.left_behind of the features of kept, the failures)."""
     from . import steps
 
-    left: dict[str, str] = {}
+    left: Left = {}
     failed: list[str] = []
-    branches = {branch for branch, _ in unfinished}
     for feature in reading.folders():
-        if feature.branch not in branches:
+        if feature.branch not in kept:
             continue
         try:
             reading.load(feature)
-            left |= steps.left_behind(feature, unfinished, "epc sync")
-        except steps.Unread as error:
+            left |= steps.left_behind(feature, kept, "epc sync")
+        except Failure as error:
             failed.append(str(error))
     return left, failed
 
@@ -872,13 +873,13 @@ def host_steps(
     ws: layout.Workspace,
     features: dict[str, list[str]],
     elsewhere: set[tuple[str, str]],
-    unfinished: dict[tuple[str, str], str],
-    left: dict[str, str],
+    kept: Kept,
+    left: Left,
 ) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
     sets each stale PR base again and moves the working files of closed items.
     `epc:` lines report the work done.
-    elsewhere is check_features's, unfinished Work's; left gets left_tasks's tasks.
+    elsewhere is check_features's, kept Work's; left gets left_tasks's answer.
     A refused token or a rate limit stops the token's further requests and is one failure,
     a limit one for each end."""
     failed = []
@@ -895,13 +896,10 @@ def host_steps(
         refusals = session.tokens.refusals = {}
         found = epic.sync_host(session, repos, sys.stdout)
         issues = tracking.Issues(session, repos)
-        behind, unread = left_tasks(reading_of(ws, issues), unfinished)
+        behind, unread = left_tasks(reading_of(ws, issues), kept)
         left |= behind
         found += unread
-        held = [(branch, task) for branch, name in unfinished if (task := layout.task(name))]
-        going = {(branch, task.repo) for branch, task in held if task not in left}
-        merged = {(branch, task.repo) for branch, task in held} - going
-        found += tracking.check_features(ws, issues, features, elsewhere, merged)
+        found += tracking.check_features(ws, issues, features, elsewhere)
         # A new reading: check_features moves bases.
         stale = set_stale_bases(reading_of(ws, issues), session)
         found += [line for line in stale if line not in found]
@@ -1072,8 +1070,8 @@ def sync(cwd: str | Path | None = None) -> int:
         sys.stdout.flush()
     elsewhere: set[tuple[str, str]] = set()
     failed += delete_closed_folders(ws)
-    behind: dict[str, str] = {}
-    failed += host_steps(ws, features, elsewhere, todo.unfinished, behind)
+    behind: Left = {}
+    failed += host_steps(ws, features, elsewhere, todo.kept, behind)
     print_kept(ws, todo, elsewhere, behind)
     failed += task_lines(ws, primaries)
     sys.stdout.flush()
@@ -1087,7 +1085,7 @@ def sync(cwd: str | Path | None = None) -> int:
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)
-    kept = "; ".join(todo.kept.values())
+    kept = "; ".join(str(error) for refusals in todo.kept.values() for _, error in refusals)
     for repo, primary in primaries.items():
         for record in layout.missed_worktrees(ws, repo):
             # A kept folder's reason has named its record already.

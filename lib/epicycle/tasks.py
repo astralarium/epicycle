@@ -21,10 +21,9 @@ from . import provider
 from . import style
 from . import tracking
 from . import worktree
-from .feature import check_draft
+from .feature import check_at_work
 from .feature import finish_squashed
 from .feature import finishing
-from .feature import open_pulls
 from .feature import squash_task
 from .git import Failure
 from .git import default_base
@@ -37,6 +36,7 @@ from .worktree import chosen_repos
 from .worktree import current_repo
 from .worktree import item_of
 from .worktree import item_repo
+from .worktree import task_issue
 from .worktree import task_named
 
 if TYPE_CHECKING:
@@ -277,15 +277,6 @@ def write(
         ) from None
 
 
-def task_issue(
-    ws: layout.Workspace, task: layout.Task, rerun: str
-) -> tuple[str, int, provider.Session, provider.Details, str]:
-    """Returns (repo, issue number, session, feature issue, branch) of task.
-    rerun: the command a failed read names to run again."""
-    repo, number = task.repo, task.number
-    return (repo, number, *tracking.feature_issue(ws, repo, number, command=None, rerun=rerun))
-
-
 def feature_repo(
     ws: layout.Workspace,
     text: str,
@@ -329,7 +320,7 @@ def add(
     named = item_of(feature)
     repo = feature_repo(ws, feature, named, cwd)
     if named is not None:
-        session, issue, _ = tracking.feature_issue(
+        session, issue, branch = tracking.feature_issue(
             ws,
             repo,
             named[2],
@@ -355,8 +346,11 @@ def add(
             ) from None
         if issue is None:
             raise Failure(f"{feature} has no open feature issue in {own}; run `{fix}`")
+        branch = feature
+    again = add_command(feature, title, path, after)
+    worktree.check_going_on(ws, repo, (session, issue, branch), "a task", again)
     edit = Edit(None, added, issue.reference, repo, issue.number, title, section, after)
-    write(session, issue, edit, add_command(feature, title, path, after))
+    write(session, issue, edit, again)
     print(edit.result[0], file=out)
     return 0
 
@@ -381,7 +375,7 @@ def edit(
             *(["--file", str(path)] if path is not None else []),
         ]
     )
-    _, _, session, issue, _ = task_issue(ws, task, again)
+    session, issue, _ = task_issue(ws, task, again)
     item = tracking.fix_item(ws, issue)
     wrote = write(
         session, issue, Edit(None, edited, issue.reference, task, item, title, section), again
@@ -409,7 +403,7 @@ def block(task: str, item: str, cwd: str | Path | None = None, out: TextIO = sys
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     again = shlex.join(["epc", "task", "block", task, item])
-    _, _, session, issue, _ = task_issue(ws, task, again)
+    session, issue, _ = task_issue(ws, task, again)
     status = fields.blocked_status(blocker(item, task, issue))
     item = tracking.fix_item(ws, issue)
     wrote = write(
@@ -422,9 +416,9 @@ def block(task: str, item: str, cwd: str | Path | None = None, out: TextIO = sys
 def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
-    repo, _, session, issue, branch = task_issue(ws, task, f"epc task unblock {task}")
+    session, issue, branch = task_issue(ws, task, f"epc task unblock {task}")
     item = tracking.fix_item(ws, issue)
-    held = has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(branch, task)}")
+    held = has_ref(layout.path(ws, task.repo), f"refs/heads/{task_branch(branch, task)}")
     status = fields.STARTED_STATUS if held else fields.PLANNED_STATUS
 
     def unblocked(text: str) -> str:
@@ -490,7 +484,7 @@ def start_issue(
     Returns None, with a warning, where the issue goes unread and branch is given.
     Refuses an unread issue without branch."""
     try:
-        session, issue, titled = tracking.feature_issue(ws, repo, task.number, command=None)
+        session, issue, titled = task_issue(ws, task)
     except tracking.Unread as error:
         if branch is None:
             rerun = (
@@ -554,7 +548,8 @@ def read_wait(
     read: dict[tuple[str, int], tuple[provider.Session, provider.Details, str]],
 ) -> tuple[layout.Task, tuple[provider.Session, provider.Details, str], fields.TaskLine]:
     """Returns (waited task, feature_issue answer, task line) of named, a Waits for entry of task.
-    The line of a cancelled feature's task reads as cancelled, whatever it holds.
+    The line of a cancelled feature's task reads as cancelled, whatever it holds,
+    and so does an unfinished line of a feature that closed.
     Raises WaitError.
     read: (repo, issue number) -> feature_issue answer, filled as it reads."""
     entry = fields.WAIT.fullmatch(named)
@@ -569,7 +564,7 @@ def read_wait(
     number = waited.number
     if (repo, number) not in read:
         try:
-            read[repo, number] = tracking.feature_issue(ws, repo, number, command=None, closed=True)
+            read[repo, number] = tracking.feature_issue(ws, repo, number, command=None)
         except tracking.Unread as error:
             raise WaitError(
                 f"{error.reference} went unread: {error.reason}",
@@ -586,8 +581,9 @@ def read_wait(
         fix = None if held is None else tracking.coding_fix(held)
         raise WaitError(f"{issue.reference} holds no line for {waited}", task=waited, fix=fix)
     line = entries[waited][1]
-    if issue.dropped:
-        status = fields.cancelled_status(f"its feature {issue.reference} was cancelled")
+    if issue.dropped or issue.state != "open" and line.rank < fields.DONE:
+        ended = "was cancelled" if issue.dropped else "closed with the task unfinished in its line"
+        status = fields.cancelled_status(f"its feature {issue.reference} {ended}")
         line = fields.TaskLine(line.name, line.title, status)
     return waited, read[repo, number], line
 
@@ -825,7 +821,7 @@ def check_elsewhere(
 def start(
     task: str, branch: str | None = None, cwd: str | Path | None = None, take: bool = False
 ) -> int:
-    """Refuses a feature whose PR is ready.
+    """Refuses a feature whose PR is ready or merged.
     With the agents' app, refuses a feature another orchestrator owns (check_owner),
     one that none owns
     and a task under way elsewhere (check_elsewhere); take starts from the branch's head."""
@@ -856,7 +852,7 @@ def start(
     else:
         assert branch is not None  # start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
-    check_draft(open_pulls(ws, repo, branch), rerun)
+    check_at_work(ws, repo, branch, task, [], rerun)
     worktree.check_feature_folder(ws, repo, branch, fix)
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
@@ -908,7 +904,7 @@ def finish(
     start_fix = f"run `epc task start {task}`"
     issue = unread = None
     try:
-        session, issue, titled = tracking.feature_issue(ws, repo, task.number, command=None)
+        session, issue, titled = task_issue(ws, task)
     except tracking.Unread as error:
         branch = branch or worktree.task_feature(ws, repo, task, usage, start_fix)
         unread = error
@@ -937,12 +933,10 @@ def finish(
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
-    if commit is None and message is None:
-        raise Failure(
-            f"{task} is unfinished; run `{tracking.finish_command(task, branch, tracking.MESSAGE)}`"
-        )
     if commit is None:
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
+    if commit is None and message is None:
+        raise Failure(f"{task} is unfinished; run `{rerun}`")
     with finishing(ws, repo, branch, task, rerun):
         if commit is not None:
             return finish_squashed(ws, repo, task, branch, commit)
@@ -979,7 +973,7 @@ def cancel(
 ) -> int:
     """Prints the dropped branch's head.
     Waits for a finish of task, and refuses a task whose commit is on the feature.
-    After the feature's PR merged, only removes the task's folder and branch.
+    After the feature's PR merged, only removes the task's folder and branch where one stands.
     With the agents' app, refuses before any removal
     a feature another orchestrator owns (check_owner),
     and a feature whose Owner line stays unchecked while the agents' bot is unread."""
@@ -988,26 +982,17 @@ def cancel(
     task = task_named(ws, task, cwd)
     repo = task.repo
     rerun = f"epc task cancel {task} " + shlex.join(["--reason", reason])
-    session, issue, titled = tracking.feature_issue(
-        ws, repo, task.number, command=None, closed=True, rerun=rerun
-    )
-    try:
-        pull = tracking.merged_pull(session, titled, issue)
-    except provider.HostError as error:
-        raise Failure(
-            f"the PRs of {titled} went unread: {error}; run `{rerun}` again once the host answers"
-        ) from None
-    if pull is not None:
-        if not has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(titled, task)}"):
-            raise Failure(
-                f"{pull.reference}, the PR of {titled}, is merged, and this workspace holds "
-                f"no branch of {task}: nothing is left to cancel"
-            )
+    found = tracking.feature_issue(ws, repo, task.number, command=None, rerun=rerun)
+    session, issue, titled = found
+    merged = worktree.merged_by(found, rerun)
+    here = has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(titled, task)}")
+    if merged and (here or layout.path(ws, repo, titled, task).exists()):
         check_owner(session, issue, rerun=rerun)
         with finishing(ws, repo, titled, task, rerun, wait=True):
             drop(ws, repo, titled, task, rerun)
         return 0
-    tracking.check_issue_open(issue, "a task")
+    if issue.state != "open":
+        worktree.check_going_on(ws, repo, found, "a task", rerun)
     item = tracking.fix_item(ws, issue)
     status = fields.cancelled_status(reason)
     try:
@@ -1018,11 +1003,12 @@ def cancel(
     check_owner(session, issue, rerun=rerun)
     with finishing(ws, repo, titled, task, rerun, wait=True):
         try:
-            commit = worktree.landed_commit(ws, repo, titled, task)
+            commit = worktree.landed_commit(ws, repo, titled, task, merged)
         except Failure as error:
             raise Failure(f"{worktree.one_line(error)}; run `{rerun}` again") from None
         if commit is not None:
-            raise Failure(finished_refusal(task, commit[:12]))
+            finish = f"; to write its line, run `{tracking.finish_command(task, titled)}`"
+            raise Failure(finished_refusal(task, commit[:12]) + ("" if merged else finish))
         drop(ws, repo, titled, task, rerun)
     if line.rank == fields.CANCELLED:
         print(f"{issue.reference} task {task}: {line.status}, already", file=out)
@@ -1052,7 +1038,7 @@ def feature_view(
     from . import review
 
     session, issue, titled = tracking.feature_issue(
-        ws, repo, task.number, command=None, closed=True, rerun=again
+        ws, repo, task.number, command=None, rerun=again
     )
     fix = tracking.fix_item(ws, issue)
     try:

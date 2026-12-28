@@ -1516,18 +1516,13 @@ class ReviewRecordTest(ReviewCase):
             for number, held in self.host.pulls[REPO].items()
             if held["head"]["ref"] == "feat/x"
         )
-        self.host.pull(
-            REPO, pull, "alice", head="feat/x", base="main", merged=True, body="- Closes #12"
-        )
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "1. fixed\n"),
-            said=f"owner/repo#{pull} is merged, its feature review closed; further work on it is a patch: "
-            "run `epc feature start <type>/<slug> --title <title>`, then `epc task start repo#<n>.1`",
+        sha = self.head("feat/x")
+        self.host.pull(REPO, pull, "alice", head="feat/x", base="main", merged=True, sha=sha)
+        args = "record", "repo#12.2", "--round", "1", "--file", self.file("r", "1. fixed\n")
+        said = self.epc("review", *args, ok=False).stderr
+        self.assertIn(f"owner/repo#{pull}", said)
+        self.assertEqual(
+            re.findall("`(.*?)`", said), ["epc feature start <branch> --title <title>"]
         )
 
     def test_epc_review_record_of_a_feature_whose_branch_the_checkout_lacks_names_its_start_or_where_a_pr_holds_it_the_fetch(

@@ -158,6 +158,7 @@ TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<r
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names is finished
 and its feature branch holds each one's work, where a branch of its stack holds it.
+A feature whose PR is ready refuses: run epc pr draft first.
 With the agents' app, start refuses a feature whose Owner line names another orchestrator,
 one whose issue holds no Owner line
 and a task In progress whose task branch the workspace lacks."""
@@ -168,6 +169,7 @@ Finish pushes the commit to origin's branch before the local branch moves,
 then writes the commit into the task's line, opens the feature's draft PR and removes the task folder.
 For a finished task it commits nothing and redoes the steps left undone.
 A feature whose PR is ready refuses before the commit: run epc pr draft first.
+A task blocked or cancelled during the check does not land.
 Origin's branch moving during the build takes one rebuild.
 A branch diverged from origin's, an issue's Owner line naming another orchestrator
 or a refused push keeps every branch and the task folder.
@@ -176,7 +178,9 @@ and a push to github.com carries its token over HTTPS.
 In an agent session (EPICYCLE_AGENT) without the app,
 finish commits locally, leaves the push and host steps for a rerun, and exits 1."""
 TASK_CANCEL = """Drop the task folder and branch with their work, strike the task's line,
-`Cancelled: <reason>`, and drop its section."""
+`Cancelled: <reason>`, and drop its section.
+Cancel waits for a finish of the task to end, and refuses a task whose commit is on the feature.
+After the feature's PR merged, cancel only removes the folder and branch, where they stand here."""
 TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
 range since its last review round, rulings and Decisions of its feature and epic.
 For a finished task, print its commit."""
@@ -186,6 +190,7 @@ With the agents' app, the name this workspace takes in an Owner line comes first
 and each open issue another orchestrator owns last, with its owner and the date of its last change."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
+a task that the merge of its feature's PR left behind, with what the merge lacks and its cancel,
 a failed check of a default branch, which names no command and whose repair comes first,
 epc epic refresh, epc plan move where an epic you lead orders a feature ahead of one it waits for,
 epc pr draft, the waiting PR's epc pr ready, view or draft,

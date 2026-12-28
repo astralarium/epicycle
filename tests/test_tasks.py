@@ -1275,6 +1275,13 @@ class TaskCancelTest(TaskStartCase):
         self.assertEqual(sorted({path for path, _ in self.host.writes}), [ISSUE])
         self.assertTrue((self.ws / "feat/x" / "repo" / ".git").exists())
 
+    def test_epc_task_cancel_strikes_a_planned_task_of_an_open_issue_whose_pr_merged(self) -> None:
+        self.started()
+        sha = git("rev-parse", "feat/x", cwd=self.ws / "main" / "repo")
+        self.host.pull(REPO, 13, "alice", head="feat/x", merged=True, sha=sha)
+        self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
+        self.assertEqual(self.body(ISSUE), CANCELLED)
+
     def test_epc_task_cancel_drops_the_tasks_uncommitted_and_committed_work_printing_its_head(
         self,
     ) -> None:

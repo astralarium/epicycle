@@ -37,7 +37,6 @@ from test_epicycle import epc_branch  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
-from epicycle import feature  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
@@ -46,6 +45,7 @@ from epicycle import plan  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
+from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
@@ -1004,7 +1004,7 @@ class TrackingTest(HostCase):
         self.assertEqual((run.returncode, run.stderr.count("\n")), (1, 1), run.stderr)
         self.assertIn(f"run `epc pr ready '{REPO}#40'` again once origin answers", run.stderr)
 
-    def test_epc_sync_leaves_a_cancelled_line_as_it_is_and_adds_no_line_for_its_task(self) -> None:
+    def test_epc_sync_names_a_landed_task_whose_line_is_struck_and_leaves_the_line(self) -> None:
         self.workspace("repo")
         lines = "## Tasks\n\n- [ ] `#18.1` First: Planned\n- ~~`#18.2` Second~~: Cancelled: the first covers it"
         self.feature_issue(body=lines)
@@ -1012,7 +1012,7 @@ class TrackingTest(HostCase):
         self.commit(self.ws / "feat/x" / "repo", "feat: second\n\nTask: #18.2")
         run = self.epc("sync")
         self.assertEqual(self.body(), lines)
-        self.assertNotIn("repo#18.2", run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", self.task_commit()), run.stdout)
 
     def test_epc_sync_keeps_an_in_progress_line_that_has_no_task_folder_and_no_task_commit(
         self,
@@ -1052,6 +1052,7 @@ class TrackingTest(HostCase):
         commit = self.based("Base: `feat/x`")
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Closes #5", merged=True)
+        self.ended(10, "2025-12-31T00:00:00Z")
         self.branch_at("feat/x", git("rev-parse", "feat/x", cwd=self.ws / "main" / "repo"))
         run = self.epc("sync")
         self.assertEqual(run.stdout.count("its line names no commit"), 1, run.stdout)
@@ -1274,6 +1275,30 @@ class FinishOrderTest(HostCase):
                 self.assertEqual(self.head("task/feat/x/repo-18.1"), work)
             self.feature_issue(body="## Tasks\n\n- [ ] `#18.1` First: In progress")
 
+    def test_a_finish_whose_pr_merges_during_its_check_names_the_merge_and_the_way_out(
+        self,
+    ) -> None:
+        self.task()
+        self.gate(check=self.stop())
+        work, merged = self.head("task/feat/x/repo-18.1")[:12], self.head("main")
+        for state in ("closed", "open"):
+            with self.subTest(state=state):
+                self.host.pull(REPO, 19, "alice", head="feat/x", draft=True)
+                self.host.edit(REPO, 18, state="open")
+                finish = self.stopped(*self.FINISH)
+                self.host.pull(REPO, 19, "alice", head="feat/x", merged=True, sha=merged)
+                self.host.edit(REPO, 18, state=state)
+                self.passed()
+                status, stderr = self.result(finish)
+                self.assertEqual((status, len(stderr.splitlines())), (1, 1), stderr)
+                self.assertIn(f"{REPO}#19", stderr)
+                self.assertIn(work, stderr)
+                self.assertEqual(
+                    re.findall("`(.*?)`", stderr), ["epc task cancel repo#18.1 --reason <text>"]
+                )
+        remote = self.ws / ".remotes" / "repo.git"
+        self.assertEqual(git("branch", "--list", "feat/x", cwd=remote), "")
+
     def test_a_cancel_waits_for_a_finish_and_removes_a_task_that_did_not_land(self) -> None:
         for status in (1, 0):
             with self.subTest("landed" if status == 0 else "a failed check"):
@@ -1324,6 +1349,7 @@ class FinishOrderTest(HostCase):
         run = self.epc(*self.CANCEL, ok=False)
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(f"git revert {commit}", run.stderr)
+        self.assertIn("run `epc task finish repo#18.1 feat/x`", run.stderr)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
         for line in (
             "- [ ] `#18.1` First: Blocked by #900",
@@ -1667,11 +1693,12 @@ class FeaturePullTest(HostCase):
         self.workspace("repo")
         self.start_unissued("feat/x")
         ws = config.load_workspace(self.ws)
+        sha = git("rev-parse", "main", cwd=self.ws / "main" / "repo")
 
         def refused(name: str) -> bool:
             with mock.patch.dict(os.environ, {**ENV, **self.host.env()}, clear=True):
                 try:
-                    feature.check_at_work(ws, "repo", "feat/x", layout.Task(name), [], "epc")
+                    worktree.task_issue(ws, layout.Task(name))
                 except Failure as error:
                     self.assertIn(f"{REPO}#10", str(error))
                     return True
@@ -1680,7 +1707,7 @@ class FeaturePullTest(HostCase):
         self.feature_issue()
         for closed, merged in (("2026-01-02T00:00:00Z", True), ("2025-12-31T00:00:00Z", False)):
             with self.subTest(closed=closed):
-                self.host.pull(REPO, 10, "alice", head="feat/x", merged=True)
+                self.host.pull(REPO, 10, "alice", head="feat/x", merged=True, sha=sha)
                 self.ended(10, closed)
                 self.assertEqual(refused("repo#18.1"), merged)
         self.host.pull(REPO, 10, "alice", head="feat/x", merged=True)

@@ -32,7 +32,6 @@ from . import items
 from . import launcher
 from . import layout
 from . import lock
-from . import membership
 from . import privacy
 from . import provider
 from . import tracking
@@ -62,7 +61,6 @@ from .turn import run_check
 from .turn import run_passing
 from .worktree import BUILT_KEY
 from .worktree import MERGE_TASK
-from .worktree import NEW_BRANCH
 from .worktree import NO_PEERS
 from .worktree import PEERS_KEY
 from .worktree import Plan
@@ -75,6 +73,7 @@ from .worktree import check_branch
 from .worktree import check_choice
 from .worktree import check_feature_folder
 from .worktree import check_folder
+from .worktree import check_going_on
 from .worktree import check_late
 from .worktree import check_moved
 from .worktree import check_peer
@@ -98,6 +97,7 @@ from .worktree import lasting_base
 from .worktree import live_record
 from .worktree import load
 from .worktree import merged_task
+from .worktree import merged_text
 from .worktree import on_branch
 from .worktree import on_target
 from .worktree import one_line
@@ -113,6 +113,7 @@ from .worktree import some
 from .worktree import take_peer
 from .worktree import task_commit
 from .worktree import task_fixes
+from .worktree import task_issue
 from .worktree import task_repo
 from .worktree import task_start
 from .worktree import tip_of
@@ -436,10 +437,11 @@ def start(
     if item is not None:
         if titled is not None:
             raise Failure(f"{typed} names an issue, which has its title; drop --title")
-        session, issue, branch = tracking.feature_issue(
+        held = tracking.feature_issue(
             ws, chosen[0], item[2], bare=item[1] is None and not repos, rerun=rerun
         )
-        found = session, issue
+        check_going_on(ws, chosen[0], held, "a feature worktree", rerun)
+        found, branch = held[:2], held[2]
     check_branch(branch, layout.path(ws, chosen[0]))
     check_folder(ws, branch)
     placed = [
@@ -875,14 +877,14 @@ def went(checkout: Path, rerun: str) -> str:
 def check_worktrees(ws: layout.Workspace, repo: str, feature: str, checkout: Path) -> None:
     check_feature_worktree(ws, repo, feature)
     if uncommitted_lines(checkout):
-        raise Failure(uncommitted(checkout, "task"))
+        raise uncommitted(checkout, "task")
 
 
 def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> None:
     check_feature_folder(ws, repo, feature, shlex.join([feature, "--repo", repo]))
     feature_at = layout.path(ws, repo, feature)
     if uncommitted_lines(feature_at):
-        raise Failure(uncommitted(feature_at, "feature"))
+        raise uncommitted(feature_at, "feature")
 
 
 class Writer:
@@ -1455,12 +1457,13 @@ def finish_steps(
 def check_line(
     ws: layout.Workspace, repo: str, feature: str, task: layout.Task, rerun: str
 ) -> None:
-    """Refuses a task that its issue has as blocked or cancelled now; an unread issue warns."""
+    """Refuses a task that its issue has as blocked or cancelled now, or whose feature ended;
+    an unread issue warns."""
     # tasks imports this module.
     from . import tasks
 
     try:
-        _, issue, _ = tracking.feature_issue(ws, repo, task.number, command=None)
+        _, issue, _ = task_issue(ws, task, rerun)
     except tracking.Unread as error:
         if error.host:
             print(
@@ -1665,12 +1668,10 @@ def check_at_work(
     opened: Sequence[int],
     rerun: str,
 ) -> list[int]:
-    """Refuses a push to a feature whose PR is ready, or merged with none open:
-    the push would make its deleted branch again.
+    """Refuses work on a feature whose PR is ready, or merged with none open:
+    a push would make its deleted branch again.
     opened: the numbers of the PRs open as the command began; refuses where none is open now.
-    A new branch may reuse a merged one's name: a merged PR is the feature's
-    where it was open then or belongs to the issue of task.
-    task: None for a merge, which knows only the first.
+    A new branch may reuse a merged one's name: a merged PR is the feature's where it was open then.
     Unread PRs warn. Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -1679,16 +1680,14 @@ def check_at_work(
         session = pulls_session(host, ws.root)
         found = session.head_pulls(own, feature)
         pulls = [pull for pull in found if session.trusted(own, pull.author)]
-        merged = [pull for pull in pulls if pull.state == "merged"]
-        issue = session.details(own, task.number) if merged and task else None
     except provider.HostError as error:
         warn_unread(feature, one_line(error))
         return list(opened)
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
-    for pull in [] if now else merged:
-        if pull.number in opened or (issue and membership.belongs(session, pull, issue)):
-            raise Failure(f"{pull.reference}, the PR of {feature}, merged; {NEW_BRANCH}")
+    for pull in [] if now else pulls:
+        if pull.state == "merged" and pull.number in opened:
+            raise Failure(merged_text(ws, repo, pull, task, f"`{rerun}`"))
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, closed meanwhile; "

@@ -523,10 +523,14 @@ class ExitTest(PilotCase):
 
     def test_epc_autopilot_prints_a_mismatch_its_epc_sync_names_once_and_exits(self) -> None:
         self.make("feat/x", 12, pull=13)
-        self.host.edit(REPO, 13, merged=True)
-        self.host.edit(REPO, 13, state="closed")
-        run = self.pilot(lambda: self.advance(fetch=False), polls=3)
-        mismatch = [line for line in run.lines if line.startswith("owner/repo#")]
+
+        def merged() -> None:
+            self.host.edit(REPO, 13, merged=True)
+            self.host.edit(REPO, 13, state="closed")
+            self.advance(fetch=False)
+
+        run = self.pilot(merged, polls=3)
+        mismatch = [line for line in run.lines if line.startswith("owner/repo#12 ")]
         self.assertEqual(run.status, 0)
         self.assertEqual(len(mismatch), 1, run.lines)
         self.assertEqual(run.ran()[0], "epc sync")
