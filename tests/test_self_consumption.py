@@ -95,7 +95,9 @@ class SelfConsumptionTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit")
         config = self.dir / "ws" / "epicycle.json"
-        config.write_text(json.dumps({**json.loads(config.read_text()), "version": "main"}))
+        config.write_text(
+            json.dumps({**json.loads(config.read_text()), "version": "main", "user": "alice"})
+        )
         copy_kit(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         write_harness(self.dir / "ws", self.kit / "bin" / "epc", self.env)

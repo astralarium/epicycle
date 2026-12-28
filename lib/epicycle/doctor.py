@@ -618,6 +618,51 @@ def show_change(change: provider.Change) -> None:
     print(style.color(style.render(f"  reaches {change.reach}", sys.stdout), style.DIM))
 
 
+def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
+    """The notices of a workspace that names no user, or one who is not core in a listed repo.
+    Trust is read as the agents' commands read it: the user's own token would make its login core.
+    A broken field or app is left to its own problem, an unread repo to its settings' notice."""
+    from epicycle import provider
+
+    try:
+        data = kit_config.read_object(workspace.root)
+    except Failure:
+        return []
+    if kit_config.user_problems(data):
+        return []
+    user, sessions, notices = data.get(kit_config.USER.name), {}, []
+    if user is None:
+        return [(style.NEEDS, kit_config.no_user(workspace.root))]
+    for repo, entry in workspace.repos.items():
+        if kit_config.repo_problems(repo, entry):
+            continue
+        host, name = provider.provider(kit_config.origin(entry))
+        if host is None or name is None:
+            continue
+        rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
+        try:
+            if host.name not in sessions:
+                sessions[host.name] = provider.session_of(host, workspace.root)
+            session = sessions[host.name]
+            session.repo(name)
+        except provider.HostError:
+            continue
+        try:
+            if not session.trusted(name, user):
+                notices.append(
+                    (
+                        style.NEEDS,
+                        f"{rel}: {user} cannot write to {name}, so agents act on no answer of {user} "
+                        f"there; give {user} write access, or correct `user` in the workspace's {CONFIG}",
+                    )
+                )
+        except provider.HostError as error:
+            notices.append(
+                (style.NOTE, f"{rel}: whether {user} can write to {name} is unread: {error}")
+            )
+    return notices
+
+
 def workspace_doctor(
     workspace: layout.Workspace, offer: bool = True
 ) -> tuple[list[str], list[tuple[str, str]]]:
@@ -690,6 +735,7 @@ def workspace_doctor(
         )
         for login in strangers
     ]
+    notices += user_lines(workspace)
     for org in organizations.values():
         found = org.judge(org.session)
         notices += judged_lines(org.login, found)

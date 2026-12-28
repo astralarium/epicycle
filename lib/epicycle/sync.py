@@ -781,7 +781,8 @@ def host_steps(
     ws: layout.Workspace, features: dict[str, list[str]], elsewhere: set[tuple[str, str]]
 ) -> list[str]:
     """Prints each mismatch of the features, a line opening with its item or branch,
-    sets each stale PR base again and moves the working files of closed items.
+    sets each stale PR base again, corrects the user's assignments
+    and moves the working files of closed items.
     `epc:` lines report the work done.
     elsewhere is check_features's.
     A refused token or a rate limit stops the token's further requests and is one failure,
@@ -803,7 +804,7 @@ def host_steps(
         found += tracking.check_features(ws, issues, features, elsewhere)
         found += set_stale_bases(ws, issues)
         sys.stdout.flush()
-        found += items.check_assignees(issues, sys.stdout)
+        found += items.correct_assignees(issues, sys.stdout)
         found += move_work_folders(ws, session)
         # The steps' failures that a refusal caused give way to its line,
         # one for each limit's end, which tokens can share.

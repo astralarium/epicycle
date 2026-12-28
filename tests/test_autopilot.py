@@ -356,6 +356,17 @@ class ExitTest(PilotCase):
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
 
+    def test_epc_autopilot_unassigns_the_user_with_one_sync_after_a_box_is_ticked(self) -> None:
+        text = "## Needs attention\n\n- [ ] Pick a name\n"
+        self.host.issue(REPO, 5, "alice", assignees=["alice"], body=text)
+        ticked = text.replace("[ ]", "[x]")
+        run = self.pilot(lambda: self.host.edit(REPO, 5, body=ticked, editor="alice"))
+        self.assertEqual(
+            (run.status, run.lines[0]), (0, "owner/repo#5 issue open: checked Pick a name")
+        )
+        self.assertEqual((run.ran(), len(run.lines)), (["epc sync"], 2), run.lines)
+        self.assertEqual(self.host.issues[REPO][5]["assignees"], [])
+
     def test_epc_autopilot_returns_a_ready_pr_whose_issue_closed_to_draft_once_and_leaves_the_fix(
         self,
     ) -> None:
@@ -676,7 +687,7 @@ class KeptTimeTest(PilotCase):
 
 
 class LinesTest(PilotCase):
-    MISMATCH = "owner/repo#5: assignees differ; run `epc issue needs owner/repo#5 --assign`"
+    MISMATCH = "owner/repo#5: its base merged; run `gh pr edit 5 -R owner/repo --base main`"
 
     def test_epc_autopilot_survives_a_step_line_it_cannot_split(self) -> None:
         self.advance(fetch=False)
@@ -822,6 +833,34 @@ class FailureTest(PilotCase):
         self.assertEqual(run.failed(), ["failed `epc sync`: epc: the host refused"])
         self.assertEqual(run.ran(), ["epc sync"])
         self.assertEqual(run.status, None)
+
+    def test_epc_autopilot_merges_beside_an_assignment_the_host_refuses_and_names_it_once(
+        self,
+    ) -> None:
+        self.host.no_access.add("alice")
+        self.host.issue(REPO, 5, "alice", body="## Needs attention\n\n- [ ] Pick a name\n")
+        bases = [self.advance()]
+        run = self.pilot(lambda: bases.append(self.advance(fetch=False)))
+        self.assertEqual((run.status, len(run.failed())), (None, 1), run.lines)
+        self.assertIn(f"{REPO}#5", run.failed()[0])
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/x"] * 2)
+        self.assertTrue(all(self.contains("feat/x", base) for base in bases))
+
+    def test_epc_autopilot_merges_into_one_feature_beside_the_failed_merge_into_another(
+        self,
+    ) -> None:
+        self.make("feat/y", 14, pull=15)
+        base = self.advance()
+        epc = self.stub_epc(
+            'case "$*" in *feat/x) echo "epc: refused" >&2; exit 1;; esac\n'
+            f'exec {sys.executable} -B {ROOT / "bin" / "epc"} "$@"'
+        )
+        run = self.pilot(epc=epc)
+        self.assertEqual(
+            run.failed(), ["failed `epc feature merge --clean-only feat/x`: epc: refused"]
+        )
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/y"])
+        self.assertTrue(self.contains("feat/y", base))
 
 
 class StateTest(PilotCase):
@@ -1238,18 +1277,12 @@ class WaitingTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.merge_first()
         self.epc("sync")
-        self.host.edit(REPO, 14, assignees=["alice"])
-        for write, path in (
-            ("the unassignment", f"/repos/{REPO}/issues/14/assignees"),
-            ("the mark", "/graphql"),
-        ):
-            with self.subTest(write):
-                self.host.refuse(path)
-                self.assertEqual(self.epc("pr", "ready", "15", ok=False).returncode, 1)
-                self.host.refuse(path, None)
-                self.assertTrue(self.draft())
-                self.assertIn("- Ready once #13 merges", self.waiting_body())
-                self.assertIn("epc pr ready 15", self.commands())
+        self.host.refuse("/graphql")
+        self.assertEqual(self.epc("pr", "ready", "15", ok=False).returncode, 1)
+        self.host.refuse("/graphql", None)
+        self.assertTrue(self.draft())
+        self.assertIn("- Ready once #13 merges", self.waiting_body())
+        self.assertIn("epc pr ready 15", self.commands())
 
     def test_epc_pr_ready_after_the_awaited_merge_refuses_until_epc_sync_sets_the_base_again(
         self,

@@ -115,7 +115,10 @@ and the repo keeps its own conventions.
 Each clone's git config names the kit's hooks, which its checkouts share.
 `pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
-`agent` of the workspace's `epicycle.json` names the agents' one identity:
+`user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
+`epc` assigns issues to it and requests its review.
+It gives no trust, and names another login than `agent.account`.
+`agent` of the same file names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
 or `account`, the GitHub login of a machine account.
 With an `account` the workspace uses no app.

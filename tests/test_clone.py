@@ -166,7 +166,7 @@ class CloneTest(CloneCase):
 
     def test_epc_clone_builds_a_set_up_workspace(self) -> None:
         remote = self.configured()
-        self.clone(remote)
+        made = self.clone(remote).stdout
         ws = self.outside / "app"
         main = ws / "main" / "app"
         with self.subTest("the primary checkout sits under the repo's name"):
@@ -186,6 +186,14 @@ class CloneTest(CloneCase):
             before = snapshot(ws)
             self.clone(remote)
             self.assertEqual(snapshot(ws), before)
+        with self.subTest("a clone names the user field and its file while the field is missing"):
+            data, path = self.config(ws), ws.resolve() / "epicycle.json"
+            path.write_text(json.dumps({**data, "user": "alice"}))
+            named = self.clone(remote).stdout
+            for said, count in ((made, 1), (named, 0)):
+                lines = [line for line in said.splitlines() if '"user": ' in line]
+                self.assertEqual(len(lines), count, said)
+                self.assertTrue(all(str(path) in line for line in lines), said)
         with self.subTest("a clone names the setup command ahead of the command's output"):
             (main / "epicycle.json").unlink()
             data = self.config(ws)

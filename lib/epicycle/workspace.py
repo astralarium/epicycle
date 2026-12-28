@@ -215,6 +215,8 @@ def finish(root: str | Path) -> int:
     then runs each present primary's setup and makes origin gh's default repo;
     a failing setup raises Failure once every setup has run."""
     workspace = config.load_workspace(Path(root).resolve())
+    if config.read_object(workspace.root).get(config.USER.name) is None:
+        print(f"epc: {config.no_user(workspace.root)}")
     primaries = {
         repo: layout.path(workspace, repo)
         for repo in workspace.repos

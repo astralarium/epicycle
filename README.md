@@ -40,6 +40,8 @@ Use `epc setup` to set up this folder
 The agent takes the steps and tells you each one that is yours.
 
 The folder becomes a workspace.
+Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
+`epc` assigns you what needs you and requests your review.
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
@@ -65,6 +67,8 @@ Fix the typo on the login page
 
 - A plan becomes issues, each a feature with its decisions and tasks.
 - Agents implement, check and review one task at a time, on a draft pull request.
+- The issues assigned to you are what needs you,
+  and the ready pull requests are what you can merge.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
