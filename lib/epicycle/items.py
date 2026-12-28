@@ -520,14 +520,14 @@ def needs(
             if left:
                 return 0
             if user is None:
-                print(f"{details.reference} left assignment alone: {config.NO_USER}", file=out)
+                print(f"{details.reference} left assignment alone: {session.no_user()}", file=out)
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
         else:
             user = session.user
             if user is None:
-                raise Failure(config.NO_USER)
+                raise Failure(session.no_user())
             written = session.edit_body(
                 repo, number, Edit(details.reference, body.put_need, name, text)
             )
@@ -1138,7 +1138,9 @@ def ready(
         session.edit_body(repo, issue.number, Edit(issue.reference, settled, again))
         user = session.user
         if user is None:
-            print(f"{details.reference} left the review request alone: {config.NO_USER}", file=out)
+            print(
+                f"{details.reference} left the review request alone: {session.no_user()}", file=out
+            )
         try:
             # The user merges on the mark alone, so it follows each write that can refuse.
             unprefixed = session.ready(repo, number, details.sha)
@@ -1264,7 +1266,9 @@ def draft(
             return 0
         user = session.user
         if user is None:
-            print(f"{details.reference} left the review request alone: {config.NO_USER}", file=out)
+            print(
+                f"{details.reference} left the review request alone: {session.no_user()}", file=out
+            )
         elif user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
             # GitHub refuses to withdraw a review request
             # where the PR also asks a team that the app cannot see.
@@ -1299,14 +1303,19 @@ def wrong_assignee(
     session: provider.Session, issue: provider.Details
 ) -> Literal["assign", "unassign"] | None:
     """What epc sync does with the user's assignment to issue, by its Needs attention:
-    assigns the user where an item is unchecked and nobody is assigned,
+    assigns the user where an item is unchecked, nobody is assigned
+    and no Owner line names another orchestrator, whose own user the item is for;
     unassigns them where none is unchecked."""
+    from epicycle import tracking
+
     user, pending = session.user, body.pending(issue.body)
     if issue.state != "open" or user is None or pending is None:
         return None
     wrong = not issue.assignees if pending else assigned(issue, user)
+    if not wrong or (pending and tracking.other_owner(session, issue.body) is not None):
+        return None
     # The author's trust comes last, since it can take a request.
-    if not wrong or not session.trusted(issue.repo, issue.author):
+    if not session.trusted(issue.repo, issue.author):
         return None
     return "assign" if pending else "unassign"
 
@@ -1318,7 +1327,7 @@ def correct_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list
     session = issues.session
     user = session.user
     if user is None:
-        print(f"epc: left assignments as they are: {config.NO_USER}", file=out, flush=True)
+        print(f"epc: left assignments as they are: {session.no_user()}", file=out, flush=True)
         return []
     failed = []
     for repo in issues.repos:
@@ -1345,6 +1354,8 @@ def correct_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list
                     f"{issue.reference}: the assignment of {user} stays wrong: {error}; "
                     "run `epc sync` again"
                 )
+                if isinstance(error, provider.NotAssigned):
+                    break
                 continue
             print(f"epc: {done}", file=out, flush=True)
     return failed

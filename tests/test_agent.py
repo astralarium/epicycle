@@ -1021,6 +1021,22 @@ class EnvTest(AgentCase):
         )
         self.assertEqual(self.agent_env(self.scratch), ["export EPICYCLE_AGENT=1"])
 
+    def test_epc_agent_env_keeps_the_workspaces_shim_on_path_where_its_config_cannot_be_read(
+        self,
+    ) -> None:
+        ws = self.workspace("one").resolve()
+        checkout = ws / "main" / "one"
+        for folder in (ws, checkout):
+            (folder / ".claude" / "shims").mkdir(parents=True)
+            (folder / ".claude" / "shims" / "gh").touch()
+        (checkout / ".git").mkdir()
+        (ws / "epicycle.json").write_text("{")
+        for cwd in (ws, checkout):
+            with self.subTest(cwd.name):
+                self.assertIn(
+                    f'export PATH={ws / ".claude" / "shims"}:"$PATH"', self.agent_env(cwd)
+                )
+
 
 class LocalTest(unittest.TestCase):
     def test_local_holds_for_a_gh_command_that_acts_on_no_repo(self) -> None:

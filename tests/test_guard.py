@@ -37,8 +37,7 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if k == "EPICYCLE_INDEX"
-    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -338,8 +337,8 @@ ALLOWED = [
     "git diff main -- .epicycle/hooks",
     "echo x > notes.md 2>&1",
     "echo git stash",
-    "cat .epicycle/v0.1.0/bin/epc .claude/settings.json .codex/hooks.json",
-    "cd build/scratch && git rm -q .epicycle/v0.1.0/bin/epc",
+    "cat .epicycle/kit/bin/epc .claude/settings.json .codex/hooks.json",
+    "cd build/scratch && git rm -q .epicycle/kit/bin/epc",
     # main: the remote's ruleset decides
     "git push origin main",
     "git push origin HEAD:refs/heads/main",

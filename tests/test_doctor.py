@@ -14,16 +14,14 @@ from unittest import mock
 
 import hoststub
 import test_epicycle
-from test_clone import snapshot
 from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import KitTest
 from test_epicycle import block
 from test_epicycle import git
 from test_epicycle import git_reporting
-from test_epicycle import merge_update
+from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import update_worktree
 from test_epicycle import with_block
 from test_settings import REPO
 from test_settings import HostCase
@@ -32,8 +30,6 @@ from test_settings import on_terminal
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import sync  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
 
@@ -64,19 +60,19 @@ class DoctorTest(KitTest):
     ) -> None:
         path = self.consumer()
         ws = path.parent.parent
-        self.epc(update_worktree(path), "update", "v0.10.0")
-        merge_update(path)
+        (ws / ".gitignore").unlink()
+        (ws / ".gitignore").symlink_to("main/consumer/.gitignore")
         (path / "CLAUDE.md").unlink()
         data = json.loads((path / "epicycle.json").read_text())
         del data["check"]
         (path / "epicycle.json").write_text(json.dumps(data))
-        command = [str(EPC), "doctor"]
+        command = [str(release_epc(test_epicycle.TMP, self.release)), "doctor"]
         env = dict(self.env, TERM="xterm", NO_COLOR="")
 
         status, shown, _ = on_terminal(command, ws, env, merged=True)
         self.assertEqual(status, 1, shown)
         self.assertIn("\033[31m✗\033[0m CLAUDE.md is missing", shown)
-        self.assertIn("\n  pins v0.10.0", shown)
+        self.assertIn("\n  the harness: .gitignore is a link", shown)
         self.assertIn("\033[33m!\033[0m main/consumer: consumer has no check", shown)
         _, uncolored, _ = on_terminal(command, ws, dict(env, NO_COLOR="1"), merged=True)
         self.assertNotIn("\033", uncolored)
@@ -105,7 +101,7 @@ class DoctorTest(KitTest):
         self.epc(outside, "clone", remote, "--dir", "cloned")
         result = self.epc(outside / "cloned", "doctor")
         self.assertEqual(result.stderr, "")
-        self.assertIn("epc doctor: ok: v0.9.0", result.stdout)
+        self.assertIn("epc doctor: ok: kit v0.9.0", result.stdout)
 
     def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
         self,
@@ -191,67 +187,6 @@ class DoctorTest(KitTest):
             result.stderr,
         )
 
-    def test_epc_doctor_names_a_repo_pinned_at_another_release_than_the_workspace_and_where_to_update(
-        self,
-    ) -> None:
-        ahead = self.consumer(ws="ahead")
-        self.epc(update_worktree(ahead), "update", "v0.10.0")
-        merge_update(ahead)
-        behind = self.consumer(ws="behind", workspace_pin="v0.10.0")
-        for path, pins, where in (
-            (ahead, ("v0.10.0", "v0.9.0"), str(ahead.parent.parent.resolve())),
-            (behind, ("v0.9.0", "v0.10.0"), "a task worktree of consumer"),
-        ):
-            with self.subTest(ws=path.parent.parent.name):
-                out = self.epc(path.parent.parent, "doctor").stdout
-                (line,) = [line for line in out.splitlines() if "note: main/consumer: pins" in line]
-                self.assertRegex(line, rf"{pins[0]}\b.*{pins[1]}\b")
-                self.assertTrue(line.endswith(f"`epc update v0.10.0` in {where}"), line)
-
-    def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(
-        self,
-    ) -> None:
-        path = self.consumer()
-        for rel in ("odd/place", ".wts/dot"):
-            worktree = path.parent.parent / rel
-            git(
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                f"feat/{worktree.name}",
-                worktree,
-                cwd=path,
-            )
-        self.epc(path.parent.parent / "odd" / "place", "update", "v0.10.0")
-        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
-        self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
-
-    def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(
-        self,
-    ) -> None:
-        path = self.consumer()
-        task = self.task(path)
-        self.epc(task, "update", "v0.10.0")
-        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
-        self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
-        git("worktree", "remove", "--force", task, cwd=path)
-        result = self.epc(path.parent.parent, "doctor")
-        self.assertIn(
-            "epc doctor: note: .epicycle/v0.10.0 is a version folder no checkout and not the workspace pins",
-            result.stdout,
-        )
-        self.assertNotIn(".epicycle/v0.9.0", result.stdout)
-
-    def test_epc_doctor_fix_deletes_an_unpinned_version_folder_and_keeps_a_task_worktrees(
-        self,
-    ) -> None:
-        path = self.consumer()
-        self.epc(self.task(path), "update", "v0.10.0")
-        (path.parent.parent / ".epicycle" / "v0.8.0").mkdir()
-        self.epc(path.parent.parent, "doctor", "--fix", ok=None)
-        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
-
     def test_epc_doctor_fix_writes_a_missing_harness_file_and_then_prints_doctors_report(
         self,
     ) -> None:
@@ -263,28 +198,18 @@ class DoctorTest(KitTest):
         self.assertTrue(link.is_symlink())
         self.assertEqual(result.stderr, "")
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[-1], "epc doctor: ok: v0.9.0")
+        self.assertEqual(lines[-1], "epc doctor: ok: kit v0.9.0")
         self.assertIn(".claude/skills", "\n".join(lines[:-1]))
 
+    @unittest.skipIf(os.geteuid() == 0, "root writes any file")
     def test_epc_doctor_fix_reports_a_failed_local_fix_and_exits_1(self) -> None:
-        path = self.consumer()
-        ws = path.parent.parent
-        feature = ws / "feat/x" / "consumer"
-        git(
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/x",
-            feature,
-            cwd=path,
-        )
-        (feature / "epicycle.json").write_text("{ broken")
-        (ws / ".epicycle" / "v0.8.0").mkdir()
+        ws = self.consumer().parent.parent
+        agents = ws / "AGENTS.md"
+        agents.write_text("mine\n")
+        agents.chmod(0o444)
         result = self.epc(ws, "doctor", "--fix", ok=False)
         self.assertEqual(result.returncode, 1)
-        self.assertIn(str(feature / "epicycle.json"), result.stderr)
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
+        self.assertIn(f"`chmod u+w {agents.resolve()}`", result.stderr)
 
     def test_epc_doctor_fix_of_a_config_epc_sync_refuses_changes_nothing_and_names_the_field(
         self,
@@ -293,21 +218,24 @@ class DoctorTest(KitTest):
         ws = path.parent.parent
         config = ws / "epicycle.json"
         held = json.loads(config.read_text())
-        (ws / ".epicycle" / "v0.8.0").mkdir()
         (ws / ".claude" / "skills" / "skill-one").unlink()
         entry = dict(held["repos"]["consumer"], check=3)
         for case, data, field, command in (
             ("check", dict(held, repos={"consumer": entry}), "check", ("doctor", "--fix")),
-            ("version --fix", dict(held, version=7), "version", ("doctor", "--fix")),
+            (
+                "version --fix",
+                dict(held, version=7),
+                "version .*delete the field",
+                ("doctor", "--fix"),
+            ),
             ("entry", dict(held, repos={"consumer": 3}), "consumer", ("doctor", "--fix")),
-            ("version list", dict(held, version=["v0.9.0"]), "version", ("doctor",)),
+            ("version", dict(held, version="v0.9.0"), "version .*delete the field", ("doctor",)),
         ):
             with self.subTest(case=case):
                 config.write_text(json.dumps(data))
                 result = self.epc(ws, *command, ok=False)
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertRegex(result.stderr, rf"(?m)^epc doctor: failed: .*{field}")
-                self.assertTrue((ws / ".epicycle" / "v0.8.0").is_dir())
                 self.assertFalse((ws / ".claude" / "skills" / "skill-one").is_symlink())
 
     def test_epc_doctor_fix_refuses_a_git_below_the_floor(self) -> None:
@@ -318,19 +246,6 @@ class DoctorTest(KitTest):
             (result.returncode, result.stderr),
             (1, "epc doctor: failed: needs git 2.54 or later; found git 2.53.0\n"),
         )
-
-    def test_a_version_folder_naming_no_release_a_link_or_holding_git_is_not_unused(
-        self,
-    ) -> None:
-        ws = self.dir / "versions"
-        folder = ws / ".epicycle"
-        for name in ("v0.9.0", "v0.10.0", "notes", "v0.11.0/.git", "v0.12.0"):
-            (folder / name).mkdir(parents=True)
-        (folder / "v0.12.0" / ".git").write_text("gitdir: elsewhere\n")
-        (self.dir / "kept").mkdir()
-        (folder / "v0.13.0").symlink_to(self.dir / "kept")
-        found = sync.unused_versions(layout.Workspace(ws, {}, "v0.9.0"))
-        self.assertEqual(found, ([folder / "v0.10.0"], []))
 
     def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(
         self,
@@ -397,20 +312,19 @@ class DoctorTest(KitTest):
             for name in ("app", "lib")
         }
         ws.mkdir()
-        (ws / "epicycle.json").write_text(
-            json.dumps({"repos": repos, "version": "v0.9.0"}, indent=2) + "\n"
-        )
+        (ws / "epicycle.json").write_text(json.dumps({"repos": repos}, indent=2) + "\n")
         app, lib = ws / "main" / "app", ws / "main" / "lib"
         for repo in (app, lib):
             run("git", "init", "-q", "-b", "main", repo, cwd=self.dir)
             hooks.write_entries(repo)
         shutil.copytree(test_epicycle.FIXTURES / "consumers" / "consumer", app, dirs_exist_ok=True)
         test_epicycle.commit(app, "chore: start")
-        self.epc(app, "install", "v0.9.0")
+        self.epc(test_epicycle.update_worktree(app), "install")
+        test_epicycle.merge_update(app)
         (lib / "README.md").write_text("# lib\n")
         test_epicycle.commit(lib, "chore: start")
         git("config", "core.hooksPath", ".husky", cwd=lib)
-        self.epc(ws, "install")
+        self.harness(app)
         result = self.epc(ws, "doctor")
         self.assertEqual(result.stderr, "")
 
@@ -524,24 +438,6 @@ class DoctorTest(KitTest):
         )
         self.assertNotIn("CLAUDE.md is missing", result.stderr)
 
-    def test_epc_doctor_names_each_missing_version_folder_and_its_fix_alone_fetches_them(
-        self,
-    ) -> None:
-        path = self.consumer()
-        ws = path.parent.parent
-        shutil.rmtree(ws / ".epicycle")
-        before = snapshot(ws)
-        result = self.epc(path, "doctor", ok=False)
-        folder = (ws / ".epicycle" / "v0.9.0").resolve()
-        named = [line for line in result.stderr.splitlines() if str(folder) in line]
-        self.assertEqual(len(named), 2, result.stderr)
-        self.assertIn("main/consumer: ", named[1])
-        for line in named:
-            self.assertIn("`epc sync`", line)
-        self.assertEqual(snapshot(ws), before)
-        self.epc(path, "doctor", "--fix")
-        self.assertEqual(self.versions(path), ["v0.9.0"])
-
     def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(
         self,
     ) -> None:
@@ -557,7 +453,7 @@ class DoctorTest(KitTest):
                 result = self.epc(cwd, "doctor", ok=False)
                 self.assertEqual((result.stdout, result.stderr), (at_root.stdout, at_root.stderr))
 
-    def test_epc_doctor_passes_while_a_task_worktrees_marked_block_differs_from_its_pinned_versions(
+    def test_epc_doctor_passes_while_a_task_worktrees_marked_block_differs_from_the_kits(
         self,
     ) -> None:
         path = self.consumer()
@@ -589,10 +485,15 @@ class DoctorTest(KitTest):
 
 
 class UserTest(HostCase):
-    def test_epc_doctor_names_a_missing_user_and_one_a_repo_does_not_assign(self) -> None:
+    def test_epc_doctor_names_a_missing_user_and_one_who_cannot_write_to_a_repo(self) -> None:
         path = self.ws / "epicycle.json"
         data = json.loads(path.read_text())
         self.host.permission(REPO, "alice", "write")
+        self.host.permission(REPO, "erin", "triage")
+        # The user's own token gives no trust beside the agents' app.
+        self.host.login = "erin"
+        self.host.app(installed=True)
+        self.env.update(self.host.app_env())
         for user, words in (
             (None, ('"user": ', "epicycle.json")),
             ("erin", ("main/consumer: ", "erin", REPO, "`user`", "epicycle.json")),

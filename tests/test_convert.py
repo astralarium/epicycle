@@ -23,12 +23,8 @@ from typing import NoReturn
 from unittest import mock
 
 from test_clone import SETUP
-from test_clone import STUB
-from test_clone import other_release
-from test_clone import release_kit
 from test_clone import snapshot
 from test_epicycle import ENV
-from test_epicycle import EPC as CHECKOUT_EPC
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import release_epc
@@ -43,24 +39,31 @@ from epicycle.convert import Plan  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
-HARNESS = [".claude", ".codex", ".gitignore", ".ignore", ".vscode", "AGENTS.md", "CLAUDE.md"]
+HARNESS = [
+    ".agents",
+    ".claude",
+    ".codex",
+    ".gitignore",
+    ".ignore",
+    ".vscode",
+    "AGENTS.md",
+    "CLAUDE.md",
+]
 
 # What snapshot returns, and the same with a mtime left out.
 Snapshot = dict[str, tuple[str | bytes | None, int, int]]
 Unstamped = dict[str, tuple[str | bytes | None, int, int | None]]
 
 
-# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
+# setUpModule's folder, and release_epc's epc.
 TMP: Path
-INDEX: Path
 EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC
+    global TMP, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-convert-test.")).resolve()
-    INDEX = release_kit(TMP)
-    EPC = release_epc(TMP / "kit")
+    EPC = release_epc(TMP)
 
 
 def tearDownModule() -> None:
@@ -99,16 +102,14 @@ class ConvertTest(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.outside = self.dir / "outside"
         self.outside.mkdir()
-        # A Plan made in this process pins the release too, and takes it from the test's index.
-        releases = {name: self.env[name] for name in ("EPICYCLE_CACHE", "EPICYCLE_INDEX")}
+        # A Plan made in this process runs as the release too.
         for patch in (
             mock.patch.object(launcher, "KIT", EPC.parent.parent),
-            mock.patch.dict(os.environ, releases),
+            mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -137,10 +138,10 @@ class ConvertTest(unittest.TestCase):
         run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
         return remote
 
-    def pinned(self, name: str = "app") -> Path:
+    def configured(self, name: str = "app") -> Path:
         return self.remote(
             {
-                "version": "v0.10.0",
+                "minimum_version": "v0.10.0",
                 "check": "true",
                 "checkout": {"setup": SETUP},
             },
@@ -199,7 +200,7 @@ class ConvertTest(unittest.TestCase):
         return checkout / git("rev-parse", "--git-common-dir", cwd=checkout) / "hooks"
 
     def test_epc_convert_called_from_a_subfolder_converts_the_checkout_holding_it(self) -> None:
-        remote = self.pinned()
+        remote = self.configured()
         app = self.checkout(remote, self.outside / "app")
         self.convert(cwd=app / "src")
         main = app / "main" / "app"
@@ -213,16 +214,14 @@ class ConvertTest(unittest.TestCase):
             self.config(app),
             {
                 "repos": {"app": {"remotes": {"origin": str(remote)}}},
-                "version": "v0.10.0",
             },
         )
-        self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.10.0"])
         self.assertEqual(self.log.read_text(), f"setup {main}\n")
 
     def test_epc_convert_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(
         self,
     ) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
+        app = self.checkout(self.configured(), self.outside / "app")
         git("remote", "add", "upstream", "https://example.invalid/upstream.git", cwd=app)
         self.convert(cwd=app)
         main = app / "main" / "app"
@@ -282,12 +281,15 @@ class ConvertTest(unittest.TestCase):
             out,
         )
 
-    def test_epc_convert_refuses_a_pin_that_cannot_run_before_anything_moves(self) -> None:
-        config = {"version": "v0.8.0", "check": "true"}
+    def test_epc_convert_refuses_a_checkout_that_needs_a_newer_epc_before_anything_moves(
+        self,
+    ) -> None:
+        config = {"minimum_version": "v0.11.0", "other": 1}
         app = self.checkout(self.remote(config), self.outside / "app")
         before = snapshot(self.outside)
         stderr = self.refused(cwd=app)
-        self.assertRegex(stderr, r"^epc convert: .* has no release v0\.8\.0")
+        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
+        self.assertNotIn("other", stderr)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_beside_a_folder_it_cannot_write_refuses_naming_it_before_anything_moves(
@@ -295,16 +297,12 @@ class ConvertTest(unittest.TestCase):
     ) -> None:
         folder = self.outside / "locked"
         folder.mkdir()
-        app = self.checkout(self.pinned(), folder / "app")
+        app = self.checkout(self.configured(), folder / "app")
         before = snapshot(self.outside)
         writable = self.unwritable(folder)
         stderr = self.refused(cwd=app)
-        self.assertTrue(
-            stderr.startswith(
-                f"epc convert: cannot place the version folder of v0.10.0 beside {app}, "
-                "and moved nothing: "
-            ),
-            stderr,
+        self.assertRegex(
+            stderr, rf"\Aepc convert: cannot move the checkouts, and moved none: .*{folder}.*\n\Z"
         )
         writable()
         self.assertEqual(snapshot(self.outside), before)
@@ -312,7 +310,7 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_turns_a_folder_of_checkouts_into_a_several_repo_workspace(self) -> None:
         folder = self.outside / "project"
         folder.mkdir()
-        app_remote, lib_remote = self.pinned(), self.pinned(name="lib")
+        app_remote, lib_remote = self.configured(), self.configured(name="lib")
         self.checkout(app_remote, folder / "app")
         self.checkout(lib_remote, folder / "lib")
         (folder / "notes.txt").write_text("notes\n")
@@ -340,7 +338,7 @@ class ConvertTest(unittest.TestCase):
         self,
     ) -> None:
         folder = self.outside / "project"
-        main = self.checkout(self.remote(files={"lib/notes.txt": STUB}), folder / "main")
+        main = self.checkout(self.remote(files={"lib/notes.txt": Path(__file__)}), folder / "main")
         self.checkout(self.remote(name="lib"), folder / "lib")
         self.convert("project", cwd=self.outside)
         self.assertEqual(sorted(p.name for p in main.iterdir()), ["lib", "main"])
@@ -1027,7 +1025,7 @@ class ConvertTest(unittest.TestCase):
         self,
     ) -> None:
         folder = self.outside / "project"
-        app_remote, lib_remote = self.pinned(), self.pinned(name="lib")
+        app_remote, lib_remote = self.configured(), self.configured(name="lib")
         self.checkout(app_remote, folder / "app")
         self.checkout(lib_remote, folder / "lib")
         other = self.checkout(self.remote(name="other"), folder / "other")
@@ -1050,9 +1048,9 @@ class ConvertTest(unittest.TestCase):
         )
 
     def test_epc_convert_dir_at_an_existing_workspace_adds_the_checkouts_to_it(self) -> None:
-        ws = self.checkout(self.pinned(), self.outside / "ws")
+        ws = self.checkout(self.configured(), self.outside / "ws")
         self.convert(cwd=ws)
-        lib_remote = self.pinned(name="lib")
+        lib_remote = self.configured(name="lib")
         lib = self.checkout(lib_remote, self.outside / "elsewhere" / "lib")
         (lib / "work.txt").write_text("uncommitted\n")
         out = self.convert(str(lib), "--dir", "ws", cwd=self.outside).stdout
@@ -1066,7 +1064,6 @@ class ConvertTest(unittest.TestCase):
                     "app": {"remotes": {"origin": str(self.dir / "app.git")}},
                     "lib": {"remotes": {"origin": str(lib_remote)}},
                 },
-                "version": "v0.10.0",
             },
         )
         self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
@@ -1075,9 +1072,9 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_refused_by_the_workspaces_config_or_lock_moves_no_checkout(self) -> None:
-        ws = self.checkout(self.pinned(), self.outside / "ws")
+        ws = self.checkout(self.configured(), self.outside / "ws")
         self.convert(cwd=ws)
-        lib_remote = self.pinned(name="lib")
+        lib_remote = self.configured(name="lib")
         lib = self.checkout(lib_remote, self.outside / "elsewhere" / "lib")
         before, held = snapshot(lib), self.config(ws)
         listed = json.loads(json.dumps(held))
@@ -1121,9 +1118,9 @@ class ConvertTest(unittest.TestCase):
         self,
     ) -> None:
         ws = self.outside / "ws"
-        lib = self.checkout(self.pinned(name="lib"), self.outside / "elsewhere" / "lib")
+        lib = self.checkout(self.configured(name="lib"), self.outside / "elsewhere" / "lib")
         before = snapshot(lib)
-        theirs = json.dumps({"repos": {}, "version": "v0.10.0"})
+        theirs = json.dumps({"repos": {}})
 
         def made() -> None:
             ws.mkdir()
@@ -1147,7 +1144,7 @@ class ConvertTest(unittest.TestCase):
         self,
     ) -> None:
         folder = self.outside / "project"
-        app = self.checkout(self.pinned(), folder / "app")
+        app = self.checkout(self.configured(), folder / "app")
         lib = self.checkout(self.remote(name="lib"), folder / "lib")
         beside = self.outside / "lib-feature"
         git(
@@ -1169,7 +1166,6 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"epc: {folder} becomes the workspace\n", out)
         self.assertIn(f"epc: move {app} to {folder / 'main' / 'app'}\n", out)
         self.assertIn(f"epc: move {lib} to {folder / 'main' / 'lib'}\n", out)
-        self.assertIn("epc: pin the workspace at v0.10.0\n", out)
         self.assertIn(
             f"epc: refused: the worktree {beside} is locked (on a drive); wait until its holder ends, "
             f"or the user unlocks it with `git -C {lib} worktree unlock {beside}`; then convert\n",
@@ -1191,7 +1187,6 @@ class ConvertTest(unittest.TestCase):
         out = self.convert(
             "--dry-run",
             cwd=app,
-            env=dict(self.env, EPICYCLE_INDEX=(self.dir / "absent.json").as_uri()),
         ).stdout
         self.assertIn(f"epc: move {app} to {app / 'main' / 'app'}\n", out)
         self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
@@ -1255,7 +1250,7 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_dry_run_of_a_checkout_without_an_origin_names_that_refusal_alone(
         self,
     ) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
+        app = self.checkout(self.configured(), self.outside / "app")
         git("remote", "remove", "origin", cwd=app)
         result = self.run_convert("--dry-run", cwd=app)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -1684,84 +1679,24 @@ class ConvertTest(unittest.TestCase):
             },
         )
 
-    def test_epc_convert_of_a_checkout_holding_bin_epc_and_no_version_pins_the_running_release(
-        self,
-    ) -> None:
-        remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
-        kit = self.checkout(remote, self.outside / "kit")
-        self.convert(cwd=kit)
-        self.assertEqual(
-            {k: v for k, v in self.config(kit).items() if k != "repos"},
-            {"version": "v0.10.0"},
-        )
-
-    def test_the_release_that_a_repo_or_its_workspace_pins_runs_epc_convert_with_its_arguments(
-        self,
-    ) -> None:
-        self.convert(cwd=self.checkout(self.pinned(), self.outside / "ws"))
-        path = self.outside / "ws" / "epicycle.json"
-        path.write_text(json.dumps({**json.loads(path.read_text()), "version": "v0.9.0", "x": 1}))
-        older = self.remote({"version": "v0.9.0", "other": 1}, name="older")
-        alone = self.checkout(older, self.outside / "alone")
-        join = self.checkout(self.remote(name="plain"), self.outside / "join")
-        before = snapshot(self.outside)
-        for args, cwd in (
-            ((), alone),
-            (("--worktrees", "--dry-run"), alone),
-            ((str(join), "--dir", "ws"), self.outside),
-            ((), self.outside / "ws"),
-        ):
-            for epc in (EPC, CHECKOUT_EPC):
-                with self.subTest(args=args, cwd=cwd.name, epc=epc):
-                    result = run(epc, "convert", *args, cwd=cwd, env=self.env)
-                    said = " ".join(("v0.9.0 convert", *args))
-                    self.assertEqual((result.stdout, result.stderr), (f"{said}\n", ""))
-                    self.assertEqual(snapshot(self.outside), before)
-
-    def test_epc_convert_leaves_the_workspace_of_the_release_that_is_pinned(self) -> None:
-        self.env["EPICYCLE_INDEX"] = (self.dir / "absent.json").as_uri()
-        for version in ("v0.9.5", "v0.11.0"):
-            other_release(EPC, self.dir / "cache", version)
-            remote = self.remote({"version": version, "other": 1}, name=version)
-            ws = self.checkout(remote, self.outside / version)
-            with self.subTest(version):
-                self.convert(cwd=ws)
-                self.assertEqual(self.config(ws)["version"], version)
-                self.assertIn(f"Written by {version}.", (ws / "AGENTS.md").read_text())
-            with self.subTest(version, into="the workspace"):
-                config = {**self.config(ws), "other": "x"}
-                (ws / "epicycle.json").write_text(json.dumps(config))
-                name = f"plain-{version}"
-                joining = self.checkout(self.remote(name=name), self.outside / name)
-                self.convert(joining, "--dir", ws, cwd=self.outside)
-                self.assertEqual(sorted(self.config(ws)["repos"]), sorted([name, version]))
-                self.assertIn(f"Written by {version}.", (ws / "AGENTS.md").read_text())
-
-    def test_epc_convert_by_a_pin_of_a_release_nobody_has_changes_nothing_and_names_the_fix(
-        self,
-    ) -> None:
-        lost = self.checkout(self.remote({"version": "v0.7.0"}), self.outside / "lost")
-        before = snapshot(self.outside)
-        said = self.refused(cwd=lost)
-        self.assertRegex(said, r"\Aepc convert: [^\n]*v0\.7\.0[^\n]*`version`[^\n]* app [^\n]*\n\Z")
-        self.assertEqual(snapshot(self.outside), before)
-
-    def test_a_checkout_whose_newer_release_reads_its_config_joins_no_older_workspace(self) -> None:
-        ws = self.checkout(self.pinned(), self.outside / "ws")
+    def test_a_checkout_that_needs_a_newer_epc_joins_no_workspace(self) -> None:
+        ws = self.checkout(self.configured(), self.outside / "ws")
         self.convert(cwd=ws)
-        ahead = self.remote({"version": "v0.11.0", "other": 1}, name="ahead")
+        ahead = self.remote({"minimum_version": "v0.11.0", "other": 1}, name="ahead")
         joining = self.checkout(ahead, self.outside / "joining")
         before = snapshot(self.outside)
         said = self.refused(joining, "--dir", ws, cwd=self.outside)
-        self.assertIn(f"run `epc update v0.11.0` in {ws}, then convert", said)
+        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_a_workspace_that_holds_a_repo_of_an_unread_newer_release_takes_no_checkout(
+    def test_a_workspace_that_holds_a_repo_that_needs_a_newer_epc_takes_no_checkout(
         self,
     ) -> None:
-        ws = self.checkout(self.pinned(), self.outside / "ws")
+        ws = self.checkout(self.configured(), self.outside / "ws")
         self.convert(cwd=ws)
-        (ws / "main" / "app" / "epicycle.json").write_text('{"version": "v0.11.0", "other": 1}')
+        (ws / "main" / "app" / "epicycle.json").write_text(
+            '{"minimum_version": "v0.11.0", "other": 1}'
+        )
         joining = self.checkout(self.remote(name="plain"), self.outside / "joining")
         before = snapshot(self.outside)
         for flags in ((), ("--dry-run",)):
@@ -1769,20 +1704,15 @@ class ConvertTest(unittest.TestCase):
                 result = self.run_convert(joining, "--dir", ws, *flags, cwd=self.outside)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 said = result.stdout + result.stderr
-                self.assertIn(f"run `epc update v0.11.0` in {ws}, then convert", said)
+                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
                 self.assertEqual(snapshot(self.outside), before)
-
-    def test_epc_convert_by_an_epc_of_a_checkout_refuses_to_pin_itself_and_names_kit(self) -> None:
-        app = self.checkout(self.remote(), self.outside / "app")
-        before = snapshot(app)
-        result = run(CHECKOUT_EPC, "convert", cwd=app, env=self.env, check=False)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("run `epc --kit <version> convert`\n", result.stderr)
-        self.assertEqual(snapshot(app), before)
 
     def test_epc_convert_writes_the_kits_hooks_beside_the_repos_own_and_leaves_those(self) -> None:
         own = "#!/bin/sh\necho own\n"
-        for name, remote in (("pinned", self.pinned("pinned")), ("plain", self.remote())):
+        for name, remote in (
+            ("configured", self.configured("configured")),
+            ("plain", self.remote()),
+        ):
             with self.subTest(name):
                 app = self.checkout(remote, self.outside / name)
                 git("config", "--local", "core.hooksPath", ".githooks", cwd=app)
@@ -1796,10 +1726,6 @@ class ConvertTest(unittest.TestCase):
                 self.assertEqual([p.name for p in self.hooks_dir(main).iterdir()], ["pre-commit"])
                 self.assertEqual((self.hooks_dir(main) / "pre-commit").read_text(), own)
                 self.assertEqual(hooks.problems(main), [])
-        self.assertEqual(
-            {k: v for k, v in self.config(app).items() if k != "repos"},
-            {"version": "v0.10.0"},
-        )
 
     def worktree(self, primary: Path, branch: str, path: Path, *options: str) -> Path:
         git("worktree", "add", "-q", *options, "-b", branch, path, cwd=primary)
@@ -2122,7 +2048,7 @@ class ConvertTest(unittest.TestCase):
                 )
 
     def test_epc_convert_worktrees_runs_setup_in_each_moved_worktree(self) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
+        app = self.checkout(self.configured(), self.outside / "app")
         self.worktree(app, "feat/beside", self.outside / "app-feature")
         self.convert("--worktrees", cwd=app)
         self.assertEqual(
@@ -2320,7 +2246,7 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_in_a_workspace_prints_that_it_is_already_the_workspace_and_changes_nothing(
         self,
     ) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
+        app = self.checkout(self.configured(), self.outside / "app")
         self.convert(cwd=app)
         before = snapshot(self.outside)
         out = self.convert(cwd=app / "main" / "app").stdout
@@ -2447,7 +2373,7 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_dir_at_a_workspace_with_worktrees_brings_a_checkouts_worktrees_with_it(
         self,
     ) -> None:
-        ws = self.checkout(self.pinned(), self.outside / "ws")
+        ws = self.checkout(self.configured(), self.outside / "ws")
         self.convert(cwd=ws)
         lib = self.checkout(self.remote(name="lib"), self.outside / "elsewhere" / "lib")
         beside = self.worktree(lib, "fix/y", self.outside / "elsewhere" / "lib-fix")
@@ -2504,7 +2430,7 @@ class ConvertTest(unittest.TestCase):
         )
 
     def test_a_second_convert_changes_no_file(self) -> None:
-        app = self.checkout(self.pinned(), self.outside / "app")
+        app = self.checkout(self.configured(), self.outside / "app")
         git("worktree", "add", "-q", "-b", "feat/beside", self.outside / "app-feature", cwd=app)
         self.convert("--worktrees", cwd=app)
         before = snapshot(self.outside)

@@ -1466,16 +1466,17 @@ sys.exit(answer["status"])
         if ended != text:
             self.edit(repo, number, body=ended)
 
-    def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
+    def review_record(
+        self, repo: str, number: int, sha: str, review: str = "feature", change: str | None = None
+    ) -> None:
         """The record of review, the feature's or a task's, on issue number that lets
         the review gates of epc pr ready pass on sha, in place of an earlier record.
-        The feature's comes once each task ended (end_tasks)."""
+        The feature's comes once each task ended (end_tasks).
+        change: the patch id of a task's change."""
         if review == "feature":
             self.end_tasks(repo, number)
-        data = {
-            "review": review,
-            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
-        }
+        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}
+        data = {"review": review, "rounds": [held if change is None else held | {"change": change}]}
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
         listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
         self.comment(
@@ -1953,7 +1954,7 @@ sys.exit(answer["status"])
         return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo: str, login: str, role: str) -> None:
-        """role: admin, maintain, write, triage, read or none; from triage on, issues take login.
+        """role: admin, maintain, write, triage, read or none.
         A PUT of the collaborator sets it."""
         self.server.puts[f"/repos/{repo}/collaborators/{login}"] = lambda data: self.set_role(
             repo, login, pushed(data)
@@ -1963,11 +1964,6 @@ sys.exit(answer["status"])
             "permission": legacy,
             "role_name": role,
         }
-        assignee = f"/repos/{repo}/assignees/{login}"
-        if role in ("none", "read"):
-            self.answers.pop(assignee, None)
-        else:
-            self.answers[assignee] = None
 
     def set_role(self, repo: str, login: str, role: str) -> Reply:
         """422 for a role below the base permission of an organization login is a member of."""

@@ -14,11 +14,9 @@ from dataclasses import field
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
-from typing import Any
 
 from . import check as kit_check
 from . import config as kit_config
-from . import environment
 from . import harness
 from . import hooks as kit_hooks
 from . import launcher
@@ -34,19 +32,13 @@ from .check import block_fix
 from .check import block_problems
 from .check import find_blocks
 from .check import first_difference
-from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
-from .install import HANDED_OFF
-from .install import INSTALLER
-from .install import RELEASE
-from .install import config_problems
 from .install import marked_files
 from .install import project_blocks
-from .install import runs_installer
+from .launcher import KIT
 from .workspace import gh_default_problem
-from .workspace import pin_note
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -118,7 +110,7 @@ def check_core(root: Path, texts: dict[str, str]) -> list[str]:
     if CORE not in texts:
         return []
     # epc install refuses in the kit's own checkout.
-    if is_kit(root):
+    if launcher.is_kit(root):
         fix = f"add blocks/{CORE}.md to it between two lines <!-- epicycle:{CORE} -->"
     else:
         fix = block_fix(root, AGENTS_MD, CORE, False)
@@ -150,7 +142,7 @@ def check_claude_import(root: Path) -> list[str]:
 def check_claude_file(root: Path) -> list[str]:
     claude = root / CLAUDE_MD
     # epc install refuses in the kit's own checkout.
-    if is_kit(root):
+    if launcher.is_kit(root):
         where, add = "", f"add {CLAUDE_MD} with the line @{AGENTS_MD}"
         again = add
     else:
@@ -168,75 +160,27 @@ def check_claude_file(root: Path) -> list[str]:
     return []
 
 
-def placed_folder(workspace: layout.Workspace, version: str) -> tuple[Path | None, list[str]]:
-    """Returns (folder or None, problems)."""
-    folder = launcher.version_tree(workspace.root, version)
-    if folder is not None:
-        return folder, []
-    return None, [
-        f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
-        "run `epc sync`"
-    ]
+def kit_name() -> str:
+    """The running kit, as doctor names it."""
+    release = launcher.own_release()
+    return f"kit {release}" if release else f"the kit's working tree at {KIT}"
 
 
-def pinned_blocks(
-    workspace: layout.Workspace, root: Path, config: dict[str, Any]
-) -> tuple[dict[str, str] | None, list[str]]:
-    """(the blocks of the version folder the checkout pins, the problems reading them)."""
-    folder, problems = placed_folder(workspace, config["version"])
-    if folder is None:
-        return None, problems
+def checkout_problems(root: Path) -> list[str]:
+    """One line alone for a checkout whose config needs a newer epc."""
+    problems, config = [], None
     try:
-        return kit_check.kit_blocks(folder), []
-    except (Failure, OSError) as error:
-        return None, [str(error)]
-
-
-def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
-    kit = is_kit(root)
-    # A workspace pinned to main runs the kit primary's working tree for every checkout.
-    primary = launcher.kit_primary(workspace) if workspace.version == layout.MAIN else None
-    problems = []
-    config = None
-    pinned, unreleased = not kit and primary is None, False
-    try:
-        _, config = kit_config.read(root)
-        version = config.get("version") if isinstance(config, dict) else None
-        # Only epc update replaces such a version.
-        unreleased = (
-            pinned and isinstance(version, str) and bool(version) and not RELEASE.fullmatch(version)
-        )
-        # The kit sets no pin, so its pin fields take the line below alone.
-        found = (
-            kit_config.problems(config)
-            if kit and isinstance(config, dict)
-            else config_problems(config, pinned and not unreleased, root.name)
-        )
-        problems += [f"{CONFIG}: {p}" for p in found]
-        config = config if isinstance(config, dict) else None
+        config = kit_config.read_object(root)
+        refused = kit_config.too_new(config)
+        if refused:
+            return [f"{CONFIG}: {refused}"]
+        problems += [f"{CONFIG}: {p}" for p in kit_config.problems(config)]
     except Failure as error:
         problems.append(str(error))
-    texts, at = None, None
-    if config is not None and kit:
-        problems += [
-            f"{CONFIG}: {key} stays unset in the kit, which runs its working tree"
-            for key in kit_config.PIN
-            if key in config
-        ]
-        texts, at = kit_check.kit_blocks(root), "the kit's working tree"
-    elif config is not None and primary is not None:
-        texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
-    elif config is not None and unreleased:
-        problems.append(
-            f"{CONFIG}: {config['version']} is not a release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc update <version>` in a task worktree of {root.name}"
-        )
-    elif config is not None and launcher.pinned_version(config):
-        texts, found = pinned_blocks(workspace, root, config)
-        problems += found
-        at = f"kit {config['version']}"
-    if texts is not None:
-        assert at
+    if config is not None:
+        own = launcher.is_kit(root)
+        texts = kit_check.kit_blocks(root if own else KIT)
+        at = "the kit's working tree" if own else kit_name()
         problems += check_verify_skill(root, texts, at)
         try:
             problems += check_blocks(root, texts, at)
@@ -252,96 +196,6 @@ def checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
 OF_REPO = re.compile(rf"({layout.PRIMARY}/[^ :]+): (.*)", re.DOTALL)
 # The command a line says to run.
 RUN = re.compile(r"run `([^`]+)`")
-
-
-def handed_off(folder: Path, root: Path) -> list[str]:
-    command = folder / INSTALLER
-    env = {**environment.copy(), HANDED_OFF: "1"}
-    try:
-        run = subprocess.run(
-            [str(command), "doctor"], cwd=root, env=env, capture_output=True, text=True
-        )
-    except OSError as error:
-        return [f"cannot run {command}: {error.strerror}"]
-    prefix = "epc doctor: "
-    word = f"{style.FAILED}: "
-    found = [
-        line[len(prefix) :].removeprefix(word)
-        for line in run.stderr.splitlines()
-        if line.startswith(prefix)
-    ]
-    if run.returncode != 0 and not found:
-        found = [f"{command} doctor exited {run.returncode}: {run.stderr.strip()}"]
-    return found if run.returncode != 0 else []
-
-
-def repo_checkout_problems(workspace: layout.Workspace, root: Path) -> list[str]:
-    """A version other than this kit hands the checkout to that version's doctor."""
-    try:
-        config = kit_config.read_object(root)
-    except Failure:
-        config = None
-    if (
-        config is not None
-        and workspace.version != layout.MAIN
-        and not is_kit(root)
-        and isinstance(config.get("version"), str)
-        and RELEASE.fullmatch(config["version"])
-    ):
-        newer = launcher.newer_problem(config["version"])
-        if newer:
-            return [newer]
-        folder, problems = placed_folder(workspace, config["version"])
-        if folder is None:
-            return problems
-        if not runs_installer(folder):
-            return handed_off(folder, root)
-    return checkout_problems(workspace, root)
-
-
-def workspace_pin_problems(workspace: layout.Workspace) -> tuple[list[str], Path | None]:
-    """Returns (problems, the kit tree the workspace pins or None)."""
-    label = f"the workspace's {CONFIG}"
-    try:
-        problems = [
-            f"{label}: {p}"
-            for p in kit_config.workspace_problems(kit_config.read_object(workspace.root))
-        ]
-    except Failure as error:
-        return [f"{label}: {error}"], None
-    version = workspace.version
-    if version == layout.MAIN:
-        try:
-            return problems, launcher.kit_primary(workspace)
-        except launcher.Failure as error:
-            return problems + [str(error)], None
-    if not isinstance(version, str) or not version:
-        return problems + [
-            f"{label} pins no version; run `epc install` at the workspace root"
-        ], None
-    if not RELEASE.fullmatch(version):
-        return problems + [
-            f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"
-        ], None
-    folder, found = placed_folder(workspace, version)
-    return problems + found, folder
-
-
-def unused_versions(workspace: layout.Workspace) -> list[tuple[str, str]]:
-    """No problem while a checkout's config fails to read."""
-    unused, unread = sync.unused_versions(workspace)
-    return (
-        []
-        if unread
-        else [
-            (
-                style.NOTE,
-                f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
-                "workspace pins; run `epc sync`",
-            )
-            for folder in unused
-        ]
-    )
 
 
 def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[str]:
@@ -764,11 +618,10 @@ def show_change(change: provider.Change) -> None:
     print(style.color(style.render(f"  reaches {change.reach}", sys.stdout), style.DIM))
 
 
-def user_lines(
-    workspace: layout.Workspace, sessions: dict[str, provider.Session | str]
-) -> list[tuple[str, str]]:
-    """The notices of a workspace that names no user, or one whom a listed repo does not assign.
-    A broken field is left to the config's problem, an unread repo to its settings' notice."""
+def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
+    """The notices of a workspace that names no user, or one who is not core in a listed repo.
+    Trust is read as the agents' commands read it: the user's own token would make its login core.
+    A broken field or app is left to its own problem, an unread repo to its settings' notice."""
     from epicycle import provider
 
     try:
@@ -777,9 +630,9 @@ def user_lines(
         return []
     if kit_config.user_problems(data):
         return []
-    user, notices = data.get(kit_config.USER.name), []
+    user, sessions, notices = data.get(kit_config.USER.name), {}, []
     if user is None:
-        return [(style.NEEDS, kit_config.NO_USER)]
+        return [(style.NEEDS, kit_config.no_user(workspace.root))]
     for repo, entry in workspace.repos.items():
         if kit_config.repo_problems(repo, entry):
             continue
@@ -788,22 +641,24 @@ def user_lines(
             continue
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
-            session = user_session(host, sessions)
+            if host.name not in sessions:
+                sessions[host.name] = provider.session_of(host, workspace.root)
+            session = sessions[host.name]
             session.repo(name)
         except provider.HostError:
             continue
         try:
-            if not session.assignable(name, user):
+            if not session.trusted(name, user):
                 notices.append(
                     (
                         style.NEEDS,
-                        f"{rel}: {host.name} assigns no issue of {name} to {user}; give {user} "
-                        f"access to {name}, or correct `user` in the workspace's {CONFIG}",
+                        f"{rel}: {user} cannot write to {name}, so agents act on no answer of {user} "
+                        f"there; give {user} write access, or correct `user` in the workspace's {CONFIG}",
                     )
                 )
         except provider.HostError as error:
             notices.append(
-                (style.NOTE, f"{rel}: whether {name} takes {user} as assignee is unread: {error}")
+                (style.NOTE, f"{rel}: whether {user} can write to {name} is unread: {error}")
             )
     return notices
 
@@ -818,21 +673,18 @@ def workspace_doctor(
     shared = sync.shared_line(workspace)
     if shared is not None:
         return [shared], []
-    problems, tree = workspace_pin_problems(workspace)
+    config = kit_config.read_object(workspace.root)
+    problems = [f"the workspace's {CONFIG}: {p}" for p in kit_config.workspace_problems(config)]
     problems += filter(None, [kit_config.git_problem()])
     notices = []
-    if tree is not None:
-        try:
-            dry = harness.Harness(workspace, tree, dry=True).write()
-            problems += [
-                f"the harness's {stale}; run `epc install` at the workspace root"
-                for stale in dry.stale
-            ]
-            notices += [
-                (getattr(note, "kind", style.NOTE), f"the harness: {note}") for note in dry.notes
-            ]
-        except (harness.Failure, Failure) as error:
-            problems.append(f"the harness: {error}")
+    try:
+        dry = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write()
+        problems += [f"the harness's {stale}; run `epc sync`" for stale in dry.stale]
+        notices += [
+            (getattr(note, "kind", style.NOTE), f"the harness: {note}") for note in dry.notes
+        ]
+    except Failure as error:
+        problems.append(f"the harness: {error}")
     sessions = {}
     app_problems, app_notices, app = app_lines(workspace)
     access, organizations = access_checks(workspace, app, sessions, {})
@@ -850,13 +702,7 @@ def workspace_doctor(
             if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
                 notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, primary)}"))
         if (primary / CONFIG).is_file():
-            try:
-                problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
-            except launcher.Failure as error:
-                problems.append(f"{rel}: {error}")
-            note = pin_note(workspace, repo)
-            if note:
-                notices.append((style.NOTE, f"{rel}: {note[1]}"))
+            problems += [f"{rel}: {p}" for p in checkout_problems(primary)]
         elif not harness.conventions_note(workspace, repo).is_file():
             notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
         problems += [f"{rel}: {p}" for p in kit_hooks.problems(primary)]
@@ -889,14 +735,14 @@ def workspace_doctor(
         )
         for login in strangers
     ]
-    notices += user_lines(workspace, sessions)
+    notices += user_lines(workspace)
     for org in organizations.values():
         found = org.judge(org.session)
         notices += judged_lines(org.login, found)
         if offer and found.changes:
             notices.append(apply_line(org.login))
     problems += app_problems
-    notices += app_notices + unused_versions(workspace)
+    notices += app_notices
     return problems, notices
 
 
@@ -1013,28 +859,12 @@ def lock_problems(directory: Path) -> list[str]:
     ]
 
 
-def doctor(
-    directory: Path, checkout_alone: bool = False, offer: bool = True
-) -> tuple[list[str], list[tuple[str, str]], str]:
+def doctor(directory: Path, offer: bool = True) -> tuple[list[str], list[tuple[str, str]], str]:
     """Returns (problems, notices, what passed), report's arguments.
-    checkout_alone examines directory's checkout and leaves the workspace unexamined.
     offer names epc doctor --fix for the settings it can change."""
     place = layout.locate(directory)
     if place is None:
         raise Failure(launcher.OUTSIDE)
-    workspace = place.workspace
-    if checkout_alone:
-        if place.root is None:
-            raise Failure("examines a checkout; run it inside one")
-        return (
-            checkout_problems(workspace, place.root),
-            [],
-            str(launcher.read_pin(place.root)),
-        )
-    problems, notices = workspace_doctor(workspace, offer)
+    problems, notices = workspace_doctor(place.workspace, offer)
     problems += lock_problems(directory)
-    return (
-        problems,
-        notices,
-        "the kit's working tree" if workspace.version == layout.MAIN else str(workspace.version),
-    )
+    return problems, notices, kit_name()

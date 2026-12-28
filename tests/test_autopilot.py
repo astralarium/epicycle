@@ -28,12 +28,16 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
+from test_bootstrap import INSTALLED  # noqa: E402
+from test_epicycle import release_epc  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import autopilot  # noqa: E402
+from epicycle import launcher  # noqa: E402
+from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle.config import ConfigError  # noqa: E402
@@ -685,6 +689,29 @@ class LinesTest(PilotCase):
         self.assertEqual(run.failed(), ["failed `epc sync`: epc sync: check.commit failed"])
         self.assertIn("FAIL tests/test_a.py: detail", run.err)
 
+    def test_after_an_upgrade_a_failed_steps_line_gives_the_steps_own_error(self) -> None:
+        kit = release_epc(self.ws).parent.parent
+        copy = self.ws / launcher.SYNCED
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_text("v0.9.0\n")
+        (self.ws / "bin").mkdir()
+        command = shlex.join([sys.executable, "-B", *INSTALLED])
+        self.stub_epc(f'PYTHONPATH={shlex.quote(str(kit / "lib"))} exec {command} "$@"', "bin/epc")
+
+        def upgraded(env: Mapping[str, str]) -> dict[str, str]:
+            return dict(env, PATH=f"{self.ws / 'bin'}{os.pathsep}{env['PATH']}")
+
+        step = steps.Step(steps.SYNC, "repo", "due", ["worktree", "remove", "nothing"])
+        with (
+            mock.patch.object(launcher, "KIT", kit),
+            mock.patch(f"{__name__}.epc_env", upgraded),
+            mock.patch("epicycle.steps.due", return_value=[step]),
+        ):
+            run = self.pilot()
+        (line,) = run.failed()
+        self.assertRegex(line, "^failed `epc worktree remove nothing`: epc worktree remove: ")
+        self.assertNotIn("`epc sync`", run.err)
+
     def test_epc_autopilot_prints_a_refusal_no_retry_clears_as_a_line_and_exits(self) -> None:
         refusal = steps.Failure("repo: the workspace refuses; run `epc sync`")
         with mock.patch("epicycle.steps.due", side_effect=refusal):
@@ -899,7 +926,7 @@ class StateTest(PilotCase):
             self.host.issue(REPO, 14, BOT, body=f"- Owner: `{NAME}`\n\n{asks}")
 
         def another() -> None:
-            self.host.issue(REPO, 16, BOT, body=f"- Owner: `{BOT}`\n\n{asks}")
+            self.host.issue(REPO, 16, BOT, body=asks)
 
         run = self.pilot(own, lambda: None, another, polls=2)
         self.assertEqual((run.status, run.ran()), (None, ["epc sync"] * 2))
@@ -1472,7 +1499,8 @@ class SquashedParentTest(WaitingCase):
         self.host.edit(
             REPO, 14, body=f"- Owner: `{NAME}`\n\n## Tasks\n\n- [x] `#14.1` Only: {head[:12]}\n"
         )
-        self.host.review_record(REPO, 14, head, review="#14.1")
+        change = review.commit_change(self.primary, head)
+        self.host.review_record(REPO, 14, head, review="#14.1", change=change)
         first = git("rev-parse", "origin/feat/a", cwd=self.primary)
         self.host.pulls[REPO][15]["base"].update(ref="feat/a", sha=first)
         return checkout, head

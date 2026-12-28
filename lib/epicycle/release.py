@@ -11,8 +11,8 @@ Usage: PYTHONPATH=<kit>/lib python3 -m epicycle.release [--major] [--built <tag>
                     or its message has another digest
   --build <number>  the same, then builds the release's wheel in dist/
                     and the same kit as <version>rc<number> in trial/
-  --try <wheel>     installs the wheel in a new environment, makes a workspace with it, offline,
-                    and commits there against a failing check
+  --try <wheel>     installs the wheel in a new environment, checks what epc --version prints,
+                    makes a workspace with it, offline, and commits there against a failing check
 
 Environment: git, for a tag with a tagger identity;
 GH_TOKEN, else gh's login, to read the merged PRs of origin's repo;
@@ -34,7 +34,6 @@ from pathlib import Path
 
 from . import commit_message
 from . import environment
-from . import launcher
 from . import provider
 
 TYPE_CHECKING = False
@@ -194,7 +193,7 @@ def release(major: bool, built: tuple[str, str] | None = None) -> tuple[str, str
     version, previous = (tags[0][0], tags[0][2]) if tags else ((), None)
     if previous == target:
         if built and tag_name(version) == built[0]:
-            check_message(built, notes()[0]["notes"])
+            check_message(built, tagged_message(built[0]))
             return built
         raise Refusal(f"HEAD is still {tag_name(version)} ({target[:12]}); nothing to release")
     if (
@@ -244,15 +243,8 @@ def check_message(built: tuple[str, str], text: str) -> None:
         )
 
 
-def notes() -> list[dict[str, str]]:
-    """releases.json: {"version", "notes"} of each release tag, newest first."""
-    return [
-        {
-            "version": name,
-            "notes": git("for-each-ref", "--format=%(contents)", f"refs/tags/{name}").rstrip("\n"),
-        }
-        for _, name, _ in release_tags()
-    ]
+def tagged_message(tag: str) -> str:
+    return git("for-each-ref", "--format=%(contents)", f"refs/tags/{tag}").rstrip("\n")
 
 
 def summary(tag: str, trial_tag: str, text: str, repo: str, run: str) -> str:
@@ -276,20 +268,17 @@ The message of the tag:
 
 def build(tag: str, number: int) -> None:
     """Builds HEAD, which has tag, twice: as the release in dist/, and as its trial in trial/.
-    Each build runs in a clone of its own, since a releases.json makes a checkout a release."""
-    releases = notes()
+    Each build runs in a clone of its own, which holds the committed files alone."""
     # The build tools get no token.
     env = environment.copy(provider.TOKEN_VARIABLES)
     page = env.get("GITHUB_STEP_SUMMARY")
     if page:
         repo, run = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"]
         with open(page, "a", encoding="utf-8") as file:
-            file.write(summary(tag, f"{tag}rc{number}", releases[0]["notes"], repo, run))
+            file.write(summary(tag, f"{tag}rc{number}", tagged_message(tag), repo, run))
     for version, folder in ((tag, "dist"), (f"{tag}rc{number}", "trial")):
-        releases[0]["version"] = version
         with tempfile.TemporaryDirectory() as clone:
             git("clone", "-q", ".", clone)
-            (Path(clone) / launcher.RELEASES).write_text(json.dumps(releases, indent=2) + "\n")
             output(
                 *(sys.executable, "-m", "build", "--wheel", "--no-isolation"),
                 *("--outdir", folder, clone),
@@ -298,16 +287,15 @@ def build(tag: str, number: int) -> None:
 
 
 def trial(wheel: Path) -> None:
-    """Refuses a wheel that fails to install or to make a workspace that pins its version,
-    or whose kit lets a commit past a failing check.commit."""
-    version = f"v{wheel.name.split('-')[1]}"
+    """Refuses a wheel that fails to install or to make a workspace,
+    whose epc prints another version, or whose kit lets a commit past a failing check.commit."""
+    version = wheel.name.split("-")[1]
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         # Nothing of the caller's environment but PATH: its PYTHONPATH would run this checkout.
         env = {
             "PATH": os.pathsep.join((str(root / "venv" / "bin"), environment.PATH.read())),
             "HOME": folder,
-            environment.INDEX.name: (root / "no-index").as_uri(),
             **{
                 f"GIT_{role}_{field}": value
                 for role in ("AUTHOR", "COMMITTER")
@@ -317,23 +305,26 @@ def trial(wheel: Path) -> None:
         app = root / "app"
         app.mkdir()
         check = {"commit": "touch checked; false", "feature": "true"}
-        (app / "epicycle.json").write_text(json.dumps({"version": version, "check": check}))
+        (app / "epicycle.json").write_text(
+            json.dumps({"minimum_version": f"v{version}", "check": check})
+        )
         pip = ("python", "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-index")
+        for command in ((sys.executable, "-m", "venv", "venv"), (*pip, str(wheel.resolve()))):
+            output(*command, cwd=root, env=env)
+        printed = output("epc", "--version", cwd=root, env=env)
+        if printed != f"epc {version}\n":
+            raise Refusal(f"{wheel.name}: epc --version prints {printed.strip()!r}")
         for command in (
-            (sys.executable, "-m", "venv", "venv"),
-            (*pip, str(wheel.resolve())),
             ("git", "init", "-q", "-b", "main", "app"),
             ("git", "-C", "app", "add", "epicycle.json"),
             ("git", "-C", "app", "commit", "-q", "-m", "feat: start"),
             ("epc", "init", "workspace"),
         ):
             output(*command, cwd=root, env=env)
-        pinned = launcher.read_pin(root / "workspace")
-        if pinned != version:
-            raise Refusal(f"{wheel.name} makes a workspace that pins {pinned}, not {version}")
         for command in (("repo", "add", str(app)), ("feature", "start", "feat/trial")):
             output("epc", *command, cwd=root / "workspace", env=env)
         feature = root / "workspace" / "feat/trial" / "app"
+        output("epc", "install", cwd=feature, env=env)
         commit = ["git", "commit", "-q", "--allow-empty", "-m", "feat: unchecked"]
         run = subprocess.run(commit, cwd=feature, env=env, capture_output=True, text=True)
         if run.returncode == 0 or not (feature / "checked").exists():

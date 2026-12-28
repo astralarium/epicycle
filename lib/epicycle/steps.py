@@ -39,6 +39,7 @@ from .git import uncommitted_lines
 from .plan import short
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Container
     from collections.abc import Generator
 
@@ -908,6 +909,25 @@ def task_words(
     return ["in progress", *counted, *tree, "no review"]
 
 
+def task_fix(
+    feature: Feature,
+    tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
+    recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
+) -> str | None:
+    """What epc pr ready asks of the review of a feature's only task, finished, with its command;
+    None where that review passes, and where a feature review is due."""
+    left = [(task, line) for task, (_, line) in tasks.items() if line.rank != fields.CANCELLED]
+    if len(left) != 1:
+        return None
+    ((task, line),) = left
+    rounds, _ = recorded(task.name)
+    if len(rounds) != 1 or not has_commit(feature.primary, line.status):
+        return None
+    made = review.commit_change(feature.primary, line.status)
+    gap = review.task_gap(task, rounds[0], made)
+    return f"{task.name}, {gap.reason}: {gap.fix}" if gap and gap.fix else None
+
+
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
     """What stands of feature, whose issue is issue: facts alone, and no text of the host.
     None for a ready PR without an open task. Else reads the issue's comments, once."""
@@ -943,7 +963,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = sync.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append("no feature review")
+        states.append(task_fix(feature, tasks, recorded) or "no feature review")
     kind = "ready" if feature.ready() else "draft"
     states.append(f"{kind} PR #{feature.pull.number}" if feature.pull else "no PR")
     return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"

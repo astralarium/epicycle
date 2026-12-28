@@ -73,7 +73,7 @@ class HostCase(unittest.TestCase):
             **{
                 k: v
                 for k, v in os.environ.items()
-                if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+                if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
             },
             **(env or {}),
         }
@@ -613,6 +613,33 @@ class WriteCase(HostCase):
     def assignees(self, path: str = PULL) -> list[str]:
         return [user["login"] for user in self.host.answers[path]["assignees"]]
 
+    def sync_workspace(self, user: str | None = "alice") -> None:
+        (self.scratch / "epicycle.json").write_text(
+            json.dumps(
+                {
+                    "repos": {
+                        "repo": {
+                            "remotes": {"origin": "https://github.com/owner/repo.git"},
+                            "check": "true",
+                        }
+                    },
+                    **({"user": user} if user else {}),
+                }
+            )
+        )
+        remote, source = self.scratch / "remote.git", self.scratch / "source"
+        for args in (
+            ["init", "-q", "--bare", "-b", "main", str(remote)],
+            ["init", "-q", "-b", "main", str(source)],
+            ["-C", str(source), "commit", "-q", "--allow-empty", "-m", "chore: start"],
+            ["-C", str(source), "push", "-q", str(remote), "main"],
+            ["clone", "-q", str(remote), str(self.scratch / "main" / "repo")],
+        ):
+            subprocess.run(["git", *args], check=True, capture_output=True, env=ENV)
+
+    def held(self, *numbers: int) -> list[list[str]]:
+        return [self.assignees(f"/repos/{REPO}/issues/{number}") for number in numbers]
+
 
 class NeedsTest(WriteCase):
     def needs(self, *args: str, ok: bool = True, **env: str) -> subprocess.CompletedProcess[str]:
@@ -949,37 +976,10 @@ class NeedsTest(WriteCase):
         self.assertNotIn("Secret", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def sync_workspace(self, user: str | None = "alice") -> None:
-        (self.scratch / "epicycle.json").write_text(
-            json.dumps(
-                {
-                    "repos": {
-                        "repo": {
-                            "remotes": {"origin": "https://github.com/owner/repo.git"},
-                            "check": "true",
-                        }
-                    },
-                    **({"user": user} if user else {}),
-                }
-            )
-        )
-        remote, source = self.scratch / "remote.git", self.scratch / "source"
-        for args in (
-            ["init", "-q", "--bare", "-b", "main", str(remote)],
-            ["init", "-q", "-b", "main", str(source)],
-            ["-C", str(source), "commit", "-q", "--allow-empty", "-m", "chore: start"],
-            ["-C", str(source), "push", "-q", str(remote), "main"],
-            ["clone", "-q", str(remote), str(self.scratch / "main" / "repo")],
-        ):
-            subprocess.run(["git", *args], check=True, capture_output=True, env=ENV)
-
     def sync(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
         run = self.epc("sync", env={"PATH": self.path})
         self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
         return run
-
-    def held(self, *numbers: int) -> list[list[str]]:
-        return [self.assignees(f"/repos/{REPO}/issues/{number}") for number in numbers]
 
     def test_epc_sync_corrects_the_users_assignments_and_a_second_run_writes_nothing(self) -> None:
         self.sync_workspace()
@@ -988,7 +988,7 @@ class NeedsTest(WriteCase):
             self.ask("B", item=f"{REPO}#{number}", name="b")
         self.host.edit(REPO, 7, body=f"{NEEDS}- [x] **a.** A\n- [x] **b.** B")
         self.host.edit(REPO, 8, body=f"{NEEDS}Nothing open.")
-        by_hand = f"- Owner: `elsewhere`\n\n{NEEDS}- [ ] By hand"
+        by_hand = f"{NEEDS}- [ ] By hand"
         self.host.issue(REPO, 9, "alice", title="`feat/x`: a feature", body=by_hand)
         self.host.issue(REPO, 10, "alice", assignees=["alice", "bob"], body=f"{NEEDS}- [x] A")
         self.host.issue(REPO, 11, "alice", assignees=["bob"], body=f"{NEEDS}- [ ] A")
@@ -1029,15 +1029,17 @@ class NeedsTest(WriteCase):
         self.assertIn(f"{REPO}#8", run.stderr)
         self.assertIn("run `epc sync` again", run.stderr)
 
-    def test_epc_sync_names_the_repo_and_the_field_where_the_host_leaves_out_the_login(
+    def test_epc_sync_tries_one_assignment_in_a_repo_where_the_host_leaves_out_the_login(
         self,
     ) -> None:
         self.sync_workspace()
-        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] A")
+        for number in (7, 8):
+            self.host.issue(REPO, number, "alice", body=f"{NEEDS}- [ ] A")
         self.host.no_access.add("alice")
         run = self.sync(ok=False)
-        for named in (f"alice to {REPO}#7", f"access to {REPO},", "`user`", "epicycle.json"):
-            self.assertIn(named, run.stderr)
+        self.assertEqual(len(self.host.writes), 1)
+        for named in (f"access to {REPO},", "`user`", "epicycle.json"):
+            self.assertEqual(run.stderr.count(named), 1, run.stderr)
         self.assertNotIn("assigned alice", run.stdout)
 
     def test_epc_sync_without_a_user_names_the_field_once_and_corrects_nothing(self) -> None:
@@ -1310,9 +1312,7 @@ class BodyCheckTest(WriteCase):
     def ask_here(self) -> tuple[int, str]:
         """(epc's exit status, its stderr) of ask, in this process with its wait mocked."""
         env = {
-            k: v
-            for k, v in os.environ.items()
-            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
         argv = ["issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
@@ -2769,13 +2769,15 @@ class ReadyRecordsTest(ReviewCase):
         self.assertTrue(self.host.pulls[REPO][13]["draft"])
         return stderr
 
-    def finish_task(self, k: int | str, output: str | None = None) -> str:
+    def finish_task(self, k: int | str, output: str | None = None, ruled: str = "") -> str:
         """Returns the task commit."""
         self.task(k, number=12)
         if output is not None:
             read = self.head(f"task/feat/x/repo-12.{k}")
             path = self.file(f"task-{k}", output)
             self.epc("review", "record", f"repo#12.{k}", "--commit", read, "--md", path)
+        if ruled:
+            self.rule(f"repo#12.{k}", ruled)
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         return self.head("feat/x")
 
@@ -3168,16 +3170,7 @@ class ReadyRecordsTest(ReviewCase):
     ) -> None:
         self.round()
         self.finish_task("2", CLEAN)
-        self.finish_task("3", FINDINGS)
-        self.epc(
-            "review",
-            "record",
-            "repo#12.3",
-            "--round",
-            "1",
-            "--file",
-            self.file("rulings", "1. refuted: moot\n"),
-        )
+        self.finish_task("3", FINDINGS, "1. refuted: moot\n")
         self.checked()
         del self.host.requests[:]
         self.ready()
@@ -3186,17 +3179,18 @@ class ReadyRecordsTest(ReviewCase):
             read = [path for path in self.host.requests if f"/repos/{REPO}{once}" in path]
             self.assertEqual(len(read), 1, read)
 
-    def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_defect(
+    def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_ruled_fixed(
         self,
     ) -> None:
         self.round()
         second = self.finish_task("2")
-        third = self.finish_task("3", FINDINGS)
+        third = self.finish_task("3", FINDINGS, "1. refuted: moot\n")
+        self.rule("repo#12.3", "1. fixed\n")
         self.checked()
         refused = self.ready_refused()
         for part in (
             f"{second[:12]} (repo#12.2, its task review unrecorded)",
-            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 unruled",
+            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 ruled fixed",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
             "`epc review record 12 --commit <sha> --md <file>`",
         ):
@@ -3441,6 +3435,20 @@ class AppTest(WriteCase):
 
     def draft(self, number: int | str, **options: Any) -> subprocess.CompletedProcess[str]:
         return self.run_epc("pr", "draft", f"{REPO}#{number}", **options)
+
+    def test_epc_sync_only_unassigns_the_user_on_another_orchestrators_feature(self) -> None:
+        self.sync_workspace()
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        for number, owner, box, assignees in (
+            (7, "others[bot]/0a1b2c3d", " ", []),
+            (8, "others[bot]/0a1b2c3d", "x", ["alice"]),
+            (9, NAME, " ", []),
+        ):
+            text = f"- Owner: `{owner}`\n\n{NEEDS}- [{box}] A"
+            self.host.issue(REPO, number, "alice", assignees=assignees, body=text)
+        self.run_epc("sync")
+        self.assertEqual(self.held(7, 8, 9), [[], [], ["alice"]])
 
     def tokens(self) -> list[str]:
         return [

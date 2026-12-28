@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
-# An entry checks it ahead of its other imports of epicycle,
-# so this file parses on an older Python.
+# Checked ahead of each other import of epicycle, so this file parses on an older Python.
 PYTHON_FLOOR = (3, 11)
+# The exit status of an epc lock that ran no command.
+LOCK_REFUSED = 75
+HELP = (["-h"], ["--help"])
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import ModuleType
 
 
@@ -20,6 +24,115 @@ def python_refusal() -> str | None:
         *PYTHON_FLOOR,
         *sys.version_info[:3],
     )
+
+
+def refused_status(argv: list[str]) -> int:
+    """The exit status of a command that epc refuses or fails to run.
+    An agent reads any status of the guard but 2 as a pass."""
+    return {"guard": 2, "lock": LOCK_REFUSED}.get(argv[0] if argv else "", 1)
+
+
+def serve(argv: list[str], asks: bool) -> int:
+    """Runs the command with this kit.
+    asks: after an upgrade the command ends with the request for epc sync.
+    guard and hook run on every agent command and git hook: each loads only its own modules."""
+    name, rest = argv[0] if argv else "", argv[1:]
+    if name == "lock":
+        from . import lock
+
+        return lock.main(rest)
+    if name == "guard" and rest not in HELP:
+        from . import guard
+
+        return guard.main(rest, sys.stdin.buffer)
+    from . import launcher
+
+    if name == "hook" and rest not in HELP:
+        return launcher.run_hook(rest)
+    if argv == ["--version"]:
+        return launcher.print_version()
+    from . import cli
+
+    status = cli.main(argv)
+    if asks:
+        launcher.ask_sync()
+    return status
+
+
+def report(argv: list[str], error: BaseException) -> bool:
+    """Prints the line of a refusal or of a failed system call; False for any other error."""
+    from . import config
+    from . import launcher
+    from . import layout
+    from . import style
+
+    if isinstance(error, OSError):
+        said = layout.os_reason(error)
+    elif isinstance(error, (config.ConfigError, launcher.Failure, layout.LayoutError)):
+        said = str(error)
+    else:
+        return False
+    style.error(" ".join(("epc", *argv[:1])), said)
+    return True
+
+
+def guard_status(run: Callable[[], int]) -> int:
+    """run's exit status, 0 or 2; 2, which blocks, for any other and for an error."""
+    try:
+        status = run()
+        if status in (0, 2):
+            return status
+        said = f"exit status {status}"
+    except BaseException as error:
+        said = " ".join(f"{type(error).__name__}: {error}".split())
+    try:
+        print(f"epc guard: {said} (the guard fails closed)", file=sys.stderr)
+    except OSError:
+        sys.stderr = None  # Python then has nothing to flush at exit.
+    return 2
+
+
+def main(argv: list[str], installed: bool = False) -> int:
+    """Runs an epc command, each one of them, and returns its exit status.
+    installed: the kit's checkout runs the command in a workspace that says so,
+    and after an upgrade the command asks for epc sync."""
+    refusal = python_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return refused_status(argv)
+
+    def run() -> int:
+        if installed:
+            from . import launcher
+
+            status = launcher.run_checkout(argv)
+            if status is not None:
+                return status
+        return serve(argv, asks=installed)
+
+    if argv[:1] == ["guard"] and argv[1:] not in HELP:
+        return guard_status(run)
+    try:
+        return run()
+    except KeyboardInterrupt:
+        return 130
+    except Exception as error:
+        if not report(argv, error):
+            raise
+        return refused_status(argv)
+
+
+def launch() -> int:
+    """The epc command that pipx, pip or uv installs.
+    The package holds this file as epicycle_kit.lib.epicycle.
+    The kit's modules load as epicycle alone, so that each of their classes exists once."""
+    lib = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    if os.path.exists(os.path.join(os.path.dirname(lib), ".git")):
+        sys.dont_write_bytecode = True  # an editable install runs a checkout
+    sys.path.insert(0, lib)
+    import epicycle
+
+    return epicycle.main(sys.argv[1:], installed=True)
 
 
 # Hidden from ty, which then reports a module that a caller has not declared.

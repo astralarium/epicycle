@@ -550,16 +550,33 @@ def check_owners(
     raise Failure(f"origin holds no {branch} in {', '.join(chosen)}; run `{plain}`")
 
 
-def patch_id(cwd: str | Path, diff: bytes) -> bytes:
-    """Empty for an empty diff."""
-    run = subprocess.run(
-        ["git", "patch-id", "--stable"],
-        cwd=cwd,
-        input=diff,
-        capture_output=True,
-        env=config.project_env(),
-    )
-    return run.stdout.split(b" ", 1)[0]
+# What a user's config changes in the diff of git diff-tree, set to git's defaults.
+DIFF_CONFIG = (
+    *("-c", "core.quotePath=true"),
+    *("-c", "core.attributesFile=/dev/null"),
+    *("-c", "diff.suppressBlankEmpty=false"),
+)
+DIFF_OPTIONS = ("-p", "--binary", "--indent-heuristic", "--diff-algorithm=default")
+
+
+def change_id(primary: Path, old: str, new: str, around: int = 3) -> str:
+    """The patch id of the change from old to new, whitespace and the lines around it included;
+    the same in each clone, and on another base that holds those lines. Empty for no change.
+    around: how many lines on each side count; with 0, the place of a change does not."""
+    # The options below decide alone, in each environment.
+    env = environment.copy(without=(*config.HOOK_GIT_VARIABLES, "GIT_DIFF_OPTS"))
+
+    def read(*args: str, given: bytes = b"") -> bytes:
+        run = subprocess.run(["git", *args], cwd=primary, input=given, capture_output=True, env=env)
+        if run.returncode != 0:
+            raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+        return run.stdout
+
+    # The .gitattributes files of the empty tree: none, whatever files the primary holds.
+    empty = read("hash-object", "-t", "tree", "--stdin").decode().strip()
+    options = (f"--attr-source={empty}", *DIFF_CONFIG, "diff-tree", f"-U{around}", *DIFF_OPTIONS)
+    diff = read(*options, old, new)
+    return read("patch-id", "--verbatim", given=diff).split(b" ", 1)[0].decode()
 
 
 def in_progress(checkout: str | Path, name: str) -> bool:
@@ -737,6 +754,9 @@ def held_main(payload: str) -> int:
     except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
         report.note(error=str(error))
         return 1
+    except OSError as error:
+        report.note(error=layout.os_reason(error))
+        return 1
     return 0
 
 
@@ -808,7 +828,8 @@ def build(
 ) -> tuple[str, str]:
     """Commits the net change of branch onto head, the feature's, in the task worktree at checkout.
     The merged files become a commit before the worktree changes, noted in report as built,
-    with the tip of branch it holds: git then refuses a switch to it that would overwrite a file.
+    with the start and the tip of the change it holds:
+    git then refuses a switch to it that would overwrite a file.
     The check sees the change staged on head.
     Refuses a conflict, a result whose change differs from the task's, and a failing check;
     raises Disturbed for files that changed meanwhile or that block the switch.
@@ -818,17 +839,14 @@ def build(
     start, tip, tree, conflicts = merged_task(checkout, feature, branch, head)
     if conflicts:
         raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}")
-    wanted, made = (
-        patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", old, new, cwd=primary))
-        for old, new in ((start, tip), (head, tree))
-    )
-    if made != wanted:
+    # The feature may have changed the lines around the task's.
+    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
         raise Failure(
             f"the change {branch} makes on {feature} differs from the task's own, "
             f"{start[:12]}..{branch}"
         )
     built = plain_commit(checkout, tree, head)
-    report.note(built=built, tip=tip)
+    report.note(built=built, start=start, tip=tip)
     try:
         shown(*SWITCH, "--detach", built, cwd=checkout, echo=True)
     except Failure as error:
@@ -1268,7 +1286,8 @@ def squash_task(
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
-    Refuses a feature another orchestrator owns (check_owner).
+    Refuses a feature another orchestrator owns (check_owner),
+    and a task whose review stands against it (review.check_finish).
     Opens the feature's PR where it has none.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)
@@ -1303,6 +1322,10 @@ def squash_task(
         raise Failure(f"{branch} holds no changes to commit onto {feature}")
     pulls = open_pulls(ws, repo, feature, warn=False)
     check_draft(pulls, rerun)
+    # review imports this module.
+    from . import review
+
+    passed = review.check_finish(ws, task, feature, rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
@@ -1341,6 +1364,9 @@ def squash_task(
         if left:
             print(f"epc: {left}", file=sys.stderr, flush=True)
         raise
+    if passed and not author.waiting:
+        start, tip, built = (report.values[name] for name in ("start", "tip", "built"))
+        review.keep_change(passed, primary, start, tip, built)
     return after_squash(
         ws,
         repo,
