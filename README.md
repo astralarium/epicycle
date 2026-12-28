@@ -152,8 +152,11 @@ Below, `<account>` is that account's login and `<login>` yours.
    UV_TOOL_BIN_DIR=/usr/local/bin uv tool install epicycle
    mkdir -p ~/.config/epicycle ~/.claude
    echo '{"account": "<account>"}' > ~/.config/epicycle/agent.json
-   echo '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}' > ~/.claude/settings.json
+   epc agent settings > ~/.claude/settings.json
    ```
+
+   The last line sets up the kit's hooks before a session starts.
+   Once step 4 has made the workspace, they stop the agent from merging a pull request by mistake.
 
 3. Give the environment these variables;
    `gh api users/<account> --jq .id` prints the account's `<number>`:
@@ -169,7 +172,9 @@ Below, `<account>` is that account's login and `<login>` yours.
    and with the `upstream` of each repo that has one. Then send:
 
    ```
-   Run `epc convert .`, then add "user": "<login>" to the workspace's `epicycle.json`.
+   Switch each checkout to its default branch.
+   Then go back to the folder this session started in and run `epc convert .` there.
+   Add "user": "<login>" to the workspace's `epicycle.json`.
    ```
 
    For each fork, put these lines at the top of that message, `<url>` being the upstream's URL:
@@ -186,7 +191,14 @@ Below, `<account>` is that account's login and `<login>` yours.
    paste its lines below that message and ask the agent to write them to `.epicycle/private-terms`:
    the list is a file on your machine, which the session does not have.
 
-5. Send `/clear`, which loads the workspace's hooks and skills. Then ask for work.
+5. Send `/clear`, which loads the workspace's rules and skills
+   and gives the session its variables.
+   Then ask for work, and open that message with this line,
+   since Claude Code starts the session on a branch of its own:
+
+   ```
+   Work on the branches that `epc` makes, not on the session's own `claude/` branch.
+   ```
 
 Several sessions can run at once: each owns the features it starts.
 A session's machine can end while the session waits.
@@ -196,8 +208,8 @@ Send the messages of steps 4 and 5 again, and the agent takes its feature back.
 In a cloud session `epc` trusts the people with write access and the machine account,
 and no app's bot.
 So an agent there cannot work on an issue that an app wrote: have it done on your own machine.
-After you check a box while the session waits, send the agent a message:
-it does not see the box itself.
+After you merge a pull request or check a box while the session waits, send the agent a message:
+it may not see that itself.
 In a cloud session `epc` cannot tell who edited a description or checked a box,
 so it follows the edits of everyone with write access.
 `epc doctor` there leaves out the settings that need admin access:

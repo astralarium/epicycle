@@ -289,7 +289,8 @@ git runs them after the kit's.
 The user's override `git push --no-verify` skips them all, and with them the Git LFS upload.
 
 The agent guard, `epc guard`,
-runs from the workspace's `.claude/settings.json`.
+runs from the workspace's `.claude/settings.json`,
+and in a cloud session from `~/.claude/settings.json`, which `epc agent settings` prints.
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run.
 Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:

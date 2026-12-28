@@ -84,6 +84,23 @@ class SyncTest(WorktreeTestCase):
             if line.startswith("worktree ")
         ]
 
+    def test_epc_sync_in_a_cloud_session_whose_start_hook_did_not_run_names_the_setup_scripts_line(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        env = {k: v for k, v in self.env.items() if k != "EPICYCLE_AGENT"}
+        cloud = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first", "CLAUDECODE": "1"}
+        for session, count in (
+            (cloud, 1),
+            ({**cloud, "EPICYCLE_AGENT": "1"}, 0),
+            ({**cloud, "CLAUDE_CODE_REMOTE_SESSION_ID": ""}, 0),
+        ):
+            with self.subTest(session=session):
+                self.env = {**env, **session}
+                lines = self.sync(cwd=ws).stdout.splitlines()
+                fix = "`epc agent settings > ~/.claude/settings.json`"
+                self.assertEqual(len([line for line in lines if fix in line]), count, lines)
+
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(
         self,
     ) -> None:
