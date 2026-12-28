@@ -48,7 +48,7 @@ def tearDownModule() -> None:
 
 
 MARKER = "<!-- epicycle:workspace -->"
-RULES = "\n".join((ROOT / "blocks" / f"{name}.md").read_text() for name in ("workspace", "core"))
+RULES = (ROOT / harness.RULES).read_text()
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".claude/agents/own.md": "# Own agent\n"}
 
@@ -543,8 +543,7 @@ class HarnessTest(unittest.TestCase):
             "bin/epc": "#!/bin/sh\n",
             "skills/kit-skill/SKILL.md": "# Kit skill\n",
             "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
-            "blocks/workspace.md": "The kit's layout.\n",
-            "blocks/core.md": "The kit's rules.\n",
+            harness.RULES: "The kit's rules.\n",
             "docs/verify/SKILL.md": "# Verify\n",
             ".claude/skills/verify": "->../../docs/verify",
         }
@@ -567,7 +566,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(
             (ws / harness.GH_SHIM).read_text(), harness.GH_SHIM_TEXT.format(lib="main/kit/lib")
         )
-        self.assertIn("\nThe kit's layout.\n\nThe kit's rules.\n", (ws / "AGENTS.md").read_text())
+        self.assertIn("\nThe kit's rules.\n", (ws / "AGENTS.md").read_text())
         self.assertFalse((ws / ".epicycle/kit").exists())
         with self.subTest("the gh shim where the checkout holds no code"):
             self.assert_no_gh(ws)

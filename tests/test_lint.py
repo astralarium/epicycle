@@ -28,7 +28,7 @@ MODEL_NAME = re.compile(
     re.IGNORECASE,
 )
 # The `lib/` modules run as commands: their docstrings hold a Usage and an Environment too.
-COMMAND_MODULES = {"check.py", "release.py"}
+COMMAND_MODULES = {"release.py"}
 
 
 def load_lint() -> types.ModuleType:
@@ -290,7 +290,7 @@ class KitTextTest(unittest.TestCase):
         self,
     ) -> None:
         texts = [ROOT / name for name in ("README.md", "DEVELOPMENT.md", "AGENTS.md")]
-        for folder in ("skills", "agents", "blocks", "docs", "lib"):
+        for folder in ("skills", "agents", "docs", "lib"):
             texts += sorted(p for p in (ROOT / folder).rglob("*") if p.suffix in (".md", ".tmpl"))
         for path in texts:
             name = path.relative_to(ROOT).as_posix()
@@ -329,8 +329,8 @@ class DocstringTest(unittest.TestCase):
         usage = '"""One line.\n\nUsage: x\n\nEnvironment: A, a folder.\n"""\n'
         self.assertTrue(self.problem("a.py", '"""One line.\n\nMore.\n"""\n'))
         self.assertTrue(self.problem("a.py", '"""One\nline.\n"""\n'))
-        self.assertTrue(self.problem("check.py", '"""One line.\n\nMore.\n"""\n'))
-        self.assertIsNone(self.problem("check.py", usage))
+        self.assertTrue(self.problem("release.py", '"""One line.\n\nMore.\n"""\n'))
+        self.assertIsNone(self.problem("release.py", usage))
         modules = sorted((ROOT / "lib").rglob("*.py"))
         self.assertTrue(modules)
         for path in modules:

@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import check
+from . import body
 from . import config
 from . import environment
 from . import hooks
@@ -36,11 +36,12 @@ if TYPE_CHECKING:
 
     T = TypeVar("T")
 
-BLOCK = "workspace"
-MARKER = f"<!-- epicycle:{BLOCK} -->"
+# The rules of every agent, which a workspace's AGENTS.md has in full.
+RULES = "lib/epicycle/rules.md"
+MARKER = "<!-- epicycle:workspace -->"
 IMPORT = re.compile(r" {0,3}@(?:\./)?AGENTS\.md\s*")
-AGENTS_MD = check.AGENTS_MD
-CLAUDE_MD = check.CLAUDE_MD
+AGENTS_MD = "AGENTS.md"
+CLAUDE_MD = "CLAUDE.md"
 # How the kit's guard hook opens in each release: `epc sync` finds a hook of another form by it.
 GUARD_START = 'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
 # The guard hook: `epc guard`; exit 2 blocks the command. It also holds while `epc` is upgraded.
@@ -170,8 +171,21 @@ def newline_of(lines: list[str]) -> str:
     return "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
 
 
+def read_lines(path: Path) -> list[str]:
+    """The lines of path, each with its newline as written; none for a missing file."""
+    try:
+        with open(path, encoding="utf-8", newline="") as file:
+            return file.readlines()
+    except FileNotFoundError:
+        return []
+    except UnicodeDecodeError as error:
+        raise Failure(
+            f"{path.name}: is not valid UTF-8 ({error.reason} at byte {error.start})"
+        ) from None
+
+
 def imports_agents_md(lines: list[str]) -> bool:
-    return any(IMPORT.fullmatch(line) for _, line in check.outside_code(lines))
+    return any(IMPORT.fullmatch(lines[index]) for index in body.unfenced(lines))
 
 
 def guides(primary: Path) -> list[Path]:
@@ -636,12 +650,9 @@ class Harness:
             self.place(rel, key, wanted)
 
     def block_text(self) -> str:
-        """The layout and the rules, then the imports of each repo's instructions,
+        """The rules, then the imports of each repo's instructions,
         and of the conventions note, present or not, of each repo without epicycle.json."""
-        parts = [
-            (self.source / "blocks" / f"{name}.md").read_text(encoding="utf-8").rstrip("\n")
-            for name in (BLOCK, check.CORE)
-        ]
+        rules = (self.source / RULES).read_text(encoding="utf-8").rstrip("\n")
         imports, notes = [], []
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
@@ -649,13 +660,13 @@ class Harness:
             if not (primary / layout.CONFIG).is_file():
                 notes.append(conventions_note(self.workspace, repo))
         lines = [f"@{self.rel(path)}" for path in imports + notes]
-        return "\n\n".join([*parts, *(["\n".join(lines)] if lines else [])])
+        return "\n\n".join([rules, *(["\n".join(lines)] if lines else [])])
 
     def agents_md(self) -> None:
         path = self.root / AGENTS_MD
         if path.is_symlink():
             raise Failure(f"the workspace's {AGENTS_MD} is a link; put a file in its place")
-        lines = check.read_lines(self.root, AGENTS_MD)
+        lines = read_lines(self.root / AGENTS_MD)
         newline = newline_of(lines)
         found = [index for index, line in enumerate(lines) if line.rstrip() == MARKER]
         if len(found) not in (0, 2):
@@ -664,7 +675,8 @@ class Harness:
                 "put one at each end of the text that epc wrote and indent or delete any other, "
                 "or delete that text and all of them"
             )
-        content = check.block_body(self.block_text(), newline)
+        text = self.block_text().split("\n")
+        content = [newline, *(line + newline for line in text), newline]
         if found:
             lines[found[0] + 1 : found[1]] = content
         else:
@@ -678,7 +690,7 @@ class Harness:
             return
         if path.is_symlink():
             raise Failure(f"the workspace's {CLAUDE_MD} is a link; put a file in its place")
-        lines = check.read_lines(self.root, CLAUDE_MD)
+        lines = read_lines(self.root / CLAUDE_MD)
         if not imports_agents_md(lines):
             newline = newline_of(lines)
             lines[:0] = [f"@{AGENTS_MD}{newline}", *([newline] if lines else [])]

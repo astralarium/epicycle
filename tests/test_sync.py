@@ -15,11 +15,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import test_epicycle
 import test_worktree
 from test_clone import SETUP
 from test_epicycle import ROOT
+from test_epicycle import KitTest
+from test_epicycle import commit
 from test_epicycle import git
+from test_epicycle import release_epc
 from test_epicycle import run
+from test_epicycle import tree
 from test_worktree import WorktreeTestCase
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -33,10 +38,12 @@ from epicycle import sync  # noqa: E402
 
 def setUpModule() -> None:
     test_worktree.setUpModule()
+    test_epicycle.setUpModule()
 
 
 def tearDownModule() -> None:
     test_worktree.tearDownModule()
+    test_epicycle.tearDownModule()
 
 
 class SyncTest(WorktreeTestCase):
@@ -251,6 +258,20 @@ class SyncTest(WorktreeTestCase):
             env=self.env,
             check=False,
         ).stdout.splitlines()
+
+    def test_epc_sync_changes_no_file_of_a_checkout_whose_agents_md_has_a_block_of_the_kit(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        marker = "<!-- epicycle:core -->\n"
+        (primary / "AGENTS.md").write_text(f"# App\n\n{marker}\nA former rule.\n\n{marker}")
+        self.commit(primary)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=primary)
+        head = self.head("HEAD", primary)
+        self.sync()
+        self.assertEqual(git("status", "--porcelain", cwd=primary), "")
+        self.assertEqual(self.head("HEAD", primary), head)
 
     def test_epc_sync_sets_remote_origin_gh_resolved_where_a_checkout_gained_a_second_remote(
         self,
@@ -944,6 +965,170 @@ class SyncTest(WorktreeTestCase):
         )
         result = self.epc("doctor", cwd=ws, check=False)
         self.assertNotIn("run `epc sync`", result.stdout + result.stderr)
+
+
+class NewerEpcTest(KitTest):
+    """The workspace of the clone consumer, whose epc is older than what a commit asks for."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.main = self.consumer().resolve()
+        self.ws = self.main.parent.parent
+        origin = self.dir / "consumer.git"
+        git("clone", "-q", "--bare", self.main, origin, cwd=self.dir)
+        git("remote", "add", "origin", origin, cwd=self.main)
+        git("fetch", "-q", "origin", cwd=self.main)
+        git("branch", "-q", "--set-upstream-to", "origin/main", cwd=self.main)
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["remotes"]["origin"] = str(origin)
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+
+    def sync(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        return self.epc(self.ws, "sync", ok=ok)
+
+    def needs_newer(self, checkout: Path) -> None:
+        """Commits a minimum newer than the epc and an unknown field."""
+        self.edit_config(checkout, minimum_version="v0.10.0", gates="true")
+        commit(checkout, "chore: use a newer epc")
+
+    def assert_newer_alone(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(result.stderr.count("v0.10.0"), 1, result.stderr)
+        self.assertIn("`pipx install --force epicycle`", result.stderr)
+        self.assertNotIn("gates", result.stderr)
+
+    def push(self, checkout: Path, *refs: str) -> None:
+        git(*HOOKLESS, "push", "-q", "-u", "origin", *refs, cwd=checkout)
+
+    def merged(self) -> Path:
+        """The worktree of consumer's merged feature feat/y, whose config needs a newer epc."""
+        self.epc(self.ws, "feature", "start", "feat/y", "--repo", "consumer")
+        feature = self.ws / "feat/y" / "consumer"
+        self.edit_config(feature, minimum_version="v0.10.0")
+        commit(feature, "feat: use a newer epc")
+        self.push(feature, "feat/y")
+        git(*HOOKLESS, "push", "-q", "origin", "feat/y:main", cwd=feature)
+        return feature
+
+    def add_lib(self) -> Path:
+        """The primary checkout of a second repo."""
+        origin, primary = self.dir / "lib.git", self.ws / "main" / "lib"
+        git("init", "-q", "--bare", "-b", "main", origin, cwd=self.dir)
+        git("clone", "-q", origin, primary, cwd=self.dir)
+        (primary / "README.md").write_text("# lib\n")
+        commit(primary, "chore: start")
+        self.push(primary, "main")
+        path = self.ws / "epicycle.json"
+        config = json.loads(path.read_text())
+        config["repos"]["lib"] = {"remotes": {"origin": str(origin)}}
+        path.write_text(json.dumps(config, indent=2) + "\n")
+        return primary
+
+    def test_a_commit_a_push_and_a_task_finish_of_a_repo_that_needs_a_newer_epc_change_nothing_and_name_the_upgrade(
+        self,
+    ) -> None:
+        self.epc(self.ws, "feature", "start", "feat/x")
+        self.epc(self.ws, "task", "start", "consumer#1.1", "feat/x")
+        checkout = self.ws / ".tasks" / "feat/x" / "consumer-1.1" / "consumer"
+        self.edit_config(checkout, minimum_version="v0.10.0", gates="true")
+        git("add", "-A", cwd=checkout)
+        epc = release_epc(test_epicycle.TMP, self.release)
+        env = dict(self.env, PATH=os.pathsep.join((str(epc.parent), self.env["PATH"])))
+
+        def state() -> tuple[object, ...]:
+            remote = git("for-each-ref", cwd=self.dir / "consumer.git")
+            refs = git("for-each-ref", cwd=checkout)
+            return remote, refs, tree(self.ws / "feat/x"), tree(checkout)
+
+        def refused(*command: object, cwd: Path) -> None:
+            before = state()
+            result = run(*command, cwd=cwd, env=env, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(state(), before)
+            self.assert_newer_alone(result)
+
+        with self.subTest("a commit"):
+            refused("git", "commit", "-qm", "chore: a change", cwd=checkout)
+        git(*HOOKLESS, "commit", "-qm", "chore: a change", cwd=checkout)
+        with self.subTest("a push"):
+            refused("git", "push", "origin", "HEAD:refs/heads/feat/y", cwd=checkout)
+        with self.subTest("epc task finish"):
+            finish = ("task", "finish", "consumer#1.1", "-m", "chore: a change")
+            refused(epc, *finish, cwd=self.ws)
+
+    def test_epc_sync_and_epc_doctor_name_a_repo_that_needs_a_newer_epc_once_and_do_their_other_steps(
+        self,
+    ) -> None:
+        merged = self.merged()
+        lib, folder = self.add_lib(), self.ws / "feat/x"
+        git("worktree", "add", "-q", "-b", "feat/x", folder / "lib", cwd=lib)
+        peer = folder / "consumer"
+        git("pull", "-q", "--ff-only", cwd=self.main)
+        self.edit_config(self.main, checkout={"setup": "touch ready", "teardown": "true"})
+        self.needs_newer(self.main)
+        self.push(self.main, "main")
+        skill = self.ws / ".claude" / "skills" / "skill-two"
+        skill.unlink()
+        examined = self.epc(self.ws, "doctor", ok=False)
+        self.assert_newer_alone(examined)
+        self.assertIn(".claude/skills/skill-two is missing", examined.stderr)
+        for _ in range(2):
+            synced = self.sync(ok=False)
+            self.assert_newer_alone(synced)
+            self.assertNotIn("feat/y", synced.stdout + synced.stderr)
+            self.assertTrue(merged.is_dir())
+            self.assertFalse(peer.exists())
+        self.assertTrue(skill.exists())
+
+        config = json.loads((self.main / "epicycle.json").read_text())
+        del config["gates"]
+        (self.main / "epicycle.json").write_text(json.dumps(config))
+        commit(self.main, "chore: drop the field")
+        self.push(self.main, "main")
+        self.release = "v0.10.0"
+        self.sync()
+        self.assertFalse(merged.parent.exists())
+        self.assertTrue((peer / "ready").is_file())
+
+    def test_epc_sync_removes_a_merged_feature_that_holds_a_peer_of_a_repo_that_needs_a_newer_epc(
+        self,
+    ) -> None:
+        torn = self.dir / "torn"
+        self.edit_config(self.main, checkout={"teardown": f"touch '{torn}'"})
+        commit(self.main, "chore: tear down")
+        self.push(self.main, "main")
+        self.add_lib()
+        self.epc(self.ws, "feature", "start", "feat/x", "--repo", "lib")
+        folder = self.ws / "feat/x"
+        (folder / "lib" / "notes.txt").write_text("notes\n")
+        commit(folder / "lib", "feat: add notes")
+        self.push(folder / "lib", "feat/x")
+        git(*HOOKLESS, "push", "-q", "origin", "feat/x:main", cwd=folder / "lib")
+        peer = folder / "consumer"
+        older = git("rev-parse", "HEAD", cwd=peer)
+        self.needs_newer(self.main)
+        self.push(self.main, "main")
+        with self.subTest("a peer whose own config needs the newer epc stays with its folder"):
+            git("switch", "-q", "--detach", "origin/main", cwd=peer)
+            kept = self.sync(ok=False)
+            self.assert_newer_alone(kept)
+            self.assertIn(f"epc: kept {folder}: its peer {peer} ", kept.stdout)
+            self.assertTrue((folder / "lib").is_dir())
+            git("switch", "-q", "--detach", older, cwd=peer)
+        self.assert_newer_alone(self.sync(ok=False))
+        self.assertFalse(folder.exists())
+        self.assertTrue(torn.is_file())
+
+    def test_epc_sync_keeps_a_merged_feature_that_alone_needs_a_newer_epc_in_one_line(self) -> None:
+        merged = self.merged()
+        git("pull", "-q", "--ff-only", cwd=self.main)
+        self.edit_config(self.main, minimum_version="v0.9.0")
+        commit(self.main, "chore: work with the older epc again")
+        self.push(self.main, "main")
+        result = self.sync(ok=False)
+        self.assert_newer_alone(result)
+        self.assertIn(str(merged), result.stderr)
+        self.assertNotIn("teardown", result.stderr)
+        self.assertTrue(merged.is_dir())
 
 
 class ClosedFolderTest(unittest.TestCase):

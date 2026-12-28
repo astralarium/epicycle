@@ -31,7 +31,6 @@ epicycle_kit = [
     "LICENSE",
     "agents/*",
     "bin/*",
-    "blocks/*",
     "lib/**/*.md",
     "lib/**/*.py",
     "skills/**/*",

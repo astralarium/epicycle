@@ -1,9 +1,9 @@
 # Development
 
-The installed package holds `LICENSE`, `bin/`, `lib/`, `skills/`, `agents/` and `blocks/`.
+The installed package holds `LICENSE`, `bin/`, `lib/`, `skills/` and `agents/`.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
-Workflow: `blocks/core.md`; the kit's own rules: `AGENTS.md`.
+The rules every agent of a workspace gets: `lib/epicycle/rules.md`; the kit's own: `AGENTS.md`.
 Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
@@ -51,8 +51,6 @@ uv tool install --force --editable ./main/epicycle
 
 It follows each edit of the code;
 after a change of `pyproject.toml`, run the command again.
-After editing a block in `blocks/`,
-copy the block between its markers in `AGENTS.md` or the `verify` skill.
 
 The lint, `tests/lint`, takes each tool at its pinned version from `PATH`;
 a missing tool, or one at another version, fails the check:
@@ -86,12 +84,11 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | Path | Holds |
 | -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all |
-| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `verify`, `workspace` |
 | `bin/` | `epc` |
-| `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints |
+| `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints; `rules.md`, which `epc sync` writes into a workspace |
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which calls `launch` in `lib/epicycle/__init__.py` |
 
-A file that commands read sits under `bin/`, `lib/`, `skills/`, `agents/` or `blocks/`,
+A file that commands read sits under `bin/`, `lib/`, `skills/` or `agents/`,
 since the package holds only these folders.
 
 ## The consumer interface
@@ -108,8 +105,8 @@ Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
 A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
-Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
-commit rules and expected host settings hold.
+Where a repo's checkout holds `epicycle.json`, its commands, commit rules
+and expected host settings hold.
 Without that file, the workspace's entry for the repo holds its check and checkout commands,
 and the repo keeps its own conventions.
 Each clone's git config names the kit's hooks, which its checkouts share.
@@ -147,7 +144,7 @@ A copy of a workspace that holds the file is the same orchestrator:
 delete the file in a copy that runs beside its original.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
 It names the repos without the kit, which the user may ask an agent to adopt.
-An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
+An adoption is the patch `chore/epicycle`, which adds the repo's `epicycle.json` with its check
 (`skills/deliver/adopt.md`).
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
@@ -160,19 +157,15 @@ is the lock of the commands that write that workspace, repo, issue or PR
 (`alone` in `lib/epicycle/lock.py`).
 These files stay: a deleted one would let two commands in.
 
-An adopted repo holds the items below.
-`epc install` writes a missing `core` block and `CLAUDE.md`,
-and, in a task worktree, a missing config:
+An adopted repo has an `epicycle.json` (fields: `epc -h`), and nothing else of the kit's.
+`epc` writes and checks no other file of a repo.
+The skills and agents look for these items, each optional:
 
 | Item | Where |
 | -- | -- |
-| Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
-| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
-| Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
-
-Each block names the project sections that follow it.
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md` |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
+| Base check, Check per change kind, Quick runs, User checks, Golden file at a revision, Review scratch folder | the verify skill, `.claude/skills/verify/SKILL.md`, in sections of these names |
 
 A repo's `check` in `epicycle.json` names up to three shell commands, run from the checkout root:
 
@@ -218,10 +211,8 @@ A check reads these variables:
 A repo may state the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
 An older `epc` refuses to work there and names the upgrade.
 That check comes before every other check of the file, whose fields a newer release may have added.
-`epc install`, on a branch, fills the repo's blocks from the running release
-and sets `minimum_version` to it where a block changes or the file has none.
-An `epc` that is no release, run from a checkout or a commit, meets every minimum,
-and its `epc install` refuses: no minimum fits the text of its blocks.
+`epc` never writes the field: whoever uses something that a newer release brought raises it.
+An `epc` that is no release, run from a checkout or a commit, meets every minimum.
 
 A caller of `epc lock` can rely on this:
 
@@ -274,9 +265,8 @@ A release may change the rest:
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
 
-In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
-In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
-and `epc pr ready` a PR head's.
+`epc doctor` names the problems of each primary checkout's `epicycle.json`,
+and `epc pr ready` refuses a PR for those of its head.
 Both hooks refuse in a checkout whose `minimum_version` is newer than the `epc` that runs them.
 
 `epc clone`, `epc convert`, `epc repo add`, `epc sync` and `epc doctor --fix`
@@ -382,8 +372,6 @@ such as a library call newer than 3.11.
 ty reads every Python source either way.
 `tests/lint --fix` first writes what `ruff check --fix`, `ruff format` and mdformat fix.
 `KIT_LINT=skip` skips the lint and the tests that run its tools.
-Fixture marker pairs stay empty;
-`tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
 
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
@@ -443,7 +431,7 @@ a preview that reached general availability leaves this list; a changed one is f
 - Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
   and `Session.set_status` of `lib/epicycle/provider.py` write.
 
-Check also the `core` block's rules that work around a habit of current models:
+Check also the rules of `lib/epicycle/rules.md` that work around a habit of current models:
 
 - Waiting on background work, in Checks:
   retires once the models the kit supports wait on their completion notices unprompted.

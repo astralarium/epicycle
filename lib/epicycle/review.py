@@ -7,11 +7,11 @@ import itertools
 import json
 import re
 import shlex
+import subprocess
 import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -19,7 +19,6 @@ from typing import NamedTuple
 from typing import TextIO
 
 from . import body
-from . import check
 from . import commit_message
 from . import config
 from . import epic
@@ -1664,25 +1663,29 @@ def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
     return bool(pull.sha) and read_git("cat-file", "-e", held, cwd=primary) is not None
 
 
-def block_gate(primary: Path, pull: provider.Details) -> list[str]:
-    """Each marked block of pull's head commit, read in primary, that differs from the kit,
-    with its fix.
-    The kit is the running one; in the kit's own repo, the head's blocks/.
-    check.verification compares them.
-    A head that needs a newer epc is one line, its blocks uncompared;
-    a head without epicycle.json has none."""
-    if not head_uses_kit(primary, pull):
-        return []
+def head_config(primary: Path, pull: provider.Details) -> dict[str, Any] | None:
+    """The fields of the epicycle.json that pull's head commit holds; None without one,
+    and for a head primary lacks, which ready_gates names.
+    A link leads to the file of the same commit, as it does in a checkout."""
+    if not pull.sha:
+        return None
+    run = subprocess.run(
+        ["git", "cat-file", "--batch", "--follow-symlinks"],
+        cwd=primary,
+        env=config.project_env(),
+        input=f"{pull.sha}:{layout.CONFIG}\n".encode(),
+        capture_output=True,
+    )
+    found, _, text = run.stdout.partition(b"\n")
+    return None if found.endswith(b" missing") else config.as_object(config.parse(text))
+
+
+def config_gate(primary: Path, pull: provider.Details) -> list[str]:
     try:
-        refused, own = check.commit_kit(primary, pull.sha)
-        if refused:
-            return [f"{layout.CONFIG} of the head {short(pull.sha)}: {refused}"]
-        kit = (lambda: check.commit_blocks(primary, pull.sha)) if own else check.KIT
-        fix = partial(check.block_fix, primary, of=pull.head, own=own)
-        problems = check.verification(primary, kit, pull.sha, fix)
+        found = [f"{layout.CONFIG}: {p}" for p in config.problems(head_config(primary, pull) or {})]
     except config.ConfigError as error:
-        return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
-    return [f"the head {short(pull.sha)} holds {problem}" for problem in problems]
+        found = [str(error)]
+    return [f"the head {short(pull.sha)}: {problem}" for problem in found]
 
 
 def breaking_commits(
@@ -1785,7 +1788,7 @@ def ready_gates(
     """The unmet gates of epc pr ready on pull, each naming its fix.
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
-    marked blocks as the kit holds them (block_gate);
+    an epicycle.json without problems;
     a draft's title and description (message_gates),
     which the user may edit once it is ready;
     check.pr passed on the head's files;
@@ -1801,7 +1804,7 @@ def ready_gates(
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = block_gate(primary, pull)
+    held = config_gate(primary, pull)
     if pull.state == "draft":
         held += message_gates(ws, pull, issue, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)

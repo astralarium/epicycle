@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     import epicycle.doctor
     import epicycle.feature
     import epicycle.harness
-    import epicycle.install
     import epicycle.items
     import epicycle.listing
     import epicycle.plan
@@ -78,15 +77,7 @@ and unassigns them where none is unchecked.
 Sync writes nothing else on the host: it names each task line, PR, PR base
 or issue that differs, with its fix.
 A feature another orchestrator owns gets one line, its owner, in place of its fixes.
-It names each task in progress in the workspace.
-A primary checkout's marked block that differs from the running kit's fails, naming the fix."""
-INSTALL = """In a task or feature worktree: fill the marked blocks from this release,
-add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each.
-A task worktree of a repo new to the kit gains `epicycle.json`.
-`minimum_version` becomes this release where a block changes or the file has none.
-Refused at the workspace's root, where `epc sync` writes the harness.
-A repo's files: The consumer interface in
-https://github.com/astralarium/epicycle/blob/main/DEVELOPMENT.md."""
+It names each task in progress in the workspace."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
@@ -269,8 +260,7 @@ a head lacking the squash commit of a PR whose commits it holds,
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
-a head commit that needs a newer epc,
-or with a marked block that differs from the running kit's,
+a head commit whose `epicycle.json` is wrong or needs a newer epc,
 no feature review, for which a feature of one task takes its task's review:
 by two reviewers for a breaking commit and, in a draft, for a breaking title,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
@@ -724,13 +714,6 @@ def parser() -> Root:
         help="clone the user's fork of each URL as origin and list the URL as upstream",
     )
     add_command(top, "sync", "Sync the workspace", SYNC, run=lambda a: epicycle.sync.sync())
-    add_command(
-        top,
-        "install",
-        "Install the epicycle workflow",
-        INSTALL,
-        run=lambda a: epicycle.install.install(Path.cwd()),
-    )
     command = add_command(
         top,
         "doctor",

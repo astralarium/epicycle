@@ -31,4 +31,6 @@
     by the rules on tests in the repo's `AGENTS.md` or `CLAUDE.md`.
     A boundary is a refusal that protects work, an approval or a token,
     and the data a refused or failed run leaves untouched>
-- **Check**: `<command>`. **Verified by**: <`agent` or `user`>
+- **Check**: <the command, in backticks: that of the verify skill's Check per change kind,
+  else `check.feature` of the repo's `epicycle.json`, else of the workspace's entry for the repo,
+  else the tests that the change touches>. **Verified by**: <`agent` or `user`>

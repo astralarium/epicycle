@@ -28,6 +28,7 @@ from test_epicycle import run
 from test_epicycle import write_package
 
 import epicycle  # noqa: E402
+from epicycle import harness  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import release  # noqa: E402
@@ -35,12 +36,6 @@ from epicycle import release  # noqa: E402
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
 # PYTHONPATH names lib/.
 INSTALLED = ("-P", "-c", "import sys; from epicycle import launch; sys.exit(launch())")
-# The script of an editable install made before launch was the entry.
-FORMER_SCRIPT = """import sys
-from epicycle_kit.lib.epicycle.launcher import main
-if __name__ == "__main__":
-    sys.exit(main())
-"""
 # A bin/epc that prints the kit it belongs to, the text of the kit's lib/release, and its arguments.
 STUB = """#!/bin/sh
 printf '%s %s\\n' "$(cat "$(dirname "$0")/../lib/release")" "$*"
@@ -60,7 +55,7 @@ WATCHED = (
 )
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 # The top-level entries of the kit that the package holds.
-KIT_ENTRIES = ("bin", "lib", "skills", "agents", "blocks", "LICENSE")
+KIT_ENTRIES = ("bin", "lib", "skills", "agents", "LICENSE")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -311,9 +306,10 @@ class InstalledTest(LauncherTest):
     ) -> None:
         ws = workspace(self.dir / "ws")
         app, kit = self.dir / "app.git", checkout(self.dir / "kit", kit="working tree")
-        copy_tree(ROOT / "blocks", kit / "blocks")
+        (kit / harness.RULES).parent.mkdir()
+        (kit / harness.RULES).write_text("The kit's rules.\n")
         git("add", "-A", cwd=kit)
-        git("commit", "-qm", "feat: add the blocks", cwd=kit)
+        git("commit", "-qm", "feat: add the rules", cwd=kit)
         primary = ws / "main" / "app"
         git("clone", "-q", "--bare", primary, app, cwd=self.dir)
         git("remote", "add", "origin", app, cwd=primary)
@@ -388,7 +384,6 @@ class InstalledTest(LauncherTest):
         result = run(epc, "sync", cwd=self.dir / "ws", env=self.env, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertRegex(result.stderr, r"v0\.12\.0\b.*v0\.10\.0.*`pipx install --force epicycle`")
-        self.assertNotIn("epc install", result.stdout + result.stderr)
 
     def test_an_installed_epc_guard_starts_no_second_process_and_still_fails_closed(self) -> None:
         ws = workspace(self.dir / "ws")
@@ -415,31 +410,6 @@ class InstalledTest(LauncherTest):
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertNotIn("started by", result.stderr)
                 self.assertEqual("fails closed" in result.stderr, text != rules, result.stderr)
-
-    def test_the_script_of_an_editable_install_made_before_launch_was_the_entry_runs_each_command(
-        self,
-    ) -> None:
-        site, script = self.dir / "site", self.dir / "epc"
-        site.mkdir()
-        (site / "epicycle_kit").symlink_to(ROOT)
-        script.write_text(FORMER_SCRIPT)
-        env = dict(self.env, PYTHONPATH=str(site))
-        own = workspace(self.dir / "ws", minimum="v0.9.0")
-        main = workspace(self.dir / "main", "main", kit="tree")
-        for ws, args, status, said in (
-            (own, ("worktree", "list"), 0, "feat/data"),
-            (own, ("guard", "--cwd", ".", "--", "git status"), 0, ""),
-            (own, ("guard", "--cwd", ".", "--", "git stash"), 2, ""),
-            (own, ("hook", "pre-commit"), 0, ""),
-            (own, ("lock", "--", "echo", "ran"), 0, "ran"),
-            (main, ("worktree", "list"), 0, "tree worktree list"),
-        ):
-            with self.subTest(ws=ws.name, args=args):
-                app = ws / "main" / "app"
-                result = run(sys.executable, "-B", script, *args, cwd=app, env=env, check=False)
-                self.assertEqual(result.returncode, status, result.stderr)
-                self.assertIn(said, result.stdout)
-                self.assertNotIn("Traceback", result.stderr)
 
     def test_the_guard_in_a_folder_that_is_gone_blocks_and_names_it(self) -> None:
         gone = self.dir / "gone"
@@ -765,6 +735,7 @@ class PackageTest(unittest.TestCase):
                 self.assertTrue((ws / ".claude/skills" / skill.name / "SKILL.md").is_file())
 
         linked(f"v{self.TRIAL}")
+        self.assertIn((ROOT / harness.RULES).read_text(), (ws / "AGENTS.md").read_text())
         run(epc, "feature", "start", "feat/x", cwd=ws, env=env)
         commit = ("git", "commit", "-q", "--allow-empty", "-m")
         app = ws / "feat/x" / "app"
