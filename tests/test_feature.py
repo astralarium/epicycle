@@ -1063,7 +1063,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         result = self.finish("app#1.1", "feat/x", "-m", " \n", ok=False)
         self.assertIn("run `epc task finish app#1.1 feat/x -m <message>`", result.stderr)
-        for value in ("app#1 went unread", "the finish of app#1.1 on feat/x goes on unchecked"):
+        for value in ("cannot read app#1:", "the finish of app#1.1 on feat/x goes on unchecked"):
             self.assertIn(value, result.stdout)
         head, work = self.head("HEAD", feature), self.head("HEAD", checkout)
         message = "feat: land the work\n\nThis fixes #7."

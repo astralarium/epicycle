@@ -3055,11 +3055,11 @@ class TaskRemoveLineTest(HostCase):
         )
         run = self.epc("worktree", "remove", "repo#18.1", env=self.host.app_env())
         self.assertIn(
-            "epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at "
-            "the user's word run `epc feature take feat/x`\n",
+            "epc: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+            "asks, run `epc feature take feat/x`\n",
             run.stdout,
         )
-        self.assertNotIn("went unwritten", run.stdout)
+        self.assertNotIn("cannot write", run.stdout)
         self.assertFalse(self.folder.exists())
         self.assertEqual(self.body(self.ISSUE), owned)
 
@@ -4432,8 +4432,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                "epc task finish: feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at the "
-                "user's word run `epc feature take feat/x`"
+                "epc task finish: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+                "asks, run `epc feature take feat/x`"
             ],
         )
         self.assertIsNone(self.pushed())
@@ -4460,8 +4460,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                "epc task finish: feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at the "
-                "user's word run `epc feature take feat/x`"
+                "epc task finish: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+                "asks, run `epc feature take feat/x`"
             ],
         )
         self.assertIsNone(self.pushed())
@@ -4481,11 +4481,11 @@ class AgentCommitTest(HostCase):
         )
         run = self.finish()
         self.assertIn(
-            "epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at "
-            "the user's word run `epc feature take feat/x`\n",
+            "epc: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+            "asks, run `epc feature take feat/x`\n",
             run.stdout,
         )
-        self.assertNotIn("went unwritten", run.stdout)
+        self.assertNotIn("cannot write the line", run.stdout)
         self.assertEqual(self.body(), taken)
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 

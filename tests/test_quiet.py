@@ -253,7 +253,7 @@ class QuietStepTest(PilotCase):
             with self.subTest(name):
                 self.host.now = at(DAY)
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
-                note = "repo: the upstream PR of feat/x went unread: "
+                note = "repo: cannot read the upstream PR of feat/x: "
                 lines = self.printed_next()
                 self.assertEqual(sum(note in line for line in lines), 1)
                 self.assertFalse([line for line in lines if line.startswith(f"{REPO}#12: ")])

@@ -577,8 +577,8 @@ class PlanAddTest(unittest.TestCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc plan add: feat/a is owned by other[bot], its feature issue's Owner line says; leave "
-                "the branch, or at the user's word run `epc feature take feat/a`\n",
+                "epc plan add: feat/a is owned by other[bot] (the Owner line of its feature issue); leave "
+                "the branch, or if the user asks, run `epc feature take feat/a`\n",
             ),
         )
         self.assertEqual(self.entry(34)["body"], taken)

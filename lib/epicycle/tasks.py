@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import TextIO
@@ -45,7 +46,7 @@ if TYPE_CHECKING:
 
 
 TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
-STATUS_IN_TITLE = "holds a task's status after its colon; reword the title"
+STATUS_IN_TITLE = "has a task's status after its colon; reword the title"
 
 
 def title_of(title: str) -> str:
@@ -63,14 +64,14 @@ def section_text(path: str | Path) -> list[str]:
     for index in body.unfenced(lines):
         if body.HEADING.match(lines[index]):
             raise Failure(
-                f"--file {path} holds the section opening {lines[index].strip()!r}; "
+                f"--file {path} has the section opening {lines[index].strip()!r}; "
                 "epc writes the task's opening; write a ## heading as ###, or drop a <details> line"
             )
     for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
         if not fields.WAIT.fullmatch(entry):
             raise Failure(
                 f"--file {path} has the Waits for entry {entry!r}; name each task {fields.NAME_FORM}, "
-                f"or {fields.OWNED_FORM} in another repo, and drop the line for a task that waits for none"
+                f"or {fields.OWNED_FORM} in another repo, and drop the line for a task that waits for nothing"
             )
     return lines
 
@@ -173,12 +174,12 @@ def open_entry(
     index, line = entry(text, reference, task, item)
     if line.rank == fields.DONE:
         raise ValueError(
-            f"{task} is finished as {line.status} and stays: for more work, "
+            f"{task} is finished as {line.status}; for more work, "
             f"run `epc task add {item} --title <title>`"
         )
     if line.rank == fields.CANCELLED:
         raise ValueError(
-            f"{task} is {line.status}; nothing to {verb}: for its work, run "
+            f"{task} is {line.status}; nothing to {verb}; to do its work, run "
             f"`epc task add {item} --title <title>`"
         )
     return index, line
@@ -271,7 +272,7 @@ def write(
         return session.edit_body(issue.repo, issue.number, edit)
     except provider.HostError as error:
         raise Failure(
-            f"{issue.reference}: its task lines went unwritten: {error}; run `{rerun}` again"
+            f"{issue.reference}: cannot write its task lines: {error}; run `{rerun}` again"
         ) from None
 
 
@@ -280,14 +281,15 @@ def feature_repo(
     text: str,
     named: tuple[provider.GitHub | None, str | None, int] | None,
     cwd: Path,
+    again: str,
 ) -> str:
     if named is not None and named[1] is not None:
         return item_repo(ws, text, named, [], cwd)
     here = current_repo(ws, cwd)
     if here is None:
         raise Failure(
-            f"{text} names a feature of the repo holding the current directory; run `epc task add` in a "
-            f"checkout of its repo, of {', '.join(ws.repos) or 'none'}"
+            f"{text} does not name a repo, and the current folder is not in one; run `{again}` "
+            f"in a checkout of its repo: {', '.join(ws.repos) or 'none'}"
         )
     return chosen_repos(ws, [here], cwd)[0]
 
@@ -298,7 +300,7 @@ def add_command(feature: str, title: str, path: str | Path | None, after: str | 
         *(["--file", str(path)] if path else []),
         *(["--after", str(after)] if after else []),
     ]
-    return "epc task add " + shlex.join([feature, *flags])
+    return tracking.quoted(["epc", "task", "add", feature, *flags])
 
 
 def add(
@@ -316,7 +318,15 @@ def add(
     title = title_of(title)
     section = section_text(path) if path is not None else None
     named = item_of(feature)
-    repo = feature_repo(ws, feature, named, cwd)
+    again = add_command(feature, title, path, after)
+    if short := re.fullmatch(r"([^/#]+)#([0-9]+)", feature):
+        own = tracking.served(ws, chosen_repos(ws, [short[1]], cwd)[0])[1]
+        if own:
+            fix = add_command(f"{own}#{short[2]}", title, path, after)
+            raise Failure(f"{feature} is not an issue; run `{fix}`")
+    # The one fix run from another folder, where a relative --file path does not resolve.
+    elsewhere = add_command(feature, title, None if path is None else cwd / path, after)
+    repo = feature_repo(ws, feature, named, cwd, elsewhere)
     if named is not None:
         session, issue, branch = tracking.feature_issue(
             ws,
@@ -324,7 +334,8 @@ def add(
             named[2],
             named[1] is None,
             "task add",
-            rerun=add_command(feature, title, path, after),
+            rerun=again,
+            naming=partial(add_command, title=title, path=path, after=after),
         )
     else:
         host, own = tracking.served(ws, repo)
@@ -339,13 +350,11 @@ def add(
             fix = tracking.issue_fix(issues, own, feature) if issue is None else None
         except provider.HostError as error:
             raise Failure(
-                f"the feature issue of {feature} went unread: {error}; run `{add_command(feature, title, path, after)}` "
-                "again once the host answers"
+                f"cannot read the feature issue of {feature}: {error}; run `{again}` again"
             ) from None
         if issue is None:
             raise Failure(f"{feature} has no open feature issue in {own}; run `{fix}`")
         branch = feature
-    again = add_command(feature, title, path, after)
     worktree.check_going_on(ws, repo, (session, issue, branch), "a task", again)
     edit = Edit(None, added, issue.reference, repo, issue.number, title, section, after)
     write(session, issue, edit, again)
@@ -386,7 +395,9 @@ def blocker(item: str, task: str, issue: provider.Details) -> str:
     """Refuses the feature issue of task as its blocker."""
     named = item_of(item)
     if named is None:
-        raise Failure(f"{item!r} names no issue or PR: give <n>, <owner>/<repo>#<n> or its URL")
+        raise Failure(
+            f"{item!r} does not name an issue or PR; give <n>, <owner>/<repo>#<n> or its URL"
+        )
     _, own, number = named
     if own is None or own.lower() == issue.repo.lower():
         if number == issue.number:
@@ -422,9 +433,7 @@ def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) 
     def unblocked(text: str) -> str:
         _, line = open_entry(text, issue.reference, task, item, "unblock")
         if not line.blocked:
-            raise ValueError(
-                f"{task} reads {line.status}, no {fields.BLOCKED.rstrip()}; nothing to unblock"
-            )
+            raise ValueError(f"{task} is {line.status}, not blocked")
         return with_status(text, issue.reference, task, item, status, "unblock")
 
     write(session, issue, Edit(None, unblocked), f"epc task unblock {task}")
@@ -436,9 +445,9 @@ def unread_note(error: tracking.Unread, task: str, then: str, command: str, also
     """error: a tracking.Unread.
     then: what continues unchecked.
     command: the `epc` command that redoes the check.
-    also: what else went unread."""
-    rerun = f": run `{command}` again once the host answers" if error.host else ""
-    return f"epc: {error.reference} went unread: {error.reason}{also}; {then} unchecked{rerun}"
+    also: what else stays unchecked."""
+    rerun = f"; run `{command}` again" if error.host else ""
+    return f"epc: cannot read {error.reference}: {error.reason}; {then} unchecked{also}{rerun}"
 
 
 def titled_refusal(issue: provider.Details, task: str, titled: str, branch: str | None) -> None:
@@ -450,10 +459,7 @@ def titled_refusal(issue: provider.Details, task: str, titled: str, branch: str 
 
 
 def finished_refusal(task: str, commit: str) -> str:
-    return (
-        f"{task} is finished as {commit} and stays: to undo the "
-        f"task, run `git revert {commit}` in a task of its own"
-    )
+    return f"{task} is finished as {commit}; to undo it, run `git revert {commit}` in a new task"
 
 
 def check_going(ws: layout.Workspace, issue: provider.Details, task: layout.Task) -> None:
@@ -463,7 +469,7 @@ def check_going(ws: layout.Workspace, issue: provider.Details, task: layout.Task
         return
     if held[1].rank == fields.CANCELLED:
         raise Failure(
-            f"{task} is {held[1].status}; nothing to finish: for its work, run "
+            f"{task} is {held[1].status}; nothing to finish; to do its work, run "
             f"`epc task add {tracking.fix_item(ws, issue)} --title <title>`"
         )
     blocked(task, held[1].status)
@@ -475,32 +481,29 @@ def blocked(task: str, status: str) -> None:
 
 
 def start_issue(
-    ws: layout.Workspace, repo: str, task: layout.Task, branch: str | None
+    ws: layout.Workspace, repo: str, task: layout.Task, branch: str | None, rerun: str
 ) -> tuple[provider.Session, provider.Details, str] | None:
     """Returns (session, feature issue, branch) of task;
     a given branch is checked against the issue's title.
     Returns None, with a warning, where the issue goes unread and branch is given.
-    Refuses an unread issue without branch."""
+    Refuses an unread issue without branch.
+    rerun: the caller's command."""
     try:
         session, issue, titled = task_issue(ws, task)
     except tracking.Unread as error:
         if branch is None:
-            rerun = (
-                f"run `epc task start {task}` again once the host answers, or "
-                if error.host
-                else ""
-            )
+            again = f"run `{rerun}` again, or " if error.host else ""
+            named = rerun.replace(f"start {task}", f"start {task} <feature branch>")
             raise Failure(
-                f"{error.reference} went unread: {error.reason}; {rerun}run "
-                f"`epc task start {task} <feature branch>`"
+                f"cannot read {error.reference}: {error.reason}; {again}run `{named}`"
             ) from None
         print(
             unread_note(
                 error,
                 task,
                 f"{task} goes on {branch}",
-                f"epc task start {task} {shlex.quote(branch)}",
-                f", and with it the Waits for of {task}",
+                rerun,
+                ", its Waits for included",
             ),
             flush=True,
         )
@@ -563,7 +566,7 @@ def read_wait(
     read: (repo, issue number) -> feature_issue answer, filled as it reads."""
     entry = fields.WAIT.fullmatch(named)
     if entry is None:
-        raise WaitError(f"no task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}")
+        raise WaitError(f"not a task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}")
     repo = task.repo if entry["own"] is None else worktree.origin_repo(ws, entry["own"])
     if repo is None:
         raise WaitError(worktree.NO_ORIGIN.format(own=entry["own"]), fix=worktree.ADD_REPO)
@@ -576,7 +579,7 @@ def read_wait(
             read[repo, number] = tracking.feature_issue(ws, repo, number, command=None)
         except tracking.Unread as error:
             raise WaitError(
-                f"{error.reference} went unread: {error.reason}",
+                f"cannot read {error.reference}: {error.reason}",
                 unread=error.host,
                 task=waited,
                 error=error.error,
@@ -588,10 +591,10 @@ def read_wait(
     if waited not in entries:
         held = tracking.uncoded_lines(body.lines_of(issue.body)[0]).get(waited.name)
         fix = None if held is None else tracking.coding_fix(held)
-        raise WaitError(f"{issue.reference} holds no line for {waited}", task=waited, fix=fix)
+        raise WaitError(f"{issue.reference} has no line for {waited}", task=waited, fix=fix)
     line = entries[waited][1]
     if issue.dropped or issue.state != "open" and line.rank < fields.DONE:
-        ended = "was cancelled" if issue.dropped else "closed with the task unfinished in its line"
+        ended = "was cancelled" if issue.dropped else "closed with the task unfinished"
         status = fields.cancelled_status(f"its feature {issue.reference} {ended}")
         line = fields.TaskLine(line.name, line.title, status)
     return waited, read[repo, number], line
@@ -662,7 +665,7 @@ def hold_waits(
     except WaitError as error:
         if error.unread:
             raise Failure(
-                f"{task} waits for {error.entry}: {error.why}; run `{rerun}` again once the host answers"
+                f"{task} waits for {error.entry}: {error.why}; run `{rerun}` again"
             ) from None
         raise Failure(
             f"the Waits for of {task} names {error.entry}: {error.why}; {error.fix or replan}"
@@ -670,7 +673,8 @@ def hold_waits(
     if unmet:
         shown = ", ".join(f"{waited} ({wait_status(line)})" for waited, line in unmet)
         struck = any(line.rank == fields.CANCELLED for _, line in unmet)
-        fix = replan if struck else f"run `{rerun}` once they finish"
+        once = "it finishes" if len(unmet) == 1 else "they finish"
+        fix = replan if struck else f"run `{rerun}` again once {once}"
         raise Failure(f"{task} waits for {shown}; {fix}")
     primary = layout.path(ws, repo)
     feature = f"refs/heads/{branch}"
@@ -687,14 +691,14 @@ def hold_waits(
             git("fetch", "-q", "--prune", "origin", cwd=primary)
         except Failure as error:
             raise Failure(
-                f"{str(error).splitlines()[0]}; run `{rerun}` again once origin answers"
+                f"{str(error).splitlines()[0]}; run `{rerun}` again once origin is reachable"
             ) from None
         if upstream:
             try:
                 worktree.fetch_upstream(primary)
             except Failure as error:
                 raise Failure(
-                    f"{str(error).splitlines()[0]}; run `{rerun}` again once upstream answers"
+                    f"{str(error).splitlines()[0]}; run `{rerun}` again once upstream is reachable"
                 ) from None
     lacking = []
     for waited, (held_session, held_issue, held_branch), line in waits:
@@ -706,8 +710,8 @@ def hold_waits(
                 commit = merge_commit(held_session, held_issue)
             except provider.HostError as error:
                 raise Failure(
-                    f"the PRs of {held_branch}, which {task} waits on, went unread: {error}; run `{rerun}` "
-                    "again once the host answers"
+                    f"cannot read the PRs of {held_branch}, which {task} waits for: {error}; "
+                    f"run `{rerun}` again"
                 ) from None
         commit = commit_of(primary, commit or line.status)
         if commit is not None and not is_ancestor(primary, commit, feature):
@@ -732,8 +736,8 @@ def hold_waits(
         for at in reversed(range(lowest + 1))
     ]
     raise Failure(
-        f"{branch} lacks the work of {', '.join(held)}, which {task} waits for and {stack[lowest][0]} "
-        f"holds; run {', then '.join(merges)}"
+        f"{branch} does not have the work of {', '.join(held)}, which {task} waits for and "
+        f"{stack[lowest][0]} has; run {', then '.join(merges)}"
     )
 
 
@@ -783,8 +787,7 @@ def stack_of(
             named = tracking.base_named(issues, found) if found is not None else None
     except provider.HostError as error:
         raise Failure(
-            f"the Base of {current.reference} went unread: {error}; run `{rerun}` "
-            "again once the host answers"
+            f"cannot read the Base of {current.reference}: {error}; run `{rerun}` again"
         ) from None
     out = []
     for name in names:
@@ -809,14 +812,12 @@ def check_owner(
         refusal = tracking.owned_body(session, issue)
     except provider.HostError as error:
         if going is None:
-            then = (
-                f"then run `{rerun}` again"
-                if error.status in (200, 401)
-                else f"run `{rerun}` again once the host answers"
-            )
-            raise Failure(f"the agents' login went unread: {error}; {then}") from None
+            fix = "fix that, then " if error.status in (200, 401) else ""
+            raise Failure(
+                f"cannot read the agents' login: {error}; {fix}run `{rerun}` again"
+            ) from None
         print(
-            f"epc: the agents' login went unread: {error}; {going}, its Owner line unchecked",
+            f"epc: cannot read the agents' login: {error}; {going}, its Owner line unchecked",
             flush=True,
         )
         return
@@ -834,7 +835,7 @@ def check_elsewhere(
         layout.path(ws, task.repo), f"refs/heads/{held}"
     ):
         raise Failure(
-            f"{task} is {line.status} and this workspace lacks its task branch; leave the task, or run "
+            f"{task} is {line.status}, but this workspace does not have its task branch; leave the task, or run "
             f"`epc task start {task} --take` to start it again from the head of {branch}"
         )
 
@@ -851,7 +852,7 @@ def start(
     repo = task.repo
     rerun = f"epc task start {task}" + (f" {shlex.quote(branch)}" if branch else "")
     rerun += " --take" if take else ""
-    found = start_issue(ws, repo, task, branch)
+    found = start_issue(ws, repo, task, branch, rerun)
     if found is not None:
         session, issue, branch = found
         fix = tracking.fix_item(ws, issue)
@@ -863,7 +864,7 @@ def start(
         check_owner(session, issue, f"{task} goes on {branch}")
         if session.identified() and tracking.owner_of(issue.body) is None:
             raise Failure(
-                f"{issue.reference} holds no Owner line, so no orchestrator owns {branch}; "
+                f"{issue.reference} has no Owner line, so no orchestrator owns {branch}; "
                 f"run `{shlex.join(['epc', 'feature', 'start', fix])}`"
             )
         if line.rank == fields.PLANNED:
@@ -902,7 +903,7 @@ def check_trailers(task: str, branch: str | None, message: str | None) -> None:
     ).rstrip()
     shown = kept if "\n" not in kept else tracking.Placeholder("<the message without it>")
     fix = tracking.finish_command(task, branch, shown)
-    raise Failure(f"the message holds the trailer `{held[0]}`, which epc adds; run `{fix}`")
+    raise Failure(f"the message has the trailer `{held[0]}`, which epc adds; run `{fix}`")
 
 
 def check_closing(checkout: Path, task: layout.Task, branch: str, message: str) -> None:
@@ -914,7 +915,7 @@ def check_closing(checkout: Path, task: layout.Task, branch: str, message: str) 
         named = ", ".join(f'"{word}"' for word in words)
         fix = tracking.finish_command(task, branch, tracking.MESSAGE)
         raise Failure(
-            f"the message holds {named}, which closes an issue at the merge; reword it: run `{fix}`"
+            f"the message has {named}, which closes an issue at the merge; reword it, then run `{fix}`"
         )
 
 
@@ -966,7 +967,7 @@ def finish(
         say(unread_note(unread, task, then, tracking.finish_command(task, branch)))
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
-        raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
+        raise Failure(f"{task} on {branch} has no task folder; {start_fix}")
     if commit is None:
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
         if message is None:
@@ -1060,7 +1061,7 @@ def view(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
     try:
         lines, _, _ = feature_view(ws, task.repo, task, f"epc task view {task}")
     except provider.HostError as error:
-        raise Failure(f"{error}; run `epc task view {task}` again once the host answers") from None
+        raise Failure(f"cannot read {task}: {error}; run `epc task view {task}` again") from None
     print("\n".join(lines), file=out)
     return 0
 

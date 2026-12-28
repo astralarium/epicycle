@@ -1666,8 +1666,8 @@ class ReviewRecordTest(ReviewCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc review record: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
+                "epc review record: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.body(f"/repos/{REPO}/issues/12"), owned)
@@ -1688,7 +1688,7 @@ class ReviewRecordTest(ReviewCase):
         path, env = self.file("f", FINDINGS), self.host.app_env()
         run = self.epc("review", "record", "repo#12.2", "--md", path, ok=False, env=env)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owned by agents[bot]/22222222,", run.stderr)
+        self.assertIn("owned by agents[bot]/22222222 ", run.stderr)
         self.assertEqual(self.comments(12), [])
 
 
@@ -1721,7 +1721,7 @@ class TaskRecordTest(ReviewCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn(
             f"run `epc review record 'repo#12.2' --commit {self.head('task/feat/x/repo-12.2')} "
-            f"--md {shlex.quote(path)}` again once the host answers",
+            f"--md {shlex.quote(path)}` again",
             run.stderr,
         )
 

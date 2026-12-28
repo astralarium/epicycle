@@ -686,7 +686,7 @@ class StaleBaseTest(StepsCase):
         self.make("fix/a", 20)
         self.host.feature("owner/repo", 21, "fix/a")
         run = self.epc("sync", ok=False)
-        self.assertEqual(run.stderr.count("each titled for fix/a"), 1, run.stderr)
+        self.assertEqual(run.stderr.count("have fix/a in their titles"), 1, run.stderr)
         self.assertEqual(self.writes(), [(self.PULL, {"base": "main"})])
 
 
@@ -1616,7 +1616,7 @@ class UpstreamStepTest(StepsCase):
         with self.subTest("the host refuses the read"):
             self.host.deny("/repos/up/repo/pulls", 404)
             (line,) = self.next()
-            self.assertTrue(line.startswith("repo: the upstream PR of feat/x went unread"), line)
+            self.assertTrue(line.startswith("repo: cannot read the upstream PR of feat/x"), line)
 
     def test_epc_next_leaves_a_feature_whose_upstream_pr_goes_unread_and_names_each_other_step(
         self,
@@ -1635,11 +1635,11 @@ class UpstreamStepTest(StepsCase):
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
                 self.host.requests.clear()
                 first, *others = self.next()
-                self.assertTrue(first.startswith("repo: the upstream PR of feat/x went unread"))
+                self.assertTrue(first.startswith("repo: cannot read the upstream PR of feat/x"))
                 if status == 403:
                     reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
                     self.assertEqual(len(reads), 2, "one for each feature")
-                others = [line for line in others if " went unread: " not in line]
+                others = [line for line in others if "cannot read the upstream PR of" not in line]
                 self.assertEqual(self.commands(others), ["epc feature merge feat/y"])
 
     def test_epc_next_names_epc_sync_where_the_primarys_copy_of_upstreams_branch_is_behind(
@@ -1838,7 +1838,9 @@ class StartableTaskTest(StepsCase):
             self.host.edit("owner/repo", 40, state="closed")
             self.plan(14, "Planned", waits="#40.1")
             self.host.deny("/repos/owner/repo/issues/40", status=500, message="boom")
-            with self.assertRaisesRegex(steps.Unread, "#40 went unread.*run `epc next` again"):
+            with self.assertRaisesRegex(
+                steps.Unread, "cannot read owner/repo#40: .*run `epc next` again"
+            ):
                 self.next()
         with self.subTest("by the tasks' order, past one in progress"):
             self.plan(14, "In progress", "Planned")

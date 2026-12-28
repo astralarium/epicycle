@@ -30,6 +30,7 @@ from .git import has_ref
 from .git import is_ancestor
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Iterator
@@ -62,7 +63,7 @@ UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
 # Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
 REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
-NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
+NO_PROVIDER = "epc task works only with a repo whose origin is on GitHub"
 
 
 def summary(message: str) -> str:
@@ -94,7 +95,7 @@ def uncoded_lines(lines: list[str]) -> dict[str, str]:
 
 
 def coding_fix(line: str) -> str:
-    return f'its line "{line}" holds the name outside code; write it "{fields.coded_line(line)}"'
+    return f'its line "{line}" has the name outside code; write it "{fields.coded_line(line)}"'
 
 
 def named_lines(lines: list[str]) -> dict[str, tuple[int, fields.TaskLine]]:
@@ -261,7 +262,7 @@ def note_unread(repo: str, branch: str, error: Exception, now: str | None = None
     """Prints once that the upstream PR of branch stays unknown."""
     if (repo, branch) in UNREAD:
         return
-    line = f"{repo}: the upstream PR of {branch} went unread: {' '.join(str(error).split())}"
+    line = f"{repo}: cannot read the upstream PR of {branch}: {' '.join(str(error).split())}"
     if not REPORTED:
         print(f"epc: {line}", file=sys.stderr, flush=True)
     UNREAD[repo, branch] = line, error, now
@@ -362,8 +363,8 @@ class Doubled(Failure):
 
     def __init__(self, issues: list[provider.Details], branch: str) -> None:
         super().__init__(
-            f"{' and '.join(issue.reference for issue in issues)} are each titled for {branch}; "
-            "cancel each but the one that holds the work: run `epc plan cancel <n> --reason <text>`"
+            f"{' and '.join(issue.reference for issue in issues)} have {branch} in their titles; "
+            "cancel all but the one with the work: run `epc plan cancel <n> --reason <text>`"
         )
         self.issues = issues
 
@@ -400,13 +401,16 @@ def feature_issue(
     bare: bool = True,
     command: str | None = "feature start",
     rerun: str | None = None,
+    naming: Callable[[str], str] | None = None,
 ) -> tuple[provider.Session, provider.Details, str]:
     """Returns (session, Details, branch) of the feature issue number of ws's repo, open or closed.
     Refuses an origin without a provider, an issue the host lacks or leaves unread,
     an item opened by an author outside the core trust level, a PR and a title naming no branch.
     bare: the item was a bare number, which a fix repeats.
     command: the `epc` command a fix names; None for a task's issue.
-    rerun: the command a failed read names to run again."""
+    rerun: the command a failed read names to run again.
+    naming: item -> the command a fix names; None gives `epc <command> <item>`."""
+    naming = naming or (lambda item: f"epc {command} {item}")
     host, own = served(ws, repo)
     if host is None:
         reason = f"the origin of {repo} is on a host epc has no provider for"
@@ -426,25 +430,25 @@ def feature_issue(
             issues = Issues(session, [own])
             feature = pull_feature(session, found, issues)
             if feature is None:
-                lacked = no_feature(issues, found, f"epc {command} <issue>")
+                lacked = no_feature(issues, found, naming(Placeholder("<issue>")))
     except provider.HostError as error:
         if error.status == 404:
             if command is None:
                 raise Failure(
-                    f"{own} holds no issue {number}, which a task's id names; run "
+                    f"{own} has no issue {number}, which the task id names; run "
                     "`epc task add <issue> --title <title>`"
                 ) from None
+            fix = naming(Placeholder(f"<owner>/<repo>#{number}"))
             raise Failure(
-                f"{own} holds no issue {number}: name the feature issue, or run "
-                f"`epc {command} <owner>/<repo>#{number}`"
+                f"{own} has no issue {number}; name the feature issue, or run `{fix}`"
             ) from None
         again = rerun or (
             f"epc {command} {number if bare else f'{own}#{number}'}" if command else None
         )
         raise Unread(
-            f"{own}#{number} went unread: {error}; run "
+            f"cannot read {own}#{number}: {error}; run "
             + (f"`{again}`" if again else "the command")
-            + " again once the host answers",
+            + " again",
             f"{own}#{number}",
             str(error),
             host=True,
@@ -458,15 +462,15 @@ def feature_issue(
         )
     if found.kind != "issue":
         if command is None:
-            raise Failure(f"{found.reference} is a PR; a task names its feature issue")
+            raise Failure(f"{found.reference} is a PR; a task belongs to a feature issue")
         if feature is None:
             raise Failure(f"{found.reference} {lacked}")
-        item = feature.number if bare else feature.reference
-        raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
+        item = str(feature.number) if bare else feature.reference
+        raise Failure(f"{found.reference} is a PR; run `{naming(item)}`")
     branch = title_branch(found.title)
     if branch is None:
         raise Failure(
-            f"the title of {found.reference} names no branch; run `{retitle_command(found)}`"
+            f"the title of {found.reference} does not name a branch; run `{retitle_command(found)}`"
         )
     return session, found, branch
 
@@ -499,7 +503,7 @@ def quoted(words: Iterable[str]) -> str:
 
 def unread(branch: str, error: Exception, then: str) -> str:
     if isinstance(error, provider.HostError):
-        return f"epc: the feature issue of {branch} went unread: {error}; {then}"
+        return f"epc: cannot read the feature issue of {branch}: {error}; {then}"
     return f"{error}; {then}"
 
 
@@ -507,7 +511,9 @@ def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) 
     """The failure, naming the rerun; none for a refused write, as `epc` names it on stderr."""
     if str(error) in agent.REFUSED:
         return []
-    return [f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"]
+    return [
+        f"{issue.reference}: cannot write the line of task {task}: {error}; run `{rerun}` again"
+    ]
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
@@ -576,7 +582,7 @@ def finish(
         print(f"epc: {error}", flush=True)
     except (provider.HostError, Failure) as error:
         style.say_rerun(
-            f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again"
+            f"epc: cannot open the PR of {branch} in {own}: {error}; run `{rerun}` again"
         )
     return failed
 
@@ -657,7 +663,7 @@ def base_named(
             if error.status not in epic.GONE:
                 raise
             raise NoBranch(
-                f"the Base line of {issue.reference} names {written}, an issue the host lacks"
+                f"the Base line of {issue.reference} names {written}, which does not exist"
             ) from None
         branch = title_branch(found.title)
         if (
@@ -666,7 +672,7 @@ def base_named(
             or not issues.session.trusted(found.repo, found.author)
         ):
             raise NoBranch(
-                f"the Base line of {issue.reference} names {found.reference}, no feature issue"
+                f"the Base line of {issue.reference} names {found.reference}, which is not a feature issue"
             )
         return branch, found
     return None
@@ -784,8 +790,8 @@ def goes_upstream(session: provider.Session, repo: str) -> bool:
 
 def owned_elsewhere(held: str, branch: str, ws: layout.Workspace, repo: str) -> str:
     return (
-        f"{branch} is owned by {held}, its feature issue's Owner line says; leave the branch, or at the "
-        f"user's word run `{add_command(ws, repo, branch, take=True)}`"
+        f"{branch} is owned by {held} (the Owner line of its feature issue); leave the branch, "
+        f"or if the user asks, run `{add_command(ws, repo, branch, take=True)}`"
     )
 
 
@@ -796,8 +802,8 @@ def owned_issue(session: provider.Session, held: str, branch: str, issue: provid
     if found is not None:
         return owned_elsewhere(held, branch, *found)
     return (
-        f"{branch} is owned by {held}, its feature issue's Owner line says, and this folder is in no "
-        f"workspace that lists {issue.repo}; run the command inside the workspace that owns the feature"
+        f"{branch} is owned by {held} (the Owner line of its feature issue), and this folder is not "
+        f"in a workspace that lists {issue.repo}; run the command in the workspace that owns the feature"
     )
 
 
@@ -977,7 +983,7 @@ def no_feature(issues: Issues, pull: provider.Details, again: str) -> str:
     try:
         issues.feature(pull.head, pull.repo)
     except Doubled as error:
-        return f"has no one feature issue: {error}"
+        return f"has more than one feature issue: {error}"
     return f"has no open feature issue; run `{issue_fix(issues, pull.repo, pull.head, pull)}`"
 
 
@@ -1109,7 +1115,7 @@ def follow_base(
             moved = session.edit_body(issue.repo, issue.number, edit) or moved
         except provider.HostError as error:
             failed.append(
-                f"{issue.reference}: its Base line went unwritten, still naming the merged base {old}: "
+                f"{issue.reference}: cannot update its Base line, which names the merged base {old}: "
                 f"{error}; run `epc sync` again"
             )
             return new
@@ -1204,7 +1210,7 @@ class Based:
                 if issue is None:
                     if issues.session.repo(own).get("has_issues") is False:
                         raise Failure(
-                            f"{own} has its issues off; run `gh repo edit {own} --enable-issues`, "
+                            f"{own} has issues turned off; run `gh repo edit {own} --enable-issues`, "
                             f"then `{rerun}` again"
                         )
                     self.lacking[repo] = issues
@@ -1235,7 +1241,7 @@ class Based:
                     self.mine.add(repo)
             except provider.HostError as error:
                 raise Failure(
-                    f"the feature issue of {branch} in {repo} went unread: {error}; "
+                    f"cannot read the feature issue of {branch} in {repo}: {error}; "
                     f"run `{rerun}` again"
                 ) from None
             self.found[repo] = issues, issue, based
@@ -1301,30 +1307,31 @@ class Based:
         except provider.HostError as error:
             if identified:
                 raise Failure(
-                    f"{issue.reference}: its Owner line went unwritten or unread: {error}; "
+                    f"{issue.reference}: cannot write its Owner line or read it back: {error}; "
                     f"run `{self.rerun}` again"
                 ) from None
             print(
-                f"{issue.reference}: its Base line went unwritten: {error}; add {line}", flush=True
+                f"{issue.reference}: cannot write its Base line: {error}; add the line `{line}` to it",
+                flush=True,
             )
             return
         if identified and held is None:
             raise Failure(
-                f"{issue.reference} holds no Owner line after its write; run `{self.rerun}` again"
+                f"{issue.reference} has no Owner line after writing it; run `{self.rerun}` again"
             )
         if identified and held is not None and not orchestrator.same(held, own_name(session)):
             if claimed[0] and not self.take:
                 take = add_command(self.ws, repo, self.branch, take=True)
                 raise Failure(
-                    f"{held} stands in the Owner line of {issue.reference} after this command's write; "
-                    f"run `{self.rerun}` again; if that refuses, leave the branch, or at the user's "
-                    f"word run `{take}`"
+                    f"the Owner line of {issue.reference} names {held} after this command wrote it; "
+                    f"run `{self.rerun}` again; if that is refused, leave the branch, "
+                    f"or if the user asks, run `{take}`"
                 )
             # A rerun covers a late write of the owner this take replaced.
             if claimed[0] and orchestrator.same(held, before[0]):
                 raise Failure(
-                    f"run `{self.rerun}` again: {held} stands in the Owner line of "
-                    f"{issue.reference} after this command's write"
+                    f"the Owner line of {issue.reference} names {held} after this command wrote it; "
+                    f"run `{self.rerun}` again"
                 )
             raise Failure(owned_elsewhere(held, self.branch, self.ws, repo))
         if wrote and line is not None:
@@ -1366,7 +1373,7 @@ def open_pull(
     if upstream_of(ws, repo):
         print(
             f"{issue.reference}: {branch} goes upstream without a PR here; "
-            f"at its end, run `epc feature ready {shlex.quote(branch)}`",
+            f"once it is done, run `epc feature ready {shlex.quote(branch)}`",
             flush=True,
         )
         return None
@@ -1504,7 +1511,7 @@ def base_ref(primary: Path, repo: str, branch: str) -> str:
     for ref in filter(None, (held, f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")):
         if has_ref(primary, ref):
             return ref
-    raise Failure(f"the base {branch} names no branch of {repo}, local or of origin")
+    raise Failure(f"the base {branch} does not name a branch of {repo}, local or of origin")
 
 
 def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
@@ -1517,7 +1524,7 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
         try:
             pulls = session.open_pulls(repo)
         except provider.HostError as error:
-            failed.append(f"the open PRs of {repo} went unread: {error}; run `epc sync` again")
+            failed.append(f"cannot read the open PRs of {repo}: {error}; run `epc sync` again")
             continue
         for pull in pulls:
             if not pull.fork and (repo, pull.head) in elsewhere:
@@ -1528,7 +1535,7 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
                 base = settled[repo, pull.base]
             except (provider.HostError, Failure) as error:
                 failed.append(
-                    f"{pull.reference}: its base went unread: {error}; run `epc sync` again"
+                    f"{pull.reference}: cannot read its base: {error}; run `epc sync` again"
                 )
                 continue
             # A PR whose head is base, as in a sync back, keeps its base.
@@ -1596,7 +1603,7 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
             found += issues.features([repo])
         except provider.HostError as error:
             failed.append(
-                f"the open feature issues of {repo} went unread: {error}; run `epc sync` again"
+                f"cannot read the open feature issues of {repo}: {error}; run `epc sync` again"
             )
     for issue in found:
         titled.setdefault((issue.repo, title_branch(issue.title)), []).append(issue)
@@ -1620,12 +1627,12 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
             sent = place and upstream_of(*place)
             left = worktree.past_sends(*place, branch, pull) if place and sent else []
         except (provider.HostError, Failure) as error:
-            failed.append(f"{issue.reference}: its PRs went unread: {error}; run `epc sync` again")
+            failed.append(f"{issue.reference}: cannot read its PRs: {error}; run `epc sync` again")
             continue
         if left:
             print(
                 f"{pull.reference}, the PR of {branch}, merged without "
-                f"{', '.join(commit[:12] for commit in left)}: put the work on a new branch: run "
+                f"{', '.join(commit[:12] for commit in left)}; put the work on a new branch: run "
                 "`epc feature start <branch> --title <title>`, then "
                 f"`gh issue close {issue.number} -R {issue.repo}`",
                 flush=True,
@@ -1696,7 +1703,9 @@ def check_features(
             if refusal:
                 elsewhere.add((own, branch))
                 held = (
-                    f"; origin lacks {items.plural(lacked, 'commit')} of {branch}" if lacked else ""
+                    f"; origin does not have {items.plural(lacked, 'commit')} of {branch}"
+                    if lacked
+                    else ""
                 )
                 print(f"{layout.path(ws, repo, branch)}: {refusal}{held}", flush=True)
                 continue
@@ -1739,7 +1748,7 @@ def check_issueless(
         if not held and not (local and ahead(primary, ref, f"refs/heads/{branch}")):
             return []
     except (provider.HostError, Failure) as error:
-        return [f"the base of {branch} in {repo} went unread: {error}; run `epc sync` again"]
+        return [f"cannot read the base of {branch} in {repo}: {error}; run `epc sync` again"]
     own = served(ws, repo)[1]
     numbered = sorted({task.number for task in held})
     try:
@@ -1749,7 +1758,8 @@ def check_issueless(
     lacks = f"epc: {branch} has no open feature issue in {own}"
     if numbered:
         named = ", ".join(f"{own}#{number}" for number in numbered)
-        lacks += f" and holds tasks of {named}, closed or naming another branch"
+        other = "which is closed or names" if len(numbered) == 1 else "which are closed or name"
+        lacks += f" and has tasks of {named}, {other} another branch"
     kept = ", then follow its kept line" if numbered else ""
     print(f"{lacks}; run `{fix}`{kept}", flush=True)
     return []
@@ -1820,15 +1830,16 @@ def check_feature(
     except (provider.HostError, Failure, items.Failure) as error:
         return [
             *failed,
-            f"{issue.reference}: its task lines went unread: {error}; run `epc sync` again",
+            f"{issue.reference}: cannot read its task lines: {error}; run `epc sync` again",
         ]
     entries = task_lines(body.lines_of(issue.body)[0], repo)
     for task in tasks:
         held = entries.get(task)
         if task.number == issue.number and (held is None or held[1].rank == fields.PLANNED):
+            state = f"its line says {held[1].status}" if held else "it has no line"
             print(
-                f"{issue.reference}: task {task} has its task folder and its line reads "
-                f"{held[1].status if held else 'nothing'}; run `epc task start {task}`",
+                f"{issue.reference}: task {task} has a task folder, but {state}; "
+                f"run `epc task start {task}`",
                 flush=True,
             )
         elif task.number != issue.number:
@@ -1867,7 +1878,7 @@ def check_pull(
         if commit in lacked:
             at, take = f"origin/{branch}", f"`{add_command(ws, repo, branch, take=True)}`, then "
         print(
-            f"{issue.reference}: task {task} is on {at} as {commit[:12]} and its line names no commit{missing}; "
+            f"{issue.reference}: task {task} is on {at} as {commit[:12]} but its line does not name a commit{missing}; "
             f"run {take}`{finish_command(task, branch)}`",
             flush=True,
         )
@@ -1900,7 +1911,7 @@ def missing_pull(
             return [], None
         tasks = [task for task, _, _ in own_commits(issues, issue, ws, repo, base, branch, ref)]
     except (provider.HostError, Failure) as error:
-        return [f"the PRs of {branch} in {own} went unread: {error}; run `epc sync` again"], None
+        return [f"cannot read the PRs of {branch} in {own}: {error}; run `epc sync` again"], None
     held = next(
         (
             pull
@@ -1926,13 +1937,13 @@ def check_closed(
     try:
         pull = closed_pull(issues.session, own, branch, issue)
     except provider.HostError as error:
-        return [f"the PRs of {branch} in {own} went unread: {error}; run `epc sync` again"]
+        return [f"cannot read the PRs of {branch} in {own}: {error}; run `epc sync` again"]
     if pull is None:
         return []
     item = fix_item(ws, issue)
     print(
-        f"{pull.reference}, the PR of {branch}, closed unmerged; its worktree {layout.path(ws, repo, branch)}: "
-        f"run `gh pr reopen {pull.number} -R {own}`; or run `epc worktree remove {shlex.quote(branch)}`, "
+        f"{pull.reference}, the PR of {branch}, closed unmerged, and its worktree is "
+        f"{layout.path(ws, repo, branch)}; run `gh pr reopen {pull.number} -R {own}`; or run `epc worktree remove {shlex.quote(branch)}`, "
         f"then `epc plan move {item} --backlog`; or run `epc plan cancel {item} --reason <text>`",
         flush=True,
     )
