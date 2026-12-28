@@ -774,6 +774,31 @@ def merges(
     return out
 
 
+def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") -> sync.Left:
+    """(branch, task or repo) -> the merged_text of what kept holds of feature and its tasks,
+    where the PR of feature merged; empty where another orchestrator owns the feature,
+    and where the merge holds all of it.
+    Asks the host only for a kept feature without an open PR.
+    kept: sync.Work's. command: the rerun an unread host's message names."""
+    session, issue, out = feature.session, feature.issue, {}
+    if feature.pull is not None or feature.branch not in kept:
+        return out
+    with unread(session.host, command):
+        issues = tracking.Issues(session, [feature.own])
+        pull, issue = tracking.merged_work(issues, issue, feature.own, feature.branch)
+        if pull is None:
+            return out
+        owned = tracking.owned_body(session, issue or pull) is None
+    for name, error in kept[feature.branch]:
+        task = layout.task(name)
+        if (task.repo if task else name) == feature.repo and not out.get((feature.branch, name)):
+            named = owned and (task or isinstance(error, worktree.Kept))
+            args = feature.ws, feature.repo, pull, task, f"`{command}`", issue is not None
+            text = worktree.merged_text(*args) if named else ""
+            out[feature.branch, name] = "" if text.endswith(worktree.NEW_BRANCH) else text
+    return out
+
+
 def busy(feature: Feature) -> bool:
     """Whether the workspace holds a task worktree of the feature whose task is not blocked.
     A feature another orchestrator owns counts none."""
@@ -911,7 +936,8 @@ def plan(
         for feature, _ in waiting
         for pull in reading.pulls(feature.session, feature.own)
     ]
-    todo = sync.work(ws, heads)
+    opened = {(feature.repo, feature.branch) for feature in features if feature.pull}
+    todo = sync.work(ws, heads, opened=opened)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
         raise Unread(f"{repo} went unread: {worktree.one_line(why)}; run `epc next` again")
@@ -943,6 +969,12 @@ def plan(
                 ["sync"],
             )
         )
+    merged = set()
+    for feature in features:
+        for (branch, name), why in left_behind(feature, todo.kept).items():
+            if why:
+                merged.add(feature)
+                steps.append(Step(BROKEN, layout.task(name) or branch, why, [], True))
     steps += broken(ws, reading, unpassed_branches)
     steps += notes(ws, reading, epics, quiet_times)
     # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
@@ -975,7 +1007,7 @@ def plan(
         if not any(step.for_orchestrator for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
-        if not feature.ready() and not feature.doubled:
+        if not feature.ready() and not feature.doubled and feature not in merged:
             key = feature.branch + feature.repo
             found = merges(ws, feature, epics, ready[key], named, key in behind)
             if key in kept:

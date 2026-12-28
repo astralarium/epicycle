@@ -1016,7 +1016,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         for name, change, said in (
             ("ready", lambda: pull(draft=False), "run `epc pr draft 7`"),
             ("closed", lambda: pull(state="closed"), "example/plain#7"),
-            ("merged", merge, "epc feature start <branch>"),
+            ("merged", merge, "epc task cancel plain#1.1"),
         ):
             with self.subTest(name):
                 for path in (started, release, self.dir / "first"):

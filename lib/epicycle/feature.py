@@ -66,7 +66,6 @@ from .turn import run_check
 from .turn import run_passing
 from .worktree import BUILT_KEY
 from .worktree import MERGE_TASK
-from .worktree import NEW_BRANCH
 from .worktree import NO_PEERS
 from .worktree import PEERS_KEY
 from .worktree import Plan
@@ -79,6 +78,7 @@ from .worktree import check_branch
 from .worktree import check_choice
 from .worktree import check_feature_folder
 from .worktree import check_folder
+from .worktree import check_going_on
 from .worktree import check_late
 from .worktree import check_moved
 from .worktree import check_peer
@@ -103,6 +103,7 @@ from .worktree import listed_base
 from .worktree import live_record
 from .worktree import load
 from .worktree import merged_task
+from .worktree import merged_text
 from .worktree import on_branch
 from .worktree import on_target
 from .worktree import one_line
@@ -118,6 +119,7 @@ from .worktree import some
 from .worktree import take_peer
 from .worktree import task_commit
 from .worktree import task_fixes
+from .worktree import task_issue
 from .worktree import task_repo
 from .worktree import task_start
 from .worktree import tip_of
@@ -129,6 +131,9 @@ BASE_COMMIT_KEY = "epicycleBaseCommit"
 CHECKED_KEY = "epc-checked"
 # The file in git's record of a task worktree that its finish locks.
 FINISHING = "epicycle-finish.lock"
+# The descriptors of the FINISHING files this process has locked, which run_held passes on:
+# a lock lasts as long as any process of its finish.
+FINISHING_FDS: list[int] = []
 # The user name GitHub takes with an app's installation token.
 TOKEN_USER = "x-access-token"
 # The git options of a base merge and of the merge commands epc prints.
@@ -418,10 +423,11 @@ def start(
     if item is not None:
         if titled is not None:
             raise Failure(f"{typed} names an issue, which has its title; drop --title")
-        session, issue, branch = tracking.feature_issue(
+        held = tracking.feature_issue(
             ws, chosen[0], item[2], bare=item[1] is None and not repos, rerun=rerun
         )
-        found = session, issue
+        check_going_on(ws, chosen[0], held, "a feature worktree", rerun)
+        found, branch = held[:2], held[2]
     check_branch(branch, layout.path(ws, chosen[0]))
     check_folder(ws, branch)
     placed = [
@@ -700,7 +706,9 @@ def run_held(
         env = environment.copy(without=config.HOOK_GIT_VARIABLES)
         turn = command is not None
         try:
-            status, line, seen = run_passing([*HELD_ARGV, lib, payload], checkout, env, turn)
+            status, line, seen = run_passing(
+                [*HELD_ARGV, lib, payload], checkout, env, turn, FINISHING_FDS
+            )
         finally:
             report.read(path)
     if turn and status == lock.REFUSED:
@@ -874,14 +882,14 @@ def went(checkout: Path, rerun: str) -> str:
 def check_worktrees(ws: layout.Workspace, repo: str, feature: str, checkout: Path) -> None:
     check_feature_worktree(ws, repo, feature)
     if uncommitted_lines(checkout):
-        raise Failure(uncommitted(checkout, "task"))
+        raise uncommitted(checkout, "task")
 
 
 def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> None:
     check_feature_folder(ws, repo, feature, shlex.join([feature, "--repo", repo]))
     feature_at = layout.path(ws, repo, feature)
     if uncommitted_lines(feature_at):
-        raise Failure(uncommitted(feature_at, "feature"))
+        raise uncommitted(feature_at, "feature")
 
 
 @contextlib.contextmanager
@@ -1277,10 +1285,11 @@ def unpushed(primary: Path, feature: str) -> bool:
 
 @contextlib.contextmanager
 def finishing(
-    ws: layout.Workspace, repo: str, feature: str, task: str, rerun: str
+    ws: layout.Workspace, repo: str, feature: str, task: str, rerun: str, wait: bool = False
 ) -> Generator[None]:
-    """Keeps task's worktree to one finish until the block ends; the system ends a killed one's.
-    Refuses where another holds it; a worktree that is gone needs none."""
+    """Keeps task's worktree to one finish or cancel until the block ends;
+    a killed one's lock ends with the process of its steps.
+    Where another holds it, waits with wait, else refuses; a worktree that is gone needs none."""
     checkout = layout.path(ws, repo, feature, task)
     admin = live_record(checkout)
     if admin is None:
@@ -1289,15 +1298,24 @@ def finishing(
     with open(admin / FINISHING, "a") as handle:
         try:
             free = lock.try_lock(handle.fileno(), admin / FINISHING)
+            if wait and not free:
+                print(f"epc: waiting for the finish of {task} to end", file=sys.stderr, flush=True)
+                lock.wait_lock(handle.fileno(), admin / FINISHING)
+                free = True
         except lock.Refusal:
             raise Failure(
                 f"the file system of {admin} takes no lock; move the workspace to a local folder"
             ) from None
         if not free:
             raise Failure(
-                f"another finish of {task} is at work in {checkout}; once it ends, run `{rerun}` again"
+                f"another finish or a cancel of {task} is at work in {checkout}; "
+                f"once it ends, run `{rerun}` again"
             )
-        yield
+        FINISHING_FDS.append(handle.fileno())
+        try:
+            yield
+        finally:
+            FINISHING_FDS.remove(handle.fileno())
 
 
 def squash_task(
@@ -1415,6 +1433,7 @@ def finish_steps(
     pushes it and fast-forwards the feature worktree; returns the commit.
     A feature that moves during the build, locally or on origin,
     takes one rebuild onto its new head.
+    Refuses a task blocked or cancelled during its check.
     opened: the numbers of the feature's PRs open as the finish began.
     A failure leaves the task worktree as it is, for the caller to put back:
     report holds built from the switch to that commit on, and commit once the check passed."""
@@ -1458,6 +1477,7 @@ def finish_steps(
             f"{commit} {report.values['tip']}",
             cwd=primary,
         )
+        check_line(ws, repo, feature, task, rerun)
         try:
             settle(ws, repo, feature, task, head, commit, remote, author, rerun)
             break
@@ -1481,6 +1501,32 @@ def finish_steps(
         record_passed(ws, repo, feature, checkout, commit)
     print(f"epc: committed task {task} onto {feature} as {commit[:12]}", flush=True)
     return commit
+
+
+def check_line(
+    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, rerun: str
+) -> None:
+    """Refuses a task that its issue has as blocked or cancelled now, or whose feature ended;
+    an unread issue warns."""
+    # tasks imports this module.
+    from . import tasks
+
+    try:
+        _, issue, _ = task_issue(ws, task, rerun)
+    except tracking.Unread as error:
+        if error.host:
+            print(
+                f"epc: {error.reference} went unread: {error.reason}; "
+                f"going on without the line of {task}",
+                flush=True,
+            )
+        return
+    except (layout.LayoutError, config.ConfigError) as error:
+        raise Failure(
+            f"{one_line(error)}; {feature} and the task stay as they were: fix the failure, "
+            f"then run `{rerun}` again"
+        ) from None
+    tasks.check_going(ws, issue, task)
 
 
 def settle(
@@ -1602,7 +1648,7 @@ def after_squash(
     else:
         failed = []
     if not failed:
-        tracking.finish(ws, repo, feature, task, commit, title, rerun)
+        failed += tracking.finish(ws, repo, feature, task, commit, title, rerun)
     # A finish killed during its removal may leave the task's branch alone, or an empty folder.
     folder = layout.path(ws, repo, feature, task).parent
     remove_empty(folder, ws.root)
@@ -1671,14 +1717,12 @@ def check_at_work(
     opened: Sequence[int],
     rerun: str,
 ) -> list[int]:
-    """Refuses a push to a feature whose PR is ready, or merged with none open:
-    the push would make its deleted branch again.
+    """Refuses work on a feature whose PR is ready, or merged with none open:
+    a push would make its deleted branch again.
     opened: the numbers of the PRs open as the command began; refuses where none is open now.
-    A new branch may reuse a merged one's name: a merged PR is the feature's
-    where it was open then or belongs to the issue of task.
+    A new branch may reuse a merged one's name: a merged PR is the feature's where it was open then.
     A merged upstream PR refuses where it belongs to the branch's issue and none is open there;
     an open one takes the push, whose commits a later send brings.
-    task: None for a merge, which knows only the first of origin's.
     Unread PRs warn. Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -1689,8 +1733,6 @@ def check_at_work(
         found = [pull for pull in found if session.trusted(own, pull.author)]
         pulls = [pull for pull in found if pull.repo == own]
         sent = [pull for pull in found if pull.repo != own]
-        merged = [pull for pull in pulls if pull.state == "merged"]
-        issue = session.details(own, task.number) if merged and task else None
         gone = [pull for pull in sent if pull.state == "merged"]
         if gone and not {pull.state for pull in sent} & tracking.OPEN:
             held = tracking.read_feature(tracking.Issues(session, [own]), feature, own)
@@ -1706,11 +1748,10 @@ def check_at_work(
         ) from None
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
-    for pull in [] if now else merged:
-        if pull.number in opened or (issue and membership.belongs(session, pull, issue)):
-            raise Failure(f"{pull.reference}, the PR of {feature}, merged; {NEW_BRANCH}")
+    if not now:
+        gone = [pull for pull in pulls if pull.state == "merged" and pull.number in opened] + gone
     if gone:
-        raise Failure(f"{gone[-1].reference}, the PR of {feature}, merged; {NEW_BRANCH}")
+        raise Failure(merged_text(ws, repo, gone[-1], task, f"`{rerun}`"))
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, closed meanwhile; "

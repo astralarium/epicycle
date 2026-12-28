@@ -1219,7 +1219,7 @@ class WatchTest(WatchCase):
                     mock.patch.dict(os.environ, self.host.env()),
                     contextlib.redirect_stdout(out),
                 ):
-                    failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
+                    failed = sync.host_steps(config.load_workspace(self.ws), {}, set(), {}, {})
                 self.assertEqual(len(failed), 1, failed)
                 self.assertEqual(failed[0].count(said), 1, failed)
                 self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)
@@ -1231,7 +1231,7 @@ class WatchTest(WatchCase):
             mock.patch.dict(os.environ, {**self.host.env(), **self.host.app_env()}),
             contextlib.redirect_stdout(out),
         ):
-            failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
+            failed = sync.host_steps(config.load_workspace(self.ws), {}, set(), {}, {})
         return failed, out.getvalue()
 
     def feature_checkout(self, name: str, branch: str) -> tuple[str, str]:

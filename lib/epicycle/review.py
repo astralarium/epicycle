@@ -539,31 +539,20 @@ def repo_of(ws: layout.Workspace, own: str) -> str:
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
-def finished_refusal(ws: layout.Workspace, review: Review) -> str:
+def finished_refusal(review: Review) -> str:
     """The refusal of a round on the finished task of review: rulings on the last recorded round,
-    else the feature review, else the merged PR's refusal."""
+    else the feature review."""
     read = held_record(review).rounds
     if read:
         return (
             f"{review.task} is finished; its task review takes only rulings: run `epc review record {review.task} "
             f"--round {len(read)} --file <rulings>`"
         )
-    merged = merged_pull(review.session, review.holder)
-    if merged:
-        return merged_refusal(ws, review.session, merged, review.holder, ws.root)
     rounds = held_record(Review(review.session, review.holder, "feature", "")).rounds
     return (
         f"{review.task} is finished without a task review round; its feature review covers the task: "
         f"run `epc review record {review.fix} {flags('feature', rounds)}`"
     )
-
-
-def merged_pull(session: provider.Session, issue: provider.Details) -> provider.Details | None:
-    """The last merged PR of issue's feature; None while one is open, and without one."""
-    pulls = tracking.feature_pulls(session, issue)
-    if any(pull.state in ("open", "draft") for pull in pulls):
-        return None
-    return next((pull for pull in reversed(pulls) if pull.state == "merged"), None)
 
 
 def held_line(review: Review) -> fields.TaskLine:
@@ -584,9 +573,7 @@ def task_review(
     """The Review of task, read from its feature issue.
     ranged adds its open line and task branch.
     again: the command a failed read tells the user to run again."""
-    session, issue, titled = tracking.feature_issue(
-        ws, task.repo, task.number, command=None, rerun=again or f"epc review record {task}"
-    )
+    session, issue, titled = worktree.task_issue(ws, task, again or f"epc review record {task}")
     fix = tracking.fix_item(ws, issue)
     review = Review(
         session,
@@ -600,7 +587,7 @@ def task_review(
     if not ranged:
         return review
     if held_line(review).rank == fields.DONE:
-        raise Failure(finished_refusal(ws, review))
+        raise Failure(finished_refusal(review))
     try:
         tasks.open_entry(issue.body, issue.reference, task, fix, "review")
     except ValueError as error:
@@ -666,20 +653,6 @@ def position(primary: Path, commit: str) -> int:
     return int(git("rev-list", "--count", "--first-parent", commit, cwd=primary))
 
 
-def fetch_head(primary: Path, pull: provider.Details) -> None:
-    """Fetches pull's head where the primary lacks it; a failure leaves it lacking."""
-    if pull.sha and not has_commit(primary, pull.sha):
-        with contextlib.suppress(WorkspaceRefusal):
-            git(
-                "fetch",
-                "-q",
-                "--no-write-fetch-head",
-                "origin",
-                f"pull/{pull.number}/head",
-                cwd=primary,
-            )
-
-
 def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
     """The first commit that the merge of pull put on the default branch, last being its last.
     A rebase keeps the author, the author date and the subject of each commit of pull."""
@@ -711,10 +684,12 @@ def landings(
     """The commits on the first-parent line of ref, the default branch name, that brought pull:
     its merge, the first commit of its rebase,
     else those of the PRs whose head holds it, any number of merges away."""
-    primary = layout.path(ws, repo_of(ws, pull.repo))
+    repo = repo_of(ws, pull.repo)
+    primary = layout.path(ws, repo)
     out, chain = [], [pull]
     for one in chain:
-        fetch_head(primary, one)
+        with contextlib.suppress(WorkspaceRefusal):
+            worktree.fetch_heads(primary, repo, [one])
         commits = {commit for commit in (one.merge_commit_sha, one.sha) if commit}
         landed = [commit for commit in commits if is_ancestor(primary, commit, ref)]
         for commit in landed:
@@ -724,7 +699,8 @@ def landings(
             continue
         for taker in session.head_pulls(pull.repo, one.base, "closed"):
             if taker.state == "merged" and taker.key not in [seen.key for seen in chain]:
-                fetch_head(primary, taker)
+                with contextlib.suppress(WorkspaceRefusal):
+                    worktree.fetch_heads(primary, repo, [taker])
                 if any(is_ancestor(primary, commit, taker.sha) for commit in commits):
                     chain.append(taker)
     return out
@@ -824,7 +800,7 @@ def item_review(
         raise items.takes_issue(session, held, cwd, f"epc review {command}", rest)
     branch = tracking.title_branch(held.title)
     if branch is not None:
-        merged = merged_pull(session, held) if ranged else None
+        merged = tracking.merged_pull(session, held) if ranged else None
         if merged and command == "record":
             raise Failure(merged_refusal(ws, session, merged, held, cwd))
         return feature_review(ws, session, held, branch, item, ranged and not merged)
@@ -1169,7 +1145,7 @@ def rule(
 ) -> None:
     if not 1 <= number <= len(rounds):
         if not rounds and review.task and held_line(review).rank == fields.DONE:
-            raise Failure(finished_refusal(ws, review))
+            raise Failure(finished_refusal(review))
         if not rounds:
             raise Failure(
                 f"--round {number} names no round of the {review.label}, which records none; run "

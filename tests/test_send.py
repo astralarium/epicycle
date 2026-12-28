@@ -1211,7 +1211,9 @@ class LandedTest(ReworkCase):
         self.assertTrue(self.feature.exists())
         self.assertEqual(self.host.issues[REPO][12]["state"], "open")
 
-    def test_a_feature_with_work_past_the_last_send_stays_and_its_commits_are_named(self) -> None:
+    def test_a_feature_with_work_past_the_last_send_stays_and_its_last_commit_is_named(
+        self,
+    ) -> None:
         for method in METHODS:
             with self.subTest(method):
                 if method != METHODS[0]:
@@ -1220,21 +1222,51 @@ class LandedTest(ReworkCase):
                 self.land(method)
                 said = self.epc("sync").stdout
                 self.assertTrue(self.feature.exists())
-                self.assertIn(later[:12], said)
-                self.assertNotIn(self.head("feat/x~1")[:12], said)
+                left, _, way_out = said.partition("take what you need of that into a new feature")
+                self.assertIn(f"up/repo#5, the PR of feat/x, merged without {later[:12]};", left)
+                sent = self.head("feat/x~1")[:12]
+                self.assertIn(f"reset --keep {sent}`", way_out)
                 start, close = "`epc feature start <branch> ", f"`gh issue close 12 -R {REPO}`"
                 self.assertIn(start, said.partition(close)[0])
 
-    def test_the_commits_named_past_the_last_send_are_the_features_own(self) -> None:
+    def test_epc_sync_names_work_past_the_last_send_that_only_origin_holds(self) -> None:
         later = self.work("later.txt")
+        git("reset", "-q", "--hard", "HEAD~1", cwd=self.feature)
+        self.land("squash")
+        for _ in range(2):
+            said = self.epc("sync").stdout
+            self.assertFalse(self.feature.exists(), said)
+            self.assertIn(f"merged without {later[:12]}:", said)
+
+    def test_a_feature_folder_behind_the_last_send_goes(self) -> None:
+        self.again()
+        self.send()
+        git("reset", "-q", "--hard", "HEAD~1", cwd=self.feature)
+        git("branch", "release", "main", cwd=self.upstream)
+        self.land("squash", "release")
+        said = self.epc("sync").stdout
+        self.assertFalse(self.feature.exists(), said)
+
+    def test_a_task_starts_and_is_cancelled_only_once_the_upstream_pr_is_read(self) -> None:
+        self.host.edit(REPO, 12, body=f"{self.text()}\n- [ ] `#12.3` Third: Planned")
+        self.task("3", number=12)
+        self.land("squash")
+        before = self.text()
+        self.host.deny("/repos/up/repo/pulls", 502)
+        for command in (("start", "repo#12.3"), ("cancel", "repo#12.3", "--reason", "x")):
+            with self.subTest(command[0]):
+                run = self.epc("task", *command, ok=False)
+                self.assertIn("once the host answers", run.stderr)
+                self.assertEqual(self.text(), before)
+
+    def test_a_merge_of_the_send_branch_past_the_last_send_stays(self) -> None:
+        self.work("later.txt")
         theirs = self.maintain()
         self.epc("feature", "merge", "feat/x", "send/feat/x")
         self.land("squash")
         said = self.epc("sync").stdout
-        for commit in (later, self.head()):
-            self.assertIn(commit[:12], said)
-        for commit in (self.first, theirs):
-            self.assertNotIn(commit[:12], said)
+        self.assertIn(f"merged without {self.head()[:12]};", said)
+        self.assertNotIn(theirs[:12], said)
 
     def test_a_new_branch_with_the_name_of_a_merged_one_goes_on_beside_its_records(self) -> None:
         for base in ("main", "release"):
@@ -1302,7 +1334,7 @@ class LandedTest(ReworkCase):
         self.land("squash")
         run = self.epc("task", "finish", "repo#12.3", "-m", "feat: late", ok=False)
         self.assertIn("up/repo#5", run.stderr)
-        self.assertIn("`epc feature start <branch> --title <title>`", run.stderr)
+        self.assertIn("`epc task cancel repo#12.3 --reason <text>`", run.stderr)
         self.assert_refused("up/repo#5", "`epc feature start <branch> --title <title>`")
         with self.subTest("epc feature start on the branch origin still holds"):
             self.epc("task", "cancel", "repo#12.3", "--reason", "late")
@@ -1513,15 +1545,33 @@ class LandedTest(ReworkCase):
         said = self.epc("sync").stdout
         self.assertTrue(self.feature.exists())
         self.assertIn(self.head()[:12], said)
-        way = "`epc feature start <branch> --title <title>`"
-        for run in (self.epc("next"), self.epc("feature", "merge", "feat/x", ok=False)):
+        merge = self.epc("feature", "merge", "feat/x", ok=False)
+        for run, way in ((self.epc("next"), "reset --keep"), (merge, "`epc feature start ")):
             said = run.stdout + run.stderr
             self.assertIn("up/repo#5", said)
             self.assertIn(way, said)
             self.assertNotIn("run `epc feature merge", said)
-        kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
-        self.assertIn(f"worktree remove {self.feature}`", kept)
-        self.assertIn("branch -D feat/x`", kept)
+
+    def test_a_feature_that_merged_with_other_changes_goes_by_the_step_that_epc_names(self) -> None:
+        change = "!echo theirs > work.txt && git commit -qa --amend -m theirs"
+        for issue in ({}, {"state": "closed"}, {"created_at": "2999-01-01T00:00:00Z"}):
+            with self.subTest(issue):
+                if issue:
+                    self.setUp()
+                self.rewrite("-c", f"alias.change={change}", "change")
+                self.land("squash")
+                self.host.edit(REPO, 12, **issue)
+                git("checkout", "-q", "--detach", cwd=self.feature)
+                kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
+                self.assertIn("is detached", kept)
+                self.assertNotIn("reset --keep", kept)
+                git("switch", "-q", "feat/x", cwd=self.feature)
+                kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
+                self.assertIn(self.head()[:12], kept)
+                _, _, step = kept.partition("reset --keep ")
+                git("reset", "-q", "--keep", step.split("`")[0], cwd=self.feature)
+                self.epc("worktree", "remove", "feat/x")
+                self.assertFalse(self.feature.exists())
 
     def squash_into(self, feature: Path, head: str) -> None:
         """Squash-merges head of the branch feat/c, as PR 7 of the fork, into feature's branch."""

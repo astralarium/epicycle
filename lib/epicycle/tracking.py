@@ -104,14 +104,15 @@ def fix_item(ws: layout.Workspace, issue: provider.Details) -> str:
 def put(text: str, task: layout.Task, status: str, title: str | None = None) -> str:
     """Returns text with the line of task moved forward to status.
     A task without a line gains one where title is given.
-    A line only moves forward; a struck line stays."""
+    A line only moves forward; a struck line stays, but for a commit."""
     lines, newline = body.lines_of(text)
     found = named_lines(lines)
     held = found.get(task.name)
     moved_to = fields.TaskLine(task.name, title or "", status)
     if held is not None:
         index, line = held
-        if line.rank >= moved_to.rank:
+        landed = line.rank == fields.CANCELLED and moved_to.rank == fields.DONE
+        if line.rank >= moved_to.rank and not landed:
             return text
         lines[index] = fields.TaskLine(task.name, line.title, status).text()
         return newline.join(lines)
@@ -388,13 +389,11 @@ def feature_issue(
     number: int,
     bare: bool = True,
     command: str | None = "feature start",
-    closed: bool = False,
     rerun: str | None = None,
 ) -> tuple[provider.Session, provider.Details, str]:
-    """Returns (session, Details, branch) of the open feature issue number of ws's repo.
+    """Returns (session, Details, branch) of the feature issue number of ws's repo, open or closed.
     Refuses an origin without a provider, an issue the host lacks or leaves unread,
-    an item opened by an author outside the core trust level, a PR,
-    a closed issue unless closed is set, and a title naming no branch.
+    an item opened by an author outside the core trust level, a PR and a title naming no branch.
     bare: the item was a bare number, which a fix repeats.
     command: the `epc` command a fix names; None for a task's issue.
     rerun: the command a failed read names to run again."""
@@ -454,12 +453,6 @@ def feature_issue(
             raise Failure(f"{found.reference} {lacked}")
         item = feature.number if bare else feature.reference
         raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
-    if found.state != "open" and not closed:
-        taker = "a feature worktree" if command == "feature start" else "a task"
-        raise Failure(
-            f"{found.reference} is closed; {taker} takes an open feature issue: "
-            f"run `{reopen_command(found)}`"
-        )
     branch = title_branch(found.title)
     if branch is None:
         raise Failure(
@@ -500,13 +493,11 @@ def unread(branch: str, error: Exception, then: str) -> str:
     return f"{error}; {then}"
 
 
-def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> None:
-    """Prints the rerun; a refused write prints nothing, as `epc` names it on stderr."""
+def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> list[str]:
+    """The failure, naming the rerun; none for a refused write, as `epc` names it on stderr."""
     if str(error) in agent.REFUSED:
-        return
-    style.say_rerun(
-        f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"
-    )
+        return []
+    return [f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"]
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
@@ -514,7 +505,8 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
     try:
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
-        unwritten(issue, task, error, f"epc task start {task}")
+        for line in unwritten(issue, task, error, f"epc task start {task}"):
+            style.say_rerun(line)
     session.advance(issue, "In progress")
 
 
@@ -526,36 +518,39 @@ def finish(
     commit: str,
     title: str,
     rerun: str,
-) -> None:
-    """A failure warns, naming rerun: the `epc task finish` that redoes the step.
+) -> list[str]:
+    """Writes the task's line and opens the feature's PR.
+    Returns the failure of a refused write of the line; any other failure warns.
+    Each names rerun: the `epc task finish` that redoes the step.
     Owned (another orchestrator's feature) warns with its own message."""
+    failed: list[str] = []
     host, own = served(ws, repo)
     if host is None:
-        return
+        return failed
     try:
         session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
         style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-        return
+        return failed
     if issue is None:
         try:
             fix = issue_fix(issues, own, branch)
         except provider.HostError as error:
             style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-            return
+            return failed
         style.say_rerun(
             f"epc: {branch} has no open feature issue; run `{fix}`, then `{rerun}` again"
         )
-        return
+        return failed
     try:
         if task.number == issue.number:
             write(session, issue, [(task, commit[:12], title)])
         else:
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
-        unwritten(issue, task, error, rerun)
+        failed = unwritten(issue, task, error, rerun)
     except Owned as error:
         print(f"epc: {error}", flush=True)
     try:
@@ -569,12 +564,11 @@ def finish(
         )
     except Owned as error:
         print(f"epc: {error}", flush=True)
-        return
     except (provider.HostError, Failure) as error:
         style.say_rerun(
             f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again"
         )
-        return
+    return failed
 
 
 def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = None) -> str | None:
@@ -1000,12 +994,16 @@ def issue_fix(issues: Issues, repo: str, branch: str, pull: provider.Details | N
     """The command that gives branch of repo, owner/repo, its open feature issue:
     work_fix of the issue that holds its work,
     else the start, or the take of a branch only origin holds.
-    pull: the open PR of branch; None looks for one."""
-    session = issues.session
+    pull: the open PR of branch; None looks for one.
+    Refuses a branch whose PR merged (worktree.check_going_on)."""
+    from . import worktree
+
+    session, held = issues.session, repo_of(issues.session, repo)
     pull = pull or open_head(session, repo, branch)
     if work := work_issues(issues, repo, branch, pull):
+        if held:
+            worktree.check_going_on(*held, (session, work[0], branch))
         return work_fix(work[0], branch)
-    held = repo_of(session, repo)
     if held is None:
         return quoted(["epc", "feature", "take", branch, *UNTITLED.flags()])
     primary = layout.path(*held)
@@ -1169,6 +1167,8 @@ class Based:
         named: tuple[provider.Session, provider.Details] | None = None,
         titled: Titled | None = None,
     ) -> None:
+        from . import worktree
+
         self.titled, self.lacking, self.work = titled, {}, {}
         self.ws, self.branch, self.rerun, self.take = ws, branch, rerun, take
         self.bases, self.found, self.others, self.mine, sessions = {}, {}, {}, set(), {}
@@ -1200,6 +1200,8 @@ class Based:
                     pull = open_head(issues.session, own, branch)
                     work = work_issues(issues, own, branch, pull)
                     if work:
+                        read = issues.session, work[0], branch
+                        worktree.check_going_on(ws, repo, read, rerun=rerun)
                         self.work[repo] = work[0]
                     owners = (other_owner(issues.session, issue.body) for issue in work)
                     held = next(filter(None, owners), None)
@@ -1483,7 +1485,7 @@ def merged_elsewhere(issues: Issues, repo: str, branch: str, number: int) -> boo
     head = title_branch(found.title)
     if head in (None, branch) or not issues.session.trusted(found.repo, found.author):
         return False
-    return merged(issues, found)
+    return merged_pull(issues.session, found) is not None
 
 
 def base_ref(primary: Path, repo: str, branch: str) -> str:
@@ -1534,22 +1536,45 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
     return failed
 
 
-def merged_pulls(issues: Issues, issue: provider.Details) -> list[provider.Details]:
-    """The merged PRs of issue's feature (feature_pulls); none while one is open."""
-    pulls = feature_pulls(issues.session, issue)
-    if {pull.state for pull in pulls} & OPEN:
-        return []
-    return [pull for pull in pulls if pull.state == "merged"]
+def merged_pull(
+    session: provider.Session,
+    issue: provider.Details | None,
+    repo: str = "",
+    branch: str = "",
+    needed: bool = False,
+) -> provider.Details | None:
+    """The last merged PR of issue's feature; None without one or while one is open.
+    repo and branch: those to read without an issue. needed: as for read_sent."""
+    pulls = (
+        feature_pulls(session, issue, needed)
+        if issue
+        else [
+            pull
+            for pull in branch_pulls(session, repo, branch, needed)
+            if not pull.fork and session.trusted(repo, pull.author)
+        ]
+    )
+    pulls = [pull for pull in pulls if pull.state != "closed" and branch in ("", pull.head)]
+    return pulls[-1] if pulls and all(pull.state == "merged" for pull in pulls) else None
 
 
-def merged(issues: Issues, issue: provider.Details) -> bool:
-    return bool(merged_pulls(issues, issue))
+def merged_work(
+    issues: Issues, issue: provider.Details | None, repo: str, branch: str
+) -> tuple[provider.Details | None, provider.Details | None]:
+    """(the last merged PR of the feature of branch, its issue).
+    issue: the open one that names branch; for None, the first of work_issues.
+    Without either, the PR goes by name alone and may be an earlier feature's."""
+    pull = merged_pull(issues.session, issue, repo, branch)
+    if pull and issue is None and (work := work_issues(issues, repo, branch, None)):
+        issue = work[0]
+        pull = merged_pull(issues.session, issue, repo, branch)
+    return pull, issue
 
 
 def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
     unchecked item but Send; refuses two open issues for one branch in one repo.
-    Where its merged upstream PRs lack commits of the branch, names the commits.
+    Where its merged upstream PR lacks commits of the branch, names the commits.
     elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
     from . import worktree
@@ -1577,17 +1602,18 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
         try:
             # The merge upstream answers the item Send.
             rest = body.drop_need(issue.body, items.SEND)
-            if body.pending(rest) or not (pulls := merged_pulls(issues, issue)):
+            pull = None if body.pending(rest) else merged_pull(issues.session, issue)
+            if pull is None:
                 continue
             place = repo_of(issues.session, repo)
             sent = place and upstream_of(*place)
-            left = worktree.past_sends(*place, branch, pulls) if place and sent else []
+            left = worktree.past_sends(*place, branch, pull) if place and sent else []
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: its PRs went unread: {error}; run `epc sync` again")
             continue
         if left:
             print(
-                f"{pulls[-1].reference}, the PR of {branch}, merged without "
+                f"{pull.reference}, the PR of {branch}, merged without "
                 f"{', '.join(commit[:12] for commit in left)}: put the work on a new branch: run "
                 "`epc feature start <branch> --title <title>`, then "
                 f"`gh issue close {issue.number} -R {issue.repo}`",
@@ -1602,8 +1628,12 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
 
 
 def closed_pull(
-    session: provider.Session, repo: str, branch: str, issue: provider.Details | None = None
+    session: provider.Session,
+    repo: str,
+    branch: str,
+    issue: provider.Details | None = None,
 ) -> provider.Details | None:
+    """The last PR of branch, where it closed unmerged and none is open."""
     pulls = [
         pull
         for pull in session.head_pulls(repo, branch)
@@ -1621,7 +1651,8 @@ def check_features(
     elsewhere: set[tuple[str, str]],
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}.
-    A branch with no issue in the repo gets check_issueless.
+    A branch whose PR merged gets no line: epc sync's kept line names what is left of it.
+    Another with no issue in the repo gets check_issueless.
     Writes the base of a branch whose base merged (follow_base), and nothing else.
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
@@ -1647,6 +1678,7 @@ def check_features(
                     refusal = owned_body(session, issue) if issue is not None else None
                 alone = ["rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes=origin"]
                 lacked = int(git(*alone, cwd=primary)) if refusal and local else 0
+                ended = None if refusal else merged_work(issues, issue, own, branch)[0]
             except (provider.HostError, Failure) as error:
                 failed.append(unread(branch, error, "run `epc sync` again").removeprefix("epc: "))
                 continue
@@ -1660,6 +1692,8 @@ def check_features(
             repo_tasks = [
                 found for found in map(layout.task, tasks) if found and found.repo == repo
             ]
+            if ended:
+                continue
             if issue is None:
                 failed += check_issueless(issues, ws, repo, branch, repo_tasks, local)
             else:
@@ -1791,7 +1825,7 @@ def check_feature(
     unfinished = []
     for task, commit in squashed:
         held = entries.get(task)
-        if task.number == issue.number and (held is None or held[1].rank < fields.DONE):
+        if task.number == issue.number and (held is None or held[1].rank != fields.DONE):
             unfinished.append((task, commit))
         elif task.number != issue.number:
             print(skipped(issue, task), flush=True)

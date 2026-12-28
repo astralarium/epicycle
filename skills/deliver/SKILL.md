@@ -243,7 +243,6 @@ Once nothing else can move, ask your questions in chat together.
 - To ask the user to test something, say what to try, where, and what should happen.
 - Record each answer, one given in chat too, with `epc issue needs --done`,
   and a decision no item asked for with `epc issue decide`.
-- If the user requests changes on a ready PR, run `epc pr draft <pr>` before the fix.
 - Answer a review comment where it was asked: `epc pr reply`.
 - Call the user's step before a merge an approval; a review is an agent's.
 
