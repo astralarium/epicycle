@@ -136,12 +136,12 @@ PYTHON = sys.executable or "python3"
 MAPPING = f"exec {shlex.quote(PYTHON)} -I -c {shlex.quote(MAP)}"
 CHECK_SHELL = f'{MAPPING} /bin/sh -c "$1"'
 # Seconds the last complete line of epc lock's stderr waits before it shows.
-# A refusal's line, from a launcher that exits at once, then shows only in the failure.
+# A refusal's line, from an epc lock that exits at once, then shows only in the failure.
 HOLD = 0.2
 DRAIN = 1.0
 # Maps each signal that ends epc while it runs epc lock
-# to the signal passed on to the launcher first.
-# A launcher holding the turn ignores an interrupt.
+# to the signal passed on to that process first.
+# An epc lock that holds the turn ignores an interrupt.
 ENDING: dict[int, signal.Signals] = {
     signal.SIGTERM: signal.SIGTERM,
     signal.SIGHUP: signal.SIGHUP,
@@ -200,7 +200,7 @@ class Passing:
     """Handlers for the signals of ENDING, except those ignored at the start.
     Each passes its signal on to the process, as ENDING maps it, once the process starts.
 
-    process  the launcher, None until it starts
+    process  epc lock, None until it starts
     taken    signals received, in order
     saved    {signal: disposition before}
     """
@@ -230,8 +230,7 @@ class Passing:
 def load_kit() -> None:
     """Imports each module of the kit, before a command that writes runs
     and before a read-only command waits.
-    The kit's own workspace runs a checkout,
-    which `epc sync` can move to another version meanwhile.
+    An upgrade, or in the kit's own workspace `epc sync`, can replace the code meanwhile.
     The steps of a check turn load the kit once the turn starts."""
     package = __name__.rpartition(".")[0]
     for module in pkgutil.iter_modules([str(Path(__file__).parent)]):
@@ -242,7 +241,7 @@ def run_passing(
     argv: list[str], checkout: str | Path, env: dict[str, str], turn: bool = True
 ) -> tuple[int, str, bool]:
     """Runs argv in checkout, handing it the descriptors of a turn this process is in.
-    With turn, argv runs in the check turn, through the launcher, found as epc on env's PATH.
+    With turn, argv runs in the check turn, through epc lock, epc found on env's PATH.
     Its stderr shows as it comes, a refusal's line held back for the failure.
     Once the process exits, its stderr is read DRAIN seconds more at most,
     so a process the command leaves running holds nothing.
@@ -290,7 +289,7 @@ def run_passing(
 
 
 def refused(what: str, line: str, seen: bool) -> TurnRefused:
-    """The launcher's line; where that line showed already, a pointer to it;
+    """The line of epc lock; where that line showed already, a pointer to it;
     else the exit status."""
     if line and seen:
         return TurnRefused(f"epc lock refused {what}: its line above")

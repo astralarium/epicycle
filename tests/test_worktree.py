@@ -22,16 +22,15 @@ from pathlib import Path
 from unittest import mock
 
 from test_clone import SETUP
-from test_clone import release_kit
 from test_clone import snapshot
 from test_epicycle import ENV
+from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import contents
 from test_epicycle import copy_tree
 from test_epicycle import epc_branch
 from test_epicycle import git
 from test_epicycle import git_reporting
-from test_epicycle import release_epc
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -66,21 +65,17 @@ STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
-# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
+# setUpModule's folder.
 TMP: Path
-INDEX: Path
-EPC: Path
 # For each set of repo names built: the folder each workspace of those repos copies,
 # and the files under that folder that name the folder.
 TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC, TEMPLATES
+    global TMP, TEMPLATES
     TEMPLATES = {}
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
-    INDEX = release_kit(TMP)
-    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -90,6 +85,7 @@ def tearDownModule() -> None:
 def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
     """TEMPLATES' entry for names, built at the first call:
     a test folder holding the sources, the remotes, the workspace, the cache and the setup log.
+    copy_tree leaves its bytecode out.
     """
     if names not in TEMPLATES:
         builder = WorktreeTestCase()
@@ -99,7 +95,7 @@ def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
         naming = [
             item.relative_to(builder.dir)
             for item, content in contents(builder.dir)
-            if path in content
+            if path in content and item.suffix != ".pyc"
         ]
         TEMPLATES[names] = builder.dir, naming
     return TEMPLATES[names]
@@ -117,7 +113,6 @@ class WorktreeTestCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.set_up_env = dict(self.env)
@@ -140,7 +135,6 @@ class WorktreeTestCase(unittest.TestCase):
             (source / "epicycle.json").write_text(
                 json.dumps(
                     {
-                        "version": "v0.10.0",
                         "check": "true",
                         "checkout": checkout,
                     }
@@ -582,7 +576,7 @@ while [ "$p" -gt 1 ]; do
     p=$(ps -o ppid= -p "$p" | tr -d ' '); ran=$(ps -o command= -p "$p")
   fi
   all="$p $all"
-  case "$ran" in *"bin/epc "*) kill -9 $all; break;; esac
+  case "$ran" in *"bin/epc lock "*) ;; *"bin/epc "*) kill -9 $all; break;; esac
 done; exit 1"""
         stopped = self.stop(command, ws, then=(first or ":") + kill, at=at)
         assert stopped is not None

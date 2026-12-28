@@ -1679,21 +1679,20 @@ def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
     return bool(pull.sha) and read_git("cat-file", "-e", held, cwd=primary) is not None
 
 
-def block_gate(ws: layout.Workspace, primary: Path, pull: provider.Details) -> list[str]:
+def block_gate(primary: Path, pull: provider.Details) -> list[str]:
     """Each marked block of pull's head commit, read in primary, that differs from the kit,
     with its fix.
-    The kit is the one the head's epicycle.json pins, else the workspace's;
-    in the kit's own repo, the head's blocks/. check.verification compares them.
-    None for a head without epicycle.json."""
+    The kit is the running one; in the kit's own repo, the head's blocks/.
+    check.verification compares them.
+    A head that needs a newer epc is one line, its blocks uncompared;
+    a head without epicycle.json has none."""
     if not head_uses_kit(primary, pull):
         return []
     try:
-        version, own = check.commit_pin(primary, pull.sha)
-        kit = (
-            (lambda: check.commit_blocks(primary, pull.sha))
-            if own
-            else (lambda: check.pinned_blocks(ws, version))
-        )
+        refused, own = check.commit_kit(primary, pull.sha)
+        if refused:
+            return [f"{layout.CONFIG} of the head {short(pull.sha)}: {refused}"]
+        kit = (lambda: check.commit_blocks(primary, pull.sha)) if own else check.KIT
         fix = partial(check.block_fix, primary, of=pull.head, own=own)
         problems = check.verification(primary, kit, pull.sha, fix)
     except config.ConfigError as error:
@@ -1817,7 +1816,7 @@ def ready_gates(
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = block_gate(ws, primary, pull)
+    held = block_gate(primary, pull)
     if pull.state == "draft":
         held += message_gates(ws, pull, issue, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
