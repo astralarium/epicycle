@@ -1180,7 +1180,7 @@ class FeatureStartTest(WorktreeTestCase):
                 self.assertIn(f"worktree move {elsewhere} {feature}`", stderr)
         self.assertTrue((ws / "feat/x" / "lib").is_dir())
         out = self.epc("convert", "--dry-run", cwd=ws).stdout
-        (line,) = [t for t in out.splitlines() if "by hand: to bring in " in t]
+        (line,) = [t for t in out.splitlines() if "to bring in " in t]
         self.follow(line)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 

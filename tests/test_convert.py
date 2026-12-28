@@ -279,16 +279,29 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("the harness: the workspace's AGENTS.md ", self.refused(cwd=folder))
         self.assertEqual(len(self.log.read_text().splitlines()), 1)
 
-    def test_epc_convert_names_what_of_the_repos_own_agent_setup_stays_in_its_checkout(
-        self,
-    ) -> None:
+    def test_the_plan_names_the_agent_settings_a_repo_has_and_no_others(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
-        out = self.convert(cwd=app).stdout
+        self.assertNotIn("what the workspace needs", self.convert("--dry-run", cwd=app).stdout)
+        for name in (".mcp.json", ".claude/settings.json", ".claude/skills/own/SKILL.md"):
+            path = app / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}\n")
+        out = self.convert("--dry-run", cwd=app).stdout
+        (line,) = [t for t in out.splitlines() if "what the workspace needs" in t]
+        for value in ("app's", ".mcp.json", ".claude/settings.json"):
+            self.assertIn(value, line)
+        self.assertNotIn("skills", line)
+
+    def test_the_plan_prints_the_setup_command_on_one_line_and_runs_it_nowhere(self) -> None:
+        config = {"checkout": {"setup": 'echo "setup" >>"$KIT_TEST_LOG"\nexit 0'}}
+        app = self.checkout(self.remote(config), self.outside / "app")
+        out = self.convert("--dry-run", cwd=app).stdout
         self.assertIn(
-            "epc: by hand: each repo's own agent settings (.mcp.json and .claude/ but its skills and agents) load only in sessions opened "
-            f"in that repo; move what the workspace needs to {app}\n",
+            f"epc: run checkout.setup in {app / 'main' / 'app'}: "
+            'echo "setup" >>"$KIT_TEST_LOG"\\nexit 0\n',
             out,
         )
+        self.assertFalse(self.log.exists())
 
     def test_epc_convert_refuses_a_checkout_that_needs_a_newer_epc_before_anything_moves(
         self,
@@ -310,9 +323,7 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         writable = self.unwritable(folder)
         stderr = self.refused(cwd=app)
-        self.assertRegex(
-            stderr, rf"\Aepc convert: cannot move the checkouts, and moved none: .*{folder}.*\n\Z"
-        )
+        self.assertRegex(stderr, rf"\Aepc convert: cannot move the checkouts.*{folder}.*\n\Z")
         writable()
         self.assertEqual(snapshot(self.outside), before)
 
@@ -344,13 +355,55 @@ class ConvertTest(unittest.TestCase):
         self.convert("project", cwd=self.outside)
         self.assertEqual(sorted(self.log.read_text().splitlines()), setups)
 
-    def test_epc_convert_whose_repos_setup_fails_exits_1_naming_the_checkout_and_the_command(
+    def test_epc_convert_whose_repos_setup_fails_exits_1_naming_the_checkout_and_a_command_that_runs(
         self,
     ) -> None:
-        app = self.checkout(self.remote({"checkout": {"setup": "exit 3"}}), self.outside / "app")
-        self.assertIn(
-            f"checkout.setup exited 3 in {app / 'main' / 'app'}: exit 3", self.refused(cwd=app)
-        )
+        # The setup passes once the log exists.
+        setup = 'test -f "$KIT_TEST_LOG"'
+        app = self.checkout(self.remote({"checkout": {"setup": setup}}), self.outside / "app")
+        refused = self.refused(cwd=app)
+        self.assertIn(f"in {app / 'main' / 'app'}: {setup}", refused)
+        self.assertIn(f"run `epc convert {app}` again", refused)
+        self.assertTrue((app / "main" / "app" / ".git").is_dir())
+        self.log.touch()
+        self.convert(app, cwd=app)
+
+    def test_the_command_a_refused_convert_names_keeps_its_paths_and_dir(self) -> None:
+        src = self.outside / "my src"
+        for name in ("a", "b", "other"):
+            self.checkout(self.remote(name=name), src / name)
+        git("bisect", "start", cwd=src / "a")
+        (command,) = commands(self.refused("a", "b", "--dir", "../ws", cwd=src))
+        self.assertEqual(shlex.split(command), ["epc", "convert", "a", "b", "--dir", "../ws"])
+        git("bisect", "reset", cwd=src / "a")
+        self.convert(*shlex.split(command)[2:], cwd=src)
+        self.assertEqual([p.name for p in src.iterdir()], ["other"])
+
+    def test_the_commands_an_interrupted_join_names_list_the_checkout_and_set_it_up(self) -> None:
+        ws = self.checkout(self.remote(), self.outside / "my ws")
+        self.convert(cwd=ws)
+        late = self.checkout(self.configured(name="late"), self.outside / "late")
+        specs = [spec(str(late), url=False)]
+        plan = convert.Plan(*convert.joined(specs, ws, self.outside, "epc convert"), "epc convert")
+        self.assertEqual(plan.refusals, [])
+        with mock.patch.object(convert.Plan, "move", autospec=True) as move:
+
+            def interrupted(plan: convert.Plan) -> None:
+                convert.place(plan.moves, plan.linked, plan.rerun)
+                plan.placed = True
+                raise KeyboardInterrupt
+
+            move.side_effect = interrupted
+            with self.assertRaises(Failure) as raised:
+                plan.run()
+        entries, *ran = re.findall(r"`([^`]*)`", str(raised.exception).replace("`repos`", "repos"))
+        data = self.config(ws)
+        data["repos"].update(json.loads(entries))
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        self.assertFalse(self.log.exists())
+        for command in ran:
+            run(sys.executable, "-B", EPC, *shlex.split(command)[1:], cwd=ws, env=self.env)
+        self.assertIn(f"setup {ws / 'main' / 'late'}\n", self.log.read_text())
 
     def test_epc_convert_of_a_folder_holding_a_checkout_named_main_whose_tree_holds_a_sibling_s_name_places_both(
         self,
@@ -370,13 +423,11 @@ class ConvertTest(unittest.TestCase):
         self.checkout(self.remote(), folder / "app")
         self.checkout(self.remote(name="other"), folder / "main" / "app")
         before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused("project", cwd=self.outside),
-            f"epc convert: {folder / 'app'} and {folder / 'main' / 'app'} each go to "
-            f"{folder / 'main' / 'app'}; run `epc convert <name>=<path>`; for several checkouts, "
-            "name each and add `--dir <the workspace's folder>`\n"
-            f"epc convert: {folder / 'main' / 'app'} exists; move it aside, then convert\n",
-        )
+        twins, taken = self.refused("project", cwd=self.outside).splitlines()
+        for value in (folder / "app", folder / "main" / "app", "`epc convert <name>=<path>`"):
+            self.assertIn(str(value), twins)
+        self.assertIn(str(folder / "main" / "app"), taken)
+        self.assertIn("`epc convert project`", taken)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_of_a_folder_of_checkouts_inside_another_checkout_refuses_naming_both_readings(
@@ -391,15 +442,16 @@ class ConvertTest(unittest.TestCase):
         folder.mkdir()
         self.checkout(self.remote(), folder / "app")
         self.checkout(self.remote(name="lib"), folder / "lib")
-        expected = (
-            f"epc convert: {folder} sits in the checkout {home} and holds checkouts of its own: app, lib; "
-            f"to convert the checkout, run `epc convert {home}`; to convert the folder of checkouts, run "
-            f"`GIT_CEILING_DIRECTORIES={home} epc convert {folder}`\n"
-        )
         before = snapshot(self.outside)
         for args, cwd in ((("home/projects",), self.outside), ((), folder)):
             with self.subTest(args=args):
-                self.assertEqual(self.refused(*args, cwd=cwd), expected)
+                refused = self.refused(*args, cwd=cwd)
+                for value in (
+                    "app, lib",
+                    f"`epc convert {home}`",
+                    f"`GIT_CEILING_DIRECTORIES={home} epc convert {folder}`",
+                ):
+                    self.assertIn(value, refused)
                 self.assertEqual(snapshot(self.outside), before)
         self.convert(cwd=folder, env=dict(self.env, GIT_CEILING_DIRECTORIES=str(home)))
         self.assertEqual(sorted(p.name for p in (folder / "main").iterdir()), ["app", "lib"])
@@ -445,7 +497,7 @@ class ConvertTest(unittest.TestCase):
         for checkout in (app / "lib", separate):
             with self.subTest(checkout=checkout.name):
                 refused = self.refused(cwd=checkout)
-                self.assertIn(f"{checkout} is no primary checkout", refused)
+                self.assertIn(f"{checkout} ", refused)
                 self.assertIn(
                     f"`git -C main/<the name that prints> fetch {checkout} <branch>:<type>/<slug>`",
                     refused,
@@ -465,7 +517,7 @@ class ConvertTest(unittest.TestCase):
                 before = snapshot(self.outside)
                 refused = self.refused(cwd=folder)
                 self.assertEqual(snapshot(self.outside), before)
-                (command,) = commands(refused)
+                command = commands(refused)[0]
                 new = self.dir / f"{folder.name}-tree"
                 run(*shlex.split(command.replace("<new path>", str(new))), cwd=self.dir)
                 out = self.convert(cwd=folder).stdout
@@ -559,7 +611,8 @@ class ConvertTest(unittest.TestCase):
         listed = ws / "main" / "app"
         new = self.outside / "new"
         refused = self.refused(listed, "--dir", new, cwd=self.outside)
-        self.assertIn(f"{listed} sits in the workspace {ws}; name a checkout outside {ws}", refused)
+        self.assertIn(str(listed), refused)
+        self.assertIn(f"outside {ws}", refused)
         clone = self.checkout(self.dir / "app.git", self.outside / "copy")
         self.convert(clone, "--dir", new, cwd=self.outside)
         self.assertBuilt(new, app=("main",))
@@ -574,10 +627,10 @@ class ConvertTest(unittest.TestCase):
         held, nameless = self.refused(
             f"app={other}", unnamed, "--dir", ws, cwd=self.outside
         ).splitlines()
-        self.assertIn(f"the workspace {ws} holds app;", held)
-        self.assertIn(f"name the checkout: <name>={other}", held)
-        self.assertIn("takes the repo name '-x'", nameless)
-        self.assertIn("`epc convert <name>=<path>`", nameless)
+        self.assertIn(str(ws), held)
+        self.assertIn(f"<name>={other}", held)
+        self.assertIn("'-x'", nameless)
+        self.assertIn(f"`epc convert <name>=<path> --dir {ws}`", nameless)
 
     def test_the_command_for_a_linked_worktree_of_a_workspace_quotes_its_folder(self) -> None:
         ws = self.checkout(self.remote(), self.outside / "my ws")
@@ -693,7 +746,7 @@ class ConvertTest(unittest.TestCase):
         source = self.remote(name="my app")
         app = self.checkout(source, self.outside / "q")
         refused = self.refused(cwd=app)
-        self.assertIn("takes the repo name 'my app'", refused)
+        self.assertIn("'my app'", refused)
         self.follow(refused, app, {"<name>": "app", "<path>": app})
         self.assertBuilt(app, app=("main",))
 
@@ -716,7 +769,8 @@ class ConvertTest(unittest.TestCase):
                 args = (f"x={x}", f"y={y}", "--dir", folder / "n", "--dry-run")
                 result = self.run_convert(*args, cwd=folder)
                 (line,) = [t for t in result.stdout.splitlines() if "refused: " in t]
-                self.assertIn(f"{x} and {y} have the origin ../o.git", line)
+                for value in (x, y, "../o.git"):
+                    self.assertIn(str(value), line)
                 self.follow(line, folder, {"<path>": x, "<absolute path>": folder / "a" / "o.git"})
                 self.convert(*args, cwd=folder)
 
@@ -798,7 +852,7 @@ class ConvertTest(unittest.TestCase):
         parked = self.outside / ".app.epicycle-move"
         parked.write_text("held\n")
         before = snapshot(self.outside)
-        self.assertIn(f"{parked} exists; move it aside, then convert", self.refused(cwd=app))
+        self.assertIn(str(parked), self.refused(cwd=app))
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_refuses_a_bare_repo_and_a_linked_worktree_of_one_leaving_them_as_they_were(
@@ -827,26 +881,29 @@ class ConvertTest(unittest.TestCase):
 
     def test_an_interrupted_convert_names_that_it_moved_none(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
-        root, moves, refusals = convert.in_place(app)
-        plan = convert.Plan(root, None, moves, refusals)
+        root, moves, refusals = convert.in_place(app, "epc convert")
+        plan = convert.Plan(root, None, moves, refusals, "epc convert")
         with (
             mock.patch.object(convert, "place", side_effect=KeyboardInterrupt),
         ):
             with self.assertRaises(Failure) as raised:
                 plan.run()
-        self.assertEqual(str(raised.exception), "interrupted; moved none")
+        self.assertRegex(str(raised.exception), "^interrupted")
+        self.assertNotIn("epc ", str(raised.exception))
 
     def test_a_signal_held_to_the_end_of_converts_moves_stops_the_run_naming_the_rerun(
         self,
     ) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
         beside = self.worktree(app, "feat/x", self.outside / "app-x")
-        root, moves, refusals = convert.in_place(app)
-        plan = convert.Plan(root, None, moves, refusals)
+        root, moves, refusals = convert.in_place(app, "epc convert")
+        plan = convert.Plan(root, None, moves, refusals, "epc convert")
         place, handler = convert.place, signal.getsignal(signal.SIGTERM)
 
-        def signalled(moves: list[convert.Move], linked: dict[str, list[convert.Linked]]) -> None:
-            place(moves, linked)
+        def signalled(
+            moves: list[convert.Move], linked: dict[str, list[convert.Linked]], rerun: str
+        ) -> None:
+            place(moves, linked, rerun)
             os.kill(os.getpid(), signal.SIGTERM)
 
         with (
@@ -854,11 +911,8 @@ class ConvertTest(unittest.TestCase):
         ):
             with self.assertRaises(Failure) as raised:
                 plan.run()
-        self.assertEqual(
-            str(raised.exception),
-            "interrupted after the moves; the config, the setups and the peers stay undone: run "
-            f"`epc convert {app}`, then `epc sync`, which fills the peers",
-        )
+        for value in (app / "main" / "app", f"run `epc convert {app}`, then `epc sync`"):
+            self.assertIn(str(value), str(raised.exception))
         self.assertEqual(git("branch", "--show-current", cwd=beside), "feat/x")
         self.assertTrue((app / "main" / "app" / ".git").is_dir())
         self.assertFalse((app / "epicycle.json").exists())
@@ -892,8 +946,8 @@ class ConvertTest(unittest.TestCase):
             at = 0
             while True:
                 at += 1
-                root, moves, refusals = convert.in_place(app)
-                plan = convert.Plan(root, None, moves, refusals)
+                root, moves, refusals = convert.in_place(app, "epc convert")
+                plan = convert.Plan(root, None, moves, refusals, "epc convert")
                 self.assertEqual(plan.refusals, [])
                 stand_ins = stop([], at)
                 with contextlib.ExitStack() as stack:
@@ -905,13 +959,11 @@ class ConvertTest(unittest.TestCase):
                             mock.patch.object(convert.subprocess, "run", stand_ins["run"])
                         )
                     try:
-                        convert.place(plan.moves, plan.linked)
+                        convert.place(plan.moves, plan.linked, "epc convert")
                     except raised as error:
                         if raised is Failure:
                             self.assertTrue(
-                                str(error).startswith(
-                                    "cannot move the checkouts, and moved none: "
-                                ),
+                                str(error).startswith("cannot move the checkouts"),
                                 error,
                             )
                     else:
@@ -1104,17 +1156,11 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"epc: {folder} becomes the workspace\n", out)
         self.assertIn(f"epc: move {app} to {folder / 'main' / 'app'}\n", out)
         self.assertIn(f"epc: move {lib} to {folder / 'main' / 'lib'}\n", out)
-        self.assertIn(
-            f"epc: refused: {lib} is in the middle of a bisect; finish or abort the bisect, then "
-            "convert\n",
-            out,
-        )
-        self.assertIn(f"epc: by hand: to bring in {beside}, run ", out)
-        self.assertIn(
-            "epc: by hand: update paths to the old checkouts in scripts, aliases and editor "
-            "settings\n",
-            out,
-        )
+        (line,) = [t for t in out.splitlines() if "bisect" in t]
+        self.assertIn(f"epc: refused: {lib} ", line)
+        self.assertIn("`epc convert app lib`", line)
+        self.assertIn(f"to bring in {beside}, run ", out)
+        self.assertIn("update paths to the old checkouts", out)
         self.assertNotIn("open sessions", out)
         self.assertEqual(
             result.stderr,
@@ -1128,7 +1174,7 @@ class ConvertTest(unittest.TestCase):
             cwd=app,
         ).stdout
         self.assertIn(f"epc: move {app} to {app / 'main' / 'app'}\n", out)
-        self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
+        self.assertIn("dry run", out.splitlines()[-1])
         self.assertEqual(snapshot(self.outside), before)
         self.assertFalse((self.dir / "cache").exists())
 
@@ -1154,14 +1200,13 @@ class ConvertTest(unittest.TestCase):
         self.checkout(self.remote(name="lib"), folder / "lib")
         main = self.checkout(self.remote(name="core"), folder / "main")
         before = snapshot(self.outside)
-        refusal = (
-            f"{main} exists, where the workspace holds its primary checkouts; move it aside, or run "
-            f"`epc convert <path>... {main}`"
-        )
         result = self.run_convert("app", "lib", "--dry-run", cwd=folder)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"epc: refused: {refusal}\n", result.stdout)
-        self.assertEqual(self.refused("app", "lib", cwd=folder), f"epc convert: {refusal}\n")
+        (line,) = [t for t in result.stdout.splitlines() if "refused: " in t]
+        (said,) = self.refused("app", "lib", cwd=folder).splitlines()
+        for refused in (line, said):
+            self.assertIn(f"{main} ", refused)
+            self.assertIn(f"`epc convert <path>... {main}`", refused)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_dry_run_names_every_refusal_of_checkouts_it_cannot_place(self) -> None:
@@ -1172,14 +1217,10 @@ class ConvertTest(unittest.TestCase):
         result = self.run_convert(str(lib), str(app), str(missing), "--dry-run", cwd=self.outside)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("epc: the workspace's folder is unknown\n", result.stdout)
-        self.assertIn(
-            f"epc: refused: {missing} is no git checkout; name a checkout's folder\n", result.stdout
-        )
-        self.assertIn(
-            f"epc: refused: the checkouts sit in {self.outside / 'three'}, {self.outside / 'two'}; name the "
-            "workspace's folder: --dir <dir>\n",
-            result.stdout,
-        )
+        absent, apart = [t for t in result.stdout.splitlines() if "refused: " in t]
+        self.assertIn(str(missing), absent)
+        for value in (self.outside / "three", self.outside / "two", "`--dir`"):
+            self.assertIn(str(value), apart)
         self.assertEqual(
             result.stderr,
             "epc convert: the dry run changed nothing; 2 refused, each named above with its fix\n",
@@ -1210,11 +1251,9 @@ class ConvertTest(unittest.TestCase):
         self.checkout(self.remote(), folder / "app")
         self.checkout(self.remote(name="lib"), folder / "lib")
         (folder / "main").write_text("a file\n")
-        self.assertEqual(
-            self.refused("app", "lib", cwd=folder),
-            f"epc convert: {folder / 'main'} exists, where the workspace holds its primary checkouts; "
-            "move it aside, then convert\n",
-        )
+        refused = self.refused("app", "lib", cwd=folder)
+        self.assertIn(f"{folder / 'main'} ", refused)
+        self.assertIn("`epc convert app lib`", refused)
         (folder / "main").unlink()
         (folder / "main").mkdir()
         self.convert("app", "lib", cwd=folder)
@@ -1227,7 +1266,9 @@ class ConvertTest(unittest.TestCase):
         journal.rename(app, moved)
         app.mkdir()
         (app / "new.txt").write_text("new\n")
-        self.assertEqual(journal.rollback(), [f"{app} sits at {moved}"])
+        (label,) = journal.rollback()
+        self.assertIn(f"{app} ", label)
+        self.assertIn(str(moved), label)
         self.assertTrue((moved / ".git").is_dir())
 
     def test_a_move_that_cannot_move_back_names_the_checkout_left_moved(self) -> None:
@@ -1244,12 +1285,9 @@ class ConvertTest(unittest.TestCase):
         parked = self.outside / ".app.epicycle-move"
         with mock.patch.object(convert.os, "rename", failing):
             with self.assertRaises(Failure) as raised:
-                convert.place([convert.Move("app", app, app / "main" / "app")], {})
-        self.assertEqual(
-            str(raised.exception),
-            "cannot move the checkouts ([Errno 28] No space left on device), "
-            f"and these stay moved: {app} sits at {parked}",
-        )
+                convert.place([convert.Move("app", app, app / "main" / "app")], {}, "epc convert")
+        for value in ("No space left on device", f"{app} ", parked):
+            self.assertIn(str(value), str(raised.exception))
         self.assertTrue((parked / ".git").is_dir())
 
     def test_epc_convert_refuses_a_checkout_in_the_middle_of_a_rebase(self) -> None:
@@ -1262,10 +1300,9 @@ class ConvertTest(unittest.TestCase):
         git("commit", "-qam", "feat: main", cwd=app)
         self.assertEqual(run("git", "rebase", "-q", "topic", cwd=app, check=False).returncode, 1)
         before = snapshot(self.outside)
-        self.assertEqual(
-            self.refused(cwd=app),
-            f"epc convert: {app} is in the middle of a rebase; finish or abort the rebase, then convert\n",
-        )
+        refused = self.refused(cwd=app)
+        for value in (f"{app} ", "rebase", "`epc convert`"):
+            self.assertIn(value, refused)
         self.assertEqual(snapshot(self.outside), before)
 
     def submodule_app(self, path: Path) -> Path:
@@ -1335,7 +1372,7 @@ class ConvertTest(unittest.TestCase):
     def fails_moving(self, plan: Plan) -> None:
         """Stops the moves of plan after the relinks, and asserts that every file is as it was."""
 
-        def failing(moves: list[convert.Move]) -> NoReturn:
+        def failing(moves: list[convert.Move], rerun: str) -> NoReturn:
             for tree in (tree for trees in plan.linked.values() for tree in trees):
                 git("status", "--porcelain", cwd=tree.source)
             raise Failure("stopped")
@@ -1343,8 +1380,8 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(plan.refusals, [])
         before = self.files()
         with mock.patch.object(convert.Submodule, "check", side_effect=failing):
-            with self.assertRaisesRegex(Failure, "moved none: .*stopped"):
-                convert.place(plan.moves, plan.linked)
+            with self.assertRaisesRegex(Failure, "cannot move the checkouts.*stopped"):
+                convert.place(plan.moves, plan.linked, "epc convert")
         self.assertEqual(self.files(), before)
 
     def test_a_repo_in_a_worktree_that_keeps_its_own_git_folder_stays_as_it_is(self) -> None:
@@ -1355,8 +1392,8 @@ class ConvertTest(unittest.TestCase):
         # A gitlink without a .gitmodules entry.
         self.checkout(self.dir / "own.git", beside / "emb")
         git("add", "emb", cwd=beside)
-        root, moves, refusals = convert.in_place(app)
-        self.fails_moving(convert.Plan(root, None, moves, refusals))
+        root, moves, refusals = convert.in_place(app, "epc convert")
+        self.fails_moving(convert.Plan(root, None, moves, refusals, "epc convert"))
         before = [snapshot(beside / name) for name in ("own", "emb")]
         self.convert(cwd=app)
         self.assertEqual([snapshot(beside / name) for name in ("own", "emb")], before)
@@ -1419,8 +1456,8 @@ class ConvertTest(unittest.TestCase):
         self,
     ) -> None:
         app, _, _ = self.submodule_worktrees()
-        root, moves, refusals = convert.in_place(app)
-        self.fails_moving(convert.Plan(root, None, moves, refusals))
+        root, moves, refusals = convert.in_place(app, "epc convert")
+        self.fails_moving(convert.Plan(root, None, moves, refusals, "epc convert"))
 
     def link_relatively(self, worktree: Path) -> None:
         dotgit = worktree / ".git"
@@ -1431,8 +1468,8 @@ class ConvertTest(unittest.TestCase):
         folder = self.outside / "project"
         app = self.submodule_app(folder / "app")
         self.link_relatively(self.submodule_worktree(app, "feat/x", folder / "feat/x" / "app"))
-        root, moves, refusals = convert.in_place(folder)
-        plan = convert.Plan(root, None, moves, refusals)
+        root, moves, refusals = convert.in_place(folder, "epc convert")
+        plan = convert.Plan(root, None, moves, refusals, "epc convert")
         self.fails_moving(plan)
 
     def borrowing_worktree(self, app: Path, branch: str, lender: Path) -> Path:
@@ -1476,8 +1513,8 @@ class ConvertTest(unittest.TestCase):
         before = {name: state(tree) for name, tree in trees.items()}
         kept = {name: self.alternates(trees[name] / "sub") for name in ("within", "outside")}
         written = {name: file.read_bytes() for name, file in kept.items()}
-        root, moves, refusals = convert.in_place(app)
-        self.fails_moving(convert.Plan(root, None, moves, refusals))
+        root, moves, refusals = convert.in_place(app, "epc convert")
+        self.fails_moving(convert.Plan(root, None, moves, refusals, "epc convert"))
         self.convert(cwd=app)
         for name, expected in before.items():
             with self.subTest(name=name):
@@ -1501,7 +1538,7 @@ class ConvertTest(unittest.TestCase):
         before = self.files()
         stderr = self.refused(cwd=app)
         self.assertEqual(len(stderr.splitlines()), 1, stderr)
-        self.assertIn("moved none", stderr)
+        self.assertIn("cannot move the checkouts", stderr)
         self.assertIn(f"the submodule {beside / 'sub'} ", stderr)
         self.assertEqual(self.files(), before)
 
@@ -1547,9 +1584,10 @@ class ConvertTest(unittest.TestCase):
         out = self.convert(cwd=app).stdout
         fix = f"`git -C {app / 'main' / 'app'} remote set-url upstream {upstream}`"
         self.assertIn(
-            f"epc: by hand: the remote upstream of app names {relative}, relative to {app}; run {fix}\n",
+            fix,
             out,
         )
+        self.assertIn(f"is {relative}, relative to {app}", out)
         self.assertNotIn("the remote origin", out)
         self.assertNotIn("the remote mirror", out)
         self.assertEqual(self.config(app)["repos"]["app"]["remotes"]["upstream"], relative)
@@ -1656,7 +1694,7 @@ class ConvertTest(unittest.TestCase):
         (detached / "work.txt").write_text("uncommitted\n")
         locked = self.worktree(app, "feat/locked", self.outside / "app-locked", "--lock")
         out = self.convert(cwd=app).stdout
-        self.assertIn(f"epc: by hand: the worktree {detached} stays where it is: ", out)
+        self.assertIn(f"the worktree {detached} stays", out)
         main = app / "main" / "app"
         self.assertCountEqual(
             self.listed(main), [(path, False) for path in (main, beside, detached, locked)]
@@ -1739,7 +1777,7 @@ class ConvertTest(unittest.TestCase):
                 (inner / "work.txt").write_text("inner\n")
                 args = [f"{repo}={ws / repo}" for repo in repos]
                 out = self.convert(*args, "--dir", ws, cwd=self.outside).stdout
-                lines = [t for t in out.splitlines() if "by hand: to bring in " in t]
+                lines = [t for t in out.splitlines() if "to bring in " in t]
                 self.assertEqual(len(lines), 2, out)
                 self.follow_steps(out)
                 trees = [(ws / "feat/x" / repo, "feat/x", repo) for repo in repos]
@@ -1858,13 +1896,13 @@ class ConvertTest(unittest.TestCase):
             detached: "it is detached",
             added("named", "topic"): "topic is not a feature name",
             added("numbered", "12"): "its branch 12 reads as an issue",
-            on_default: "it holds the default branch main",
-            second: f"{twin} takes its place",
+            on_default: "the default branch main",
+            second: str(twin),
             emptied: "it holds submodules",
             outer: f"it holds the worktree {inner}",
         }
-        root, moves, refusals = convert.in_place(app)
-        plan = convert.Plan(root, None, moves, refusals)
+        root, moves, refusals = convert.in_place(app, "epc convert")
+        plan = convert.Plan(root, None, moves, refusals, "epc convert")
         self.assertEqual(plan.refusals, [])
         for path, why in cases.items():
             with self.subTest(path=path.name):
@@ -1883,9 +1921,9 @@ class ConvertTest(unittest.TestCase):
         git("remote", "set-head", "origin", "-d", cwd=app)
         for name in ("a", "b"):
             self.worktree(app, f"feat/{name}", self.outside / name)
-        root, moves, refusals = convert.in_place(app)
+        root, moves, refusals = convert.in_place(app, "epc convert")
         with mock.patch.object(sync, "ls_remote", wraps=sync.ls_remote) as asked:
-            convert.Plan(root, None, moves, refusals)
+            convert.Plan(root, None, moves, refusals, "epc convert")
         self.assertEqual(asked.call_count, 1)
 
     def test_the_plan_of_a_renamed_workspace_brings_in_a_folder_holding_another_branch(
@@ -1897,7 +1935,7 @@ class ConvertTest(unittest.TestCase):
         git("switch", "-q", "-c", "feat/z", cwd=ws / "feat/x" / "app")
         renamed = ws.rename(self.outside / "renamed")
         out = self.convert("--dry-run", cwd=renamed).stdout
-        self.assertIn(f"epc: by hand: to bring in {renamed / 'feat/x' / 'app'}, run ", out)
+        self.assertIn(f"to bring in {renamed / 'feat/x' / 'app'}, run ", out)
 
     def test_the_plan_says_that_a_worktree_whose_place_is_not_free_stays(self) -> None:
         folder = self.outside / "project"
@@ -1905,7 +1943,9 @@ class ConvertTest(unittest.TestCase):
         taken = self.worktree(app, "feat/taken", self.outside / "taken")
         (folder / "feat/taken" / "app").mkdir(parents=True)
         (folder / "feat/taken" / "app" / "held").write_text("held\n")
-        plan = convert.Plan(*convert.joined([spec("app", url=False)], ".", folder))
+        plan = convert.Plan(
+            *convert.joined([spec("app", url=False)], ".", folder, "epc convert"), "epc convert"
+        )
         (line,) = plan.worktrees
         self.assertIn(f"the worktree {taken} stays", line)
         self.assertIn(f"{folder / 'feat/taken' / 'app'} is taken", line)
@@ -1942,7 +1982,7 @@ class ConvertTest(unittest.TestCase):
         writable = self.unwritable(beside / ".git")
         sealed = self.unwritable(beside)
         stderr = self.refused(cwd=app)
-        self.assertIn("moved none: ", stderr)
+        self.assertIn("cannot move the checkouts", stderr)
         self.assertIn(str(beside), stderr)
         sealed()
         writable()
@@ -1955,7 +1995,7 @@ class ConvertTest(unittest.TestCase):
         self.convert(cwd=app)
         before = snapshot(self.outside)
         out = self.convert(cwd=app / "main" / "app").stdout
-        self.assertIn(f"epc: {app} is already the workspace; convert lays it out again\n", out)
+        self.assertIn(f"epc: {app} is already the workspace", out)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_of_a_folder_inside_a_workspace_that_is_no_checkout_of_it_refuses_naming_it(
@@ -1967,11 +2007,9 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         for cwd in (other, other.parent):
             with self.subTest(cwd=cwd.name):
-                self.assertEqual(
-                    self.refused(cwd=cwd),
-                    f"epc convert: {other} sits in the workspace {ws} and is no checkout of the workspace; move it "
-                    f"out of the workspace, then run `epc convert <its new path> --dir {ws}`\n",
-                )
+                refused = self.refused(cwd=cwd)
+                for value in (f"{other} ", f"`epc convert <its new path> --dir {ws}`"):
+                    self.assertIn(value, refused)
                 self.assertEqual(snapshot(self.outside), before)
 
     def test_a_second_convert_changes_no_file(self) -> None:

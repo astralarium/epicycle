@@ -260,7 +260,7 @@ def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
             f"`git -C {shlex.quote(str(primary))} remote set-head origin --auto`"
         )
     if not has_ref(primary, f"refs/remotes/origin/{found}"):
-        raise Failure(f"the origin of {repo} holds no branch {found}, its default branch")
+        raise Failure(f"the origin of {repo} has no branch {found}, its default branch")
     return found, f"refs/remotes/origin/{found}"
 
 
