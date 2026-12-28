@@ -16,12 +16,20 @@ Its pull request is the adoption's record, and the user's merge approves it.
    - `check` and `checkout`: those of the workspace's entry for the repo.
      Where the entry lacks one, propose `check.feature` and `checkout.setup`
      from the repo's CI, scripts and docs.
+     Add `check.commit` and `check.pr` where the repo has a source for them:
+     `project.md` beside this file says what each covers.
 
-   Run both commands in the task worktree before the finish.
+   The pull request carries the check:
+   raise no item `check`, and write no check into the workspace's entry.
+   Run each command in the task worktree before the finish.
    The setup runs in each new checkout, which lacks ignored files such as `.env`,
    and before `epc feature check` runs check.pr, so it installs what the check needs and is cheap to repeat.
 
-3. Go on as with any patch.
+3. Add to the task worktree each section of `AGENTS.md` and of the verify skill that `project.md` lists
+   and the repo has a source for, such as a contributing guide or a design folder.
+   Leave out the rest.
+
+4. Go on as with any patch.
    After the merge, run `epc setup` again.
 
 ## An adoption that stopped midway

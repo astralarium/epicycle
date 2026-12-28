@@ -22,7 +22,8 @@ Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
   by the rules on tests in the repo's `AGENTS.md` or `CLAUDE.md`.
 - Never record a golden file, such as a snapshot or a fixture's output, again
   to silence a failure that you cannot explain.
-- List the checks that only the user can make; never claim them.
+- List the checks that only the user can make, the verify skill's User checks among them;
+  never claim them.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch, with the brief's trailer if it gives one.
   Before the commit, run the verify skill's Quick runs, else the tests the change touches,

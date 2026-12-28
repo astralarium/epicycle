@@ -127,11 +127,6 @@ In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep 
 from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
-||||||| merged common ancestors
-`epc` holds no token for the account: in an agent's session its writes wait for the user.
-In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
-from loading a second copy of an imported repo's instructions from a checkout,
-a `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
 `epc sync` adds a missing entry of the settings and keeps every other one.
 The workspace's `AGENTS.md` holds the kit's rules in full.
@@ -167,54 +162,18 @@ These files stay: a deleted one would let two commands in.
 
 An adopted repo has an `epicycle.json` (fields: `epc -h`), and nothing else of the kit's.
 `epc` writes and checks no other file of a repo.
-The skills and agents look for these items, each optional:
+What a repo may tell the agents in its `AGENTS.md`, its verify skill and its checks:
+`skills/deliver/project.md`.
 
-| Item | Where |
-| -- | -- |
-| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md` |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
-| Base check, Check per change kind, Quick runs, User checks, Golden file at a revision, Review scratch folder | the verify skill, `.claude/skills/verify/SKILL.md`, in sections of these names |
-
-A repo's `check` in `epicycle.json` names up to three shell commands, run from the checkout root:
-
-- `check.commit`, a check scoped to the change:
-  the pre-commit hook runs it at each commit and takes no check turn.
-- `check.feature`, the full local check:
-  `epc task finish`, `epc feature merge --continue` and `epc check` run it in the check turn.
-  A clean base merge runs no `check.feature`.
-- `check.pr`, `check.feature` by default:
-  `epc feature check` and `epc check --pr` run it in the check turn.
-  A repo whose `check.feature` selects tests, or reads `EPICYCLE_CHECK_KIND`,
-  names a whole run here.
-  A pass counts for each head that holds the same files.
-  A pass judges its own repo's files, so it stands after another repo of the feature changes.
-  Where the repo's own `epicycle.json` names the check,
-  `epc feature check` runs nothing on a head with the files of a recorded pass.
-  It records its passes, and where `check.pr` and `check.feature` are one command,
-  so do `epc task finish`, for a commit holding the files it checked,
-  and `epc feature merge --continue`.
-
-A pass of `check.feature` or `check.pr` counts for files that stood still:
-`epc task finish`, `epc feature merge --continue` and `epc feature check` fail
-where `HEAD`, the index or a file changed during the check.
-So the check, and the setup that `epc feature check` runs before it, leave no uncommitted file:
-have git ignore what they write.
-
-A plain `"check": "<command>"` names `check.feature`.
+A clean base merge runs no `check.feature`.
+A pass of `check.pr` counts for each head that holds the same files.
+It judges its own repo's files, so it stands after another repo of the feature changes.
+Where the repo's own `epicycle.json` names the check,
+`epc feature check` runs nothing on a head with the files of a recorded pass.
+It records its passes, and where `check.pr` and `check.feature` are one command,
+so do `epc task finish`, for a commit holding the files it checked,
+and `epc feature merge --continue`.
 A workspace entry's `check` holds no `commit`.
-A check reads these variables:
-
-- `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
-- `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the checkout's work joins,
-  unset where git names none.
-  A task joins its feature, a feature its base, any other checkout origin's default branch.
-  `git diff --name-only "$EPICYCLE_CHECK_BASE"` lists the changed files.
-- `EPICYCLE_CHECK_INDEX`: the absolute path of the index a commit is made from,
-  set for the `check.commit` that `pre-commit` runs.
-  `GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only`
-  lists the files the index changes from `HEAD`.
-  Set `GIT_INDEX_FILE` only for that git command:
-  a git command in another repository would write into the index.
 
 A repo may state the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
 An older `epc` refuses to work there and names the upgrade.
@@ -299,8 +258,10 @@ The user's override `git push --no-verify` skips them all, and with them the Git
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json`.
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
-`$1` the command about to run;
-its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints.
+`$1` the command about to run.
+Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:
+that marks the session as an agent's
+and puts the `gh` of the agents' app first on its `PATH`.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 

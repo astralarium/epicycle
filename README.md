@@ -116,6 +116,10 @@ with an alias that Claude Code takes:
 
 The field takes effect in the next session.
 
+A project may tell the agents its commit style, its spec, its checks and more:
+[project.md](https://github.com/astralarium/epicycle/blob/main/skills/deliver/project.md)
+lists what they look for, and what follows from each.
+
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
