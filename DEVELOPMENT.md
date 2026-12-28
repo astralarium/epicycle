@@ -161,7 +161,7 @@ and, in a task worktree, a missing config:
 | -- | -- |
 | Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 
@@ -434,8 +434,8 @@ Before the first run, the repo's owner makes these settings on GitHub:
 Before each release, check the GitHub previews the kit uses:
 a preview that reached general availability leaves this list; a changed one is fixed first.
 
-- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`,
-  `Session.set_status` and `Session.reopen` of `lib/epicycle/provider.py` write.
+- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
+  and `Session.set_status` of `lib/epicycle/provider.py` write.
 
 Check also the `core` block's rules that work around a habit of current models:
 
