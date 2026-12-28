@@ -37,8 +37,7 @@ WORKSPACE_COMMANDS = tuple(
 )
 LAUNCHER = "epicycle.launcher"
 CLI = "epicycle.cli"
-LOCK = "epicycle.lock"
-# The kit modules the installed epc loads to serve a guard or a hook.
+# The kit modules the installed epc loads to serve a command, beside those the command itself loads.
 SERVING = ("epicycle", LAUNCHER, "epicycle.environment", "epicycle.layout")
 
 
@@ -101,40 +100,17 @@ class StartupTest(unittest.TestCase):
                 self.assertIn(module, modules)
                 self.assertNoneImported(modules, ({*WORKSPACE_COMMANDS, CLI, *NETWORK} - {module}))
 
-    def test_the_launcher_loads_no_network_module_the_lock_module_for_epc_lock_alone_and_few_modules_for_a_guard_or_hook(
+    def test_the_installed_epc_loads_few_modules_and_no_network_module_to_pick_the_kit(
         self,
     ) -> None:
-        (self.primary / "epicycle.json").write_text(json.dumps({"check": {"commit": "true"}}))
-        env = dict(
-            ENV,
-            PYTHONPATH=str(install(self.dir / "installed")),
-            EPICYCLE_CACHE=str(self.dir / "cache"),
-        )
-        payload = json.dumps(
-            {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.primary)}
-        )
-        for label, cwd, args, stdin, loads in (
-            ("epc lock", self.dir, ("lock", "--", "true"), None, True),
-            ("epc lock -h", self.dir, ("lock", "-h"), None, True),
-            (
-                "pre-commit in a checkout holding check.commit",
-                self.primary,
-                ("hook", "pre-commit"),
-                None,
-                False,
-            ),
-            ("pre-push", self.primary, ("hook", "pre-push", "origin"), None, False),
-            ("doctor", self.primary, ("doctor",), None, False),
-            ("guard", self.primary, ("guard",), payload, False),
-            ("guard outside a workspace", self.dir, ("guard",), payload, False),
-        ):
-            with self.subTest(label):
-                result, modules = imported(*INSTALLED, *args, cwd=cwd, stdin=stdin, env=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(LAUNCHER, modules)
-                self.assertEqual(LOCK in modules, loads)
-                self.assertNoneImported(modules, NETWORK)
-                if args[0] in ("guard", "hook"):
+        env = dict(ENV, PYTHONPATH=str(install(self.dir / "installed")))
+        for cwd in (self.primary, self.dir):
+            for name in ("lock", "hook", "guard", "doctor"):
+                with self.subTest(name, cwd=cwd.name):
+                    result, modules = imported(*INSTALLED, name, cwd=cwd, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(LAUNCHER, modules)
+                    self.assertNoneImported(modules, NETWORK)
                     kit = {name for name in modules if name.split(".")[0] == "epicycle"}
                     self.assertEqual(sorted(kit - set(SERVING)), [])
 

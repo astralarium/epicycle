@@ -600,7 +600,7 @@ while [ "$p" -gt 1 ]; do
     p=$(ps -o ppid= -p "$p" | tr -d ' '); ran=$(ps -o command= -p "$p")
   fi
   all="$p $all"
-  case "$ran" in *"bin/epc "*) kill -9 $all; break;; esac
+  case "$ran" in *"bin/epc lock "*) ;; *"bin/epc "*) kill -9 $all; break;; esac
 done; exit 1"""
         stopped = self.stop(command, ws, then=(first or ":") + kill, at=at)
         assert stopped is not None

@@ -172,7 +172,7 @@ class InstallScaffoldTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(state(), before)
             self.assertIn("v0.11.0", result.stderr)
-            self.assertIn("`pipx upgrade epicycle`", result.stderr)
+            self.assertIn("`pipx install --force epicycle`", result.stderr)
             self.assertNotIn("gates", result.stderr)
 
         with self.subTest("a commit"):

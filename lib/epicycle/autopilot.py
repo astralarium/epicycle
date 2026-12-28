@@ -126,6 +126,7 @@ class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
     standing           line -> its item or branch, for each line printed whose item is still due
+    failures           command -> the `failed` line printed for it, for each command still due
     relayed            the lines of steps' output printed in this run
     last_reason        command -> the reason of its last run, for each command still due
     held_lines         the lines a step printed, held until the plan after it drops those
@@ -157,6 +158,7 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.standing, self.last_reason, self.held_lines, self.relayed = {}, {}, [], set()
+        self.failures: dict[str, str] = {}
         self.unpassed_branches, self.quiet_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
         self.retry_wait = 0.0
@@ -245,6 +247,9 @@ class Autopilot:
         self.last_reason = {
             command: reason for command, reason in self.last_reason.items() if command in commands
         }
+        self.failures = {
+            command: line for command, line in self.failures.items() if command in commands
+        }
 
     def print_due(self, found: list[steps.Step]) -> None:
         """Prints the lines and the failure held that no due step stands for,
@@ -277,13 +282,18 @@ class Autopilot:
                 self.relayed.add(line)
         if self.held_failure is not None:
             failed, line = self.held_failure
-            self.notice(failed.item, line)
+            command = failed.command()
+            if self.failures.get(command) != line:
+                self.say(line)
+                self.failures[command] = line
+                self.has_news = self.has_news or self.caught_up
         self.held_lines, self.held_failure = [], None
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while a printed line stands,
-        that of a failed default branch, of an epic's order or of a task that can start aside."""
+        A clean merge waits while a printed line stands, except that of a failed default branch,
+        of an epic's order, of a task that can start or of a failed step:
+        a failure holds back only its own command."""
         aside = {
             step.item for step in found if step.kind in (steps.BROKEN, steps.ORDER, steps.START)
         }

@@ -28,7 +28,7 @@ from test_epicycle import write_harness
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
-LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
@@ -95,7 +95,9 @@ class SelfConsumptionTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit")
         config = self.dir / "ws" / "epicycle.json"
-        config.write_text(json.dumps({**json.loads(config.read_text()), "version": "main"}))
+        config.write_text(
+            json.dumps({**json.loads(config.read_text()), "version": "main", "user": "alice"})
+        )
         copy_kit(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         write_harness(self.dir / "ws", self.kit / "bin" / "epc", self.env)

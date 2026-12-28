@@ -357,6 +357,8 @@ class HostStub:
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
+        # Logins no issue can be assigned to.
+        self.no_access = set()
         # The login of the token, author of each PR the API makes;
         # a login ending in [bot] belongs to a bot.
         self.login = "alice"
@@ -605,10 +607,11 @@ sys.exit(answer["status"])
         }
 
     def assignees(self, repo: str, number: int, data: Json, add: bool) -> Reply:
+        """Leaves out a login of no_access, with no error, as GitHub does."""
         entry = self.issues[repo][number]
         held = [held["login"] for held in entry["assignees"]]
         logins = (
-            held + [login for login in data["assignees"] if login not in held]
+            held + [login for login in data["assignees"] if login not in {*held, *self.no_access}]
             if add
             else [login for login in held if login not in data["assignees"]]
         )
@@ -1500,16 +1503,17 @@ sys.exit(answer["status"])
         if ended != text:
             self.edit(repo, number, body=ended)
 
-    def review_record(self, repo: str, number: int, sha: str, review: str = "feature") -> None:
+    def review_record(
+        self, repo: str, number: int, sha: str, review: str = "feature", change: str | None = None
+    ) -> None:
         """The record of review, the feature's or a task's, on issue number that lets
         the review gates of epc pr ready pass on sha, in place of an earlier record.
-        The feature's comes once each task ended (end_tasks)."""
+        The feature's comes once each task ended (end_tasks).
+        change: the patch id of a task's change."""
         if review == "feature":
             self.end_tasks(repo, number)
-        data = {
-            "review": review,
-            "rounds": [{"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}],
-        }
+        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}
+        data = {"review": review, "rounds": [held if change is None else held | {"change": change}]}
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
         listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
         self.comment(

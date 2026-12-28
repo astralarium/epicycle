@@ -62,7 +62,7 @@ CHECK = (
 # Runs the installed epc, whose own kit is this checkout.
 EPC = f"""#!/bin/sh
 PYTHONPATH="{ROOT / "lib"}" exec "{sys.executable}" -B -P -c \\
-    'import sys; from epicycle.launcher import main; sys.exit(main())' "$@"
+    'import sys; from epicycle import launch; sys.exit(launch())' "$@"
 """
 
 
@@ -567,7 +567,7 @@ class HookTest(unittest.TestCase):
     ) -> None:
         checkout = app(self.dir, config())
         for field, value, named in (
-            ("gates", "true", ("'gates'", "`pipx upgrade epicycle`")),
+            ("gates", "true", ("'gates'", "`pipx install --force epicycle`")),
             ("minimum_version", "0.3.0", ("'0.3.0'", "vMAJOR.MINOR.PATCH")),
         ):
             with self.subTest(field):

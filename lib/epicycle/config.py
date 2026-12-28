@@ -204,6 +204,11 @@ AGENT = Field(
     OPTIONAL,
     tuple(Field(field.name, field.help, OPTIONAL) for field in (*APP_FIELDS, ACCOUNT)),
 )
+USER = Field(
+    "user",
+    "the GitHub login of the person who works here: takes assignments and review requests",
+    OPTIONAL,
+)
 REPOS = Field(
     "repos",
     "the workspace's repos",
@@ -216,6 +221,7 @@ VERSION = Field("version", "main: run the workspace's checkout of the kit", OPTI
 WORKSPACE_FIELDS = (
     REPOS,
     VERSION,
+    USER,
     AGENT,
     MODELS,
 )
@@ -464,6 +470,26 @@ def agent_account(data: dict[str, Any]) -> str | None:
     return (data.get(AGENT.name) or {}).get(ACCOUNT.name)
 
 
+def no_user(root: Path | None) -> str:
+    """The message on a missing user field; root: the workspace, None outside one."""
+    if root is None:
+        return "no workspace here names its user; `epc setup` names the steps to a workspace"
+    return f'{root / CONFIG} names no user; the user adds "user": "<their GitHub login>" there'
+
+
+def user_problems(data: dict[str, Any]) -> list[str]:
+    """The problems of a workspace's user field."""
+    login, agent = data.get(USER.name), data.get(AGENT.name)
+    if login is None:
+        return []
+    if not isinstance(login, str) or not LOGIN.fullmatch(login):
+        return ['user must be a GitHub login: "user": "<login>"']
+    account = agent.get(ACCOUNT.name) if isinstance(agent, dict) else None
+    if isinstance(account, str) and account.lower() == login.lower():
+        return [f"user and agent.account both name {login}; set user to your own GitHub login"]
+    return []
+
+
 def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
     """The problems of an app and its key: the agent field's, or with no prefix agent.json's."""
     if not isinstance(entry, dict):
@@ -603,9 +629,8 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         if key not in known
     ]
     if data.get(VERSION.name, layout.MAIN) != layout.MAIN:
-        out.append(
-            f"version takes {layout.MAIN} alone; delete the field, or set it to {layout.MAIN}"
-        )
+        out.append("version takes no release; delete the field, then run `epc sync`")
+    out += user_problems(data)
     if AGENT.name in data:
         out += agent_field_problems(data[AGENT.name])
     if MODELS.name in data:
@@ -668,8 +693,8 @@ def minimum_text(text: str, config: dict[str, Any], version: str) -> str:
     elif opening:
         # A missing key opens the object, followed by the space before its first key.
         space = opening.group(1) or " "
-        pin = f'"{field}": {json.dumps(version)},'
-        edited = text[: opening.end()] + pin + space + text[opening.end() :]
+        added = f'"{field}": {json.dumps(version)},'
+        edited = text[: opening.end()] + added + space + text[opening.end() :]
     try:
         if json.loads(edited) == want:
             return edited

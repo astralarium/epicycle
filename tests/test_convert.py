@@ -291,7 +291,7 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.remote(config), self.outside / "app")
         before = snapshot(self.outside)
         stderr = self.refused(cwd=app)
-        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(stderr, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertNotIn("other", stderr)
         self.assertEqual(snapshot(self.outside), before)
 
@@ -1576,7 +1576,7 @@ class ConvertTest(unittest.TestCase):
         joining = self.checkout(ahead, self.outside / "joining")
         before = snapshot(self.outside)
         said = self.refused(joining, "--dir", ws, cwd=self.outside)
-        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+        self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
         self.assertEqual(snapshot(self.outside), before)
 
     def test_a_workspace_that_holds_a_repo_that_needs_a_newer_epc_takes_no_checkout(
@@ -1594,7 +1594,7 @@ class ConvertTest(unittest.TestCase):
                 result = self.run_convert(joining, "--dir", ws, *flags, cwd=self.outside)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 said = result.stdout + result.stderr
-                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx upgrade epicycle`")
+                self.assertRegex(said, r"v0\.11\.0 .*v0\.10\.0.*`pipx install --force epicycle`")
                 self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_writes_the_kits_hooks_beside_the_repos_own_and_leaves_those(self) -> None:

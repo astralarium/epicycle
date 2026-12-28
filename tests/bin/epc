@@ -4,8 +4,4 @@
 # Usage: epc <arguments>
 #
 # Environment: PATH's python3; EPICYCLE_CACHE and XDG_CACHE_HOME place the lock.
-lib="$(cd "$(dirname "$0")/../../lib" && pwd -P)"
-if [ "$1" = lock ]; then
-  exec python3 -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from epicycle.launcher import main; sys.exit(main())' "$lib" "$@"
-fi
 exec python3 -B "$(dirname "$0")/../../bin/epc" "$@"
