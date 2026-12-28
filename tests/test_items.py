@@ -258,6 +258,18 @@ class ItemsTest(HostCase):
             self.assertIn(line, lines)
         self.assertNotIn("```", lines)
 
+    def test_epc_pr_view_as_an_account_names_the_last_editor_other_than_the_account(self) -> None:
+        env = self.host.account_env()
+        self.host.permission(REPO, "octo-agent", "write")
+        self.host.pull(REPO, 8, "alice", title="A change", body="Text.")
+        self.edited("octo-agent", T1)
+        self.assertNotIn("last edited", self.view("pr", f"{REPO}#8", env=env))
+        self.edited("alice", T2)
+        self.edited("octo-agent", T3)
+        out = self.view("pr", f"{REPO}#8", env=env)
+        for field in ("title", "description"):
+            self.assertIn(f"{field} last edited by alice, {T2}\n", out)
+
     def test_epc_pr_view_fences_the_text_of_the_agents_pr_that_a_login_outside_core_edited_last(
         self,
     ) -> None:
@@ -3579,6 +3591,54 @@ class AppTest(WriteCase):
         self.assertIn("author: carol (community)", out)
         self.assertIn(f"comment by alice (core) at {T1}", out)
         self.assertEqual(set(self.tokens()), {"Bearer token"})
+
+    def as_account(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
+        """Run in an agent session of an account, the user's login active in gh."""
+        env: dict[str, Any] = {**self.host.account_env(), **options}
+        return self.run_epc(*args, app=False, session=True, **env)
+
+    def test_as_the_account_a_question_is_written_with_its_token_and_assigned_to_the_user(
+        self,
+    ) -> None:
+        self.host.account()
+        self.host.issue(REPO, 7, "octo-agent")
+        self.as_account("issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name")
+        self.assertEqual(self.assignees(ISSUE), ["alice"])
+        self.assertEqual(self.host.edits[REPO, 7][0]["editor"]["login"], "octo-agent")
+        written = {
+            auth
+            for method, path, auth in self.host.authorizations
+            if method != "GET" and path.startswith("/repos/")
+        }
+        self.assertEqual(written, {"Bearer gho_account"})
+
+    def test_without_a_login_of_the_account_a_read_works_and_a_write_names_gh_auth_login(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice", title="The title")
+        self.assertIn("title: The title", self.as_account("issue", "view", f"{REPO}#7").stdout)
+        run = self.as_account(
+            "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name", ok=False
+        )
+        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+
+    def test_a_token_of_the_account_the_host_refuses_names_gh_auth_login(self) -> None:
+        self.host.account()
+        self.host.issue(REPO, 7, "alice")
+        self.host.deny(ISSUE, 401, "Bad credentials")
+        run = self.as_account("issue", "view", f"{REPO}#7", ok=False)
+        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+
+    def test_as_the_account_an_issue_of_an_unlisted_repo_is_read_and_not_written(self) -> None:
+        self.host.account()
+        self.host.issue(OTHER, 7, "alice", title="The title")
+        out = self.as_account("issue", "view", f"{OTHER}#7").stdout
+        self.assertIn("title: The title", out)
+        self.assertEqual(set(self.tokens()), {"Bearer gho_stored"})
+        run = self.as_account(
+            "issue", "needs", f"{OTHER}#7", "--ask", "name", "Choose the name", ok=False
+        )
+        self.refused_alone(run, OTHER)
 
     def test_epc_reads_a_repo_the_installation_leaves_out_with_ghs_stored_login_in_an_agent_session_whose_gh_token_holds_another_token(
         self,

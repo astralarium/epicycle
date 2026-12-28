@@ -91,7 +91,7 @@ def quiet_features(
     known: Iterable[provider.Details],
 ) -> tuple[list[Quiet], str | None]:
     """judge of the open feature issues at the host's time.
-    Without the agents' app no feature has an owner, and none is quiet.
+    Without an agents' identity no feature has an owner, and none is quiet.
     pulls: the open PRs of an owner/repo; known: other items read already."""
 
     def sent(issue: provider.Details) -> Callable[[], tuple[bool, provider.Details | None]] | None:
@@ -100,7 +100,7 @@ def quiet_features(
             return None
         return lambda: tracking.read_sent(session, *held, issue)
 
-    if not session.app() or session.now is None:
+    if not session.identified() or session.now is None:
         return [], None
     features = [
         Feature(issue, epic.claims(session, issue, pulls(issue.repo)), sent(issue))

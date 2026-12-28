@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
+from hoststub import ID  # noqa: E402
 from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
@@ -1494,6 +1495,29 @@ class WatchTest(WatchCase):
             )
             self.assertEqual(sorted(self.changes(since=T0)), sorted(lines))
 
+    def test_epc_watch_leaves_out_each_write_of_the_account_and_reports_the_users(self) -> None:
+        account = "octo-agent"
+        self.host.permission(REPO, account, "write")
+        self.feature(1, f"{account}/{ID}")
+        self.host.pull(REPO, 3, account, draft=True, head="fix/x1", created=at(-60))
+
+        def write(login: str) -> None:
+            self.edited(login)
+            self.host.comment(REPO, 3, login, "Done.", self.host.now)
+            self.host.edit(REPO, 1, body=f"- Owner: `{account}/{ID}`\n\n{login}", editor=login)
+
+        with mock.patch.dict(os.environ, self.host.account_env()):
+            self.assertWaits(partial(write, account))
+            self.assertEqual(
+                sorted(self.changes(partial(write, "alice"))),
+                [
+                    "owner/repo#1 issue open: description edited",
+                    "owner/repo#3 pr draft: comment by alice (core)",
+                    "owner/repo#3 pr draft: description edited",
+                    "owner/repo#3 pr draft: title edited",
+                ],
+            )
+
     def test_epc_watch_leaves_out_an_edit_by_the_agents_or_outside_core_and_each_without_the_app(
         self,
     ) -> None:
@@ -2210,6 +2234,29 @@ class WatchTest(WatchCase):
                 ],
             )
             self.assertWaits(since=T0, ws=third)
+
+    def test_epc_watch_names_the_account_on_another_orchestrators_item_and_leaves_out_its_edit(
+        self,
+    ) -> None:
+        account = "octo-agent"
+        self.host.permission(REPO, account, "write")
+        self.feature(1, f"{account}/{ID}", base=2)
+        self.feature(2, f"{account}/22222222")
+        self.host.pull(REPO, 4, account, draft=True, head="fix/x2", created=at(-60))
+
+        body = f"{owned(f'{account}/22222222')}\n## Needs attention\n\n- [ ] Try it\n"
+        self.host.edit(REPO, 2, at(-30), body=body, editor="alice")
+
+        def write() -> None:
+            checked = body.replace("[ ]", "[x]") + "\nMore.\n"
+            self.host.edit(REPO, 2, body=checked, editor=account)
+            self.host.edit(REPO, 4, draft=False, body="Closes #2\n\nMore.", editor=account)
+            self.host.event(REPO, 4, "ready_for_review", actor=account)
+
+        with mock.patch.dict(os.environ, self.host.account_env()):
+            self.assertEqual(
+                self.changes(write), ["owner/repo#4 pr open: ready by octo-agent (core)"]
+            )
 
     def test_epc_watch_leaves_out_its_own_writes_on_a_feature_taken_after_them(self) -> None:
         self.feature(1, NAME, pull=3)

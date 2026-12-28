@@ -1096,7 +1096,7 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn(
-                        f"{named} writes to the host, which takes the agents' app",
+                        f"{named} writes to the host, which takes the agents' login",
                         result.stderr,
                     )
                     self.assertIn(

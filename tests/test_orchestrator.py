@@ -150,6 +150,22 @@ class TwoWorkspacesTest(HostCase):
         self.assertFalse(id_file(self.second).exists())
         self.assertEqual(self.body(), body)
 
+    def test_a_second_workspace_of_an_account_is_refused_the_first_ones_feature(self) -> None:
+        self.host.account()
+        self.host.stored = "gho_stored"
+        folder = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(shutil.rmtree, folder)
+        env = {**self.host.account_env(), "PATH": self.host.cli(folder), "EPICYCLE_AGENT": "1"}
+        self.epc("feature", "start", "18", env=env)
+        name = f"octo-agent/{id_file(self.first).read_text().strip()}"
+        self.assertIn(f"- Owner: `{name}`\n", self.body())
+        body, self.ws = self.body(), self.second
+        run = self.epc("feature", "start", "18", ok=False, env=env)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {name},", run.stderr)
+        self.assertFalse((self.second / "feat/x").exists())
+        self.assertEqual(self.body(), body)
+
     def test_a_workspace_whose_feature_another_of_its_login_took_is_refused_each_write(
         self,
     ) -> None:

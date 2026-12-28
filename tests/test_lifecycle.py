@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,12 +42,24 @@ class LifecycleTest(HostCase):
         self.host.pulls[REPO][pull]["merge_commit_sha"] = git("rev-parse", "HEAD", cwd=source)
         self.host.edit(REPO, pull, time="2099-01-01T00:00:00Z", merged=True)
 
-    def test_a_planned_feature_reaches_its_merge_and_sync_removes_its_worktree(self) -> None:
+    def epc(
+        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return super().epc(*args, ok=ok, env={**self.identity, **(env or {})})
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The variables of the login that epc writes as.
+        self.identity: dict[str, str] = {}
         self.workspace("repo")
-        self.host.issue(REPO, 33, "alice", title="An epic")
         stubs = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
-        primary, feature = self.ws / "main" / "repo", self.ws / "feat/x" / "repo"
+        self.path = self.host.cli(stubs)
+
+    def ready(self) -> tuple[int, int]:
+        """Takes a feature from its plan to its ready PR; returns their numbers."""
+        self.host.issue(REPO, 33, "alice", title="An epic")
+        feature = self.ws / "feat/x" / "repo"
 
         self.epc("plan", "add", "33", self.write("x.md", PLAN))
         issue = max(self.host.issues[REPO])
@@ -73,15 +87,52 @@ class LifecycleTest(HostCase):
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
         self.epc("feature", "check", "feat/x")
-        self.epc("pr", "ready", str(pull), env={"PATH": self.host.cli(stubs)})
+        self.epc("pr", "ready", str(pull), env={"PATH": self.path})
         self.assertFalse(held["draft"])
+        return issue, pull
 
+    def test_a_planned_feature_reaches_its_merge_and_sync_removes_its_worktree(self) -> None:
+        primary, feature = self.ws / "main" / "repo", self.ws / "feat/x" / "repo"
+        issue, pull = self.ready()
         self.squash_merge(pull)
         synced = self.epc("sync")
         self.assertIn(f"gh issue close {issue} -R {REPO}", synced.stdout + synced.stderr)
         self.assertFalse(feature.exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=primary), "")
         self.assertTrue((primary / "work.txt").exists())
+
+    def test_as_the_account_a_feature_goes_from_its_plan_to_a_ready_pr(self) -> None:
+        path = self.ws / "epicycle.json"
+        config = {**json.loads(path.read_text()), "agent": {"account": "octo-agent"}}
+        path.write_text(json.dumps(config))
+        self.host.account()
+        self.host.stored = "gho_stored"
+        self.host.permission(REPO, "octo-agent", "write")
+        self.host.git_remote(REPO, self.ws / ".remotes" / "repo.git")
+        self.identity = {
+            "PATH": self.path,
+            "EPICYCLE_AGENT": "1",
+            "EPICYCLE_GITHUB_GIT": self.host.git_url,
+            "NO_PROXY": "127.0.0.1",
+            "no_proxy": "127.0.0.1",
+        }
+        issue, pull = self.ready()
+
+        self.assertRegex(
+            self.body(f"/repos/{REPO}/issues/{issue}"), r"(?m)^- Owner: `octo-agent/[0-9a-f]{8}`$"
+        )
+        for held in (self.host.issues[REPO][issue], self.host.pulls[REPO][pull]):
+            self.assertEqual(held["user"]["login"], "octo-agent")
+        self.assertEqual(
+            git("log", "-1", "--format=%an <%ae>", "feat/x", cwd=self.ws / ".remotes" / "repo.git"),
+            "octo-agent <4200+octo-agent@users.noreply.github.com>",
+        )
+        written = {
+            auth
+            for method, path, auth in self.host.authorizations
+            if method != "GET" and path != "/stub/gh"
+        }
+        self.assertEqual(written, {"Bearer gho_account"})
 
 
 if __name__ == "__main__":

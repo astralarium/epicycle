@@ -285,26 +285,26 @@ def feature_pulls(
     return [pull for pull in pulls if membership.belongs(session, pull, issue)]
 
 
-def app_bot(session: provider.Session) -> str:
-    """The login of the agents' bot; only for a session whose app() holds."""
+def agents_login(session: provider.Session) -> str:
+    """The app's bot or the machine account; only for a session whose identified() holds."""
     assert session.tokens is not None
-    return session.tokens.bot()
+    return session.tokens.login()
 
 
 def own_name(session: provider.Session) -> str | None:
     """The name of the workspace's orchestrator;
-    None before its first claim, outside a workspace and without the agents' app."""
-    if not session.app():
+    None before its first claim, outside a workspace and where agents have no identity."""
+    if not session.identified():
         return None
     assert session.tokens is not None
-    return orchestrator.name(app_bot(session), session.tokens.root)
+    return orchestrator.name(agents_login(session), session.tokens.root)
 
 
 def claim_name(session: provider.Session) -> str:
     """The name an Owner line takes (orchestrator.claim);
-    only for a session of a workspace whose app() holds."""
+    only for a session of a workspace whose identified() holds."""
     assert session.tokens is not None and session.tokens.root is not None
-    return orchestrator.claim(app_bot(session), session.tokens.root)
+    return orchestrator.claim(agents_login(session), session.tokens.root)
 
 
 class Issues:
@@ -691,8 +691,8 @@ def owned_branch(ws: layout.Workspace, repo: str, branch: str) -> str | None:
     if host is None:
         return None
     session = provider.session_of(host, ws.root)
-    if session.app():
-        app_bot(session)  # read and kept now, so that the issue is the last request here
+    if session.identified():
+        agents_login(session)  # read and kept now, so that the issue is the last request here
     issue = read_feature(Issues(session, [own]), branch, own)
     return None if issue is None else owned_body(session, issue)
 
@@ -704,9 +704,9 @@ def owner_of(text: str) -> str | None:
 
 
 def other_owner(session: provider.Session, text: str) -> str | None:
-    """Raises provider.HostError where the agents' bot goes unread."""
+    """Raises provider.HostError where the agents' login goes unread."""
     held = owner_of(text)
-    if held is None or not session.app():
+    if held is None or not session.identified():
         return None
     return None if orchestrator.same(held, own_name(session)) else held
 
@@ -811,10 +811,11 @@ def owned_after(failed: Iterable[str]) -> None:
 def owned_body(
     session: provider.Session, item: provider.Details, issues: Issues | None = None
 ) -> str | None:
-    """Returns None unless, with the agents' app, another orchestrator owns the body of item:
+    """Returns None unless, where agents have an identity,
+    another orchestrator owns the body of item:
     a feature issue whose Owner line names it, or a PR of such an issue, open or closed.
     issues: as for pull_feature."""
-    if not session.app():
+    if not session.identified():
         return None
     if item.kind == "pr":
         issues = issues or Issues(session, [item.repo])
@@ -1255,38 +1256,38 @@ class Based:
 
     def claim(self, repo: str, base: str | None) -> None:
         """Writes the Base line, where base is given and the issue holds none,
-        and with the agents' app the Owner line, where it holds none or with take.
+        and where agents have an identity the Owner line, where it holds none or with take.
         Then refuses unless the Owner line names this orchestrator.
-        Without the app a host failure warns."""
+        Without an identity a host failure warns."""
         if repo not in self.found:
             return
         issues, issue, based = self.found[repo]
         session, line = issues.session, None
-        app = session.app()
+        identified = session.identified()
         if base is not None and not based:
             line = self.base_line(issues, issue.repo, base)
-        if line is None and not app:
+        if line is None and not identified:
             return
         before, claimed = [], []
 
         def edit(text: str) -> str:
             before[:] = [owner_of(text)]
-            claimed[:] = [app and (self.take or not other_owner(session, text))]
-            if app and not claimed[0]:
+            claimed[:] = [identified and (self.take or not other_owner(session, text))]
+            if identified and not claimed[0]:
                 return text
             if line is not None:
                 text = with_base(text, line)
-            return with_owner(text, claim_name(session)) if app else text
+            return with_owner(text, claim_name(session)) if identified else text
 
         try:
             wrote = session.edit_body(issue.repo, issue.number, edit, claim=True)
             held = (
                 owner_of(session.details(issue.repo, issue.number).body)
-                if app and wrote
+                if identified and wrote
                 else before[0]
             )
         except provider.HostError as error:
-            if app:
+            if identified:
                 raise Failure(
                     f"{issue.reference}: its Owner line went unwritten or unread: {error}; "
                     f"run `{self.rerun}` again"
@@ -1295,11 +1296,11 @@ class Based:
                 f"{issue.reference}: its Base line went unwritten: {error}; add {line}", flush=True
             )
             return
-        if app and held is None:
+        if identified and held is None:
             raise Failure(
                 f"{issue.reference} holds no Owner line after its write; run `{self.rerun}` again"
             )
-        if app and held is not None and not orchestrator.same(held, own_name(session)):
+        if identified and held is not None and not orchestrator.same(held, own_name(session)):
             if claimed[0] and not self.take:
                 take = add_command(self.ws, repo, self.branch, take=True)
                 raise Failure(
@@ -1316,7 +1317,7 @@ class Based:
             raise Failure(owned_elsewhere(held, self.branch, self.ws, repo))
         if wrote and line is not None:
             print(f"{issue.reference} {line[2:]}", flush=True)
-        if wrote and app and not orchestrator.same(before[0], held):
+        if wrote and identified and not orchestrator.same(before[0], held):
             print(f"{issue.reference} Owner: {held}", flush=True)
 
 

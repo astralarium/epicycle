@@ -90,7 +90,7 @@ A task worktree of a repo new to the kit gains `epicycle.json`.
 Refused at the workspace's root, where `epc sync` writes the harness.
 A repo's files: The consumer interface in
 https://github.com/astralarium/epicycle/blob/main/DEVELOPMENT.md."""
-DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
+DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' login,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
 Without --fix, doctor writes nothing in the workspace or on the host.
@@ -112,7 +112,7 @@ A branch without a feature issue takes --title, which opens one titled "`<branch
 with the task `#<n>.1`, in each repo named.
 A rerun completes the issue; start refuses a branch whose issue has another title.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
-With the agents' app, the feature issue's Owner line names the orchestrator that owns the feature,
+With the agents' login, the feature issue's Owner line names the orchestrator that owns the feature,
 the sessions of one workspace, as `<login>/<id>`.
 Before it adds a worktree, start writes the line where the issue has none
 and refuses another orchestrator's feature.
@@ -124,7 +124,7 @@ Take creates the branch from origin's and fast-forwards a local branch that orig
 It takes a local branch whose commits origin's holds, and refuses one diverged from origin's.
 It refuses a branch no origin holds, unless an orchestrator owns it.
 A branch without a feature issue takes --title, as in epc feature start.
-With the agents' app, take writes this workspace's orchestrator into the feature issue's Owner line,
+With the agents' login, take writes this workspace's orchestrator into the feature issue's Owner line,
 another orchestrator's line included.
 Where the line goes unread or unwritten, it refuses and names the rerun."""
 FEATURE_MERGE = """Finish a merge of <base> in a task folder.
@@ -195,7 +195,7 @@ TASK_START = """Add `.tasks/<branch>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<r
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names is finished
 and its feature branch holds each one's work, where a branch of its stack holds it.
-With the agents' app, start refuses a feature whose Owner line names another orchestrator,
+With the agents' login, start refuses a feature whose Owner line names another orchestrator,
 one whose issue holds no Owner line
 and a task In progress whose task branch the workspace lacks."""
 TASK_FINISH = """Fast-forward the branch to origin's and commit the task
@@ -212,9 +212,9 @@ or whose change differs from the one that round or its last ruling was recorded 
 Origin's branch moving during the build takes one rebuild.
 A branch diverged from origin's, an issue's Owner line naming another orchestrator
 or a refused push keeps every branch and the task folder.
-With the agents' app, the commit's author is its bot
+With the agents' login, the commit's author is that login
 and a push to github.com carries its token over HTTPS.
-In an agent's session without the app,
+In an agent's session without one,
 finish commits locally, leaves the push and host steps for a rerun, and exits 1."""
 TASK_CANCEL = """Drop the task folder and branch with their work, strike the task's line,
 `Cancelled: <reason>`, and drop its section."""
@@ -224,7 +224,7 @@ For a finished task, print its commit."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author, in the repo or its upstream;
 then the checkouts in trouble.
-With the agents' app, the name this workspace takes in an Owner line comes first,
+With the agents' login, the name this workspace takes in an Owner line comes first,
 and each open feature another orchestrator owns last, with its owner and the date of its last change."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
@@ -255,7 +255,7 @@ with the epc feature merge to run;
 report the opening, comments, reviews, checks and end of a PR that sends a feature upstream;
 then print `since <time>` for the next watch's --since.
 A change shows 15 seconds after its date, so one the host lists late is still reported.
-With the agents' app:
+With the agents' login:
 This workspace's issues and PRs show what others change.
 What one of its features builds on shows every change.
 Another orchestrator's shows only a PR's merge or close.
@@ -281,7 +281,8 @@ It prints a `can start` line only while no task is in progress.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (who can write to the repo, and the bots of their apps;
-in a repo the workspace does not list, the owner of the agents' app and its bot alone),
+in a repo the workspace does not list, the agents' login and the owner of its app alone,
+the user's own login in place of the owner for a machine account),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{more}"""
 NEEDS = """Raise an item on an issue for the user, or check one off.
@@ -327,7 +328,7 @@ the user's review request is removed where the host allows it,
 and the feature issue's status turns In progress and loses its `Ready once` lines.
 A host refusing drafts gets the draft prefix on the title.
 A merged or closed PR, and a PR whose feature another orchestrator owns, refuse."""
-REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
+REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' login
 and print the reply's URL.
 Takes the reply's <text> or --file <file>.
 The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
@@ -361,7 +362,7 @@ each opening `<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`,
 and ends `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes.
-With the agents' app, a feature another orchestrator owns refuses."""
+With the agents' login, a feature another orchestrator owns refuses."""
 REVIEW_VIEW = """Print the rules of the review due, those of a fix review where the range holds only fixes;
 then the range since the last round, rulings and Decisions, of a task what epc task view prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
@@ -394,7 +395,7 @@ refuses while a feature outside that epic has a Base naming this one, naming tha
 its Base then the default branch.
 A move keeps each feature after the feature its Base names.
 The move refuses a local worktree or an open PR where the Base changes, and into the backlog.
-With the agents' app it refuses another orchestrator's feature,
+With the agents' login it refuses another orchestrator's feature,
 save for a new place within its epic, and a move to the backlog drops the Owner line."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
@@ -403,7 +404,7 @@ and refuses while a task folder of this issue stands.
 It refuses while another open feature's Base names it, in its epic or outside it,
 naming the edit of that feature's Base line to the default branch,
 then its move to the backlog and its cancel.
-It refuses an open PR and, with the agents' app, another orchestrator's feature."""
+It refuses an open PR and, with the agents' login, another orchestrator's feature."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
@@ -413,7 +414,7 @@ Setup opens the app's install page last: install the app on the workspace's repo
 Refused in an agent session."""
 AGENT_ENV = """Print an agent session's exports, which the workspace's Claude settings load at its start:
 EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder.
-The shim runs gh with the app's token for the command's repo.
+The shim runs gh with the token of the agents' login for the command's repo.
 A Claude Code session also gets EPICYCLE_MODELS='<size>=<model> …' in scale order:
 the built-in table with the workspace's models overrides.
 An entry is a model name or alias that Claude Code takes at launch.
@@ -1097,7 +1098,7 @@ def parser() -> Root:
                 noun=noun,
                 reviews=" and reviews" if kind == "PR" else "",
                 more="\nIt names the last editor of the title and of the description,"
-                " the agents' app aside;\ntext that a login outside core edited last is fenced."
+                " the agents' login aside;\ntext that a login outside core edited last is fenced."
                 + (
                     "\nA review comment's heading holds its id, for `epc pr reply`;"
                     " a reply follows its thread's first comment."

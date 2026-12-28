@@ -185,6 +185,9 @@ class Handler(BaseHTTPRequestHandler):
         data, link = self.server.answers[path], None
         if callable(data):
             data = data(params)
+        if path == "/user":
+            token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            data = self.server.stub.accounts.get(token, data)
         if isinstance(data, list):
             size, page = int(params.get("per_page", PAGE)), int(params.get("page", 1))
             if page * size < len(data):
@@ -267,6 +270,8 @@ class Handler(BaseHTTPRequestHandler):
         stub = self.server.stub
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
         stub.acting = stub.bot if token in stub.minted and stub.bot else None
+        if token in stub.accounts:
+            stub.acting = stub.accounts[token]["login"]
         try:
             if self.command == "PATCH":
                 for action in self.server.between.pop(path, ()):
@@ -391,6 +396,10 @@ class HostStub:
         self.login = "alice"
         # The agents' bot, author of each write a minted token makes; the login a write acts as.
         self.bot, self.acting = None, None
+        # The token of each machine account -> its answer of GET /user;
+        # its login lowercased -> the token gh holds for it beside the active login's.
+        self.accounts: dict[str, Json] = {}
+        self.gh_users: dict[str, str] = {}
         # The app's installations by account; whether the app is installed on each repo added.
         self.installations, self.everywhere = {}, False
         # The token of gh's stored login, None for none, and its host; tokens answered 401.
@@ -608,6 +617,11 @@ sys.exit(answer["status"])
 
     def gh(self, data: Json) -> Json:
         args = data["args"]
+        if args[:3] == ["auth", "token", "--hostname"] and "--user" in args:
+            token = self.gh_users.get(args[args.index("--user") + 1])
+            if token and args[3] == self.stored_host:
+                return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
+            return {"status": 1, "stdout": "", "stderr": "no oauth token found\n"}
         if args[:3] == ["auth", "token", "--hostname"]:
             token = data["token"] or (self.stored if args[3] == self.stored_host else None)
             if token:
@@ -656,6 +670,19 @@ sys.exit(answer["status"])
             key.write_text(app_key())
             (folder / "agent.json").write_text(json.dumps({"app": number, "key": str(key)}))
         return {"XDG_CONFIG_HOME": str(base)}
+
+    def account(self, login: str = "octo-agent", token: str = "gho_account") -> str:
+        """The machine account login, user 4200, whose token gh holds; returns token."""
+        self.accounts[token] = {"login": login, "id": 4200, "type": "User"}
+        self.gh_users[login] = token
+        return token
+
+    def account_env(self, login: str = "octo-agent") -> dict[str, str]:
+        """XDG_CONFIG_HOME of a folder whose agent.json names the account; it goes after env()'s."""
+        folder = self.xdg / f"account-{login}" / "epicycle"
+        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        (folder / "agent.json").write_text(json.dumps({"account": login}))
+        return {"XDG_CONFIG_HOME": str(folder.parent)}
 
     def app(
         self,
@@ -744,7 +771,8 @@ sys.exit(answer["status"])
 
     def serve_git(self, handler: Handler) -> None:
         """Answers a git smart HTTP request through git http-backend.
-        A push's requests take a Basic password among self.minted that opens the repo, else 401."""
+        A push's requests take as Basic password an account's token,
+        or one among self.minted that opens the repo, else 401."""
         path, _, query = handler.path.partition("?")
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
@@ -758,7 +786,7 @@ sys.exit(answer["status"])
         if auth and auth.startswith("Basic "):
             password = base64.b64decode(auth[len("Basic ") :]).decode().partition(":")[2]
         if "git-receive-pack" in handler.path and (
-            password not in self.minted or not self.opens(password, match[1])
+            password not in {*self.minted, *self.accounts} or not self.opens(password, match[1])
         ):
             handler.send_response(401)
             handler.send_header("WWW-Authenticate", 'Basic realm="stub"')

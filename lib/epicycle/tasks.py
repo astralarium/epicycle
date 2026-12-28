@@ -779,8 +779,9 @@ def check_owner(
     going: str | None = None,
     rerun: str | None = None,
 ) -> None:
-    """Refuses, with the agents' app, a feature whose issue's Owner line names another orchestrator.
-    An unread agents' bot warns with going, naming the caller's step that continues;
+    """Refuses, where agents have an identity,
+    a feature whose issue's Owner line names another orchestrator.
+    An unread agents' login warns with going, naming the caller's step that continues;
     otherwise refuses, naming rerun."""
     try:
         refusal = tracking.owned_body(session, issue)
@@ -791,9 +792,9 @@ def check_owner(
                 if error.status in (200, 401)
                 else f"run `{rerun}` again once the host answers"
             )
-            raise Failure(f"the agents' bot went unread: {error}; {then}") from None
+            raise Failure(f"the agents' login went unread: {error}; {then}") from None
         print(
-            f"epc: the agents' bot went unread: {error}; {going}, its Owner line unchecked",
+            f"epc: the agents' login went unread: {error}; {going}, its Owner line unchecked",
             flush=True,
         )
         return
@@ -811,15 +812,15 @@ def check_elsewhere(
         layout.path(ws, task.repo), f"refs/heads/{held}"
     ):
         raise Failure(
-            f"{task} is {line.status} and this workspace lacks its task branch; leave the task, or at the "
-            f"user's word run `epc task start {task} --take` from the head of {branch}"
+            f"{task} is {line.status} and this workspace lacks its task branch; leave the task, or run "
+            f"`epc task start {task} --take` to start it again from the head of {branch}"
         )
 
 
 def start(
     task: str, branch: str | None = None, cwd: str | Path | None = None, take: bool = False
 ) -> int:
-    """With the agents' app, refuses a feature another orchestrator owns (check_owner),
+    """Where agents have an identity, refuses a feature another orchestrator owns (check_owner),
     one that none owns
     and a task under way elsewhere (check_elsewhere); take starts from the branch's head."""
     ws = worktree.load(cwd)
@@ -836,14 +837,14 @@ def start(
             raise Failure(str(error)) from None
         blocked(task, line.status)
         check_owner(session, issue, f"{task} goes on {branch}")
-        if session.app() and tracking.owner_of(issue.body) is None:
+        if session.identified() and tracking.owner_of(issue.body) is None:
             raise Failure(
                 f"{issue.reference} holds no Owner line, so no orchestrator owns {branch}; "
                 f"run `{shlex.join(['epc', 'feature', 'start', fix])}`"
             )
         if line.rank == fields.PLANNED:
             hold_waits(ws, task, found, rerun)
-        if not take and session.app():
+        if not take and session.identified():
             check_elsewhere(ws, task, branch, line)
     else:
         assert branch is not None  # start_issue refuses without one
@@ -900,7 +901,7 @@ def finish(
 ) -> int:
     """A task whose trailer the branch or origin holds is not committed again
     (feature.finish_squashed).
-    Refuses, with the agents' app, a feature another orchestrator owns (check_owner),
+    Refuses, where agents have an identity, a feature another orchestrator owns (check_owner),
     a message holding a Task: trailer or closing words, a cancelled or blocked task,
     and an unfinished task without its task folder or message."""
     style.next_step("run `epc next`")
@@ -983,9 +984,9 @@ def cancel(
     out: TextIO = sys.stdout,
 ) -> int:
     """Prints the dropped branch's head.
-    With the agents' app, refuses before any removal
+    Where agents have an identity, refuses before any removal
     a feature another orchestrator owns (check_owner),
-    and a feature whose Owner line stays unchecked while the agents' bot is unread."""
+    and a feature whose Owner line stays unchecked while the agents' login is unread."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)

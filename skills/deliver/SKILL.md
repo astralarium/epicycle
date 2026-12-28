@@ -252,7 +252,7 @@ If another open feature relies on a Decision you changed, run the plan skill's P
 
 ## Owners
 
-With the agents' app, a feature's Owner line names the orchestrator that owns it; an epic has none.
+With the agents' login, a feature's Owner line names the orchestrator that owns it; an epic has none.
 `epc worktree list` opens with your orchestrator's name; tell it to the user.
 
 - Take over a feature only at the user's word.

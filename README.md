@@ -29,6 +29,8 @@ Agents write to GitHub as the app's bot,
 so you see what they wrote and can approve their pull requests.
 Install the app on the repos the agents work in.
 Its key stays on your machine.
+A machine account, a second GitHub login for agents, can take the app's place
+([Agents' login](DEVELOPMENT.md#agents-login)).
 
 Then open a Claude Code session in a repo's clone, a folder of clones or an empty folder,
 and prompt:

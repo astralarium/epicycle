@@ -563,7 +563,7 @@ class Watch:
         or nobody's that a feature of this workspace is based on.
         BASE: another orchestrator's that a feature of this workspace is based on.
         OTHER: another orchestrator's. NOBODY: none of these, as a PR without its one issue."""
-        if self.bot is None:
+        if self.login is None:
             return NOBODY
         if details.kind == "issue":
             issue = details if self.trusted(details, details.author) else None
@@ -632,7 +632,7 @@ class Watch:
         `title edited` and `description edited` report a person of the core trust level,
         the latter not for an edit that only checks boxes.
         A core bot is agents', of this workspace or of another.
-        Without the agents' app neither: agents and the user write as one login."""
+        Where agents have no identity neither: agents and the user write as one login."""
         issue = details.kind == "issue"
         if issue and not self.trusted(details, details.author):
             return []
@@ -644,7 +644,7 @@ class Watch:
             if lower <= edit.time < upper and not self.own(edit.editor)
         ]
         changes = self.checked(details, pairs, upper)
-        if self.bot is None:
+        if self.login is None:
             return changes
         reworded = {
             (edit.time, edit.editor) for then, edit in pairs if not only_checks(then, edit.body)
@@ -654,6 +654,7 @@ class Watch:
             for edit in self.session.text_edits(details, lower, history)
             if edit.time < upper
             and not is_bot(edit.editor)
+            and not self.own(edit.editor)
             and self.trusted(details, edit.editor)
             and (not issue or edit.field == "title" or (edit.time, edit.editor) in reworded)
         ]
@@ -704,7 +705,7 @@ class Watch:
 
     def other_bot(self, details: provider.Details, writer: str | None) -> bool:
         return (
-            self.bot is not None
+            self.login is not None
             and writer is not None
             and is_bot(writer)
             and not self.own(writer)
@@ -766,9 +767,11 @@ class Watch:
     def by(
         self, details: provider.Details, what: str, writer: str | None, time: str | None
     ) -> tuple[str, str | None, str | None]:
-        """(what, writer, time); what names writer where writer is a bot
-        or outside the core trust level."""
-        if writer is None or not is_bot(writer) and self.trusted(details, writer):
+        """(what, writer, time); what names writer where writer is a bot,
+        the agents' account or outside the core trust level."""
+        if writer is None:
+            return what, writer, time
+        if not is_bot(writer) and not self.own(writer) and self.trusted(details, writer):
             return what, writer, time
         return f"{what} by {self.writer(details, writer)}", writer, time
 
@@ -777,12 +780,13 @@ class Watch:
         return self.named(details, login, details.association if opener else "")
 
     @functools.cached_property
-    def bot(self) -> str | None:
-        return tracking.app_bot(self.session).lower() if self.session.app() else None
+    def login(self) -> str | None:
+        """The agents' login, lowercased; None where agents have no identity."""
+        return tracking.agents_login(self.session).lower() if self.session.identified() else None
 
     def own(self, writer: str | None) -> bool:
-        """Whether writer, a login, is the agents' bot."""
-        return writer is not None and self.bot is not None and writer.lower() == self.bot
+        """Whether writer, a login, is the agents'."""
+        return writer is not None and self.login is not None and writer.lower() == self.login
 
     def owns(self, owner: str | None) -> bool:
         """Whether owner, the name in an Owner line, is this workspace's."""
@@ -841,7 +845,7 @@ class Watch:
         """time: of the runs' finish, or of the turn to ready, that brings the line;
         "" for now."""
         draft_failed = details.state == "draft" and checks.verdict == "failed"
-        if self.bot is None:
+        if self.login is None:
             return not draft_failed
         whose = self.whose(details, time or None)
         if draft_failed:

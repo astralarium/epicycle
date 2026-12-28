@@ -437,7 +437,7 @@ class OverTest(unittest.TestCase):
                 with self.subTest(name):
                     session = mock.Mock(
                         trusted=lambda repo, author: author == "alice",
-                        app=lambda: True,
+                        identified=lambda: True,
                         pages=mock.Mock(return_value=comments),
                     )
                     step = steps.over(steps.Epic(session, issue, list(subs), {}))

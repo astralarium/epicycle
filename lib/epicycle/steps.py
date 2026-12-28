@@ -260,7 +260,7 @@ class Reading:
 
     def load(self, feature: Feature) -> None:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
-        With the agents' app, a feature issue's Owner line names its orchestrator,
+        Where agents have an identity, a feature issue's Owner line names its orchestrator,
         and an open PR without an open issue is this workspace's where owned_body passes it;
         without, an open PR of the branch or a feature issue holds it."""
         session = feature.session
@@ -276,7 +276,7 @@ class Reading:
                 )
             except tracking.Doubled as error:
                 feature.doubled = error
-            if not session.app():
+            if not session.identified():
                 feature.owned = any((feature.pull, feature.issue, feature.doubled))
             elif feature.doubled:
                 feature.owned = all(

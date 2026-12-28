@@ -140,11 +140,11 @@ def threaded(parts: list[provider.Part]) -> list[provider.Part]:
 
 def last_edits(session: provider.Session, item: provider.Details) -> dict[str, provider.TextEdit]:
     """The newest edit of item's title and of its description, by its field,
-    leaving out the agents' bot's: its later edit hides nobody else's."""
+    leaving out the agents' login's: its later edit hides nobody else's."""
     from epicycle import tracking
 
-    bot = tracking.app_bot(session).lower() if session.app() else None
-    return {edit.field: edit for edit in session.text_edits(item) if edit.editor.lower() != bot}
+    own = tracking.agents_login(session).lower() if session.identified() else None
+    return {edit.field: edit for edit in session.text_edits(item) if edit.editor.lower() != own}
 
 
 def render(

@@ -3975,7 +3975,7 @@ class AgentCommitTest(HostCase):
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("the app's token for the push went unread: ", run.stderr)
+        self.assertIn("the token of the agents' login for the push went unread: ", run.stderr)
         self.assertTrue(
             run.stderr.endswith(
                 "; feat/x and the task stay as they were: fix the failure, then run "
@@ -3999,7 +3999,7 @@ class AgentCommitTest(HostCase):
         run = self.epc("feature", "merge", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(unannounced(run.stderr)), 1, run.stderr)
-        self.assertIn("the app's token for the push went unread: ", run.stderr)
+        self.assertIn("the token of the agents' login for the push went unread: ", run.stderr)
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "repo"
         self.assertTrue(
             run.stderr.endswith(
@@ -4238,7 +4238,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                "epc task finish: the agents' bot, the commit's author, went unread: the host gave no user agents[bot]: "
+                "epc task finish: the agents' login, the commit's author, went unread: the host gave no user agents[bot]: "
                 "503 unavailable; run `epc task finish repo#18.1 feat/x -m <message>` again once it reads"
             ],
         )
@@ -4523,24 +4523,54 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
         self.assertEqual(self.host.git_requests, [])
 
-    def test_epc_task_finish_in_an_agent_session_with_an_account_leaves_the_rerun_to_the_user_outside_it(
-        self,
-    ) -> None:
+    def account(self) -> dict[str, str]:
+        """The environment of a workspace whose agents write as octo-agent;
+        gh holds its login beside the user's active one."""
         config = json.loads((self.ws / "epicycle.json").read_text())
         config["agent"] = {"account": "octo-agent"}
         (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.host.account()
+        self.host.stored = "gho_stored"
+        self.host.permission(REPO, "octo-agent", "write")
+        orchestrator(self.ws)
+        folder = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(shutil.rmtree, folder)
+        return {"PATH": self.host.cli(folder), "EPICYCLE_AGENT": "1"}
+
+    def test_epc_task_finish_as_an_account_pushes_with_its_token_the_commit_it_authors(
+        self,
+    ) -> None:
+        self.git_env.update(self.account())
         self.task()
-        run = self.finish(ok=False, env={"EPICYCLE_AGENT": "1"})
+        run = self.finish()
+        self.assertEqual(
+            self.idents("feat/x"),
+            ["octo-agent <4200+octo-agent@users.noreply.github.com>", self.USER],
+        )
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+        given = base64.b64encode(b"x-access-token:gho_account").decode()
+        pushes = [auth for method, _, auth in self.host.git_requests if method == "POST"]
+        self.assertEqual(pushes, [f"Basic {given}"])
+        self.assertNotIn("gho_account", run.stdout + run.stderr)
+        self.assertIn(f"- Owner: `octo-agent/{ID}`", self.body())
+
+    def test_epc_task_finish_without_a_login_of_the_account_names_it_and_pushes_nothing(
+        self,
+    ) -> None:
+        env = self.account()
+        self.git_env.update(env)
+        self.task()
+        self.host.gh_users.clear()
+        self.host.git_requests.clear()
+        held = len([path for path, _ in self.host.writes if path != "/stub/gh"])
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1)
         [line] = run.stderr.splitlines()
-        for value in (
-            "octo-agent",
-            "`epc task finish repo#18.1 feat/x",
-            "outside the agent's session",
-        ):
+        for value in ("octo-agent", "`gh auth login`", "`epc task finish repo#18.1 feat/x"):
             self.assertIn(value, line)
-        for value in ("then run", "epc agent setup"):
-            self.assertNotIn(value, line)
         self.assertIsNone(self.pushed())
+        self.assertEqual(self.host.git_requests, [])
+        self.assertEqual(len([path for path, _ in self.host.writes if path != "/stub/gh"]), held)
 
     def test_epc_task_finish_in_an_agent_session_without_the_app_commits_locally_and_names_agent_setup(
         self,

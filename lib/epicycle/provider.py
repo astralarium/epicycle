@@ -1610,12 +1610,12 @@ class GitHub:
             "then run `epc doctor --fix` again"
         )
 
-    def gh_env(self) -> dict[str, str]:
-        """The environment the user's token is read in, without its blank token variables;
-        an agent session's names no token."""
+    def gh_env(self, stored: bool = False) -> dict[str, str]:
+        """The environment gh gives a token in, without its blank token variables;
+        an agent session's names no token, and neither does it where stored."""
         env = cli_env()
         for name in TOKEN_VARIABLES:
-            if environment.agent_session() or not env.get(name, "").strip():
+            if stored or environment.agent_session() or not env.get(name, "").strip():
                 env.pop(name, None)
         return env
 
@@ -1633,15 +1633,17 @@ class GitHub:
         except ValueError as error:
             raise HostError(str(error), 200) from None
 
-    def gh_token(self) -> environment.Secret | None:
-        """The token gh holds for github.com, or None; raises ValueError for a malformed one."""
+    def gh_token(self, login: str | None = None) -> environment.Secret | None:
+        """The token gh holds for github.com, or None; raises ValueError for a malformed one.
+        login: the stored login to read, in place of the active one."""
+        user = ["--user", login] if login else []
         try:
             run = subprocess.run(
-                ["gh", "auth", "token", "--hostname", "github.com"],
+                ["gh", "auth", "token", "--hostname", "github.com", *user],
                 capture_output=True,
                 text=True,
                 errors="replace",
-                env=self.gh_env(),
+                env=self.gh_env(stored=bool(login)),
                 stdin=subprocess.DEVNULL,
                 timeout=TIMEOUT,
             )
@@ -2008,7 +2010,9 @@ class Session:
                 refused = ""
                 if error.code == 401:
                     refused = f"{self.host.name} refused the token; {self.host.token_fix()}"
-                    if self.of_app or self.tokens is not None and held != self.tokens.user:
+                    if self.tokens is not None and held != self.tokens.user:
+                        refused = self.tokens.refused_fix()
+                    elif self.of_app:
                         refused = (
                             f"{self.host.name} refused the app's token; check the app's ID and key"
                         )
@@ -3032,7 +3036,7 @@ class Session:
         and marks the run where another's change may be lost.
         This machine's other commands wait from the read to the last write.
         Where edit refuses, that body is written back and the error raised.
-        With the agents' app, a body another orchestrator owns raises tracking.Owned;
+        Where agents have an identity, a body another orchestrator owns raises tracking.Owned;
         claim, the write of an Owner line, passes.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):
@@ -3450,9 +3454,9 @@ class Session:
     def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        only the app's owner and the token's login are core.
+        only the principal and the token's login are core.
         With tokens, in a repo the workspace does not list,
-        only the app's owner and the agents' bot are core, and the host is not asked.
+        only the principal and the agents' login are core, and the host is not asked.
         The workspace's user field gives no trust."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
@@ -3473,7 +3477,9 @@ class Session:
         listed = self.tokens is None or self.tokens.lists(repo)
         if name.endswith("[bot]"):
             if name == self.own_login() or (
-                self.app() and self.tokens is not None and name == self.tokens.bot().lower()
+                self.identified()
+                and self.tokens is not None
+                and name == self.tokens.login().lower()
             ):
                 return True
             if not listed:
@@ -3505,12 +3511,14 @@ class Session:
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
-    def app(self) -> bool:
-        return self.tokens is not None and self.tokens.app is not None
+    def identified(self) -> bool:
+        """Whether agents write as a login of their own: the app's bot or the machine account."""
+        return self.tokens is not None and self.tokens.who is not None
 
     def own_login(self) -> str | None:
-        if self.app():
-            return None
+        """The login the session's token writes as, lowercased; None for the app's."""
+        if self.tokens is not None and self.tokens.who is not None:
+            return self.tokens.account.lower() if self.tokens.account else None
         return (self.token_user.get("login") or "").lower()
 
     def app_owner(self, slug: str, repo: str) -> str | None:

@@ -81,7 +81,7 @@ BYTECODE = "__pycache__"
 GH_SHIM = ".claude/shims/gh"
 # The gh shim loads epicycle.agent from the kit's lib, {lib}, relative to the workspace root.
 GH_SHIM_TEXT = """#!/usr/bin/env python3
-# Written by epc: runs the next gh on PATH with the token of the agents' app for the command's repo.
+# Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
 import sys
 from pathlib import Path
 

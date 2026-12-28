@@ -357,15 +357,17 @@ def access_checks(
     given: a machine account to check beside the workspace's identity.
     Leaves out a repo that fails to read, which its settings' notice names,
     and every repo where the workspace's agent field does, which its config's problem names."""
+    from epicycle import agent
     from epicycle import provider
 
     data, checks, organizations = None, {}, {}
     with contextlib.suppress(Failure):
         data = kit_config.read_object(workspace.root)
-    if data is None or "agent" in data and kit_config.agent_field_problems(data["agent"]):
+    if data is None or "agent" in data and kit_config.agent_problems(data["agent"]):
         return checks, organizations
-    account = kit_config.agent_account(data)
-    agents = tuple({login.lower(): login for login in (account, given) if login}.values())
+    held = agent.find_account(workspace.root)
+    named = held.login if held else None
+    agents = tuple({login.lower(): login for login in (named, given) if login}.values())
     for repo in workspace.repos:
         place = access_repo(workspace, repo)
         if place is None:
@@ -686,6 +688,7 @@ def workspace_doctor(
     workspace: layout.Workspace, offer: bool, account: str | None
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Returns (problems, notices), with offer those naming epc doctor --fix for its changes."""
+    from epicycle import agent
     from epicycle import provider
 
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version)
@@ -747,10 +750,12 @@ def workspace_doctor(
         problems += forked[0]
         notices += forked[1]
     strangers = dict.fromkeys(login for held in access.values() for login in held.found.strangers)
+    held = agent.find_account(workspace.root)
+    where = held.place if held is not None else None
     notices += [
         (
             style.NEEDS,
-            f"the workspace's {CONFIG} names {login} as agent.account, which is no GitHub user; correct it",
+            f"{where} names {login} as the agents' account, which is no GitHub user; correct it",
         )
         for login in strangers
     ]

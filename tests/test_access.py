@@ -1068,8 +1068,18 @@ class DoctorAccessTest(DoctorCase):
             path = f"/repos/{repo}/collaborators/octo-gone/permission"
             self.host.deny(path, 404, "octo-gone is not a user")
         run = self.epc(self.ws, "doctor")
-        lines = [line for line in run.stdout.splitlines() if "octo-gone" in line]
-        holds(lines, "workspace", "epicycle.json", "agent.account")
+        lines = [line for line in run.stdout.splitlines() if "no GitHub user" in line]
+        holds(lines, str(self.ws / "epicycle.json"), "octo-gone")
+
+    def test_epc_doctor_checks_the_role_of_the_account_agent_json_names(self) -> None:
+        self.organization()
+        self.no_account()
+        self.env.update(self.host.account_env(AGENT))
+        self.host.permission(REPO, AGENT, "admin")
+        run = self.epc(self.ws, "doctor")
+        lines = [line for line in run.stdout.splitlines() if f"account {AGENT}" in line]
+        self.assertTrue(any("role admin" in line for line in lines), lines)
+        self.assertTrue(any("`gh auth login`" in line for line in lines), lines)
 
     def test_epc_doctor_asks_no_team_while_the_account_does_not_read(self) -> None:
         self.app()
