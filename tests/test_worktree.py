@@ -3844,7 +3844,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.requests[-1], pulls)
 
     def checked(self, step: str) -> Path:
-        name = agent.cache_file(agent.App(1, Path()), REPO, [REPO]).name
+        name = agent.cache_file(agent.App(1, Path()), [REPO]).name
         cache = agent_cache({**HOST_ENV, **self.host.env()}) / name
         held = self.ws / ".scratch" / "held.json"
         check = self.script(
@@ -4038,16 +4038,13 @@ class AgentCommitTest(HostCase):
     ) -> None:
         self.pushed_past(f'[url "http://127.0.0.1:9/o/r.git"]\n\tinsteadOf = {self.pushes_to}\n')
 
-    def test_epcs_push_carries_the_apps_token_past_a_users_credential_settings_to_a_renamed_repo(
+    def test_epcs_push_carries_the_apps_token_past_a_users_credential_settings(
         self,
     ) -> None:
-        self.host.renamed[REPO] = "owner/new"
-        self.host.git_remote("owner/new", self.remote)
         settings = 'username = another\n\tuseHttpPath = true\n\thelper = "!echo password=other;"\n'
         self.pushed_past(
             "[credential]\n\tusername = other\n\tuseHttpPath = true\n"
             f'[credential "{self.pushes_to}"]\n\t{settings}'
-            f'[credential "{self.host.git_url}/owner/new.git"]\n\t{settings}'
         )
 
     def scratch_folder(self) -> Path:

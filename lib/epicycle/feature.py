@@ -967,7 +967,8 @@ class Writer:
         the URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it;
         the token's file, through the only credential helper left for the URL's host;
         the token's user name, over one the user's config sets;
-        no path in git's question, so that the token serves a repo the host redirects to;
+        no path in git's question, which the token's file would not answer,
+        over a user who sets useHttpPath to true;
         the URL's extra headers, emptied.
         Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first,
         then one whose token goes unread."""

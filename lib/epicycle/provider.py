@@ -2051,7 +2051,7 @@ class Session:
                     and not renewed
                     and token is None
                     and self.tokens is not None
-                    and self.tokens.renew(repo)
+                    and self.tokens.renew(repo, held)
                 ):
                     continue
                 refused = ""

@@ -345,7 +345,7 @@ def missing(app: App) -> Missing:
 
 
 def app_session(app: App) -> provider.Session:
-    return provider.Session(provider.PROVIDERS[0], jwt(app), of_app=True)
+    return provider.Session(provider.PROVIDERS[0], jwt(app), of_app=True, follow=False)
 
 
 def app_entry(app: App, session: provider.Session | None = None) -> dict[str, Any]:
@@ -377,16 +377,20 @@ def owner_of(repo: str) -> str:
     return repo.lower().split("/")[0]
 
 
-def owned(repo: str, repos: Iterable[str]) -> dict[str, str]:
-    """The lowercased owner/repo -> owner/repo of repo and of those of repos under its owner."""
-    return {held.lower(): held for held in (repo, *repos) if owner_of(held) == owner_of(repo)}
+def owned(repo: str, cwd: str | Path) -> dict[str, str]:
+    """The lowercased owner/repo -> owner/repo of each repo under repo's owner
+    that the workspace holding cwd lists; raises Unlisted where repo is none of them."""
+    found = {held.lower(): held for held in listed_repos(cwd) if owner_of(held) == owner_of(repo)}
+    if repo.lower() not in found:
+        raise unlisted(cwd, repo)
+    return found
 
 
-def cache_file(app: App, repo: str, repos: Iterable[str]) -> Path:
-    """Named by all repos asked for, also where the token opens fewer."""
-    named = "\n".join(sorted(owned(repo, repos)))
-    digest = hashlib.sha256(named.encode()).hexdigest()[:12]
-    return cache_folder() / f"{app.id}.{owner_of(repo)}.{digest}.json"
+def cache_file(app: App, asked: Iterable[str]) -> Path:
+    """Named by all repos asked for, the keys of owned, also where the token opens fewer."""
+    names = sorted(asked)
+    digest = hashlib.sha256("\n".join(names).encode()).hexdigest()[:12]
+    return cache_folder() / f"{app.id}.{owner_of(names[0])}.{digest}.json"
 
 
 def grant(data: dict[str, Any]) -> Grant:
@@ -397,13 +401,16 @@ def grant(data: dict[str, Any]) -> Grant:
     return Grant(token, data["expires_at"], frozenset(data["repos"]))
 
 
-def cached(app: App, repo: str, repos: Iterable[str]) -> Grant | None:
-    """None too for a file whose token leaves out repo."""
+def cached(
+    app: App, repo: str, asked: Iterable[str], refused: environment.Secret | None
+) -> Grant | None:
+    """None too for a file whose token leaves out repo or is refused, the one the host refused."""
     try:
-        held = grant(json.loads(cache_file(app, repo, repos).read_text(encoding="utf-8")))
+        held = grant(json.loads(cache_file(app, asked).read_text(encoding="utf-8")))
     except (OSError, *MALFORMED):
         return None
-    return held if repo.lower() in held.repos and held.lasts() else None
+    usable = repo.lower() in held.repos and held.lasts() and held.token != refused
+    return held if usable else None
 
 
 def expiry(text: str) -> float:
@@ -411,13 +418,13 @@ def expiry(text: str) -> float:
     return stamp.timestamp()
 
 
-def store(app: App, repo: str, repos: Iterable[str], held: Grant) -> None:
+def store(app: App, asked: Iterable[str], held: Grant) -> None:
     data: dict[str, object] = {
         "token": held.token.reveal(),
         "expires_at": held.expires_at,
         "repos": sorted(held.repos),
     }
-    write_cache(cache_file(app, repo, repos), data)
+    write_cache(cache_file(app, asked), data)
 
 
 def write_cache(path: Path, data: dict[str, object]) -> None:
@@ -436,33 +443,39 @@ def write_cache(path: Path, data: dict[str, object]) -> None:
                 os.unlink(scratch)
 
 
-def covering(session: provider.Session, repo: str) -> tuple[dict[str, Any] | None, bool]:
+def covering(
+    session: provider.Session, repo: str, cwd: str | Path
+) -> tuple[dict[str, Any] | None, str | None]:
     """(the installation holding repo under its listed name and owner, else None;
-    whether repo moved), for a session that follows no redirect."""
+    the refusal of a repo that moved, else None), for a session of app_session.
+    Raises provider.HostError where the host leaves the installation unread."""
+    url = f"{session.host.base()}/repos/{repo}/installation"
     try:
-        found = installation(session, repo)
+        found = session.get(url)[0]
     except provider.HostError as error:
-        if error.status not in MOVED:
-            raise
-        return None, True
-    own = found is not None and provider.login(found.get("account")).lower() == owner_of(repo)
-    return found if own else None, False
+        if error.status in MOVED:
+            here = layout.find_workspace(Path(cwd)) is None
+            listed = f"its remote in the workspace's {config.CONFIG} and in its checkout"
+            fix = "the clone's origin" if here else listed
+            return None, f"{repo} moved to another name or owner; the user corrects {fix}"
+        if error.status == 404:
+            return None, None
+        raise
+    if not isinstance(found, dict):
+        raise provider.HostError(f"{url}: malformed answer", 200)
+    own = provider.login(found.get("account")).lower() == owner_of(repo)
+    return found if own else None, None
 
 
-def mint(app: App, repo: str, repos: Iterable[str]) -> Grant:
-    """A new token of repo and of those of repos under its owner that the app is installed on."""
-    session = provider.Session(provider.PROVIDERS[0], jwt(app), of_app=True, follow=False)
+def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
+    """A new token of the repos of asked, owned's of repo, that the app is installed on."""
+    session = app_session(app)
     try:
-        found, moved = covering(session, repo)
+        found, moved = covering(session, repo, cwd)
     except provider.HostError as error:
         raise failed(error, f"installation for {repo}") from None
     if found is None:
-        raise NotInstalled(
-            f"{repo} moved to another name or owner; the user corrects its remote in {config.CONFIG}"
-            if moved
-            else not_installed(app_entry(app, session)["slug"], repo)
-        )
-    asked = owned(repo, repos)
+        raise NotInstalled(moved or not_installed(app_entry(app, session)["slug"], repo))
 
     def ask(opened: dict[str, str]) -> Grant:
         url = f"{session.host.base()}/app/installations/{found['id']}/access_tokens"
@@ -476,11 +489,14 @@ def mint(app: App, repo: str, repos: Iterable[str]) -> Grant:
         except provider.HostError as error:
             if error.status != LEFT_OUT:
                 raise
-        covered = {
-            key: held
-            for key, held in asked.items()
-            if key == repo.lower() or covering(session, held)[0] is not None
-        }
+        covered = {repo.lower(): asked[repo.lower()]}
+        for key, held in asked.items():
+            try:
+                if key in covered or covering(session, held, cwd)[0] is not None:
+                    covered[key] = held
+            except provider.HostError as error:
+                if error.limited:
+                    raise
         return ask(covered)
     except provider.HostError as error:
         raise Failure(
@@ -546,15 +562,6 @@ def is_author(entry: object) -> TypeGuard[list[str]]:
     )
 
 
-def installation_token(app: App, repo: str, repos: Iterable[str], renew: bool = False) -> Grant:
-    """The Grant of mint, from the cache where it holds one; renew mints despite the cache."""
-    held = None if renew else cached(app, repo, repos)
-    if held is None:
-        held = mint(app, repo, repos)
-        store(app, repo, repos, held)
-    return held
-
-
 def checkout_repo(cwd: str | Path) -> str | None:
     """The owner/repo of the origin of the checkout at cwd."""
     root = layout.checkout_root(Path(cwd))
@@ -598,12 +605,17 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     return Unlisted(f"the workspace lists no repo {repo}; run `epc repo add {added}`")
 
 
-def listed_token(app: App, repo: str, cwd: str | Path, renew: bool = False) -> Grant:
-    """installation_token of a repo the workspace holding cwd lists; raises Unlisted for another."""
-    repos = listed_repos(cwd)
-    if repo.lower() not in map(str.lower, repos):
-        raise unlisted(cwd, repo)
-    return installation_token(app, repo, repos, renew)
+def listed_token(
+    app: App, repo: str, cwd: str | Path, refused: environment.Secret | None = None
+) -> Grant:
+    """The Grant of a repo the workspace holding cwd lists, from the cache or new;
+    never the token refused, which the host refused. Raises Unlisted for another repo."""
+    asked = owned(repo, cwd)
+    held = cached(app, repo, asked, refused)
+    if held is None:
+        held = mint(app, repo, asked, cwd)
+        store(app, asked, held)
+    return held
 
 
 def host_error(error: Failure) -> provider.HostError:
@@ -702,8 +714,9 @@ class Tokens:
             return self.user_token(repo)
         return held.token
 
-    def mint(self, repo: str, renew: bool = False) -> Grant | NotInstalled:
-        """What held has for repo, else a token kept for each repo it opens.
+    def mint(self, repo: str, refused: environment.Secret | None = None) -> Grant | NotInstalled:
+        """What held has for repo, else a token kept for each repo it opens;
+        never the token refused, which the host refused.
         A thread whose wait saw a mint for the owner fail raises that failure."""
         assert self.app is not None
         owner = owner_of(repo)
@@ -711,16 +724,20 @@ class Tokens:
         with self.turn:
             held = self.held.get(repo.lower())
             # An unlisted repo is asked anew: a command can add it to the workspace meanwhile.
-            usable = held.lasts() if isinstance(held, Grant) else type(held) is NotInstalled
-            if held is not None and usable and not renew:
+            usable = (
+                held.lasts() and held.token != refused
+                if isinstance(held, Grant)
+                else type(held) is NotInstalled
+            )
+            if held is not None and usable:
                 return held
             failure = self.failures.get(owner)
             if failure is not None and failure is not before:
                 raise failure
-            if renew or not cached(self.app, repo, listed_repos(self.cwd)):
-                self.check(JWT)
             try:
-                held = listed_token(self.app, repo, self.cwd, renew)
+                if not cached(self.app, repo, owned(repo, self.cwd), refused):
+                    self.check(JWT)
+                held = listed_token(self.app, repo, self.cwd, refused)
             except NotInstalled as error:
                 held = self.held[repo.lower()] = error
             except Failure as error:
@@ -733,8 +750,9 @@ class Tokens:
     def lists(self, repo: str) -> bool:
         return lists(self.cwd, repo)
 
-    def renew(self, repo: str | None) -> bool:
-        """Mints a new token for repo after the host refused the old one;
+    def renew(self, repo: str | None, refused: environment.Secret | None) -> bool:
+        """Gets repo another token than refused, which the host refused: a new one,
+        or the one that another thread or process made meanwhile.
         True where repo takes the app's token."""
         if (
             self.app is None
@@ -742,7 +760,7 @@ class Tokens:
             or isinstance(self.held.get(repo.lower()), NotInstalled)
         ):
             return False
-        self.mint(repo, renew=True)
+        self.mint(repo, refused)
         return True
 
     def identity(self) -> tuple[str, str | None] | None:
@@ -881,7 +899,7 @@ def doctor(
     holding cwd; the last is None where the app is unread.
     Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
     A workspace naming an account gives none of these.
-    Notices: no app; a repo the installation leaves out or the host leaves unread;
+    Notices: no app; a repo that moved, the installation leaves out or the host leaves unread;
     the permissions of the app or of an installation that differ."""
     try:
         app = find_app(*workspace_agent(cwd))
@@ -920,13 +938,13 @@ def doctor(
     held, installations = set(), {}
     for label, repo in repos:
         try:
-            found = installation(session, repo)
+            found, moved = covering(session, repo, cwd)
         except provider.HostError as error:
             unread = f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}"
             notices.append((style.NOTE, unread))
             continue
         if found is None:
-            notices.append((style.NEEDS, f"{label}: {not_installed(slug, repo)}"))
+            notices.append((style.NEEDS, f"{label}: {moved or not_installed(slug, repo)}"))
             continue
         held.add(repo)
         installations[found.get("id")] = found
@@ -936,21 +954,6 @@ def doctor(
     return problems, notices, Installed(f"{slug}[bot]", frozenset(held))
 
 
-def installation(session: provider.Session, repo: str) -> dict[str, Any] | None:
-    """The installation holding repo, None where the app is left out of it.
-    Raises provider.HostError where the host leaves the installation unread."""
-    url = f"{session.host.base()}/repos/{repo}/installation"
-    try:
-        found = session.get(url)[0]
-    except provider.HostError as error:
-        if error.status == 404:
-            return None
-        raise
-    if not isinstance(found, dict):
-        raise provider.HostError(f"{url}: malformed answer", 200)
-    return found
-
-
 def not_installed(slug: str, repos: str) -> str:
     return f"the agents' app {slug} is not installed on {repos}; install the app at {install_page(slug)}"
 
@@ -958,11 +961,18 @@ def not_installed(slug: str, repos: str) -> str:
 def uninstalled(cwd: str | Path, repos: Iterable[str]) -> tuple[str, list[str]]:
     """(the agents' app's slug, the repos its installation leaves out).
     Raises Failure where the app fails,
-    provider.HostError where the host leaves an installation unread."""
+    provider.HostError where the host leaves an installation unread or a repo moved."""
     app = find_app(*workspace_agent(cwd))
     session = app_session(app)
     slug = app_entry(app, session)["slug"]
-    return slug, [repo for repo in repos if installation(session, repo) is None]
+    left = []
+    for repo in repos:
+        found, moved = covering(session, repo, cwd)
+        if moved:
+            raise provider.HostError(moved, 200)
+        if found is None:
+            left.append(repo)
+    return slug, left
 
 
 def env(cwd: str | Path) -> int:
@@ -1212,18 +1222,28 @@ def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> environmen
     """The token the gh shim of the workspace root gives `gh <args>` run in cwd:
     of the repo the command names, else of the checkout's origin, else of the first listed repo.
     A read of a repo the workspace does not list or the installation leaves out
-    takes the token of the checkout's origin where listed, else of the first listed repo."""
+    takes the first token that the checkout's origin, then each listed repo, gives."""
     held, data = workspace_config(root)
     app = find_app(held, data)
     check_key(app)
+    named = ""
     try:
-        return listed_token(app, command_repo(args) or default_repo(cwd, data), root).token
-    except NotInstalled:
-        listed, own = listed_repos(root), (checkout_repo(cwd) or "").lower()
-        if guard.gh_write(args) or not listed:
+        named = command_repo(args) or default_repo(cwd, data)
+        return listed_token(app, named, root).token
+    except NotInstalled as error:
+        if guard.gh_write(args):
             raise
-        fallback = next((repo for repo in listed if repo.lower() == own), listed[0])
-        return listed_token(app, fallback, root).token
+        refusals: dict[str, Failure] = {named.lower(): error}
+        for repo in filter(None, (checkout_repo(cwd), *listed_repos(root))):
+            if repo.lower() in refusals:
+                continue
+            try:
+                return listed_token(app, repo, root).token
+            except Failure as refusal:
+                refusals[repo.lower()] = refusal
+        # Listing the repo is no fix for a read, so the reason of a listed one comes first.
+        listed = (held for held in refusals.values() if not isinstance(held, Unlisted))
+        raise next(listed, error) from None
 
 
 def local(args: list[str]) -> bool:

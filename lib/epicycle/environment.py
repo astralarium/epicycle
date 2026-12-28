@@ -93,8 +93,7 @@ MODELS = Variable(
 )
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
-    "the user's token; default: `gh auth token`, "
-    "which an agent session (EPICYCLE_AGENT or CLAUDECODE) always takes",
+    "the user's token; default: `gh auth token`, which an agent's session always takes",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -126,14 +125,8 @@ INSTALLED = Variable(
     "set by the installed epc for the kit it runs: its release, empty where it is a checkout",
 )
 CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
-CODEX_SESSION_ID = Variable(
-    "CODEX_SESSION_ID",
-    "set by Codex in its session; read by `epc setup` and `epc agent env`",
-)
-CODEX_THREAD_ID = Variable(
-    "CODEX_THREAD_ID",
-    "set by Codex in its session; read by `epc setup` and `epc agent env`",
-)
+CODEX_SESSION_ID = Variable("CODEX_SESSION_ID", "set by Codex, whose session is an agent's")
+CODEX_THREAD_ID = Variable("CODEX_THREAD_ID", "set by Codex, whose session is an agent's")
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )

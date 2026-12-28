@@ -390,8 +390,6 @@ class HostStub:
         # each git request's (method, path with query,
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
-        # owner/repo -> the name it was renamed to, where git's requests for it are sent on.
-        self.renamed = {}
         # owner/repo of a fork -> (its bare repo, its upstream's),
         # which merge-upstream fast-forwards.
         self.forks = {}
@@ -741,14 +739,6 @@ sys.exit(answer["status"])
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
         match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT) :])
-        if match and match[1] in self.renamed:
-            handler.send_response(301)
-            query = f"?{query}" if query else ""
-            to = f"{self.git_url}/{self.renamed[match[1]]}.git{match[2]}{query}"
-            handler.send_header("Location", to)
-            handler.send_header("Content-Length", "0")
-            handler.end_headers()
-            return
         remote = self.remotes.get(match.group(1)) if match else None
         body = handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
         if match is None or remote is None:
@@ -795,11 +785,9 @@ sys.exit(answer["status"])
         handler.wfile.write(answer)
 
     def opens(self, token: str, repo: str) -> bool:
-        """Whether a write to repo may carry token; any but a minted one may.
-        A renamed repo stays open to the token of its earlier name."""
-        names = {repo, *(old for old, new in self.renamed.items() if new == repo)}
+        """Whether a write to repo may carry token; any but a minted one may."""
         opened = self.minted_repos.get(token)
-        return opened is None or any(name.lower() in opened for name in names)
+        return opened is None or repo.lower() in opened
 
     def mint(self, expires: int, account: str, names: Sequence[str]) -> Reply:
         repos = {f"{account}/{name}".lower() for name in names}

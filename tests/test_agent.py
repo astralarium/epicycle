@@ -43,6 +43,7 @@ from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import style  # noqa: E402
 
 REPO = "owner/repo"
 MINT = "/app/installations/{}/access_tokens"
@@ -322,11 +323,10 @@ class OpenedTest(AgentCase):
 
     def test_a_token_is_asked_for_with_the_workspaces_repos_of_that_owner_alone(self) -> None:
         self.host.app(installed=[self.ONE, self.TWO, "owner/unlisted", "other/thing"])
-        listed = [self.ONE, "other/thing", "Owner/Two"]
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            held = agent.mint(agent.App(1, self.key), self.ONE, listed)
+        ws = self.workspace("one", "other/thing", "Owner/Two")
+        held = self.token(self.ONE, ws)
         self.assertEqual(self.asked(), [["one", "Two"]])
-        self.assertEqual(held.repos, {self.ONE, self.TWO})
+        self.assertEqual(self.host.minted_repos[held], {self.ONE, self.TWO})
 
     def test_a_token_opens_the_other_repos_where_the_app_is_left_out_of_one(self) -> None:
         self.host.app(installed=[self.ONE, "owner/three"])
@@ -342,23 +342,98 @@ class OpenedTest(AgentCase):
         self.assertEqual(self.token(self.TWO, ws), "ghs_minted2")
         self.assertEqual(self.token(self.ONE, ws), "ghs_minted2")
 
+    def move(self, old: str, new: str) -> None:
+        to = f"{self.host.url}/repos/{new}/installation"
+        self.host.deny(f"/repos/{old}/installation", 301, headers={"Location": to})
+
     def test_a_moved_repo_is_left_out_and_its_refusal_names_the_remote_to_correct(self) -> None:
         old = "owner/old"
         for moved in ("owner/new", "other/old"):
             with self.subTest(moved=moved):
                 self.host.app(installed=[self.ONE, moved])
                 self.host.writes.clear()
-                to = f"{self.host.url}/repos/{moved}/installation"
-                self.host.deny(f"/repos/{old}/installation", 301, headers={"Location": to})
+                self.move(old, moved)
                 ws = self.workspace("one", "old")
                 said = self.refused(old, ws)
                 self.assertIn(f"{old} moved", said)
-                self.assertIn("epicycle.json", said)
+                self.assertIn("epicycle.json and in its checkout", said)
                 self.assertEqual(self.asked(), [])
                 held = self.token(self.ONE, ws)
                 self.assertEqual(self.host.minted_repos[held], {self.ONE})
                 self.assertEqual(self.asked(), [["old", "one"], ["one"]])
                 shutil.rmtree(self.cache)
+
+    def test_a_token_opens_the_other_repos_where_the_host_refuses_to_tell_of_one(self) -> None:
+        self.host.app(installed=[self.ONE])
+        self.host.deny(f"/repos/{self.TWO}/installation", 403)
+        ws = self.workspace("one", "two")
+        held = self.token(self.ONE, ws)
+        self.assertEqual(self.host.minted_repos[held], {self.ONE})
+        self.assertIn(self.TWO, self.refused(self.TWO, ws))
+
+    def test_doctor_and_the_note_on_new_forks_give_a_moved_repo_its_tokens_refusal(self) -> None:
+        old = "owner/old"
+        self.host.app(installed=[self.ONE, "owner/new"])
+        self.move(old, "owner/new")
+        ws = self.workspace("one", "old")
+        said = self.refused(old, ws)
+        self.user_config.chmod(0o700)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            problems, notices, installed = agent.doctor(
+                ws, [("main/one", self.ONE), ("main/old", old)]
+            )
+            with self.assertRaises(provider.HostError) as caught:
+                agent.uninstalled(ws, [self.ONE, old])
+        self.assertEqual((problems, notices), ([], [(style.NEEDS, f"main/old: {said}")]))
+        assert installed is not None
+        self.assertEqual(installed.repos, {self.ONE})
+        self.assertEqual(str(caught.exception), said)
+
+    def test_outside_a_workspace_the_refusal_of_a_moved_repo_names_the_clones_origin(self) -> None:
+        old = "owner/old"
+        self.host.app(installed=["owner/new"])
+        self.move(old, "owner/new")
+        clone = self.scratch / "clone"
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        url = f"https://github.com/{old}.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=clone, check=True)
+        said = self.refused(old, clone)
+        self.assertIn(f"{old} moved", said)
+        self.assertIn("the clone's origin", said)
+        self.assertNotIn(config.CONFIG, said)
+
+    def test_threads_whose_shared_token_the_host_refused_make_one_new_token(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO])
+        ws = self.workspace("one", "two")
+        blocked = self.scratch / "blocked"
+        blocked.write_text("a file where the cache folder goes\n")
+        repos = [self.ONE, self.TWO] * 3
+        start = threading.Barrier(len(repos), timeout=30)
+        with mock.patch.dict(os.environ, {**self.env, "XDG_CACHE_HOME": str(blocked)}, clear=True):
+            tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+            refused = tokens.token(self.ONE, True)
+
+            def renewed(repo: str) -> str:
+                start.wait()
+                self.assertTrue(tokens.renew(repo, refused))
+                return tokens.token(repo, True).reveal()
+
+            with ThreadPoolExecutor(len(repos)) as pool:
+                found = set(pool.map(renewed, repos))
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
+        self.assertEqual(found, {"ghs_minted2"})
+
+    def test_a_refused_token_is_replaced_by_the_one_another_process_cached(self) -> None:
+        self.host.app(installed=[self.ONE])
+        ws = self.workspace("one")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            here, there = (agent.Tokens(provider.PROVIDERS[0], ws) for _ in range(2))
+            refused = here.token(self.ONE, True)
+            self.assertEqual(there.token(self.ONE, True), refused)
+            for tokens in (here, there):
+                self.assertTrue(tokens.renew(self.ONE, refused))
+                self.assertEqual(tokens.token(self.ONE, True).reveal(), "ghs_minted2")
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
 
     def test_an_installation_counts_for_the_repos_of_its_own_account(self) -> None:
         self.host.app(installed=[self.ONE, "other/thing"])
@@ -859,9 +934,15 @@ class ListedTest(AgentCase):
                 self.assertEqual(tokens.token(repo, False).reveal(), self.env["GH_TOKEN"])
                 fix = f"{repo}; run `epc repo add "
                 self.assertIn(fix, self.refusal(tokens, repo))
-                self.assertFalse(tokens.renew(repo))
+                self.assertFalse(tokens.renew(repo, tokens.token(repo, False)))
                 self.assertIn(fix, self.refused(repo, cwd=self.ws))
         self.assertEqual(self.host.minted, [])
+
+    def test_an_unlisted_repo_is_refused_as_one_after_the_host_refused_the_apps_jwt(self) -> None:
+        tokens = self.session()[1]
+        tokens.refusals = {agent.JWT: provider.HostError("the host refused the JWT", 401)}
+        self.assertIn("the JWT", self.refusal(tokens, self.LISTED))
+        self.assertIn(f"{self.OTHER}; run `epc repo add ", self.refusal(tokens, self.OTHER))
 
     def test_outside_a_workspace_the_checkouts_origin_alone_takes_the_apps_token(self) -> None:
         tokens = self.session(self.checkout(self.OTHER))[1]
@@ -1435,6 +1516,39 @@ class ShimTest(AgentCase):
         unlisted = self.checkout("source/tool")
         self.assertEqual(self.gh(*read, cwd=unlisted)[1], "owner")
         self.assertEqual(self.gh("pr", "view", "1", cwd=unlisted)[1], "owner")
+
+    def test_the_gh_shim_runs_a_read_with_the_token_of_the_first_listed_repo_that_gives_one(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/new", "other/thing"])
+        to = f"{self.host.url}/repos/owner/new/installation"
+        self.host.deny("/repos/owner/one/installation", 301, headers={"Location": to})
+        for repo in ("source/tool", "owner/one"):
+            with self.subTest(repo=repo):
+                self.assertEqual(self.gh("pr", "view", "1", "-R", repo)[1], "other")
+        self.host.deny("/repos/owner/one/installation", 403)
+        self.assertEqual(self.gh("pr", "view", "1", "-R", "source/tool")[1], "other")
+
+    def test_the_gh_shim_names_why_no_listed_repo_gives_a_read_its_token_and_asks_once_for_each(
+        self,
+    ) -> None:
+        self.host.app(installed=[])
+        checkout = self.checkout("owner/one")
+        for args in (["-R", "source/tool"], []):
+            with self.subTest(args=args):
+                self.host.requests.clear()
+                run = subprocess.run(
+                    ["gh", "pr", "view", "1", *args],
+                    cwd=checkout,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertIn("not installed on owner/one", run.stderr)
+                self.assertNotIn("epc repo add", run.stderr)
+                asked = [path for path in map(str, self.host.requests) if "installation" in path]
+                self.assertEqual(len(asked), 3, asked)
 
     def test_the_gh_shim_runs_a_read_of_an_unlisted_repo_beside_an_entry_on_another_host(
         self,
