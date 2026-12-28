@@ -24,7 +24,7 @@ LINT = ROOT / "tests" / "lint"
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
 MODEL_NAME = re.compile(
     r"\b(?:opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
-    r"|\b(?:claude|gpt|o[134]|codex)-[\w.]+",
+    r"|\b(?:claude(?!-code\b)|gpt|o[134]|codex)-[\w.]+",
     re.IGNORECASE,
 )
 # The `lib/` modules run as commands: their docstrings hold a Usage and an Environment too.

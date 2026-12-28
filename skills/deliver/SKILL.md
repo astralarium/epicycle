@@ -83,6 +83,7 @@ Take the rest to its next step, the first in this list that fits:
   follow A repo with an upstream.
 
 While you wait for an answer, an agent or a check, work on what does not depend on it.
+In a cloud session, finish the open task before you wait for the user.
 
 The autopilot exits when it needs you:
 act on its lines, and where one says that a PR merged, raise the user's steps that waited for it.

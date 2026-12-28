@@ -105,6 +105,10 @@ CHECK_INDEX = Variable(
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
 CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
+REMOTE_SESSION = Variable(
+    "CLAUDE_CODE_REMOTE_SESSION_ID",
+    "set by Claude Code in a cloud session: the session's ID, whose hash names the orchestrator",
+)
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )
@@ -128,6 +132,7 @@ VARIABLES = (
     CHECK_BASE,
     CHECK_INDEX,
     CLAUDECODE,
+    REMOTE_SESSION,
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
     PATH,

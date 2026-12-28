@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import shlex
 import shutil
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -67,6 +69,16 @@ class NameTest(unittest.TestCase):
         self.assertEqual(orchestrator.claim(BOT, self.ws), name)
         self.assertEqual(orchestrator.name(BOT, self.ws), name)
         self.assertEqual(list((self.ws / ".epicycle").iterdir()), [id_file(self.ws)])
+
+    def test_a_cloud_sessions_name_holds_8_digits_of_its_ids_hash_and_makes_no_file(self) -> None:
+        # The digits are those `printf cse_01AbCd | shasum -a 256` begins with.
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_01AbCd"}):
+            self.assertEqual(orchestrator.name(BOT, self.ws), f"{BOT}/8e99a4f5")
+            self.assertEqual(orchestrator.claim(BOT, self.ws), f"{BOT}/8e99a4f5")
+            claimed(self.ws)
+            self.assertEqual(orchestrator.read_id(self.ws), "8e99a4f5")
+            id_file(self.ws).unlink()
+            self.assertEqual(list((self.ws / ".epicycle").iterdir()), [])
 
     def test_two_processes_that_make_the_id_at_once_read_one_and_no_reader_finds_a_part(
         self,
@@ -165,6 +177,43 @@ class TwoWorkspacesTest(HostCase):
         self.assertIn(f"owned by {name},", run.stderr)
         self.assertFalse((self.second / "feat/x").exists())
         self.assertEqual(self.body(), body)
+
+    def test_a_second_cloud_session_is_refused_the_first_ones_feature(self) -> None:
+        self.epc("feature", "start", "18", env=self.host.cloud_env("cse_first"))
+        body, self.ws = self.body(), self.second
+        found = re.search(r"(?m)^- Owner: `(octo-agent/[0-9a-f]{8})`$", body)
+        assert found is not None
+        run = self.epc("feature", "start", "18", ok=False, env=self.host.cloud_env("cse_second"))
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"owned by {found[1]},", run.stderr)
+        self.assertFalse((self.second / "feat/x").exists())
+        self.assertEqual(self.body(), body)
+
+    def test_a_cloud_session_on_a_new_machine_takes_back_its_feature_and_its_open_task(
+        self,
+    ) -> None:
+        self.feature_issue("## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Next: Planned")
+        env = self.host.cloud_env("cse_first")
+        self.host.git_remote(REPO, self.first / ".remotes" / "repo.git")
+        env.update(EPICYCLE_GITHUB_GIT=self.host.git_url, NO_PROXY="127.0.0.1")
+        env.update(no_proxy="127.0.0.1")
+        self.epc("feature", "start", "18", env=env)
+        self.epc("task", "start", "repo#18.1", env=env)
+        self.commit(self.first / ".tasks/feat/x/repo-18.1/repo", "wip")
+        self.epc("task", "finish", "repo#18.1", "-m", "feat: add the first", env=env)
+        self.epc("task", "start", "repo#18.2", env=env)
+        head = git("rev-parse", "feat/x", cwd=self.first / "main/repo")
+
+        body, self.ws = self.body(), self.second
+        self.epc("feature", "start", "18", env=env)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.second / "feat/x/repo"), head)
+        run = self.epc("task", "start", "repo#18.2", ok=False, env=env)
+        self.assertIn("`epc task start repo#18.2 --take`", run.stderr)
+        self.epc("task", "start", "repo#18.2", "--take", env=env)
+        checkout = self.second / ".tasks/feat/x/repo-18.2/repo"
+        self.assertEqual(git("merge-base", "HEAD", head, cwd=checkout), head)
+        self.assertEqual(self.body(), body)
+        self.assertFalse(id_file(self.first).exists() or id_file(self.second).exists())
 
     def test_a_workspace_whose_feature_another_of_its_login_took_is_refused_each_write(
         self,

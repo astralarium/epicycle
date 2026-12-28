@@ -1267,6 +1267,13 @@ class RuleTest(unittest.TestCase):
             "run `epc pr ready <pr>`",
         )
 
+    def test_the_guard_blocks_the_proxys_route_that_marks_a_pr_ready(self) -> None:
+        route = "repos/o/r/pulls/12/ccr"
+        self.assert_blocked_naming(
+            f"gh api -X POST {route}/ready_for_review", TASK, "run `epc pr ready <pr>`"
+        )
+        self.assert_verdicts([(0, f"gh api -X POST {route}/convert_to_draft", TASK)])
+
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(
         self,
     ) -> None:

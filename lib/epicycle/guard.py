@@ -124,6 +124,13 @@ def sends(
     return next((ref for ref in arguments[1:] if re.match(pushed, ref)), None)
 
 
+def marks_ready(
+    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
+) -> str | None:
+    """The path of a cloud session's proxy that marks a PR ready (provider.proxy_draft_url)."""
+    return next((path for path in arguments if path.endswith("/ccr/ready_for_review")), None)
+
+
 def rebasing(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
@@ -206,6 +213,7 @@ RULES = (
     Rule(
         "gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)
     ),
+    Rule("gh api", (), EVERY, "marks a pull request ready", f"run {READY}", match=marks_ready),
     Rule(
         "gh pr review",
         ("-a", "--approve"),

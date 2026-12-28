@@ -274,6 +274,63 @@ class WatchTest(WatchCase):
             ["owner/repo#3 issue open: checked Try the login page"],
         )
 
+    def cloud_polls(self, *steps: tuple[float, Callable[[], object]]) -> list[list[str]]:
+        """The lines of a cloud session's polls, one a minute from the first on,
+        each after its step (the seconds before the poll, the act)."""
+        env = self.host.cloud_env("cse_first")
+        self.host.permission(REPO, "octo-agent", "write")
+        self.host.now = T0
+        polls = []
+        with mock.patch.dict(os.environ, env):
+            session = provider.session_of(provider.GitHub(), self.ws)
+            held = watch.Watch(session, None, self.ws)
+            held.targets = [watch.Target(REPO)]
+            held.snapshot(held.targets[0])
+            self.assertEqual(held.begin(), [])
+            for minute, (seconds, act) in enumerate(steps, 1):
+                self.host.now = at(minute - seconds / 60)
+                act()
+                self.host.now = at(minute)
+                polls.append(held.poll())
+        return polls
+
+    def test_epc_watch_in_a_cloud_session_reports_a_checked_box_at_once_and_only_once(
+        self,
+    ) -> None:
+        body = "## Needs attention\n\n- [ ] Try the login page\n"
+        checked = body.replace("[ ]", "[x]")
+        self.host.issue(REPO, 3, "octo-agent", body=body, created=at(-60))
+        self.assertEqual(
+            self.cloud_polls(
+                (30, lambda: self.host.edit(REPO, 3, body=body + "\nMore.\n")),
+                # Dated in the last 15 seconds before the poll, whose window ends before it.
+                (8, lambda: self.host.edit(REPO, 3, body=checked)),
+                (30, lambda: self.host.comment(REPO, 3, "bob", "A question.", self.host.now)),
+            ),
+            [
+                [],
+                ["owner/repo#3 issue open: box checked"],
+                ["owner/repo#3 issue open: comment by bob (core)"],
+            ],
+        )
+
+    def test_epc_watch_in_a_cloud_session_reports_once_the_take_of_a_feature_claimed_meanwhile(
+        self,
+    ) -> None:
+        with mock.patch.dict(os.environ, self.host.cloud_env("cse_first")):
+            own = watch.orchestrator.name("octo-agent", self.ws)
+        other = "octo-agent/99999999"
+        title = "`feat/x`: a feature"
+        self.host.issue(REPO, 3, "octo-agent", title=title, body="", created=at(-60))
+        self.assertEqual(
+            self.cloud_polls(
+                (30, lambda: self.host.edit(REPO, 3, body=f"- Owner: `{own}`\n")),
+                (8, lambda: self.host.edit(REPO, 3, body=f"- Owner: `{other}`\n")),
+                (30, lambda: None),
+            ),
+            [[], [f"owner/repo#3 issue open: owner {other}"], []],
+        )
+
     def test_epc_watch_takes_a_box_checked_inside_a_fenced_block_under_needs_attention_for_no_change(
         self,
     ) -> None:

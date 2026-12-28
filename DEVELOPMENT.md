@@ -132,6 +132,7 @@ which the deliver skill writes, follows them.
 With the agents' login, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
 which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
+In a cloud session the ID comes from the session's own ID, and no file holds it.
 A copy of a workspace that holds the file is the same orchestrator:
 delete the file in a copy that runs beside its original.
 A feature sent upstream leaves in the fork the branches `<branch>` and `send/<branch>`,

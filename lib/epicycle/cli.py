@@ -100,7 +100,7 @@ asks each change of an organization and its required team's members, one questio
 applies the repos' settings and roles after one question, then reports.
 --yes applies the repos' changes unasked and changes no organization.
 --account checks the roles of a machine account the workspace does not name,
-as that of a hosted session; with --fix it changes them too, never with --yes.
+as that of a cloud session; with --fix it changes them too, never with --yes.
 In an agent session, and without a terminal or --yes, it changes nothing on the host.
 The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.

@@ -436,6 +436,7 @@ class OverTest(unittest.TestCase):
             for name, issue, subs, comments, wanted in cases:
                 with self.subTest(name):
                     session = mock.Mock(
+                        host=provider.GitHub(),
                         trusted=lambda repo, author: author == "alice",
                         identified=lambda: True,
                         pages=mock.Mock(return_value=comments),
@@ -1527,7 +1528,10 @@ class FeatureLineTest(StepsCase):
         ]
         issue = item(12, "issue", "open", "\n".join(["## Tasks", "", *lines]))
         comments = [{"id": 1, "body": record, "user": {"login": "alice"}} for record in records]
-        session = mock.Mock(**{"trusted.return_value": True, "pages.return_value": comments})
+        session = mock.Mock(
+            host=provider.GitHub(),
+            **{"trusted.return_value": True, "pages.return_value": comments},
+        )
         ws = config.load_workspace(self.ws)
         root = self.ws / "feat/x" / "repo"
         feature = steps.Feature(ws, "repo", "owner/repo", "feat/x", root, session, [])
