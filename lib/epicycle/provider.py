@@ -20,7 +20,6 @@ from functools import partial
 from epicycle import environment
 from epicycle import lock
 from epicycle.body import normalised
-from epicycle.body import unfenced
 from epicycle.git import read_git
 
 TYPE_CHECKING = False
@@ -48,11 +47,6 @@ TIMEOUT = 30
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
 DRAFT_PREFIX = "Draft: "
-# The control characters but tab and line break, the separators and formats that show as nothing,
-# and those that turn the direction of the text after them.
-UNPRINTABLE = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u2028-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f]"
-)
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
@@ -63,8 +57,9 @@ FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_requir
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # The host's least wait after a rate limit that names no time, in seconds.
 UNNAMED = 60
-# (A list of merged PRs' first URL, the branch's commit) -> (its entries read, the next page's
-# URL or None): each page is read once a command until a fetch moves the branch,
+# (A list of closed PRs' first URL, the default branch's commit) ->
+# (its entries read, the next page's URL or None):
+# each page is read once a command until a fetch moves the branch,
 # a plan of epc next starting afresh.
 MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
@@ -87,7 +82,7 @@ class Details:
     fork: bool  # a PR whose head lives in another repo
     sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
     base_sha: str = ""  # the base commit the host records for a PR; empty where sha is
-    merge_commit_sha: str = ""  # a merged PR's merge or squash commit; else empty
+    merge_commit_sha: str = ""  # a merged PR's last commit on its base; else empty
     created: str = ""  # ISO 8601 UTC
     closed: str = ""  # when it closed or merged, ISO 8601 UTC; empty while open
     dropped: bool = False  # an issue closed as not planned or as a duplicate
@@ -113,16 +108,6 @@ class Details:
     @property
     def key(self) -> tuple[str, int]:
         return self.repo.lower(), self.number
-
-    @property
-    def message(self) -> list[str]:
-        """A PR's title and description as the lines of a commit message,
-        with a blank line for each line of a fenced block."""
-        lines = printable(normalised(self.body)).split("\n")
-        shown = set(unfenced(lines))
-        title = printable(self.title.removeprefix(DRAFT_PREFIX))
-        text = (line if index in shown else "" for index, line in enumerate(lines))
-        return [f"{title} (#{self.number})", "", *text]
 
 
 @dataclass(frozen=True)
@@ -252,10 +237,6 @@ def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
         return Checks(sha, runs, "pending", (), "")
     verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
     return Checks(sha, runs, verdict, (), max(run.time for run in runs))
-
-
-def printable(text: str) -> str:
-    return UNPRINTABLE.sub("", text)
 
 
 def quiet_until(began: str) -> str:
@@ -534,9 +515,6 @@ class GitHub:
     def commit_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}"
 
-    def commit_pulls_url(self, repo: str, sha: str) -> str:
-        return f"{self.api(repo)}/commits/{sha}/pulls?per_page=100"
-
     def workflows_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
 
@@ -560,43 +538,9 @@ class GitHub:
             "has issues off; turn on Issues in Settings > General > Features",
         ),
     )
-    SQUASH_DEFAULT = (
-        "set Default commit message under Allow squash merging to Pull request title in "
-        + PULL_REQUESTS
-    )
     # The kit's settings in the repo answer: (field, value, name, the line where it differs).
     REPO_SETTINGS = (
         *FORK_SETTINGS,
-        (
-            "allow_merge_commit",
-            False,
-            "merge commits",
-            f"allows merge commits; turn them off in {PULL_REQUESTS}",
-        ),
-        (
-            "allow_squash_merge",
-            True,
-            "squash merging",
-            f"refuses squash merging; allow it in {PULL_REQUESTS}",
-        ),
-        (
-            "squash_merge_commit_title",
-            "PR_TITLE",
-            "squash commit title",
-            f"takes a squash commit's title from elsewhere than the PR's title; {SQUASH_DEFAULT}",
-        ),
-        (
-            "squash_merge_commit_message",
-            "BLANK",
-            "squash commit message",
-            f"puts a message below a squash commit's title; {SQUASH_DEFAULT}",
-        ),
-        (
-            "allow_rebase_merge",
-            False,
-            "rebase merging",
-            f"allows rebase merging; turn it off in {PULL_REQUESTS}",
-        ),
         (
             "delete_branch_on_merge",
             True,
@@ -889,34 +833,25 @@ class GitHub:
         self,
         repo: str,
         data: dict[str, Any],
-        expected: tuple[tuple[str, bool | str, str, str], ...],
+        expected: tuple[tuple[str, bool, str, str], ...],
     ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
         """(differs, unread, changes) of the repo answer data against expected,
         in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
         for setting, value, name, line in expected:
-            if not isinstance(data.get(setting), type(value)):
+            if not isinstance(data.get(setting), bool):
                 unread.append((name, self.ADMIN_READ))
             elif data[setting] != value:
                 differs.append(f"{repo} {line}")
-                fields = {setting: value}
-                if setting == "squash_merge_commit_message":
-                    # The host takes a squash commit's message only along with its title.
-                    fields["squash_merge_commit_title"] = "PR_TITLE"
-                now, new = data[setting], value
-                if isinstance(value, bool):
-                    now, new = ("on" if held else "off" for held in (now, new))
-                    change = f"turn {name} {new}"
-                else:
-                    change = f"set the {name} to {value}"
+                now, new = ("on" if held else "off" for held in (data[setting], value))
                 changes.append(
                     Change(
-                        f"{repo}: {change}",
+                        f"{repo}: turn {name} {new}",
                         f"{repo} {name}",
-                        str(now),
-                        str(new),
+                        now,
+                        new,
                         f"everyone working in {repo}",
-                        ("PATCH", self.repo_url(repo), fields),
+                        ("PATCH", self.repo_url(repo), {setting: value}),
                     )
                 )
         return differs, unread, changes
@@ -925,6 +860,9 @@ class GitHub:
         """The closed PRs into branch."""
         base = f"&base={urllib.parse.quote(branch, safe='')}"
         return f"{self.api(repo)}/pulls?state=closed{base}&sort=updated&direction=desc&per_page=100"
+
+    def closed_pulls_url(self, repo: str) -> str:
+        return f"{self.api(repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100"
 
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
@@ -1781,9 +1719,6 @@ class GitHub:
             association=association(pull),
             conflicts=conflict_of(pull),
         )
-
-    def pull_repo(self, pull: dict[str, Any]) -> str:
-        return ((pull.get("base") or {}).get("repo") or {}).get("full_name") or ""
 
     def entry_repo(self, data: dict[str, Any]) -> str:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
@@ -3356,10 +3291,10 @@ class Session:
             key=lambda pull: pull.number,
         )
 
-    def merged_pulls(self, repo: str, branch: str, tip: str, since: str) -> list[Details]:
-        """The merged PRs into branch, fetched at the commit tip,
-        updated at since or later (MERGED)."""
-        first = self.host.merged_pulls_url(repo, branch)
+    def merged_pulls(self, repo: str, tip: str, since: str) -> list[Details]:
+        """The merged PRs into any branch, updated at since or later (MERGED).
+        tip: the commit the default branch is fetched at."""
+        first = self.host.closed_pulls_url(repo)
         entries, url = MERGED.get((first, tip), ([], first))
         # The newest updated come first.
         while url and (not entries or entries[-1].get("updated_at", "") >= since):
@@ -3369,15 +3304,6 @@ class Session:
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
-
-    def merged_as(self, repo: str, sha: str) -> Details | None:
-        """The PR of repo itself that merged as the commit sha."""
-        for data in self.pages(self.host.commit_pulls_url(repo, sha)):
-            pull = self.host.pull_details(repo, data)
-            own = self.host.pull_repo(data).lower() == repo.lower()
-            if own and pull.merge_commit_sha == sha:
-                return pull
-        return None
 
     def open_pulls(self, repo: str) -> list[Details]:
         return [

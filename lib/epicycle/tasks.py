@@ -869,6 +869,19 @@ def check_trailers(task: str, branch: str | None, message: str | None) -> None:
     raise Failure(f"the message holds the trailer `{held[0]}`, which epc adds; run `{fix}`")
 
 
+def check_closing(checkout: Path, task: layout.Task, branch: str, message: str) -> None:
+    """Refuses a message that closes an issue, in a repo with epicycle.json:
+    a rebase and a merge commit bring it to the default branch, where the host acts on it."""
+    from . import review
+
+    if (checkout / layout.CONFIG).is_file() and (words := review.closing_words(message)):
+        named = ", ".join(f'"{word}"' for word in words)
+        fix = tracking.finish_command(task, branch, tracking.MESSAGE)
+        raise Failure(
+            f"the message holds {named}, which closes an issue at the merge; reword it: run `{fix}`"
+        )
+
+
 def finish(
     task: str,
     message: str | None = None,
@@ -878,7 +891,7 @@ def finish(
     """A task whose trailer the branch or origin holds is not committed again
     (feature.finish_squashed).
     Refuses, with the agents' app, a feature another orchestrator owns (check_owner),
-    a message holding a Task: trailer, a cancelled or blocked task,
+    a message holding a Task: trailer or closing words, a cancelled or blocked task,
     and an unfinished task without its task folder or message."""
     style.next_step("run `epc next`")
     ws = worktree.load(cwd)
@@ -927,7 +940,8 @@ def finish(
         raise Failure(
             f"{task} is unfinished; run `{tracking.finish_command(task, branch, tracking.MESSAGE)}`"
         )
-    if commit is None:
+    if commit is None and message is not None:
+        check_closing(layout.path(ws, repo, branch, task), task, branch, message)
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
     with finishing(ws, repo, branch, task, rerun):
         if commit is not None:

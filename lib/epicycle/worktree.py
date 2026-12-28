@@ -1059,8 +1059,8 @@ def removal(
                 f"{task_fixes(task, feature)}"
             )
         try:
-            squashes = counted_squashes(ws, repo, *revs, *refs)
-            why = finished(ws, repo, branch, revs[-1])
+            known = grafts(ws, repo, *revs, *refs)
+            ended = ending_pull(ws, repo, branch, revs[-1])
         except (provider.HostError, Failure) as error:
             # epc sync alone holds a base to origin's.
             rerun = "epc sync" if remote_base else f"epc worktree remove {shlex.quote(feature)}"
@@ -1068,13 +1068,17 @@ def removal(
                 f"{branch} of {repo} holds commits outside {holders}, the merged PRs unread: "
                 f"{one_line(error)}; run `{rerun}` again"
             ) from None
-        with replacing(primary, squashes) as env:
+        if ended:
+            refs.append(ended.sha)
+        with replacing(primary, known) as env:
             unmerged = git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary, env=env)
         if unmerged:
             pull = closed_pull(ws, repo, branch) if closed else None
             if pull is None:
                 raise Failure(
-                    why or f"{branch} of {repo} holds commits outside {holders}; merge them first"
+                    ended_reason(branch, ended)
+                    if ended
+                    else f"{branch} of {repo} holds commits outside {holders}; merge them first"
                 )
             check_past(primary, target, branch, revs, pull)
             check_submodules(ws, repo, target)
@@ -2041,7 +2045,7 @@ class Unread(Failure):
 
 
 # git reads replacement refs under here only where replacing names a folder of it.
-SQUASHED = "refs/epicycle/squashed/"
+GRAFTS = "refs/epicycle/grafts/"
 REPLACINGS = itertools.count()
 DAY = 86400
 
@@ -2055,7 +2059,7 @@ def known_parents(primary: Path, commits: Sequence[str]) -> dict[str, list[str]]
     return {commit: parents for commit, *parents in map(str.split, lines)}
 
 
-def squash_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -> dict[str, str]:
+def single_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -> dict[str, str]:
     """commit -> its parent, for each of commits that has one and that a ref of held holds."""
     known = known_parents(primary, commits)
     single = {commit: parents[0] for commit, parents in known.items() if len(parents) == 1}
@@ -2065,12 +2069,17 @@ def squash_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -
     return {commit: parent for commit, parent in single.items() if commit not in unheld}
 
 
-def commits_past(primary: Path, heads: Sequence[str], ref: str) -> dict[str, set[str]]:
-    """head -> the commits it holds that ref lacks."""
-    if not heads:
+def commits_past(primary: Path, merges: Sequence[tuple[str, str]], ref: str) -> dict[str, set[str]]:
+    """head -> the commits it holds that ref lacks, for each head of merges.
+    merges: (a commit, the head it merged), whose commits a holder of the commit holds too."""
+    if not merges:
         return {}
+    heads = [head for _, head in merges]
     lines = git("rev-list", "--parents", *heads, "--not", ref, cwd=primary).splitlines()
     parents = {commit: rest for commit, *rest in map(str.split, lines)}
+    for commit, head in merges:
+        if commit in parents:
+            parents[commit].append(head)
     past = {}
     for head in heads:
         past[head], ahead = set(), [head]
@@ -2082,64 +2091,106 @@ def commits_past(primary: Path, heads: Sequence[str], ref: str) -> dict[str, set
     return past
 
 
-class Squash(NamedTuple):
-    """A squash-merged PR, as counted_squashes finds it."""
+class Merged(NamedTuple):
+    """Where the merged PRs of a repo are read."""
 
-    commit: str
-    parents: list[str]  # to read the commit with: its own, then the PR's head
-    shared: set[str]  # the commits past the default branch that the PR's head and the sides hold
-    pull: provider.Details
+    session: provider.Session
+    own: str  # owner/repo
+    default: str
+    ref: str  # origin's default branch in the primary
+
+    def pulls(self, primary: Path, oldest: int) -> list[provider.Details]:
+        """The PRs merged into any branch since oldest, the time of a commit they hold."""
+        # A day's margin for the clock that dated the commit.
+        since = datetime.datetime.fromtimestamp(oldest - DAY, datetime.timezone.utc)
+        tip = git("rev-parse", self.ref, cwd=primary)
+        return self.session.merged_pulls(self.own, tip, since.strftime(provider.STAMP))
 
 
-def counted_squashes(ws: layout.Workspace, repo: str, *sides: str) -> list[Squash]:
-    """Each PR squash-merged into origin's default branch that a merge of sides must know:
-    a side holds the squash commit, and the PR's head shares a commit with sides.
-    Fetches such a head the primary lacks, raising Unread where that fails.
-    A side naming no commit is left out.
-    None without an origin that a provider serves,
-    or where the primary never fetched the default branch. Raises HostError and Failure."""
+def merged_of(ws: layout.Workspace, repo: str) -> Merged | None:
+    """None without an origin that a provider serves,
+    or where the primary never fetched the default branch. Raises HostError."""
     primary = layout.path(ws, repo)
     host, own = tracking.served(ws, repo)
-    held = [side for side in sides if has_commit(primary, side)]
-    if host is None or not held or not has_origin(primary):
-        return []
+    if host is None or not has_origin(primary):
+        return None
     session = provider.session_of(host, ws.root)
     default = default_branch("origin", cwd=primary) or session.default_branch(own)
     ref = f"refs/remotes/origin/{default}"
-    if not has_ref(primary, ref):
-        return []
-    log = git("log", "--no-show-signature", "--format=%H %ct", *held, "--not", ref, cwd=primary)
-    outside = dict(line.split() for line in log.splitlines())
-    if not outside:
-        return []
-    # A day's margin for the clock that dated the commit.
-    oldest = min(map(int, outside.values())) - DAY
-    since = datetime.datetime.fromtimestamp(oldest, datetime.timezone.utc)
-    tip = git("rev-parse", ref, cwd=primary)
-    pulls = [
-        pull
-        for pull in session.merged_pulls(own, default, tip, since.strftime(provider.STAMP))
-        if pull.merge_commit_sha not in ("", pull.sha)
-    ]
-    parents = squash_parents(primary, [pull.merge_commit_sha for pull in pulls], held)
-    found = [
-        (pull, parents[pull.merge_commit_sha]) for pull in pulls if pull.merge_commit_sha in parents
-    ]
-    heads = [pull.sha for pull, _ in found]
-    known = known_parents(primary, heads)
-    missing = [f"pull/{pull.number}/head" for pull, _ in found if pull.sha not in known]
+    return Merged(session, own, default, ref) if has_ref(primary, ref) else None
+
+
+def commit_times(primary: Path, *args: str) -> dict[str, int]:
+    """commit -> its time, for each commit git log lists for args, in git's order."""
+    log = git("log", "--no-show-signature", "--format=%H %ct", *args, cwd=primary)
+    return {commit: int(time) for commit, time in map(str.split, log.splitlines())}
+
+
+class Graft(NamedTuple):
+    """A PR that a squash or a rebase merged, as grafts finds it."""
+
+    commit: str  # the PR's last commit on its base
+    parents: list[str]  # to read the commit with: its own, then the PR's head
+    pull: provider.Details
+
+
+def fetch_heads(primary: Path, repo: str, pulls: Sequence[provider.Details]) -> None:
+    """Fetches the heads of pulls the primary lacks, raising Unread where that fails."""
+    known = known_parents(primary, [pull.sha for pull in pulls])
+    missing = [f"pull/{pull.number}/head" for pull in pulls if pull.sha not in known]
     if missing:
         try:
             git("fetch", "-q", "--no-write-fetch-head", "origin", *missing, cwd=primary)
         except Failure as error:
             raise Unread(f"origin of {repo} went unread: {one_line(error)}") from None
-    past = commits_past(primary, heads, ref)
-    squashes = []
-    for pull, parent in found:
-        shared = outside.keys() & past[pull.sha]
-        if shared:
-            squashes.append(Squash(pull.merge_commit_sha, [parent, pull.sha], shared, pull))
-    return squashes
+
+
+def grafts(ws: layout.Workspace, repo: str, *sides: str) -> list[Graft]:
+    """The PRs squashed or rebased into their base that a merge of sides must know:
+    sides hold, past the default branch, the PR's last commit on its base or a commit of its head.
+    A side that holds that last commit counts as holding the head's commits,
+    as after a merge commit.
+    Fetches such a head the primary lacks, raising Unread where that fails.
+    A side naming no commit is left out.
+    None where merged_of finds no merged PRs to read. Raises HostError and Failure."""
+    primary = layout.path(ws, repo)
+    known = [side for side in sides if has_commit(primary, side)]
+    merged = merged_of(ws, repo) if known else None
+    if merged is None:
+        return []
+    ref = merged.ref
+    held = commit_times(primary, *known, "--not", ref)
+    pulls: list[provider.Details] = []
+    taken: list[provider.Details] = []
+    while held:
+        # A PR's head may hold older commits than the sides do, so read again from the oldest.
+        pulls = [
+            pull
+            for pull in merged.pulls(primary, min(held.values()))
+            if pull.merge_commit_sha not in ("", pull.sha)
+        ]
+        new = [pull for pull in pulls if pull.merge_commit_sha in held and pull not in taken]
+        if not new:
+            break
+        fetch_heads(primary, repo, new)
+        held |= commit_times(primary, *(pull.sha for pull in new), "--not", ref)
+        taken += new
+    found: list[tuple[provider.Details, str]] = []
+    left, fresh = pulls, known
+    # After a squash of a feature, only its PR's head holds the commits of the PRs merged into it.
+    while fresh:
+        parents = single_parents(primary, [pull.merge_commit_sha for pull in left], fresh)
+        new = [pull for pull in left if pull.merge_commit_sha in parents]
+        fetch_heads(primary, repo, new)
+        found += [(pull, parents[pull.merge_commit_sha]) for pull in new]
+        left = [pull for pull in left if pull not in new]
+        fresh = [pull.sha for pull in new]
+    past = commits_past(primary, [(pull.merge_commit_sha, pull.sha) for pull, _ in found], ref)
+    return [
+        Graft(pull.merge_commit_sha, [parent, pull.sha], pull)
+        for pull, parent in found
+        if held.keys() & {pull.merge_commit_sha, *past[pull.sha]}
+    ]
 
 
 NEW_BRANCH = (
@@ -2148,18 +2199,91 @@ NEW_BRANCH = (
 )
 
 
+def oldest_own(primary: Path, tip: str, ref: str) -> int | None:
+    """The time of the oldest commit of tip that a merged PR of its branch may have brought;
+    None where tip is a commit of ref's own line, so that no PR brought one."""
+    own = commit_times(primary, "--first-parent", ref)
+    line = commit_times(primary, "--first-parent", tip)
+    lacked = git("rev-list", "--count", "--first-parent", ref, "--not", tip, cwd=primary)
+    # ref's newest own commit that tip holds: a PR merged later brought none of its history.
+    fork = list(own)[int(lacked) :][:1]
+    past = commit_times(primary, tip, *(["--not", *fork] if fork else []))
+    times = [time for commit, time in {**line, **past}.items() if commit not in own]
+    return min(times, default=None)
+
+
+def landing(primary: Path, commit: str, ref: str) -> str:
+    """The commit of ref's first-parent line that brought commit, one of ref's, into ref."""
+    line, later = (
+        git("rev-list", option, f"{commit}..{ref}", cwd=primary).split()
+        for option in ("--first-parent", "--ancestry-path")
+    )
+    held = set(later)
+    found = [entry for entry in line if entry in held]
+    on_line = not found or git("rev-parse", f"{found[-1]}^1", cwd=primary) == commit
+    return commit if on_line else found[-1]
+
+
+def reached(
+    primary: Path, repo: str, ref: str, pull: provider.Details, pulls: Sequence[provider.Details]
+) -> str | None:
+    """The landing of pull's merge in ref, itself or through the merge of its base's PR,
+    one of pulls, any number of merges away; None where ref lacks it."""
+    if is_ancestor(primary, pull.merge_commit_sha, ref):
+        return landing(primary, pull.merge_commit_sha, ref)
+    takers = [taker for taker in pulls if taker.head == pull.base and not taker.fork]
+    fetch_heads(primary, repo, takers)
+    for taker in takers:
+        if is_ancestor(primary, pull.merge_commit_sha, taker.sha):
+            if found := reached(primary, repo, ref, taker, pulls):
+                return found
+    return None
+
+
+def holds_brought(primary: Path, tip: str, pull: provider.Details, landed: str) -> bool:
+    """Whether tip holds a commit that pull brought to the default branch, in the commit landed.
+    Where tip holds the merge too, any new branch does, so only its first-parent line counts."""
+    merge = pull.merge_commit_sha
+    before = (f"{merge}^1", f"{landed}^1")
+    brought = git("rev-list", pull.sha, "--not", *before, cwd=primary).split()
+    if is_ancestor(primary, merge, tip):
+        return not commit_times(primary, "--first-parent", tip).keys().isdisjoint(brought)
+    return set(brought) != set(git("rev-list", *brought, "--not", tip, cwd=primary).split())
+
+
+def ending_pull(ws: layout.Workspace, repo: str, branch: str, tip: str) -> provider.Details | None:
+    """The merged PR of branch that ended it: tip, its head, holds commits
+    that the PR brought to the default branch. The primary then holds the PR's head.
+    None for a branch that goes on. Raises HostError and Failure."""
+    primary, merged = layout.path(ws, repo), merged_of(ws, repo)
+    if merged is None or not has_commit(primary, tip):
+        return None
+    oldest = oldest_own(primary, tip, merged.ref)
+    if oldest is None:
+        return None
+    pulls = merged.pulls(primary, oldest)
+    for pull in pulls:
+        # A push of the PR's own head is its merge: every branch cut from it holds that commit.
+        if pull.head != branch or pull.fork or pull.merge_commit_sha in ("", pull.sha):
+            continue
+        if landed := reached(primary, repo, merged.ref, pull, pulls):
+            fetch_heads(primary, repo, [pull])
+            if holds_brought(primary, tip, pull, landed):
+                return pull
+    return None
+
+
+def ended_reason(branch: str, pull: provider.Details, fix: str = NEW_BRANCH) -> str:
+    return f"{branch} holds the commits of {pull.reference}, its merged PR; {fix}"
+
+
 def finished(
     ws: layout.Workspace, repo: str, branch: str, tip: str, fix: str = NEW_BRANCH
 ) -> str | None:
-    """Why branch takes no merge and goes into none, with fix: its PR was squash-merged,
-    and tip, its head, holds commits of that PR past the default branch.
+    """Why branch, at tip, takes no merge and goes into none, with fix (ending_pull);
     None for a branch that goes on. Raises HostError and Failure."""
-    default = default_branch("origin", cwd=layout.path(ws, repo))
-    for squash in counted_squashes(ws, repo, tip, f"refs/remotes/origin/{default}"):
-        pull = squash.pull
-        if pull.head == branch and not pull.fork:
-            return f"{branch} holds the commits of {pull.reference}, its squash-merged PR; {fix}"
-    return None
+    pull = ending_pull(ws, repo, branch, tip)
+    return ended_reason(branch, pull, fix) if pull else None
 
 
 def lasting_base(ws: layout.Workspace, repo: str, name: str, ref: str) -> tuple[str, str]:
@@ -2169,30 +2293,33 @@ def lasting_base(ws: layout.Workspace, repo: str, name: str, ref: str) -> tuple[
 
 
 @contextlib.contextmanager
-def replacing(primary: Path, squashes: list[Squash]) -> Generator[dict[str, str]]:
-    """The variables under which git reads each of squashes (counted_squashes) as a merge commit,
-    for the span of the block; none for no squashes.
+def replacing(primary: Path, known: list[Graft]) -> Generator[dict[str, str]]:
+    """The variables under which git reads each of known (grafts) as a merge commit,
+    for the span of the block; none for no grafts.
     The replacement refs sit in a folder of this process, gone with the block;
     the next block drops those a killed process left."""
-    if not squashes:
+    if not known:
         yield {}
         return
-    for name in replacement_refs(primary, SQUASHED):
-        pid = int(name.removeprefix(SQUASHED).split("-")[0])
+    for name in replacement_refs(primary, GRAFTS):
+        pid = int(name.removeprefix(GRAFTS).split("-")[0])
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             git("update-ref", "-d", name, cwd=primary)
         except PermissionError:
             pass
-    folder = f"{SQUASHED}{os.getpid()}-{next(REPLACINGS)}/"
+    folder = f"{GRAFTS}{os.getpid()}-{next(REPLACINGS)}/"
     env = {"GIT_REPLACE_REF_BASE": folder}
     try:
-        for squash in squashes:
-            args = ["--graft", squash.commit, *squash.parents]
-            shown("replace", "-f", *args, cwd=primary, echo=False, env=env)
-        first = squashes[0].commit
-        if len(git("rev-list", "--parents", "-n", "1", first, cwd=primary, env=env).split()) != 3:
+        parents: dict[str, list[str]] = {}
+        for graft in known:
+            # Two PRs may share one merge commit: it takes both heads.
+            parents.setdefault(graft.commit, graft.parents[:1]).extend(graft.parents[1:])
+        for commit, named in parents.items():
+            shown("replace", "-f", "--graft", commit, *named, cwd=primary, echo=False, env=env)
+        first = known[0].commit
+        if len(git("rev-list", "--parents", "-n", "1", first, cwd=primary, env=env).split()) < 3:
             raise Failure(
                 f"git reads no replacement in {primary}; unset GIT_NO_REPLACE_OBJECTS and "
                 "core.useReplaceRefs"
@@ -2209,25 +2336,35 @@ def replacement_refs(primary: Path, folder: str) -> list[str]:
 
 def stale(ws: layout.Workspace, repo: str, pull: provider.Details) -> bool:
     """Whether the base the host records for pull is stale (git.stale_base),
-    a squash-merged PR's commits counting as merged. Raises HostError and Failure."""
+    a merged PR's commits counting as merged. Raises HostError and Failure."""
     primary = layout.path(ws, repo)
     sides = (pull.sha, f"refs/remotes/origin/{pull.base}", pull.base_sha)
-    with replacing(primary, counted_squashes(ws, repo, *sides)) as env:
+    with replacing(primary, grafts(ws, repo, *sides)) as env:
         return stale_base(primary, pull.sha, pull.base, pull.base_sha, env=env)
 
 
-def lacked_squashes(ws: layout.Workspace, repo: str, pull: provider.Details) -> list[str]:
-    """The squash commits the base of pull holds and its head lacks,
-    each of a PR whose commits the head holds. None where the primary lacks the head or base.
+def lacked_grafts(ws: layout.Workspace, repo: str, pull: provider.Details) -> list[str]:
+    """The grafted commits the base of pull holds and its head lacks,
+    each of a PR that brought the base a commit the head holds.
+    None where the primary lacks the head or base.
     Raises HostError and Failure."""
     primary, base = layout.path(ws, repo), f"refs/remotes/origin/{pull.base}"
     if not (has_commit(primary, pull.sha) and has_ref(primary, base)):
         return []
-    return [
-        squash
-        for squash, _, shared, _ in counted_squashes(ws, repo, pull.sha, base)
-        if is_ancestor(primary, squash, base)
-        and not is_ancestor(primary, squash, pull.sha)
-        # A shared commit the head holds.
-        and shared - set(git("rev-list", *shared, "--not", pull.sha, cwd=primary).split())
+    known = grafts(ws, repo, pull.sha, base)
+    lacked = [
+        graft
+        for graft in known
+        if is_ancestor(primary, graft.commit, base)
+        and not is_ancestor(primary, graft.commit, pull.sha)
     ]
+    if not lacked:
+        return []
+    # Read as merges, so that no PR counts as bringing what an earlier one brought.
+    with replacing(primary, known) as env:
+
+        def brought(graft: Graft, *others: str) -> str:
+            parent, head = graft.parents
+            return git("rev-list", head, "--not", parent, *others, cwd=primary, env=env)
+
+        return [graft.commit for graft in lacked if brought(graft) != brought(graft, pull.sha)]

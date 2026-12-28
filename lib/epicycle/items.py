@@ -731,7 +731,7 @@ def conflict_gates(
 ) -> list[str]:
     """A gate for pull's conflict with its base, which the host judged or git finds in text;
     without one, for a draft, a gate for each ready PR it conflicts with in text
-    as epc feature merge merges them, past squashed parents,
+    as epc feature merge merges them, past merged parents,
     a PR based on its branch aside.
     A ready PR takes none of the latter: of two that conflict, the one marked first stays ready.
     A commit the primary lacks conflicts with nothing."""
@@ -748,8 +748,8 @@ def conflict_gates(
     def beside(other: provider.Details) -> str:
         if held is None or primary is None:
             return ""
-        squashes = worktree.counted_squashes(*held, pull.sha, other.sha)
-        with worktree.replacing(primary, squashes) as env:
+        known = worktree.grafts(*held, pull.sha, other.sha)
+        with worktree.replacing(primary, known) as env:
             return paths(other.sha, env)
 
     found = paths(f"refs/remotes/origin/{pull.base}")
@@ -786,7 +786,7 @@ def holders(
     primary = layout.path(ws, repo)
     default = session.default_branch(pull.repo)
     sides = [pull.sha, *(other.sha for other in others), f"refs/remotes/origin/{default}"]
-    squashes = worktree.counted_squashes(ws, repo, *sides)
+    known = worktree.grafts(ws, repo, *sides)
 
     def commits(found: provider.Details, own: bool = False) -> set[str]:
         if not has_commit(primary, found.sha):
@@ -813,7 +813,7 @@ def holders(
             return False
         return pull.number > other.number or not holds(other, pull)
 
-    with worktree.replacing(primary, squashes) as env:
+    with worktree.replacing(primary, known) as env:
         return [other for other in others if waits_for(other)]
 
 

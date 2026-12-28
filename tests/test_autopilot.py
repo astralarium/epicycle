@@ -27,6 +27,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
+from hoststub import land  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
 from test_bootstrap import INSTALLED  # noqa: E402
 from test_epicycle import release_epc  # noqa: E402
@@ -1216,12 +1217,22 @@ class WaitingCase(PilotCase):
     def draft(self, number: int = 15) -> bool:
         return self.host.pulls[REPO][number]["draft"]
 
-    def merge_first(self) -> None:
+    def land_first(self, method: str, then: str = "") -> None:
+        """Merges feat/a into origin's main as PR 13, by method (hoststub.land),
+        then pushes a commit of the shell command then."""
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
         git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
-        git("merge", "-q", "--no-ff", "-m", "Merge", "origin/feat/a", cwd=scratch)
+        landed = land(git, scratch, "origin/feat/a", method, "feat: a (#13)")
+        git("push", "-q", "origin", "origin/feat/a:refs/pull/13/head", cwd=scratch)
+        if then:
+            subprocess.run(then, shell=True, cwd=scratch, check=True)
+            git("add", "-A", cwd=scratch)
+            git("commit", "-qm", "chore: move", cwd=scratch)
         git("push", "-q", "origin", "main", cwd=scratch)
-        self.host.edit(REPO, 13, merged=True)
+        self.host.edit(REPO, 13, "2999-01-01T00:00:00Z", merged=True, merge_commit_sha=landed)
+
+    def merge_first(self) -> None:
+        self.land_first("merge")
 
 
 class WaitingTest(WaitingCase):
@@ -1457,24 +1468,12 @@ class WaitingTest(WaitingCase):
             self.assertNotIn(ready, self.commands())
 
 
-class SquashedParentTest(WaitingCase):
-    """WaitingCase's two PRs, feat/a's squash-merged."""
+class MergedParentTest(WaitingCase):
+    """WaitingCase's two PRs, feat/a's merged."""
 
-    def squash_first(self, then: str = "") -> None:
-        """Squash-merges feat/a into origin's main as PR 13,
-        then pushes a commit of the shell command then."""
-        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
-        git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
-        git("merge", "-q", "--squash", "origin/feat/a", cwd=scratch)
-        git("commit", "-qm", "feat: a (#13)", cwd=scratch)
-        squash = git("rev-parse", "HEAD", cwd=scratch)
-        git("push", "-q", "origin", "origin/feat/a:refs/pull/13/head", cwd=scratch)
-        if then:
-            subprocess.run(then, shell=True, cwd=scratch, check=True)
-            git("add", "-A", cwd=scratch)
-            git("commit", "-qm", "chore: move", cwd=scratch)
-        git("push", "-q", "origin", "main", cwd=scratch)
-        self.host.edit(REPO, 13, "2999-01-01T00:00:00Z", merged=True, merge_commit_sha=squash)
+    def squash_first(self, then: str = "", method: str = "squash") -> None:
+        """land_first, by a squash unless method names another."""
+        self.land_first(method, then)
         # The host closes the issue the PR's description closes.
         self.host.edit(REPO, 12, state="closed")
 
@@ -1589,10 +1588,10 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", "15")
         self.assertFalse(self.draft())
 
-    def reused(self, then: str = "git revert --no-commit HEAD") -> None:
-        """feat/a squash-merged as PR 13, then its new draft PR 19 with a commit more."""
+    def reused(self, then: str = "git revert --no-commit HEAD", method: str = "squash") -> None:
+        """feat/a merged as PR 13, then its new draft PR 19 with a commit more."""
         checkout, _ = self.make("feat/a", 12, pull=13)
-        self.squash_first(then)
+        self.squash_first(then, method)
         self.host.edit(REPO, 12, state="open")
         self.commit(checkout, "feat: a again", name="again.txt")
         git("push", "-q", "origin", "feat/a", cwd=checkout)
@@ -1622,11 +1621,15 @@ class SquashedParentTest(WaitingCase):
         self.epc("pr", "ready", str(number))
         self.assertFalse(self.draft(number))
 
-    def test_epc_pr_ready_refuses_a_pr_whose_head_or_base_is_a_squash_merged_branch(self) -> None:
-        for name, then in (("squash-merged", ""), ("reverted", "git revert --no-commit HEAD")):
-            with self.subTest(name):
+    def test_epc_pr_ready_refuses_a_pr_whose_head_or_base_is_a_merged_branch(self) -> None:
+        for method, then in (
+            ("squash", ""),
+            ("squash", "git revert --no-commit HEAD"),
+            ("merge", ""),
+        ):
+            with self.subTest(method, then=then):
                 self.setUp()
-                self.reused(then)
+                self.reused(then, method)
                 self.make("feat/c", 16, pull=17)
                 self.on_reused()
                 for number, fix in (

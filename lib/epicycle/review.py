@@ -678,27 +678,48 @@ def fetch_head(primary: Path, pull: provider.Details) -> None:
             )
 
 
+def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
+    """The first commit that the merge of pull put on the default branch, last being its last.
+    A rebase keeps the author, the author date and the subject of each commit of pull."""
+    if len(git("rev-list", "--no-walk", "--parents", last, cwd=primary).split()) > 2:
+        return last
+    if not has_commit(primary, pull.sha):
+        raise worktree.Unread(
+            f"origin gave no head {short(pull.sha)} of {pull.reference}, a merged PR"
+        )
+
+    def commits(*args: str) -> list[tuple[str, str]]:
+        form = "--format=%H %an <%ae> %at %s"
+        log = git("log", "--no-show-signature", form, *args, cwd=primary)
+        rows = [row.partition(" ") for row in log.split("\n") if row]
+        return [(sha, kept) for sha, _, kept in rows]
+
+    own = {kept for _, kept in commits(pull.sha, "--not", last)}
+    first = last
+    for sha, kept in commits("--first-parent", last, "--not", pull.sha):
+        if kept not in own:
+            break
+        first = sha
+    return first
+
+
 def landings(
     ws: layout.Workspace, session: provider.Session, pull: provider.Details, name: str, ref: str
 ) -> list[str]:
     """The commits on the first-parent line of ref, the default branch name, that brought pull:
-    its merge, else those of the PRs whose head holds it, any number of merges away."""
+    its merge, the first commit of its rebase,
+    else those of the PRs whose head holds it, any number of merges away."""
     primary = layout.path(ws, repo_of(ws, pull.repo))
     out, chain = [], [pull]
     for one in chain:
+        fetch_head(primary, one)
         commits = {commit for commit in (one.merge_commit_sha, one.sha) if commit}
         landed = [commit for commit in commits if is_ancestor(primary, commit, ref)]
         for commit in landed:
-            line, later = (
-                git("rev-list", option, f"{commit}..{ref}", cwd=primary).split()
-                for option in ("--first-parent", "--ancestry-path")
-            )
-            found = [entry for entry in line if entry in later]
-            on_line = not found or rev(primary, f"{found[-1]}^1") == commit
-            out.append(commit if on_line else found[-1])
+            found = worktree.landing(primary, commit, ref)
+            out.append(first_landed(primary, one, commit) if found == commit else found)
         if landed or one.base == name:
             continue
-        fetch_head(primary, one)
         for taker in session.head_pulls(pull.repo, one.base, "closed"):
             if taker.state == "merged" and taker.key not in [seen.key for seen in chain]:
                 fetch_head(primary, taker)
@@ -920,7 +941,7 @@ def record(
             if refusal:
                 raise Failure(refusal)
             return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
-    except provider.HostError as error:
+    except (provider.HostError, worktree.Unread) as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
 
 
@@ -1299,7 +1320,7 @@ def view(
             lines = opening(kind_of(ws, review, records)) + held
         else:
             lines = item_view(ws, named[0], cwd)
-    except provider.HostError as error:
+    except (provider.HostError, worktree.Unread) as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
     print("\n".join(lines), file=out)
     return 0
@@ -1588,14 +1609,14 @@ def unreviewed(
     """The Gap of each first-parent commit of start..the head of pull,
     except the commit of a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes.
-    git reads the commits of a squash-merged PR as start's where start holds the squash."""
+    git reads the commits of a merged PR as start's where start holds its graft."""
     try:
         base = [worktree.base_of(primary, pull.repo, pull.base)[1]]
     except WorkspaceRefusal:
         base = []
     repo = repo_of(ws, pull.repo)
-    squashes = worktree.counted_squashes(ws, repo, pull.sha, start, *base)
-    with worktree.replacing(primary, squashes) as env:
+    known = worktree.grafts(ws, repo, pull.sha, start, *base)
+    with worktree.replacing(primary, known) as env:
         outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
         past = ("--reverse", "--first-parent", f"{start}..{pull.sha}")
         log = tracking.task_log(primary, repo, *past, env=env)
@@ -1623,8 +1644,8 @@ def replayed(
     parents: Sequence[str],
 ) -> bool:
     """Whether the merge commit holds what epc feature merge makes of its parents, cleanly."""
-    squashes = worktree.counted_squashes(ws, repo_of(ws, pull.repo), *parents)
-    with worktree.replacing(primary, squashes) as env:
+    known = worktree.grafts(ws, repo_of(ws, pull.repo), *parents)
+    with worktree.replacing(primary, known) as env:
         return clean_merge(primary, commit, parents, env)
 
 
@@ -1701,10 +1722,8 @@ def breaking_commits(
             named.append(commit)
     found = []
     for commit in dict.fromkeys(named):
-        message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
-        lines = commit_message.message_lines(message)
-        header = lines[0] if lines else ""
-        if commit_message.breaking(lines)[0]:
+        header = git("log", "-1", "--no-show-signature", "--format=%s", commit, cwd=primary).strip()
+        if commit_message.marks_breaking(header):
             found.append(f"{short(commit)} `{header}`")
     return found
 
@@ -1735,20 +1754,17 @@ def message_gates(
 ) -> list[str]:
     """Why pull's title, with ` (#<n>)`, is no commit header,
     its title or description closes an issue by words outside a Closes line,
-    or a breaking pull lacks its `!` or its `BREAKING CHANGE:` text; each names the edit.
-    A commit, the title or the description makes pull breaking.
+    or its title lacks the `!` of a breaking commit; each names the edit.
     None for a head without epicycle.json, whose repo's titles are its own."""
     if not head_uses_kit(primary, pull):
         return []
-    header = pull.message[0]
-    breaking, texts = commit_message.breaking(pull.message)
-    errors = [e for e in commit_message.check(header) if e != commit_message.NEEDS_FOOTER]
+    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
     edit = f"run `epc pr edit {item} --title"
     title = f"{edit} <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
     out = []
-    if errors:
-        out.append(f"the squash commit's title `{header}`: {', '.join(errors)}: {title}")
+    if errors := commit_message.check(header):
+        out.append(style.escaped(f"the title `{header}`: {', '.join(errors)}: {title}"))
     held_lines = body.lines_of(pull.body)[0]
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
@@ -1761,15 +1777,8 @@ def message_gates(
             out.append(
                 f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
             )
-    # A header that fails the strict form holds its `!` all the same.
-    held = commit_message.LOOSE_HEADER.fullmatch(header)
-    titled = bool(held and held["breaking"])
     found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if (breaking or titled or found) and not texts:
-        out.append(f"the description: {commit_message.NEEDS_FOOTER}: {description}")
-    if breaking:
-        found.append("the description's `BREAKING CHANGE:` line")
-    if found and not titled:
+    if found and not commit_message.marks_breaking(header):
         out.append(
             f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
         )
@@ -1856,10 +1865,10 @@ def ready_gates(
             else f"on no head of {pull.head}"
         )
         held.append(f"check.pr passed {passed}: run `epc feature check {shlex.quote(pull.head)}`")
-    if lacked := worktree.lacked_squashes(ws, repo, pull):
+    if lacked := worktree.lacked_grafts(ws, repo, pull):
         held.append(
-            f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, the squash commit "
-            f"of a PR whose commits it holds: run {items.merge_command(pull, cwd)}"
+            f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, which merged "
+            f"a PR whose commits it holds: run {items.merge_command(pull, cwd)}"
         )
     if issue is None:
         return held
