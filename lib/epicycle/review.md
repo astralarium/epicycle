@@ -57,7 +57,6 @@ Defects:
 - a task that needs files outside its list, or work a later task holds;
 - a `!` missing from a change that breaks an interface, or set on one that breaks none,
   as `AGENTS.md` defines `!`;
-- a foundational change without its release mark, where `AGENTS.md` names the project's releases;
 - a task that uses another task's work which its Waits for line leaves out;
 - a Base in another repo;
 - an order that builds a feature before work it uses;
