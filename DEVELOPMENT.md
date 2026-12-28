@@ -15,7 +15,7 @@ The kit runs on git 2.54 or later and Python 3.11 or later;
 with the agents' app configured, also `openssl`, which signs the app's tokens.
 `./check` needs `openssl` too, and the lint's tools below.
 Git 2.54 is the oldest git the kit supports.
-Python 3.11 is the first whose standard library reads TOML.
+Python 3.11 is the oldest that still gets security fixes: 3.10's support ended in October 2026.
 Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
 (`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
@@ -85,7 +85,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 | Path | Holds |
 | -- | -- |
-| `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
+| `skills/`, `agents/` | skills and subagents; the workspace links them all |
 | `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `verify`, `workspace` |
 | `bin/` | `epc` |
 | `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints |
@@ -102,7 +102,7 @@ The user decides which repos the workspace holds, and each repo's own setup is i
 The workspace links each repo's skills and agents.
 `.epicycle/kit/` is the workspace's own copy of the kit's skills, agents, `core` block and `lib/`,
 and its file `release` names the release.
-The harness's links, the Codex agents, the import of `core` and the `gh` shim lead there.
+The harness's links, the import of `core` and the `gh` shim lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
@@ -170,7 +170,7 @@ and, in a task worktree, a missing config:
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 
 Each block names the project sections that follow it.
 
@@ -299,16 +299,14 @@ git runs them after the kit's.
 The user's override `git push --no-verify` skips them all, and with them the Git LFS upload.
 
 The agent guard, `epc guard`,
-runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex:
-approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
+runs from the workspace's `.claude/settings.json`.
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run;
 its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
-A session is an agent's where `EPICYCLE_AGENT`, Claude Code's `CLAUDECODE`,
-or Codex's `CODEX_SESSION_ID` or `CODEX_THREAD_ID` is set,
+A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDECODE` is set,
 whether or not its start hook ran.
 There the commands only the user runs refuse,
 `epc` takes the user's token from `gh`, not from `GH_TOKEN`,

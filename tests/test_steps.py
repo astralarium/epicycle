@@ -531,6 +531,24 @@ class AppStepTest(StepsCase):
         self.host.edit("owner/repo", 12, state="closed")
         self.assertEqual(self.next(), [])
 
+    def test_epc_next_names_no_retitle_of_a_well_titled_issue_nor_of_anothers(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.make("feat/x", 12, owner=NAME)
+        self.start_task(12, "feat/x")
+        path = "/repos/owner/repo/issues"
+        listing = self.host.answers[path]
+        self.host.answers[path] = lambda params: [
+            issue for issue in listing(params) if issue["number"] != 12
+        ]
+        self.assertEqual(self.next(), [])
+        self.host.edit("owner/repo", 12, title="A feature")
+        (line,) = self.next()
+        self.assertIn("gh issue edit 12 ", line)
+        text = self.host.issues["owner/repo"][12]["body"]
+        self.host.edit("owner/repo", 12, body=text.replace(NAME, "agents[bot]/33333333"))
+        self.assertEqual(self.next(), [])
+
     def test_epc_next_names_the_two_issues_of_a_branch_without_a_pr_unless_one_is_anothers(
         self,
     ) -> None:
@@ -1688,6 +1706,18 @@ class WorkUnderWayTest(StepsCase):
         self.assertEqual((run.returncode, self.commands(lines)), (1, ["epc sync"]))
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("run `epc next` again", run.stderr)
+
+
+class UntitledStepTest(StepsCase):
+    def test_epc_next_names_the_retitle_of_a_started_features_issue_that_lost_its_form(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        self.start_task(12, "feat/x")
+        self.host.edit("owner/repo", 12, title="A feature")
+        self.assertIn(
+            "gh issue edit 12 -R owner/repo --title '`feat/x`: <summary>'", self.commands()
+        )
 
 
 class RefusalTest(StepsCase):
