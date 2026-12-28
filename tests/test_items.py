@@ -16,6 +16,7 @@ import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -1943,6 +1944,41 @@ class ReadyTest(WriteCase):
         self.host.edit(REPO, 108, body=done)
         self.ready("8")
 
+    def test_epc_pr_ready_refuses_a_pr_waiting_for_another_repos_open_issue_until_it_closes(
+        self,
+    ) -> None:
+        self.workspace("repo", "second")
+        other = "owner/second"
+        self.host.permission(other, "alice", "write")
+        self.host.issue(other, 5, "alice", title="`feat/two`: a feature")
+        section = f"## `#108.1` One\n\n- **Waits for**: {other}#5.1"
+        body = f"## Tasks\n\n- [x] `#108.1` One: {self.sha[:12]}\n\n{section}\n"
+        self.pull(8, draft=True, issue={"body": body})
+
+        def refused(said: str) -> None:
+            run = self.ready(f"{REPO}#8", ok=False)
+            self.assertIn(said, run.stderr)
+            self.assertIn(f"epc pr ready '{REPO}#8'", run.stderr)
+            self.assertTrue(self.draft())
+            self.assertEqual(self.host.writes, [])
+
+        refused(f"{other}#5 is open")
+        self.host.deny(f"/repos/{other}/issues/5", 500)
+        refused(f"/repos/{other}/issues/5")
+        self.host.deny(f"/repos/{other}/issues/5", 404)
+        refused("epc issue edit owner/repo#108")
+        self.host.deny(f"/repos/{other}/issues/5", None)
+        back = (
+            f"## Tasks\n\n- [ ] `#5.1` T: Planned\n\n## `#5.1` T\n\n- **Waits for**: {REPO}#108.1"
+        )
+        self.host.edit(other, 5, body=back)
+        run = self.ready(f"{REPO}#8")
+        self.assertIn(f"merges together with {other}#5", run.stdout)
+        self.assertFalse(self.draft())
+        self.host.edit(REPO, 8, draft=True)
+        self.host.edit(other, 5, body="", state="closed")
+        self.assertNotIn(other, self.ready(f"{REPO}#8").stdout)
+
     def test_epc_pr_ready_marks_ready_a_pr_whose_check_is_pending_naming_the_job(self) -> None:
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
@@ -3343,7 +3379,7 @@ class ReadyRecordsTest(ReviewCase):
             session = provider.session_of(provider.PROVIDERS[0], self.ws)
             self.host.end_tasks(REPO, 12)
             issues = tracking.Issues(session, [REPO])
-            gates, _, _ = items.held(issues, session.details(REPO, 13), self.ws)
+            gates, *_ = items.held(issues, session.details(REPO, 13), self.ws)
         stderr = self.ready_refused()
         with self.subTest("the refusal holds the gates items.held names and no other"):
             self.assertEqual(len(gates), 2, gates)
@@ -3804,6 +3840,156 @@ class GateTest(unittest.TestCase):
             head = git("rev-parse", "HEAD", cwd=scratch)
             with self.assertRaisesRegex(items.Failure, r"^git merge-tree --write-tree .*: [^\n]+$"):
                 review.clean_merge(Path(scratch), head, [head, "f" * 40])
+
+
+class FeatureWaitsTest(unittest.TestCase):
+    """items.feature_waits of the issue a#1, over issues given as {reference: (state, tasks)},
+    a task as (whether cancelled, the entries it waits for).
+    A state that is a number is the status the host refuses the read with."""
+
+    def judged(self, issues: dict[str, Any]) -> tuple[list[list[str]], list[str], list[str]]:
+        """(the issues and commands each gate names, those that merge together, those read)."""
+        found = {}
+        for reference, (state, waits) in issues.items():
+            repo, number = reference.split("#")
+            lines, sections = [], []
+            for k, (cancelled, entries) in enumerate(waits, 1):
+                name = f"`#{number}.{k}`"
+                lines.append(
+                    f"- ~~{name} T~~: Cancelled: x" if cancelled else f"- [ ] {name} T: Planned"
+                )
+                sections.append(f"## {name} T\n\n- **Waits for**: {entries}")
+            found[f"o/{repo}", int(number)] = SimpleNamespace(
+                repo=f"o/{repo}",
+                number=int(number),
+                reference=f"o/{reference}",
+                state=state,
+                body="\n\n".join(["## Tasks", "\n".join(lines), *sections]),
+            )
+        read = []
+
+        def details(repo: str, number: int) -> SimpleNamespace:
+            read.append(f"{repo}#{number}")
+            issue = found[repo, number]
+            if isinstance(issue.state, int):
+                raise provider.HostError(f"{issue.state} from {repo}#{number}", issue.state)
+            return issue
+
+        session: Any = SimpleNamespace(details=details)
+        issue: Any = found["o/a", 1]
+        gates, together = items.feature_waits(session, issue)
+        named = [re.findall(r"epc issue edit(?: o/\w+#\d+)?|o/\w+#\d+", gate) for gate in gates]
+        return (
+            [list(dict.fromkeys(names)) for names in named],
+            [other.reference for other in together],
+            read,
+        )
+
+    def test_an_issue_of_another_repo_is_a_gate_unless_the_two_alone_wait_for_each_other(
+        self,
+    ) -> None:
+        on_b = ("open", [(False, "o/b#2.1")])
+        on_a = ("open", [(False, "o/a#1.1")])
+        on_c = ("open", [(False, "o/c#3.1")])
+        back_and_c = ("open", [(False, "o/a#1.1, o/c#3.1")])
+        held_by_b, held_by_c = ["o/b#2", "o/a#1"], ["o/c#3", "o/b#2"]
+        circle = [["o/a#1", "o/b#2", "o/c#3", "epc issue edit"]]
+        unread_by_a = [["o/b#2", "epc issue edit o/a#1"]]
+        unread_by_b = [["o/c#3", "epc issue edit o/b#2"]]
+        for case, issues, gates, together in (
+            ("open", {"a#1": on_b, "b#2": ("open", [])}, [held_by_b], []),
+            ("closed", {"a#1": on_b, "b#2": ("closed", [])}, [], []),
+            ("the two wait for each other", {"a#1": on_b, "b#2": on_a}, [], ["o/b#2"]),
+            (
+                "the wait back in another letter case",
+                {"a#1": on_b, "b#2": ("open", [(False, "O/A#1.1")])},
+                [],
+                ["o/b#2"],
+            ),
+            (
+                "the wait back cancelled",
+                {"a#1": on_b, "b#2": ("open", [(True, "o/a#1.1")])},
+                [held_by_b],
+                [],
+            ),
+            (
+                "the other of the two waits for a third",
+                {"a#1": on_b, "b#2": back_and_c, "c#3": ("open", [])},
+                [held_by_c],
+                ["o/b#2"],
+            ),
+            (
+                "the third is closed",
+                {"a#1": on_b, "b#2": back_and_c, "c#3": ("closed", [])},
+                [],
+                ["o/b#2"],
+            ),
+            (
+                "a circle of three",
+                {"a#1": on_b, "b#2": on_c, "c#3": on_a},
+                circle,
+                [],
+            ),
+            (
+                "a circle through the other of the two",
+                {"a#1": on_b, "b#2": back_and_c, "c#3": on_a},
+                circle,
+                [],
+            ),
+            (
+                "two that wait back",
+                {
+                    "a#1": ("open", [(False, "o/b#2.1, o/c#3.1")]),
+                    "b#2": on_a,
+                    "c#3": on_a,
+                },
+                circle,
+                [],
+            ),
+            (
+                "a circle through a wait inside a repo",
+                {"a#1": on_b, "b#2": ("open", [(False, "#4.1")]), "b#4": on_a},
+                [["o/a#1", "o/b#2", "o/b#4", "epc issue edit"]],
+                [],
+            ),
+            (
+                "a closed issue inside the circle",
+                {"a#1": on_b, "b#2": on_c, "c#3": ("closed", [(False, "o/a#1.1")])},
+                [held_by_b],
+                [],
+            ),
+            (
+                "a circle that leaves this feature out",
+                {"a#1": on_b, "b#2": on_c, "c#3": on_b},
+                [held_by_b],
+                [],
+            ),
+            ("refused for good", {"a#1": on_b, "b#2": (404, [])}, unread_by_a, []),
+            ("a repo without a token", {"a#1": on_b, "b#2": (200, [])}, unread_by_a, []),
+            (
+                "the other of the two waits for an unreadable issue",
+                {"a#1": on_b, "b#2": back_and_c, "c#3": (403, [])},
+                unread_by_b,
+                ["o/b#2"],
+            ),
+        ):
+            with self.subTest(case):
+                got_gates, got_together, read = self.judged(issues)
+                self.assertEqual((got_gates, got_together), (gates, together))
+                self.assertEqual(len(read), len(set(read)))
+
+    def test_a_failure_that_a_rerun_can_clear_is_raised(self) -> None:
+        for status in (401, 429, 500):
+            with self.subTest(status), self.assertRaises(provider.HostError):
+                self.judged({"a#1": ("open", [(False, "o/b#2.1")]), "b#2": (status, [])})
+
+    def test_a_cancelled_tasks_wait_and_a_wait_inside_the_repo_read_nothing(self) -> None:
+        for case, waits in (
+            ("cancelled", [(True, "o/b#2.1")]),
+            ("inside the repo", [(False, "#2.1, o/a#3.1, #1.1")]),
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.judged({"a#1": ("open", waits)}), ([], [], []))
 
 
 class NeedsBodyTest(unittest.TestCase):

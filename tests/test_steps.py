@@ -693,6 +693,22 @@ class DraftStepTest(StepsCase):
         self.assertEqual(self.commands(lines), ["epc pr draft 13"])
         self.assertIn("checks failed", lines[0])
 
+    def test_epc_next_drafts_a_ready_pr_once_another_repos_awaited_feature_is_open_again(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.host.issue("owner/second", 5, "alice", title="`feat/two`: a feature", state="closed")
+        text = self.host.issues["owner/repo"][12]["body"]
+        section = "## `#12.1` First\n\n- **Waits for**: owner/second#5.1"
+        self.host.edit("owner/repo", 12, body=f"{text}\n\n{section}")
+        self.assertEqual(self.commands(), [])
+        self.host.edit("owner/second", 5, state="open")
+        lines = self.next()
+        self.assertEqual(self.commands(lines), ["epc pr draft 13"])
+        self.assertIn("owner/second#5", lines[0])
+        self.epc("pr", "draft", "13")
+        self.assertEqual(self.commands(), [])
+
     def test_epc_next_names_no_epc_pr_draft_for_a_pr_merged_since_the_list_of_open_prs(
         self,
     ) -> None:

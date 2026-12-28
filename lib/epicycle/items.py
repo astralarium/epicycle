@@ -873,15 +873,95 @@ def unfinished(text: str, repo: str) -> str:
     return ", ".join(left)
 
 
+def waited_issues(
+    issue: provider.Details, elsewhere: bool = False
+) -> dict[tuple[str, int], tuple[str, int]]:
+    """membership.key -> (owner/repo, number) of each issue that a task of issue waits for,
+    cancelled tasks aside. elsewhere: only the issues of other repos."""
+    from epicycle import membership
+    from epicycle import tasks
+    from epicycle import tracking
+
+    lines = body.lines_of(issue.body)[0]
+    return {
+        membership.key(ref): ref
+        for task, (_, line) in tracking.task_lines(lines, issue.repo.split("/")[1]).items()
+        if line.rank != fields.CANCELLED
+        for ref, _ in tasks.wait_items(lines, task, issue.repo)
+        if not (elsewhere and ref[0].lower() == issue.repo.lower())
+    }
+
+
+def feature_waits(
+    session: provider.Session, issue: provider.Details
+) -> tuple[list[str], list[provider.Details]]:
+    """(gates, together) of issue's waits for other repos.
+    The group: issue and each open issue that it waits for and that waits back, through any number.
+    A group of three or more is a circle, refused.
+    Else a gate is each open or unreadable issue of another repo, outside the group,
+    that the group waits for. together: the other issue of a group of two."""
+    from epicycle import membership
+
+    here = membership.key((issue.repo, issue.number))
+    queue, found = list(waited_issues(issue, elsewhere=True).items()), {}
+    for key, ref in queue:
+        if key == here or key in found:
+            continue
+        try:
+            found[key] = session.details(*ref)
+        except provider.HostError as error:
+            # 200: a repo without a token. A rerun clears each other failure.
+            if error.limited or error.status not in (200, 403, 404, 410):
+                raise
+            found[key] = error
+        else:
+            if found[key].state == "open":
+                queue += waited_issues(found[key]).items()
+    waits = {
+        key: waited_issues(other)
+        for key, other in found.items()
+        if not isinstance(other, provider.HostError) and other.state == "open"
+    }
+    group = {here}
+    while more := {key for key, theirs in waits.items() if theirs.keys() & group} - group:
+        group |= more
+    partners = [found[key] for key in waits if key in group]
+    if len(partners) > 1:
+        names = ", ".join(member.reference for member in (issue, *partners))
+        return [
+            f"{names} wait for each other in a circle: "
+            "ask the user which wait to drop, then drop it with `epc issue edit`"
+        ], []
+    gates = {}
+    for waiter in (issue, *partners):
+        for key, (own, number) in waited_issues(waiter, elsewhere=True).items():
+            other = found.get(key)
+            if key in group:
+                continue
+            if isinstance(other, provider.HostError):
+                gates[key] = (
+                    f"{own}#{number} went unread ({other}): correct the Waits for with "
+                    f"`epc issue edit {waiter.reference}`, or give the token access"
+                )
+            elif key in waits:
+                gates[key] = (
+                    f"{found[key].reference} is open and a task of {waiter.reference} waits for it, "
+                    "so it must close first"
+                )
+    return list(gates.values()), partners
+
+
 def held(
     issues: tracking.Issues, pull: provider.Details, cwd: str | Path
-) -> tuple[list[str], provider.Checks, provider.Details | None]:
-    """(gates, checks, issue): the gates epc pr ready refuses pull on, each naming its fix,
-    pull's head checks, and its feature issue, never None without a gate.
+) -> tuple[list[str], provider.Checks, provider.Details | None, list[provider.Details]]:
+    """(gates, checks, issue, together): the gates that epc pr ready refuses pull on,
+    each naming its fix, pull's head checks, and its feature issue, never None without a gate.
     issues: as for tracking.pull_feature.
+    together: as feature_waits gives it.
     The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
     one open feature issue (tracking.pull_feature);
     each task of that issue finished or cancelled;
+    no gate that feature_waits names;
     review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default;
     no unchecked item on that issue;
@@ -899,7 +979,7 @@ def held(
         fix = f"run `gh pr edit {pull.number} -R {pull.repo} --base {default}`"
         why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
         if why := why or worktree.finished(*place, pull.base, base, fix):
-            return [why], checks, None
+            return [why], checks, None, []
     # A host failure raises: an issue left unread never passes.
     issue = tracking.pull_feature(session, pull, issues)
     gates = [] if issue else [tracking.no_feature(issues, pull, "")]
@@ -908,6 +988,8 @@ def held(
             f"{issue.reference} holds unfinished tasks: {left}: finish each, "
             "or run `epc task cancel <task> --reason <text>`"
         )
+    waited, together = feature_waits(session, issue) if issue else ([], [])
+    gates += waited
     gates += review.ready_gates(session, pull, issue, cwd) + task_gates(pull, cwd)
     base = base_pull(session, pull)
     if base is None and default and pull.base != default:
@@ -921,7 +1003,7 @@ def held(
         gates.append(f"checks failed: {provider.listed(failed)}")
     judged = bool(pull.conflicts) or checks.verdict == "conflicting"
     gates += conflict_gates(session, pull, cwd, judged)
-    return gates, checks, issue
+    return gates, checks, issue, together
 
 
 def has_worktree(pull: provider.Details, cwd: str | Path) -> bool:
@@ -1023,13 +1105,19 @@ def ready(
                     f"{details.reference} stays as it is: {host.name} records a stale base for "
                     f"the PR; run {add}`epc sync`, then `{again}`"
                 )
-        gates, checks, issue = held(issues, details, cwd)
+        gates, checks, issue, together = held(issues, details, cwd)
         if gates:
             raise Failure(
                 f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
                 "again once these clear"
             )
         assert issue is not None
+        for found in together:
+            print(
+                f"{details.reference} merges together with {found.reference}, "
+                f"whose tasks wait for {issue.reference}",
+                file=out,
+            )
         if checks.verdict == "pending":
             running = [run for run in checks.runs if run.result in provider.PENDING]
             print(

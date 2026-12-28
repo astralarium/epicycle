@@ -157,12 +157,7 @@ def waits_of(
     lines: those of issue."""
     ref = blocker(issue, line)
     out = [(ref, "")] if ref else []
-    for named in tasks.waits_for(lines, task):
-        entry = fields.WAIT.fullmatch(named)
-        if entry:
-            number = int(entry["name"][1:].split(".")[0])
-            out.append(((entry["own"] or issue.repo, number), entry["name"]))
-    return out
+    return out + tasks.wait_items(lines, task, issue.repo)
 
 
 def ended(waits: list[tuple[tuple[str, int], str]], find: Find) -> str | None:
