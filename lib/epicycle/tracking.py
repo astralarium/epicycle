@@ -184,23 +184,15 @@ def sent_branch(branch: str) -> str:
     return f"send/{branch}"
 
 
-def read_sent(
-    session: provider.Session,
-    ws: layout.Workspace,
-    repo: str,
-    of: str | provider.Details,
-    needed: bool = False,
-) -> tuple[bool, provider.Details | None]:
-    """(whether the host answered, the upstream PR that counts for a feature of ws's repo:
-    an open one, else the newest merged one, else the newest closed one,
-    of those from its sent_branch in the fork by a core author of the fork).
-    of: the feature's branch, or its issue, which leaves out each PR
-    that was not open at some time while the issue was.
-    An unanswered read, which a note tells, raises HostError where needed."""
+def sent_pulls(
+    session: provider.Session, ws: layout.Workspace, repo: str, branch: str, needed: bool = False
+) -> list[provider.Details] | None:
+    """The upstream PRs of the feature branch of ws's repo:
+    those from its sent_branch in the fork by a core author of the fork.
+    None for an unanswered read, which a note tells, or which raises HostError where needed."""
     upstream, own = upstream_of(ws, repo), served(ws, repo)[1]
-    branch = of if isinstance(of, str) else title_branch(of.title)
-    if upstream is None or branch is None:
-        return True, None
+    if upstream is None:
+        return []
     key = upstream, own, branch
     if key not in SENT:
         try:
@@ -218,6 +210,25 @@ def read_sent(
         if needed:
             raise found
         note_unread(repo, branch, found, session.now)
+        return None
+    return found
+
+
+def read_sent(
+    session: provider.Session,
+    ws: layout.Workspace,
+    repo: str,
+    of: str | provider.Details,
+    needed: bool = False,
+) -> tuple[bool, provider.Details | None]:
+    """(whether the host answered, the one of sent_pulls that counts for a feature of ws's repo:
+    an open one, else the newest merged one, else the newest closed one).
+    of: the feature's branch, or its issue, which leaves out each PR
+    that was not open at some time while the issue was.
+    needed: as for sent_pulls."""
+    branch = of if isinstance(of, str) else title_branch(of.title)
+    found = sent_pulls(session, ws, repo, branch, needed) if branch else []
+    if found is None:
         return False, None
     if not isinstance(of, str):
         found = [
