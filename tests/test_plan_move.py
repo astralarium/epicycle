@@ -521,8 +521,8 @@ class PlanMoveTest(InProcessCase):
             (
                 ("20", "--epic", "33", "--before", "14"),
                 f"--before {REPO}#14 names no other sub-issue "
-                f"of {REPO}#33; name one of its sub-issues "
-                f"besides {REPO}#20",
+                f"of {REPO}#33; name one of {REPO}#11, {REPO}#12, "
+                "or drop --before",
             ),
             (
                 ("13", "--backlog"),
@@ -660,7 +660,7 @@ class PlanCancelTest(InProcessCase):
             r"^epc plan cancel: owner/repo#13: its reason went unwritten: 500 .*; run `epc plan "
             r"cancel 13 --reason x` again\n$",
         )
-        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12]))
+        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.host.refuse(comments, None)
         self.epc("plan", "cancel", "13", "--reason", "x")
         self.assertEqual(self.entry(13)["state"], "closed")
@@ -668,6 +668,15 @@ class PlanCancelTest(InProcessCase):
         run = self.epc("plan", "cancel", "13", "--reason", "x")
         self.assertEqual(run.stdout, f"{REPO}#13 is closed, already\n")
         self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
+
+    def test_epc_plan_cancel_that_stops_after_its_first_write_leaves_the_reason(self) -> None:
+        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issue")
+        self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
+        self.assertEqual(
+            [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/13/comments"]],
+            ["x"],
+        )
 
     def test_epc_plan_cancel_comments_its_reason_where_only_an_author_outside_the_core_trust_level_wrote_it(
         self,

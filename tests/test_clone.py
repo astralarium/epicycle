@@ -296,7 +296,7 @@ class CloneTest(CloneCase):
         run(CHECKOUT_EPC, "init", "ws", cwd=self.outside, env=self.env)
         ws = self.outside / "ws"
         self.assertEqual(self.config(ws), {"repos": {}})
-        for harness in ("AGENTS.md", "CLAUDE.md", ".claude", ".codex"):
+        for harness in ("AGENTS.md", "CLAUDE.md", ".claude"):
             with self.subTest(harness=harness):
                 self.assertTrue((ws / harness).exists())
 
@@ -515,7 +515,7 @@ class ForkCloneTest(CloneCase):
 
     def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
         upstream, env = "https://github.com/up/lib.git", self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE", "CODEX_THREAD_ID"):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(

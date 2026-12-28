@@ -372,11 +372,9 @@ Refused in an agent session."""
 AGENT_ENV = """Print an agent session's exports, which the workspace's Claude settings load at its start:
 EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder.
 The shim runs gh with the app's token for the command's repo.
-A session of a known harness (Claude Code, Codex) with a model table
-also gets EPICYCLE_MODELS='<size>=<model> …' in scale order:
-the harness's built-in table with the workspace's models overrides.
-An entry is a name the harness takes at launch, an alias for Claude Code.
-Codex loads the table once its harness runs `epc agent env`.
+A Claude Code session also gets EPICYCLE_MODELS='<size>=<model> …' in scale order:
+the built-in table with the workspace's models overrides.
+An entry is a model name or alias that Claude Code takes at launch.
 A models field that breaks its schema warns on stderr and leaves the built-in table."""
 AGENT_COMPACTED = """Print the reminder for a compacted session,
 which the workspace's Claude settings run after each compaction."""
