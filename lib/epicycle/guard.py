@@ -124,17 +124,21 @@ def sends(
     return next((ref for ref in arguments[1:] if re.match(pushed, ref)), None)
 
 
+def api_path(arguments: list[str], path: str) -> str | None:
+    """The path of a `gh api` request that ends as the pattern path, a query aside."""
+    return next((word for word in arguments if re.search(rf"{path}/?(\?.*)?$", word)), None)
+
+
 def marks_ready(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
     """The path of a cloud session's proxy that marks a PR ready (provider.proxy_draft_url)."""
-    return next((path for path in arguments if path.endswith("/ccr/ready_for_review")), None)
+    return api_path(arguments, "/ccr/ready_for_review")
 
 
 def api_writes(found: list[tuple[str, str]], arguments: list[str], path: str) -> str | None:
-    """The path of a `gh api` request besides a GET that ends as the pattern path."""
-    held = next((word for word in arguments if re.search(f"{path}/?$", word)), None)
-    return held if api_method(found) != "GET" else None
+    """api_path of a request besides a GET."""
+    return api_path(arguments, path) if api_method(found) != "GET" else None
 
 
 def merges(

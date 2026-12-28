@@ -415,17 +415,17 @@ def unplaced(
 ) -> Step | None:
     """The step of an open feature of this orchestrator that has no worktree here,
     whatever its PR, its tasks or its send; None for any other feature."""
+    if not orchestrator.same(tracking.owner_of(issue.body), tracking.own_name(session)):
+        return None
     repo, branch = worktree.origin_repo(ws, issue.repo), epic.feature_head(session, issue)
     assert repo is not None and branch is not None  # an open feature of a repo of ws
     primary, root = layout.path(ws, repo), layout.path(ws, repo, branch)
-    if (
-        not orchestrator.same(tracking.owner_of(issue.body), tracking.own_name(session))
-        or not (primary / ".git").is_dir()
-        or ((root / ".git").exists() and not worktree.is_peer(root))
-    ):
+    if not (primary / ".git").is_dir() or ((root / ".git").exists() and not worktree.is_peer(root)):
         return None
-    args = ["feature", "start", tracking.fix_item(ws, issue)]
-    return Step(NOTE, issue.reference, f"your feature {branch} has no worktree here", args, True)
+    item = tracking.fix_item(ws, issue)
+    drop = shlex.join(["epc", "plan", "move", item, "--backlog"])
+    reason = f"your feature {branch} has no worktree here (`{drop}` gives it up)"
+    return Step(NOTE, issue.reference, reason, ["feature", "start", item], True)
 
 
 def notes(

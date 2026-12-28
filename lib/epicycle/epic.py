@@ -8,14 +8,17 @@ from typing import TYPE_CHECKING
 
 from epicycle import config
 from epicycle import items
+from epicycle import layout
 from epicycle import provider
 from epicycle.membership import belongs
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-# A code span without a `/` names no branch.
-FEATURE_TITLE = re.compile(r"`([^`]*/[^`]*)`:")
+# A code span names a branch where it holds a `/` and layout.folder gives it a folder.
+FEATURE_TITLE = re.compile(
+    rf"`((?!(?i:{layout.PRIMARY})/)(?!\.\.?/)[^`/]+(?:/(?!\.\.?[/`])[^`/]+)+)`:"
+)
 # Host statuses of a missing item.
 GONE = (404, 410)
 

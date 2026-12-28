@@ -338,7 +338,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_refuses_a_file_whose_title_branch_is_outside_type_slug_naming_it_and_posting_none(
         self,
     ) -> None:
-        for branch in ("wip/x", "feat/", "feat/a b"):
+        for branch in ("wip/x", "feat/a b"):
             with self.subTest(branch=branch):
                 run = self.post(
                     self.file("a.md", "`feat/a`: one"),
@@ -422,10 +422,12 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
 
     def test_epc_plan_add_refuses_a_file_whose_title_holds_no_branch_posting_nothing(self) -> None:
-        run = self.post(
-            self.file("a.md", "`feat/a`: one"), self.file("b.md", "A feature"), ok=False
-        )
-        self.assert_refused(run, "b.md", "names no branch")
+        for title in ("A feature", "`feat/`: two"):
+            with self.subTest(title=title):
+                run = self.post(
+                    self.file("a.md", "`feat/a`: one"), self.file("b.md", title), ok=False
+                )
+                self.assert_refused(run, "b.md", "names no branch")
 
     def test_epc_plan_add_refuses_a_file_whose_branch_has_an_open_feature_issue_posting_nothing(
         self,

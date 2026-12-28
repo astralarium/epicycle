@@ -895,6 +895,18 @@ class AppStepTest(StepsCase):
                 enter()
                 self.assertEqual(self.commands(), ["epc feature start 'owner/repo#12'"])
 
+    def test_epc_next_takes_an_issue_whose_title_names_no_branch_folder_for_no_feature(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.host.feature("owner/repo", 12, "feat/x", owner=NAME)
+        self.host.feature("owner/repo", 14, "docs/", owner=NAME)
+        self.host.issue("owner/repo", 30, "alice", title="`main/x`: tidy the guides")
+        (line,) = self.next()
+        self.assertIn("`epc plan move 'owner/repo#12' --backlog` gives it up", line)
+        self.assertTrue(line.endswith("run `epc feature start 'owner/repo#12'`"), line)
+
     def test_epc_next_names_no_retitle_of_a_well_titled_issue_nor_of_anothers(self) -> None:
         self.host.app(installed=True)
         orchestrator(self.ws)

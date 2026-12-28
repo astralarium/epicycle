@@ -278,7 +278,7 @@ One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (who can write to the repo, and the bots of their apps;
 in a repo the workspace does not list, the agents' login and the owner of its app alone,
-the user's own login in place of the owner for a machine account),
+the user's own login, where gh holds it, in place of the owner for a machine account),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{more}"""
 NEEDS = """Raise an item on an issue for the user, or check one off.

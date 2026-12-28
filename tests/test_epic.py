@@ -90,12 +90,18 @@ class EpicTest(unittest.TestCase):
 
 
 class TitleTest(unittest.TestCase):
-    def test_a_title_names_a_branch_where_its_code_span_holds_a_slash(self) -> None:
+    def test_a_title_names_a_branch_where_its_code_span_is_one_with_a_folder(self) -> None:
         for title, branch in (
             ("`feat/a`: a feature", "feat/a"),
             ("`epc sync`: it stops", None),
             ("`main`: `feat/a`: it stops", None),
             ("feat/a: a feature", None),
+            ("`feat/a.b/..c`: a feature", "feat/a.b/..c"),
+            ("`mainly/a`: a feature", "mainly/a"),
+            *(
+                (f"`{name}`: a text", None)
+                for name in ("docs/", "/a", "a//b", "a/..", "./a/b", "Main/a")
+            ),
         ):
             with self.subTest(title=title):
                 self.assertEqual(tracking.title_branch(title), branch)
