@@ -196,7 +196,7 @@ Once the epic is closed too, the lead closes its milestones.
 
 A feature of a repo whose workspace entry lists an `upstream` remote has no PR in the fork:
 the user sends it upstream as one commit.
-A feature's end differs in steps 4 and 5:
+A feature's end differs in steps 4 and 6:
 
 - Write the commit's message in the first fenced block of a section `## Upstream`,
   above `## Tasks` of the feature issue, with `epc issue edit`.

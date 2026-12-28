@@ -232,6 +232,15 @@ class ReadyTest(ReadyCase):
             self.ready()
             self.assertEqual((self.asked(), self.host.writes), (item, []))
 
+    def test_epc_feature_ready_refuses_before_a_write_where_the_workspace_names_no_user(
+        self,
+    ) -> None:
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        del data["user"]
+        path.write_text(json.dumps(data))
+        self.assert_refused('"user": ')
+
     def test_a_gate_that_fails_later_takes_the_item_and_the_assignment_away(self) -> None:
         self.ready()
         self.write("Feature.")
