@@ -365,6 +365,12 @@ class HostError(Exception):
         """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
         return not self.limited and self.status in (200, 403, 404, 410)
 
+    @property
+    def paced(self) -> bool:
+        """Whether the next read of an upstream waits as after a refusal for good.
+        A 401 does too: the user's login stays refused until they log in again."""
+        return self.lasting or self.status == 401
+
     def __str__(self) -> str:
         message = super().__str__()
         return message if self.note in message else f"{message}: {self.note}"

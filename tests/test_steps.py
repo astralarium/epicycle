@@ -429,7 +429,10 @@ class OverTest(unittest.TestCase):
             ("its own is checked", item(33, body=asks.format("x")), (merged,), [], {look, close}),
             ("reviewed", item(33), (merged, question), reviewed, {"#9", close}),
         )
-        with mock.patch.object(tracking, "own_name", return_value=NAME):
+        with (
+            mock.patch.object(tracking, "own_name", return_value=NAME),
+            mock.patch.object(review, "epic_merges", return_value=[merged]),
+        ):
             for name, issue, subs, comments, wanted in cases:
                 with self.subTest(name):
                     session = mock.Mock(
@@ -450,6 +453,7 @@ class EpicStepTest(StepsCase):
     ) -> None:
         self.host.feature("owner/repo", 12, "feat/x")
         self.host.edit("owner/repo", 12, state="closed")
+        self.host.pull("owner/repo", 13, "alice", head="feat/x", merged=True)
         self.host.issue("owner/repo", 20, "alice", title="A step", body="After #12 merges: try it.")
         asks = "## Needs attention\n\n- [ ] **try.** It."
         self.host.issue(
@@ -465,6 +469,16 @@ class EpicStepTest(StepsCase):
         ):
             self.assertIn(held, line)
         self.assertNotIn("#21", line)
+
+    def test_epc_next_asks_for_no_review_of_an_epic_whose_features_all_went_upstream(
+        self,
+    ) -> None:
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.edit("owner/repo", 12, state="closed")
+        self.epic(("repo", 12))
+        (line,) = self.next()
+        self.assertIn("`gh issue close 33 -R owner/repo`", line)
+        self.assertNotIn("epc review view", line)
 
     def test_epc_next_reads_no_sub_issues_of_an_issue_whose_sub_issues_are_plain_and_open(
         self,

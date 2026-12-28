@@ -382,11 +382,12 @@ def over(held: Epic) -> Step | None:
     ):
         return None
     records = review.held_records(review.Review(session, issue, "epic", issue.reference))
-    reviewed = any(record.rounds for record in records)
-    return Step(NOTE, issue.reference, ending(issue, held.subs, reviewed), [], True)
+    # A feature sent upstream leaves no merged PR for a review to read.
+    asked = not any(record.rounds for record in records) and review.epic_merges(session, issue)
+    return Step(NOTE, issue.reference, ending(issue, held.subs, bool(asked)), [], True)
 
 
-def ending(issue: provider.Details, subs: list[provider.Details], reviewed: bool) -> str:
+def ending(issue: provider.Details, subs: list[provider.Details], asks_review: bool) -> str:
     """What is left to do for the epic issue, whose features are over, up to its close."""
     left = ", ".join(
         short(sub.repo, sub.number, issue.repo)
@@ -398,9 +399,9 @@ def ending(issue: provider.Details, subs: list[provider.Details], reviewed: bool
     )
     parts = [
         "its features are over",
-        ""
-        if reviewed
-        else f"have it reviewed with `epc review view {issue.reference}` and settle the defects",
+        f"have it reviewed with `epc review view {issue.reference}` and settle the defects"
+        if asks_review
+        else "",
         f"raise an item on or close {left}" if left else "",
         f"once no sub-issue is open{checked}, run `gh issue close {issue.number} -R {issue.repo}`",
     ]
@@ -600,7 +601,7 @@ def unsent(
                 read, sent = tracking.read_sent(session, ws, feature.repo, issue)
                 if not read:
                     return []
-                reasons = send.gates(issues, ws, feature.repo, issue, found, sent)
+                reasons, _ = send.gates(issues, ws, feature.repo, issue, found, sent)
         except Unread:
             raise
         except Failure as error:
@@ -839,7 +840,7 @@ def due(
     for line, error, at in tracking.UNREAD.values():
         reading.behind.append(line)
         if isinstance(error, provider.HostError) and at is not None:
-            wait = error.wait or (REFUSED_WAIT if error.lasting else 0)
+            wait = error.wait or (REFUSED_WAIT if error.paced else 0)
             times.append(shifted(at, math.ceil(wait)))
     return found
 

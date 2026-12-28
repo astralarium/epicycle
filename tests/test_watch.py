@@ -2952,6 +2952,7 @@ class UpstreamTest(WatchCase):
             ("limited", 403, {"Retry-After": "3000"}),
             ("failed", 502, {}),
             ("refused for good", 403, {}),
+            ("refused token", 401, {}),
         ):
             with self.subTest("the first watch ends while upstream is unread", name=name):
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
@@ -2960,7 +2961,7 @@ class UpstreamTest(WatchCase):
                 assert first is not None
                 self.assertNotIn("kim", "\n".join(first))
                 since = first[-1].removeprefix("since ")
-                if name == "refused for good":
+                if name.startswith("refused"):
                     self.assertWaits(since=since)
                 else:
                     self.host.deny("/repos/up/repo/pulls", None)

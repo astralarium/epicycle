@@ -419,6 +419,17 @@ class UpstreamTest(PilotCase):
         self.assertEqual(set(run.waits), {30})
         self.assertIn("**Send.**", self.host.issues[REPO][12]["body"])
 
+    def test_epc_autopilot_plans_as_often_for_a_401_of_the_upstream_as_for_a_403(self) -> None:
+        self.asking()
+        self.pilot()
+        plans = {}
+        for status, start in ((401, at(60)), (403, at(120))):
+            self.host.deny("/repos/up/repo/pulls", status)
+            with mock.patch.object(steps, "due", wraps=steps.due) as due:
+                self.pilot(polls=12, start=start)
+            plans[status] = due.call_count
+        self.assertEqual(plans[401], plans[403])
+
     def test_epc_autopilot_takes_the_item_send_away_after_a_new_commit_until_it_is_reviewed(
         self,
     ) -> None:
@@ -669,6 +680,7 @@ class ExitTest(PilotCase):
     ) -> None:
         self.host.feature(REPO, 12, "feat/x", owner=NAME)
         self.host.edit(REPO, 12, state="closed")
+        self.host.pull(REPO, 13, "alice", head="feat/x", merged=True)
         self.epic(("repo", 12))
         (before,) = self.next()
         record = (
