@@ -182,6 +182,16 @@ def check_feature_name(branch: str) -> None:
         )
 
 
+def check_startable(branch: str, hosted: bool) -> None:
+    """Refuses a name `epc feature start` reads as an issue, one that takes no folder,
+    and where hosted, in a repo whose origin a provider serves, one check_feature_name refuses."""
+    if item_of(branch):
+        raise Failure(f"its branch {branch} reads as an issue")
+    layout.folder(layout.Workspace(Path(), {}), branch)
+    if hosted:
+        check_feature_name(branch)
+
+
 def feature_plan(
     ws: layout.Workspace,
     repo: str,
@@ -192,8 +202,10 @@ def feature_plan(
 ) -> Plan:
     """Fetches origin.
     A local branch resumes where its config holds a start commit, as start writes it.
-    take takes another where origin's branch holds its commits, and records its start commit.
-    Else start refuses it (taken_locally), but in its feature worktree or the primary checkout,
+    Another is adopted where its feature worktree holds it, unless it is origin's default branch;
+    with take, also where origin's branch holds its commits.
+    Its config then takes its start commit, and origin's default branch where it has no base.
+    Else start refuses it (taken_locally), but in a worktree or the primary checkout,
     where existing judges it.
     Its config takes the base on the feature issue's Base line,
     else base where the config holds none.
@@ -220,10 +232,19 @@ def feature_plan(
     if has_ref(primary, local):
         check_moved(ws, repo, branch)
         unstarted = branch_config(primary, branch, START_KEY) is None
-        adopted = unstarted and take and origin_holds(primary, branch)
+        placed = (
+            unstarted
+            and on_target(primary, branch, target)
+            and not default_taken(primary, repo, branch)
+        )
+        adopted = placed or unstarted and take and origin_holds(primary, branch)
         if unstarted and not adopted and checked_out(primary, branch) is None:
             raise Failure(taken_locally(ws, repo, branch, based))
-        plan = existing(ws, repo, branch, target)
+        if placed:
+            plan = Plan(repo, primary, target, branch)
+            plan.held = True
+        else:
+            plan = existing(ws, repo, branch, target)
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
         elif base is not None:
@@ -233,8 +254,9 @@ def feature_plan(
             plan.config[BASE_KEY] = found
         if adopted:
             held = plan.config.get(BASE_KEY) or branch_config(primary, branch, BASE_KEY)
-            ref = (base_of(primary, repo, held) if held else default_base(primary, repo))[1]
-            plan.config[START_KEY] = workspace.start_commit(primary, local, ref)
+            found = base_of(primary, repo, held) if held else default_base(primary, repo)
+            start = workspace.start_commit(primary, local, found[1])
+            plan.config.update({BASE_KEY: found[0], START_KEY: start})
         return plan
     if base is not None:
         found = base_of(primary, repo, base)
@@ -403,7 +425,8 @@ def start(
     and completes one an earlier run opened (plan.open_features);
     epic places the issue, and section is the file of its task's section.
     Without title a branch without an issue is refused, on an origin with a provider.
-    A repo whose feature worktree is already on branch, with the base base names, takes no worktree;
+    A repo whose feature worktree is already on branch, with a start commit
+    and the base base names, takes no worktree;
     with take, or where the workspace owns the feature, it fast-forwards to origin's branch.
     peers: the --peers value, limiting the feature folder's peers.
     take: takes over a feature origin holds (feature_plan, forward_of);
@@ -441,6 +464,7 @@ def start(
         for repo in chosen
         if not unfinished(layout.path(ws, repo), layout.path(ws, repo, branch))
         and on_branch(ws, repo, branch)
+        and branch_config(layout.path(ws, repo), branch, START_KEY) is not None
         and (
             base is None
             or base_of(layout.path(ws, repo), repo, base)[0]
@@ -1960,8 +1984,8 @@ def merge_base_steps(
             raise Failure("; ".join(failed))
         return None
     with replacing(primary, known) as env:
-        if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
-            raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
+        # A squashed PR brought ref's commits: the merge tells git so and keeps feature's files.
+        brought = not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env)
         paths = merge_tree(primary, head, ref, env=env)[1] if clean_only else []
     if paths:
         named = ["--repo", repo] if len(ws.repos) > 1 else []
@@ -1981,10 +2005,11 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        with replacing(primary, known) as env:
+        with replacing(primary, [] if brought else known) as env:
             shown(
                 *CONFLICT_STYLE,
                 "merge",
+                *(["-s", "ours"] if brought else []),
                 "-q",
                 "--no-ff",
                 "--no-commit",

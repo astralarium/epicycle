@@ -35,6 +35,7 @@ from epicycle import items  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import review  # noqa: E402
 from epicycle import tracking  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -2367,11 +2368,11 @@ class MergedTest(WorktreeTestCase):
                 self.assertEqual(self.lines(child)[0], "one")
                 self.assertEqual(self.changed(child), ["child.txt"])
 
-    def lacked(self, number: int, name: str) -> list[str]:
+    def lacked(self, number: int, name: str, base: str = "main") -> list[str]:
         """The commits that `epc pr ready` finds the open PR number of name to lack."""
         git("fetch", "-q", "--prune", "origin", cwd=self.main)
         head = self.head(f"origin/{name}", self.main)
-        self.host.pull("example/app", number, "alice", head=name, sha=head, draft=True)
+        self.host.pull("example/app", number, "alice", base=base, head=name, sha=head, draft=True)
         with mock.patch.dict(os.environ, self.env, clear=True):
             provider.MERGED.clear()
             ws = config.load_workspace(self.ws)
@@ -2423,6 +2424,126 @@ class MergedTest(WorktreeTestCase):
                 self.assertEqual(self.changed(child), [f"child-{case}.txt"])
                 self.pushed(child)
                 self.assertEqual(self.lacked(number + 50, name), [])
+
+    def test_a_feature_without_commits_keeps_mains_later_change_past_a_pr_cut_from_a_newer_main(
+        self,
+    ) -> None:
+        for method in METHODS:
+            with self.subTest(method):
+                self.setUp()
+                self.branch("feat/epic")
+                self.on_main("two", "newer")
+                other = self.branch("feat/z")
+                self.write(other, "z.txt", "z\n")
+                self.pushed(other)
+                self.land(7, other, method, base="feat/epic")
+                epic = self.taken("feat/epic")
+                self.on_main("newer", "two")
+                self.merge("feat/epic", "main")
+                self.assertEqual(self.lines(epic), self.LINES.split())
+                self.assertEqual(self.changed(epic), ["z.txt"])
+
+    def test_a_feature_keeps_mains_later_change_past_a_pr_that_held_one_merged_days_before(
+        self,
+    ) -> None:
+        self.branch("feat/epic")
+        parent = self.branch("feat/parent")
+        self.line(parent, "one", "parent")
+        old = int(time.time()) - 9 * worktree.DAY
+        dated = dict(self.env, GIT_COMMITTER_DATE=f"@{old} +0000")
+        run("git", "commit", "-q", "--amend", "--no-edit", cwd=parent, env=dated)
+        self.pushed(parent)
+        other = self.branch("feat/z", "feat/parent")
+        self.write(other, "z.txt", "z\n")
+        self.pushed(other)
+        self.land(6, parent)
+        stamp = time.strftime(provider.STAMP, time.gmtime(old + worktree.DAY))
+        self.host.pulls["example/app"][6]["updated_at"] = stamp
+        self.land(7, other, base="feat/epic")
+        epic = self.taken("feat/epic")
+        self.on_main("parent", "one")
+        self.merge("feat/epic", "main")
+        self.assertEqual(self.lines(epic)[0], "one")
+        self.assertEqual(self.changed(epic), ["z.txt"])
+
+    def test_a_stacked_feature_lacks_a_siblings_merge_only_where_it_holds_the_siblings_commits(
+        self,
+    ) -> None:
+        for number, method in enumerate(METHODS, 1):
+            with self.subTest(method):
+                base, name = f"feat/epic-{number}", f"feat/{number}"
+                epic = self.branch(base)
+                self.write(epic, f"epic-{number}.txt", "epic\n")
+                self.pushed(epic)
+                sibling = self.branch(f"feat/sibling-{number}", base)
+                self.write(sibling, f"sibling-{number}.txt", "sibling\n")
+                self.pushed(sibling)
+                for child, start in ((name, base), (f"{name}-child", f"feat/sibling-{number}")):
+                    clone = self.branch(child, start)
+                    self.write(clone, f"{child[5:]}.txt", "own\n")
+                    self.pushed(clone)
+                landed = self.land(number, sibling, method, base=base)
+                self.assertEqual(self.lacked(number + 10, name, base), [])
+                due = [] if method == "merge" else [landed]
+                self.assertEqual(self.lacked(number + 20, f"{name}-child", base), due)
+
+    def test_a_feature_lacks_a_merge_until_it_takes_main_itself(self) -> None:
+        parent, child = self.stacked()
+        landed = self.land(7, parent)
+        other = self.branch("feat/z")
+        self.write(other, "z.txt", "z\n")
+        self.pushed(other)
+        self.land(8, other, base="feat/x")
+        undo = self.scratch()
+        self.line(undo, "parent", "one")
+        self.pushed(undo)
+        self.assertEqual(self.lacked(20, "feat/x"), [landed])
+        self.merge("feat/x")
+        self.assertEqual(self.lines(child), self.LINES.split())
+        self.assertEqual(self.lacked(21, "feat/x"), [])
+
+    def test_a_feature_taking_main_keeps_what_a_squashed_pr_did_to_mains_change(self) -> None:
+        for line in ("two", "z"):
+            with self.subTest(line):
+                self.setUp()
+                self.pushed(self.branch("feat/epic"))
+                main = self.scratch()
+                self.line(main, "two", "main")
+                self.pushed(main)
+                other = self.branch("feat/z")
+                self.line(other, "main", line)
+                self.write(other, "z.txt", "z\n")
+                self.pushed(other)
+                self.land(8, other, base="feat/epic")
+                epic = self.taken("feat/epic")
+                self.merge("feat/epic", "main")
+                self.assertEqual(self.lines(epic)[1], line)
+                self.assertEqual(self.changed(epic), ["lines.txt", "z.txt"])
+                merge = git("rev-list", "--parents", "-n", "1", "HEAD", cwd=epic).split()
+                pull = mock.Mock(repo="example/app")
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    provider.MERGED.clear()
+                    ws = config.load_workspace(self.ws)
+                    self.assertTrue(review.replayed(ws, pull, self.main, merge[0], merge[1:]))
+
+    def test_a_merge_knows_the_commits_of_two_merged_prs_with_one_merge_commit(self) -> None:
+        for number, other in ((7, 8), (8, 7)):
+            with self.subTest(number):
+                self.setUp()
+                parent = self.branch("feat/parent")
+                first = self.line(parent, "one", "first")
+                self.line(parent, "two", "second")
+                self.pushed(parent)
+                child = self.branch("feat/x", "feat/parent")
+                self.write(child, "child.txt", "child\n")
+                self.pushed(child)
+                child = self.taken("feat/x")
+                self.merged_pull(other, "feat/first", first, self.land(number, parent))
+                undo = self.scratch()
+                self.write(undo, "lines.txt", self.LINES)
+                self.pushed(undo)
+                self.merge("feat/x")
+                self.assertEqual(self.lines(child), self.LINES.split())
 
     def test_a_child_takes_the_feature_its_parent_merged_into_keeping_that_ones_later_change(
         self,

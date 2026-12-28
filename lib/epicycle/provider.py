@@ -1753,9 +1753,6 @@ class GitHub:
             conflicts=conflict_of(pull),
         )
 
-    def pull_repo(self, pull: dict[str, Any]) -> str:
-        return ((pull.get("base") or {}).get("repo") or {}).get("full_name") or ""
-
     def entry_repo(self, data: dict[str, Any]) -> str:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
