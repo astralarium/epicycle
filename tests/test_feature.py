@@ -2607,7 +2607,7 @@ class MergedTest(WorktreeTestCase):
         with mock.patch.dict(os.environ, self.env, clear=True):
             session = self.host_session()
             issues = tracking.Issues(session, ["example/app"])
-            gates, _, _ = items.held(issues, session.pull("example/app", 9), self.ws)
+            gates, *_ = items.held(issues, session.pull("example/app", 9), self.ws)
         self.assertNotIn("example/app#8", " ".join(gates))
 
     def test_a_command_sees_a_squash_merge_fetched_after_its_first_read(self) -> None:

@@ -59,22 +59,23 @@ def gates(
     issue: provider.Details,
     change: provider.Details,
     pull: provider.Details | None = None,
-) -> list[str]:
-    """What keeps change, as feature.change gives it, from going upstream, each with its fix;
-    the message aside. pull: its upstream PR (tracking.read_sent).
+) -> tuple[list[str], list[provider.Details]]:
+    """(gates, together): what keeps change, as feature.change gives it, from going upstream,
+    each with its fix, the message aside; together: as items.feature_waits gives it.
+    pull: the upstream PR of change (tracking.read_sent).
     A change that issue asks the user to send is judged as a ready PR, any other as a draft."""
     if not change.sha:
-        return [f"origin holds no branch {change.head}: finish a task of {issue.reference}"]
+        return [f"origin holds no branch {change.head}: finish a task of {issue.reference}"], []
     primary = layout.path(ws, repo)
     if pull and pull.state == "merged":
-        return [worktree.ended_reason(change.head, pull)]
+        return [worktree.ended_reason(change.head, pull)], []
     if pull and holds_files(primary, pull, change.sha):
-        return [f"{pull.reference} has its files, so it takes no send before a new commit"]
+        return [f"{pull.reference} has its files, so it takes no send before a new commit"], []
     session, sent = issues.session, change.sha == asked(issue)
     if sent:
         change = replace(change, state="open")
     rest = replace(issue, body=body.drop_need(issue.body, items.SEND))
-    found = items.gates(session, change, rest, ws.root)
+    found, together = items.gates(session, change, rest, ws.root)
     found += [
         f"{pull.reference} is open for {change.head}, which goes upstream without a PR here: "
         f"run `gh pr close {pull.number} -R {pull.repo}`"
@@ -91,7 +92,7 @@ def gates(
     base = worktree.host_base(primary, default)
     found += filter(None, [unmerged(session.host, ws, change, base, primary, pull)])
     if sent:
-        return found
+        return found, together
     others = []
     for other in issues.features([issue.repo]):
         if other.number != issue.number:
@@ -99,11 +100,12 @@ def gates(
                 others.append(feature.change(ws, repo, other))
             except tracking.BASE_FAULTS:
                 others.append(feature.change(ws, repo, other, own_default[0]))
-    return found + [
+    found += [
         f"it holds commits of {other.reference}, {other.head}: it can go upstream "
         "once upstream holds them"
         for other in items.holders(session, change, ws.root, others, default)
     ]
+    return found, together
 
 
 def holds_files(primary: Path, pull: provider.Details | None, head: str) -> bool:
@@ -268,7 +270,7 @@ def ready(
         user = session.user
         if user is None:
             raise Failure(session.no_user())
-        primary, unread, sent = layout.path(ws, repo), [], False
+        primary, unread, sent, together = layout.path(ws, repo), [], False, []
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
             try:
@@ -297,7 +299,7 @@ def ready(
                 else:
                     unread.append(worktree.one_line(error))
             sent = holds_files(primary, pull, change.sha)
-            found = gates(issues, ws, repo, issue, change, pull)
+            found, together = gates(issues, ws, repo, issue, change, pull)
             found += message_gates(ws, repo, issue, change, message)
         if found and body.drop_need(issue.body, items.SEND) != issue.body:
             withdraw(session, replace(issue, head=branch), user, sent, out)
@@ -317,6 +319,11 @@ def ready(
             file=out,
         )
         items.hand(session, issue, user, out)
+        for other in together:
+            print(
+                f"{issue.reference} goes upstream on its own; {other.reference} waits for it",
+                file=out,
+            )
         # The status is best effort.
         session.advance(issue, "In review")
     except provider.HostError as error:

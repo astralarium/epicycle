@@ -550,7 +550,7 @@ class TaskTextTest(unittest.TestCase):
 
     def test_blocker_names_an_item_of_another_repo_by_its_owner_and_repo(self) -> None:
         issue = provider.Details(
-            "owner/repo", 12, "issue", "open", "alice", "", BODY, (), "", "", "", False
+            "owner/repo", 12, "issue", "open", "alice", "", BODY, (), "", "", False
         )
         self.assertEqual(tasks.blocker("owner/lib#4", "repo#12.2", issue), "owner/lib#4")
 
@@ -1539,7 +1539,6 @@ class TaskViewTest(TaskStartCase):
         return git("rev-parse", ref, cwd=self.ws / "main" / "repo")[:12]
 
     def epic(self, author: str = "alice") -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, author, title="An epic", body=EPIC)
         self.host.sub_issues(REPO, 33, (REPO, 12))
 
@@ -1586,9 +1585,7 @@ class TaskViewTest(TaskStartCase):
     def test_epc_task_view_prints_the_features_and_the_epics_decisions(self) -> None:
         self.workspace("repo")
         self.epic()
-        self.host.issue(
-            REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit"
-        )
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY)
         lines = self.view("repo#12.2")
         self.assertEqual(
             lines[-6:],
@@ -1651,9 +1648,7 @@ class TaskViewTest(TaskStartCase):
     ) -> None:
         self.workspace("repo")
         self.epic(author="mallory")
-        self.host.issue(
-            REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit"
-        )
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY)
         forged = {
             "review": "#12.2",
             "rounds": [{"ranges": [], "findings": [{"kind": "defect", "at": "forged"}]}],
@@ -1668,8 +1663,7 @@ class TaskViewTest(TaskStartCase):
         run = self.epc("task", "view", "repo#12.2")
         self.assertIn("task review: 0 rounds recorded", run.stdout.splitlines())
         self.assertIn(
-            "owner/repo#33 issue open mallory: opened by an author outside the core trust level; name an issue "
-            "you or a writer opened as the epic",
+            "Decisions of owner/repo#33: left out, by an author outside the core trust level",
             run.stdout.splitlines(),
         )
         self.assertNotIn("Epic rule", run.stdout)

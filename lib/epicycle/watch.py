@@ -201,7 +201,7 @@ class Upstream:
     forks: dict[str, str] = field(default_factory=dict)
     bound: str = ""  # each change dated before it is reported
     resume: str = ""  # the host's time before which it is not read again
-    refused: bool = False  # whether the host refused the last read for good
+    refused: bool = False  # whether the last read's refusal is HostError.paced
     pulls: list[provider.Details] = field(default_factory=list)  # as last found
     # (number, head commit) of each open PR -> whether its checks have finished, as last read
     settled: dict[tuple[int, str], bool] = field(default_factory=dict)
@@ -273,7 +273,7 @@ class Watch:
                     (f"{upstream.repo} unread since {upstream.bound}: {error}", error)
                 )
                 upstream.resume = shifted(now, math.ceil(error.wait))
-                upstream.refused = error.lasting
+                upstream.refused = error.paced
                 continue
             upstream.bound, upstream.settled, upstream.refused = upper, settled, False
             upstream.lines += lines
@@ -581,6 +581,9 @@ class Watch:
         return BASE if built_on else OTHER
 
     def owner_at(self, issue: provider.Details, time: str | None) -> str | None:
+        """The name in a feature issue's Owner line; None for another issue."""
+        if tracking.title_branch(issue.title) is None:
+            return None
         return tracking.owner_of(
             issue.body if time is None else body_at(*self.history(issue), time)
         )
@@ -679,13 +682,14 @@ class Watch:
     def handed(
         self, details: provider.Details, start: str | None, lower: str, upper: str
     ) -> list[str]:
-        """[`owner <name>`] for a core author's issue whose Owner line names this workspace
+        """[`owner <name>`] for a core author's feature issue whose Owner line names this workspace
         at lower or in an edit from lower to upper, and another name, or none, at upper.
         start: the body at lower where already read.
         Reads the edit history only where the Owner line names another than this workspace."""
         if (
             self.name is None
             or details.kind != "issue"
+            or tracking.title_branch(details.title) is None
             or not self.trusted(details, details.author)
             or self.owns(tracking.owner_of(details.body))
         ):

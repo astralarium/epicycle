@@ -212,8 +212,6 @@ BRANCH_OR_ITEM = re.compile(r"(?:[\w.-]+/[\w.-]+)?#[0-9]+|[\w./+@-]*\w")
 EPIC = re.compile(r"-\s+Epic:\s*(\S+)\s*")
 # A PR body's first line.
 CLOSES = re.compile(r"- Closes (#[0-9]+)\s*")
-# A line anywhere in a milestone's description.
-MILESTONE_EPIC = re.compile(r"Epic:\s*(\S+)\s*")
 
 
 def value_of(pattern: re.Pattern[str], line: str) -> str | None:
@@ -250,7 +248,3 @@ def closes_in(line: str) -> str | None:
 
 def epic_line(item: str) -> str:
     return f"- Epic: {item}"
-
-
-def milestone_epic_in(line: str) -> str | None:
-    return value_of(MILESTONE_EPIC, line)

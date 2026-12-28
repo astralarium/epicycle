@@ -130,10 +130,8 @@ class ReviewCase(HostCase):
         self.feature_issue(body=FEATURE, number=12)
         return self.task("2", number=12)
 
-    def feature_pull(self, milestone: str | None = None) -> str:
-        self.host.issue(
-            REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE, milestone=milestone
-        )
+    def feature_pull(self) -> str:
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE)
         self.host.pull(
             REPO, 13, "alice", head="feat/x", base="main", draft=True, body="- Closes #12"
         )
@@ -155,7 +153,6 @@ class ReviewCase(HostCase):
             title=f"`{branch}`: a feature",
             body=FEATURE,
             state="closed",
-            milestone="01 Kit",
         )
         git("checkout", "-q", "-b", branch, cwd=primary)
         sha = self.commit(primary, "feat: work", name="feature.txt")
@@ -177,7 +174,6 @@ class ReviewCase(HostCase):
 
     def epic(self, state: str = "open") -> tuple[str, str]:
         """Returns (main's commit before the merge, the merge)."""
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC, state=state)
         self.host.sub_issues(REPO, 33, (REPO, 12))
         return self.merged(REPO, 12, 13, "feat/x")
@@ -835,7 +831,6 @@ class ReviewRecordTest(ReviewCase):
     def test_an_epic_review_stops_where_the_head_of_a_merged_pr_goes_unread(self) -> None:
         self.squashed(14, 15)
         git("push", "-q", "origin", ":refs/pull/15/head", cwd=self.primary)
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.sub_issues(REPO, 33, (REPO, 14))
         path = self.file("f", FINDINGS)
@@ -851,7 +846,6 @@ class ReviewRecordTest(ReviewCase):
         else into main by a merge commit after it.
         child_squashed squash-merges PR 17 into feat/p in place of the merge commit.
         Returns main's commit before the squash."""
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         for number, branch in ((14, "feat/p"), (16, "feat/c")):
             self.host.issue(
@@ -930,7 +924,6 @@ class ReviewRecordTest(ReviewCase):
 
     def test_epc_review_record_of_an_epic_covers_a_pr_two_squash_merges_from_main(self) -> None:
         self.host.git_remote(REPO, self.ws / ".remotes" / "repo.git")
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         before = self.head("main")
         bases = {"feat/q": "main", "feat/p": "feat/q", "feat/c": "feat/p"}
@@ -965,7 +958,6 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_of_an_epic_records_the_whole_range_of_a_stacked_child_merged_through_its_parents_merge(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         git("checkout", "-q", "-b", "feat/x", cwd=self.primary)
         self.commit(self.primary, "feat: parent", name="parent.txt")
@@ -989,7 +981,6 @@ class ReviewRecordTest(ReviewCase):
                 title=f"`{branch}`: a feature",
                 body=FEATURE,
                 state="closed",
-                milestone="01 Kit",
             )
             self.host.pull(
                 REPO,
@@ -1012,31 +1003,9 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
 
-    def test_epc_review_record_33_refuses_where_another_orchestrator_led_or_took_the_epic(
-        self,
-    ) -> None:
-        self.epic()
-        self.host.app(installed=True)
-        path = self.file("f", FINDINGS)
-        own, led = (f"- Owner: `{name}`\n\n{EPIC}" for name in ("agents[bot]/22222222", NAME))
-        orchestrator(self.ws, "22222222")
-        for when, text in (("before the command", led), ("after its first read", own)):
-            with self.subTest(when):
-                self.host.edit(REPO, 33, body=text)
-                if text == own:
-                    self.host.after_read(
-                        f"/repos/{REPO}/issues/33", lambda: self.host.edit(REPO, 33, body=led)
-                    )
-                env = self.host.app_env()
-                run = self.epc("review", "record", "33", "--md", path, ok=False, env=env)
-                self.assertEqual(run.returncode, 1)
-                self.assertIn(f"led by {NAME},", run.stderr)
-                self.assertEqual(self.comments(33), [])
-
     def test_epc_review_record_refuses_an_epic_without_a_merged_pr_naming_epc_sync(self) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
-        self.host.sub_issues(REPO, 33)
+        self.host.epic(REPO, 33, (REPO, 12))
+        self.feature_issue(body=FEATURE, number=12)
         self.refused(
             "record",
             "33",
@@ -1046,23 +1015,14 @@ class ReviewRecordTest(ReviewCase):
             "features merge, run `epc sync`",
         )
 
-    def test_epc_review_record_refuses_an_issue_that_is_neither_a_feature_issue_nor_an_epic_an_open_milestone_names(
+    def test_epc_review_record_refuses_an_issue_that_is_neither_a_feature_issue_nor_an_epic(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33", state="closed")
         self.host.issue(REPO, 20, "alice", title="A question")
-        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
-        for number in ("20", "33"):
-            with self.subTest(number=number):
-                self.refused(
-                    "record",
-                    number,
-                    "--md",
-                    self.file("f", FINDINGS),
-                    said=f'owner/repo#{number} is neither a feature issue, titled "`<branch>`: <summary>", '
-                    "nor an epic an open milestone's Epic line names; run `epc review record (<issue> | <epic>)`, naming a "
-                    "feature issue or an epic",
-                )
+        run = self.epc("review", "record", "20", "--md", self.file("f", FINDINGS), ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("owner/repo#20 is neither a feature issue", run.stderr)
+        self.assertIn("`epc review record (<issue> | <epic>)`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_refuses_a_pr_an_author_outside_the_core_trust_level_opened_and_a_forks_pr_naming_a_fix(
@@ -1443,6 +1403,18 @@ class ReviewRecordTest(ReviewCase):
         self.refused("record", "12", "--md", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_review_record_of_a_merged_feature_under_an_outsiders_issue_names_a_patch(
+        self,
+    ) -> None:
+        self.epic()
+        self.host.issue(REPO, 33, "mallory", title="A request", body="")
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        said = (
+            "owner/repo#13 is merged, its feature review closed; further work on it is a patch: "
+            "run `epc feature start <type>/<slug> --title <title>`, then `epc task start repo#<n>.1`"
+        )
+        self.refused("record", "12", "--md", self.file("f", FINDINGS), said=said)
+
     def test_epc_review_record_of_a_merged_feature_names_the_epic_reviews_strongest_size_once_it_holds_a_round(
         self,
     ) -> None:
@@ -1593,7 +1565,6 @@ class ReviewRecordTest(ReviewCase):
                 title=f"`{branch}`: a feature",
                 body=FEATURE,
                 state="closed",
-                milestone="01 Kit",
             )
             self.host.pull(
                 REPO,
@@ -1697,6 +1668,24 @@ class ReviewRecordTest(ReviewCase):
             ),
         )
         self.assertEqual(self.body(f"/repos/{REPO}/issues/12"), owned)
+        self.assertEqual(self.comments(12), [])
+
+    def test_epc_review_record_refuses_where_another_orchestrator_took_the_feature_after_its_first_read(
+        self,
+    ) -> None:
+        self.task_review()
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        text = FEATURE.replace("Planned", "In progress")
+        own, other = (f"- Owner: `{name}`\n\n{text}" for name in (NAME, "agents[bot]/22222222"))
+        self.feature_issue(body=own, number=12)
+        self.host.after_read(
+            f"/repos/{REPO}/issues/12", lambda: self.host.edit(REPO, 12, body=other)
+        )
+        path, env = self.file("f", FINDINGS), self.host.app_env()
+        run = self.epc("review", "record", "repo#12.2", "--md", path, ok=False, env=env)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owned by agents[bot]/22222222,", run.stderr)
         self.assertEqual(self.comments(12), [])
 
 
@@ -1958,8 +1947,6 @@ class EpicReposTest(ReviewCase):
     def test_epc_review_record_of_an_epic_records_a_range_per_repo_where_its_prs_merged_and_view_prints_each(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.milestone(LIB, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
         repo = self.merged(REPO, 12, 13, "feat/x")
@@ -2011,7 +1998,6 @@ class EpicReposTest(ReviewCase):
         self,
     ) -> None:
         self.epic()
-        self.host.milestone(LIB, 1, "01 Kit", f"Epic: {REPO}#33")
         item = "owner/repo#33"
         self.epc("review", "record", item, "--md", self.file("f", FINDINGS))
         self.rule(item, "1. fixed\n")
@@ -2022,25 +2008,9 @@ class EpicReposTest(ReviewCase):
         self.merged(LIB, 5, 6, "feat/y", name="lib")
         self.shown("Code", item)
 
-    def test_epc_review_record_of_an_epic_its_repos_milestone_names_records_while_another_repos_milestones_go_unread(
-        self,
-    ) -> None:
-        before, head = self.epic()
-        self.host.deny(f"/repos/{LIB}/milestones", 500)
-        run = self.epc("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS))
-        self.assertEqual(
-            run.stdout,
-            f"owner/repo#33 epic review, round 1 ({before[:12]}..{head[:12]}): "
-            "1 defect, 1 suggestion, its findings `#33 R1F<n>`\n" + self.settle("owner/repo#33"),
-        )
-
     def test_epc_review_record_of_an_epic_leaves_out_a_repo_where_no_pr_of_it_merged(self) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.milestone(LIB, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
-        self.host.issue(
-            LIB, 5, "alice", title="`feat/y`: a feature", body=FEATURE, milestone="01 Kit"
-        )
+        self.host.issue(LIB, 5, "alice", title="`feat/y`: a feature", body=FEATURE)
         self.host.pull(LIB, 6, "alice", head="feat/y", base="main", draft=True, body="- Closes #5")
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
         before, head = self.merged(REPO, 12, 13, "feat/x")
@@ -2051,7 +2021,6 @@ class EpicReposTest(ReviewCase):
     def test_epc_review_record_of_an_epic_refuses_a_merged_pr_whose_head_the_checkout_lacks_naming_epc_sync(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.merged(REPO, 12, 13, "feat/x")
         self.host.issue(
@@ -2061,7 +2030,6 @@ class EpicReposTest(ReviewCase):
             title="`feat/y`: a feature",
             body=FEATURE,
             state="closed",
-            milestone="01 Kit",
         )
         self.host.pull(
             LIB,
@@ -2087,7 +2055,6 @@ class EpicReposTest(ReviewCase):
     def test_epc_review_record_of_an_epic_refuses_a_merged_pr_whose_merge_the_checkout_lacks_naming_epc_sync(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.merged(REPO, 12, 13, "feat/x")
         lib = self.ws / "main" / "lib"
@@ -2106,7 +2073,6 @@ class EpicReposTest(ReviewCase):
             title="`feat/y`: a feature",
             body=FEATURE,
             state="closed",
-            milestone="01 Kit",
         )
         self.host.pull(
             LIB, 6, "alice", head="feat/y", base="main", merged=True, body="- Closes #5", sha=sha
@@ -2126,7 +2092,6 @@ class EpicReposTest(ReviewCase):
         """An epic with a feature merged in repo and a one-task feature alone merged into lib.
         Returns (repo's main after the feature's merge,
         lib's main before the second merge, lib's main after it)."""
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.issue(LIB, 5, "alice", title="`fix/b`: a fix")
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
@@ -2184,10 +2149,9 @@ class ReviewViewTest(ReviewCase):
     def test_epc_review_view_12_prints_the_range_since_the_last_reviewed_commit_the_earlier_rounds_findings_and_rulings_and_the_features_and_the_epics_decisions(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.sub_issues(REPO, 33, (REPO, 12))
-        start = self.feature_pull(milestone="01 Kit")
+        start = self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.epc(
             "review",
@@ -2319,7 +2283,6 @@ class ReviewViewTest(ReviewCase):
 
     def plan(self, author: str = "alice") -> None:
         """Epic 33 and its features 12 and 14, 14 by author."""
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
         self.feature_issue(body=FEATURE, number=12)

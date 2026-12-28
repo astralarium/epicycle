@@ -878,11 +878,9 @@ def host_steps(
             continue
         assert session.tokens is not None
         refusals = session.tokens.refusals = {}
-        found = epic.sync_host(session, repos, sys.stdout)
         issues = tracking.Issues(session, repos)
-        behind, unread = left_tasks(reading_of(ws, issues), kept)
+        behind, found = left_tasks(reading_of(ws, issues), kept)
         left |= behind
-        found += unread
         found += tracking.check_features(ws, issues, features, elsewhere)
         # A new reading: check_features moves bases.
         stale = set_stale_bases(reading_of(ws, issues), session)

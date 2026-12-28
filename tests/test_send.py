@@ -373,6 +373,27 @@ class ReadyTest(ReadyCase):
         self.host.edit(REPO, 12, body=self.text().replace("- [x] `#12.2`", "- [ ] `#12.2`"))
         self.assert_refused("repo#12.2 Planned")
 
+    def test_epc_feature_ready_names_the_feature_that_waits_for_it_in_return(self) -> None:
+        self.host.feature("owner/lib", 3, "feat/y")
+        text = self.host.issues["owner/lib"][3]["body"]
+        section = "\n\n## `#3.2` Second\n\n- **Waits for**: owner/repo#12.1"
+        self.host.edit("owner/lib", 3, body=text + section)
+        section = "\n\n## `#12.2` Second\n\n- **Waits for**: owner/lib#3.1"
+        self.host.edit(REPO, 12, body=self.text() + section)
+        self.assertIn("owner/lib#3", self.ready())
+        self.assertIsNotNone(self.asked())
+
+    def test_an_open_feature_of_another_repo_that_a_task_waits_for_refuses_until_it_closes(
+        self,
+    ) -> None:
+        self.host.feature("owner/lib", 3, "feat/y")
+        section = "\n\n## `#12.2` Second\n\n- **Waits for**: owner/lib#3.1"
+        self.host.edit(REPO, 12, body=self.text() + section)
+        self.assert_refused("owner/lib#3 is open")
+        self.host.edit("owner/lib", 3, state="closed")
+        self.ready()
+        self.assertIsNotNone(self.asked())
+
     def test_a_conflict_with_upstream_refuses_where_the_fork_lags(self) -> None:
         self.advance(self.upstream, "work.txt")
         self.assert_refused(

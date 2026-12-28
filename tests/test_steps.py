@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -181,7 +182,6 @@ class StepsCase(HostCase):
 
     def epic(self, *subs: tuple[str, int], repo: str = "repo") -> None:
         self.host.epic(f"owner/{repo}", 33, *((f"owner/{name}", number) for name, number in subs))
-        self.epc("epic", "refresh", f"owner/{repo}#33", "--take")
 
     def default_head(self) -> str:
         """The head the host holds for main, with no checks yet."""
@@ -686,115 +686,179 @@ class StaleBaseTest(StepsCase):
         self.assertEqual(self.writes(), [(self.PULL, {"base": "main"})])
 
 
+class OverTest(unittest.TestCase):
+    def test_the_step_of_an_epic_that_is_over_names_what_is_left_up_to_its_close(self) -> None:
+        def item(number: int, title: str = "", **fields: Any) -> provider.Details:
+            entry = provider.Details(
+                "owner/repo", number, "issue", "open", "alice", title, "", (), "", "", False
+            )
+            return replace(entry, **fields)
+
+        def feature(number: int, day: int = 0, owner: str = NAME, **more: Any) -> provider.Details:
+            ended = {"state": "closed", "closed": f"2026-01-{day:02}T00:00:00Z"} if day else {}
+            body = f"- Owner: `{owner}`"
+            return item(number, f"`feat/n{number}`: a feature", body=body, **ended, **more)
+
+        asks = "## Needs attention\n\n- [{}] **release.** Cut v2?"
+        record = (
+            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
+        )
+        reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
+        merged, dropped = feature(1, 2), feature(2, 3, dropped=True)
+        others = feature(3, 4, "agents[bot]/22222222")
+        question = item(9, "A question")
+        look, own, close = "`epc review view", "Needs attention", "`gh issue close 33"
+        # The parts of the line, of those three and the question's number; none without a line.
+        cases = (
+            ("one merged, the rest dropped", item(33), (merged, dropped), [], {look, close}),
+            ("an open question", item(33), (merged, question), [], {look, "#9", close}),
+            ("all dropped", item(33), (dropped,), [], set()),
+            ("one open", item(33), (merged, feature(4)), [], set()),
+            (
+                "an outside author's open",
+                item(33),
+                (merged, replace(feature(4), author="bob")),
+                [],
+                set(),
+            ),
+            ("no feature", item(33), (question,), [], set()),
+            ("another owns the last", item(33), (others, merged), [], set()),
+            ("another owns an earlier", item(33), (others, feature(5, 5)), [], {look, close}),
+            (
+                "another owns the last completed, one dropped after it",
+                item(33),
+                (others, feature(5, 5, dropped=True)),
+                [],
+                set(),
+            ),
+            (
+                "its own item is unchecked",
+                item(33, body=asks.format(" ")),
+                (merged,),
+                [],
+                {look, own, close},
+            ),
+            ("its own is checked", item(33, body=asks.format("x")), (merged,), [], {look, close}),
+            ("reviewed", item(33), (merged, question), reviewed, {"#9", close}),
+        )
+        with (
+            mock.patch.object(tracking, "own_name", return_value=NAME),
+            mock.patch.object(tracking, "goes_upstream", return_value=False),
+        ):
+            for name, issue, subs, comments, wanted in cases:
+                with self.subTest(name):
+                    session = mock.Mock(
+                        trusted=lambda repo, author: author == "alice",
+                        app=lambda: True,
+                        pages=mock.Mock(return_value=comments),
+                    )
+                    step = steps.over(steps.Epic(session, issue, list(subs), {}))
+                    said = step.reason if step else ""
+                    self.assertEqual(
+                        {part for part in (look, "#9", own, close) if part in said}, wanted
+                    )
+
+
 class EpicStepTest(StepsCase):
-    def test_epc_next_names_epc_epic_refresh_of_an_epic_whose_open_prs_list_lacks_an_open_pr(
+    def test_epc_next_names_the_review_of_an_epic_that_is_over_and_the_questions_to_raise_or_close(
         self,
     ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.host.epic("owner/repo", 33, ("owner/repo", 12))
-        lines = self.next()
-        self.assertEqual(self.commands(lines), ["epc epic refresh 33"])
-        self.assertTrue(lines[0].startswith("owner/repo#33: "))
-
-    def test_epc_next_names_epc_epic_refresh_of_an_epic_still_listing_a_merged_pr(self) -> None:
-        sha = self.make("feat/x", 12, pull=13)[1]
-        self.epic(("repo", 12))
-        self.host.pull("owner/repo", 13, "alice", head="feat/x", merged=True, sha=sha)
-        self.assertEqual(self.commands(), ["epc sync", "epc epic refresh 33"])
-
-    def test_epc_next_names_no_refresh_of_an_epic_whose_open_prs_list_matches_its_open_prs(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.epic(("repo", 12))
-        self.assertEqual(self.commands(), [])
-
-    def merged_epic(self) -> None:
-        """An epic whose one feature merged, its milestone holding another open issue."""
-        self.host.issue("owner/repo", 12, "alice", title="`feat/x`: a feature", state="closed")
-        self.host.epic("owner/repo", 33, ("owner/repo", 12))
-        self.host.issue("owner/repo", 20, "alice", milestone="01 Kit")
-        self.host.set_status("owner/repo", 12, "Done")
-        self.host.set_status("owner/repo", 33, "In progress")
-        self.epc("epic", "refresh", "owner/repo#33")
-
-    def test_epc_next_names_the_refresh_that_closes_an_epic_once_its_milestones_last_issue_closes(
-        self,
-    ) -> None:
-        self.merged_epic()
-        self.assertEqual(self.next(), [])
-        self.host.edit("owner/repo", 20, state="closed")
-        self.assertEqual(self.commands(), ["epc epic refresh 33"])
-        self.epc("epic", "refresh", "owner/repo#33")
-        self.assertEqual(self.host.answers["/repos/owner/repo/issues/33"]["state"], "closed")
-        self.assertEqual(self.next(), [])
-
-    def test_epc_next_names_the_refresh_of_an_epic_due_to_close_whose_lists_are_current(
-        self,
-    ) -> None:
-        self.merged_epic()
-        self.host.edit("owner/repo", 20, state="closed")
-        self.host.refuse("/repos/owner/repo/issues/33", 422)
-        body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
-        self.host.edit("owner/repo", 33, body=body.replace("- #20", "Nothing open."))
-        self.assertEqual(self.commands(), ["epc epic refresh 33"])
-
-    def test_epc_next_names_the_refresh_that_closes_an_epic_once_its_own_item_is_checked(
-        self,
-    ) -> None:
-        self.merged_epic()
-        self.epc("issue", "needs", "owner/repo#33", "--ask", "release", "Cut v2?")
-        self.host.edit("owner/repo", 20, state="closed")
-        self.epc("epic", "refresh", "owner/repo#33")
-        self.assertEqual(self.next(), [])
-        body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
-        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "), assignees=[])
-        self.assertEqual(self.commands(), ["epc epic refresh 33"])
-
-    def test_epc_next_names_the_refresh_that_reopens_an_epic(self) -> None:
-        self.merged_epic()
-        self.host.edit("owner/repo", 20, state="closed")
-        self.epc("epic", "refresh", "owner/repo#33")
-        self.host.set_status("owner/repo", 12, "In review")
-        self.assertEqual(self.commands(), ["epc epic refresh 33"])
-
-    def test_epc_next_names_an_epic_with_broken_markers_once(self) -> None:
-        self.host.epic("owner/repo", 33)
-        self.host.edit("owner/repo", 33, body="<!-- epc-lists -->")
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.edit("owner/repo", 12, state="closed")
+        self.host.issue("owner/repo", 20, "alice", title="A step", body="After #12 merges: try it.")
+        asks = "## Needs attention\n\n- [ ] **try.** It."
+        self.host.issue(
+            "owner/repo", 21, "alice", title="A question", body=asks, assignees=["alice"]
+        )
+        self.epic(("repo", 12), ("repo", 20), ("repo", 21))
         (line,) = self.next()
-        self.assertEqual(line.count("owner/repo#33"), 1, line)
+        self.assertTrue(line.startswith("owner/repo#33: "), line)
+        for held in (
+            "`epc review view owner/repo#33`",
+            "#20",
+            "`gh issue close 33 -R owner/repo`",
+        ):
+            self.assertIn(held, line)
+        self.assertNotIn("#21", line)
+
+    def test_epc_next_asks_for_no_review_of_an_epic_whose_features_all_went_upstream(
+        self,
+    ) -> None:
+        add_upstream(self)
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.edit("owner/repo", 12, state="closed")
+        self.epic(("repo", 12))
+        (line,) = [line for line in self.next() if line.startswith("owner/repo#33: ")]
+        self.assertIn("`gh issue close 33 -R owner/repo`", line)
+        self.assertNotIn("epc review view", line)
+
+    def test_epc_next_asks_for_the_review_of_an_epic_with_one_feature_upstream_and_one_unread(
+        self,
+    ) -> None:
+        add_upstream(self)
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.edit("owner/repo", 12, state="closed")
+        self.host.feature("owner/far", 5, "feat/far")
+        self.host.edit("owner/far", 5, state="closed")
+        self.host.epic("owner/repo", 33, ("owner/repo", 12), ("owner/far", 5))
+        self.host.deny("/repos/owner/far/pulls")
+        (line,) = [line for line in self.next() if line.startswith("owner/repo#33: ")]
+        self.assertIn("`epc review view owner/repo#33`", line)
+
+    def test_epc_next_reads_no_sub_issues_of_an_issue_whose_sub_issues_are_plain_and_open(
+        self,
+    ) -> None:
+        def requests() -> int:
+            del self.host.requests[:]
+            self.assertEqual(self.next(), ["repo#12.1: can start"])
+            return len(self.host.requests)
+
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.epic(("repo", 12))
+        before = requests()
+        self.host.issue("owner/repo", 20, "alice", title="A step")
+        self.host.epic("owner/repo", 34, ("owner/repo", 20))
+        self.assertEqual(requests(), before)
+
+    def test_epc_next_names_a_task_beside_a_feature_of_an_unlisted_repo_whose_prs_go_unread(
+        self,
+    ) -> None:
+        self.host.feature("owner/far", 5, "feat/far")
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.epic("owner/repo", 33, ("owner/far", 5), ("owner/repo", 12))
+        self.host.deny("/repos/owner/far/pulls")
+        self.assertEqual(self.next(), ["repo#12.1: can start"])
 
 
-class LeadStepTest(StepsCase):
+class AppStepTest(StepsCase):
     repos = ("repo", "lib")
 
     def next_env(self) -> dict[str, str]:
         return self.host.app_env()
-
-    def test_epc_next_and_epc_sync_name_the_refresh_of_an_epic_to_its_lead_alone(self) -> None:
-        self.host.now = "2026-01-01T00:00:00Z"
-        self.host.app(installed=True)
-        orchestrator(self.ws)
-        self.make("feat/x", 12, pull=13, owner=NAME)
-        self.host.epic("owner/repo", 33, ("owner/repo", 12))
-        self.host.milestone("owner/lib", 1, "01 Kit", "Epic: owner/repo#33")
-        text = f"- Owner: `{NAME}`\n\n## Aim\n\nAn aim."
-        self.host.edit("owner/repo", 33, body=text)
-        refresh = "epc epic refresh 'owner/repo#33'"
-        self.assertEqual(self.commands(), [refresh])
-        self.assertIn("owner/repo#33: ", self.epc("sync", env=self.host.app_env()).stdout)
-        self.ws = self.ws / "second"
-        self.ws.mkdir()
-        self.workspace("lib")
-        orchestrator(self.ws, "22222222")
-        self.assertEqual(self.next(), [])
-        self.assertNotIn("owner/repo#33", self.epc("sync", env=self.host.app_env()).stdout)
 
     def test_epc_next_leaves_the_ready_pr_of_another_orchestrators_closed_issue_alone(self) -> None:
         self.host.app(installed=True)
         orchestrator(self.ws)
         self.make("feat/x", 12, pull=13, draft=False, owner="agents[bot]/33333333")
         self.host.edit("owner/repo", 12, state="closed")
+        self.assertEqual(self.next(), [])
+
+    def test_epc_next_names_no_retitle_of_a_well_titled_issue_nor_of_anothers(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.make("feat/x", 12, owner=NAME)
+        self.start_task(12, "feat/x")
+        path = "/repos/owner/repo/issues"
+        listing = self.host.answers[path]
+        self.host.answers[path] = lambda params: [
+            issue for issue in listing(params) if issue["number"] != 12
+        ]
+        self.assertEqual(self.next(), [])
+        self.host.edit("owner/repo", 12, title="A feature")
+        (line,) = self.next()
+        self.assertIn("gh issue edit 12 ", line)
+        text = self.host.issues["owner/repo"][12]["body"]
+        self.host.edit("owner/repo", 12, body=text.replace(NAME, "agents[bot]/33333333"))
         self.assertEqual(self.next(), [])
 
     def test_epc_next_names_the_two_issues_of_a_branch_without_a_pr_unless_one_is_anothers(
@@ -811,25 +875,6 @@ class LeadStepTest(StepsCase):
         other = "- Owner: `agents[bot]/33333333`"
         self.host.edit("owner/repo", 20, body=other)
         self.assertEqual(self.next(), [])
-
-
-class EpicElsewhereTest(StepsCase):
-    def elsewhere(self) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.host.repo("owner/meta")
-        self.host.permission("owner/meta", "alice", "write")
-        self.host.milestone("owner/repo", 1, "01 Kit", "Epic: owner/meta#33")
-        self.host.issue("owner/meta", 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
-        self.host.sub_issues("owner/meta", 33, ("owner/repo", 12))
-        self.host.issue("owner/repo", 33, "alice", title="An unrelated issue", body="Unrelated.")
-
-    def test_epc_next_names_epc_epic_refresh_of_an_epic_in_another_repo_by_its_full_reference_and_none_once_it_ran(
-        self,
-    ) -> None:
-        self.elsewhere()
-        self.assertEqual(self.commands(), ["epc epic refresh 'owner/meta#33'"])
-        self.epc("epic", "refresh", "owner/meta#33")
-        self.assertEqual(self.commands(), [])
 
 
 class DraftStepTest(StepsCase):
@@ -1030,6 +1075,22 @@ class DraftStepTest(StepsCase):
         lines = self.next()
         self.assertEqual(self.commands(lines), ["epc pr draft 13"])
         self.assertIn("checks failed", lines[0])
+
+    def test_epc_next_drafts_a_ready_pr_once_another_repos_awaited_feature_is_open_again(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.host.issue("owner/second", 5, "alice", title="`feat/two`: a feature", state="closed")
+        text = self.host.issues["owner/repo"][12]["body"]
+        section = "## `#12.1` First\n\n- **Waits for**: owner/second#5.1"
+        self.host.edit("owner/repo", 12, body=f"{text}\n\n{section}")
+        self.assertEqual(self.commands(), [])
+        self.host.edit("owner/second", 5, state="open")
+        lines = self.next()
+        self.assertEqual(self.commands(lines), ["epc pr draft 13"])
+        self.assertIn("owner/second#5", lines[0])
+        self.epc("pr", "draft", "13")
+        self.assertEqual(self.commands(), [])
 
     def test_epc_next_names_no_epc_pr_draft_for_a_pr_merged_since_the_list_of_open_prs(
         self,
@@ -1608,7 +1669,8 @@ class OwnerTest(StepsCase):
         orchestrator(self.ws)
         for number, owner in ((5, "other[bot]/00000000"), (6, NAME)):
             text = f"- Owner: `{owner}`\n\n## Needs attention\n\n- [ ] A"
-            self.host.issue("owner/repo", number, "alice", body=text)
+            title = f"`feat/n{number}`: a feature"
+            self.host.issue("owner/repo", number, "alice", title=title, body=text)
         (line,) = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
         self.assertTrue(line.startswith("owner/repo#6: "), line)
         self.assertTrue(line.endswith("run `epc sync`"), line)
@@ -1644,10 +1706,10 @@ class PlanTest(StepsCase):
 
         before, writes = state(), list(self.host.writes)
         commands = self.commands()
-        with self.subTest("epc sync first, then the refreshes, the drafts and the merges"):
+        with self.subTest("epc sync first, then the drafts and the merges"):
             self.assertEqual(
                 commands,
-                ["epc sync", "epc epic refresh 33", "epc pr draft 13", "epc feature merge feat/y"],
+                ["epc sync", "epc pr draft 13", "epc feature merge feat/y"],
             )
         for command in commands:
             with self.subTest("the command parses", command=command):
@@ -1711,86 +1773,6 @@ class StartableTaskTest(StepsCase):
             self.assertIn("repo#12.1: can start", run.stdout.splitlines())
 
 
-class MisplacedTest(unittest.TestCase):
-    def test_a_feature_is_misplaced_only_ahead_of_an_open_one_it_waits_for(self) -> None:
-        def feature(
-            number: int,
-            waits: str = "",
-            status: str = "Planned",
-            state: str = "open",
-            repo: str = "repo",
-        ) -> provider.Details:
-            line = f"- [ ] `#{number}.1` T: {status}"
-            if status == "Cancelled":
-                line = f"- ~~`#{number}.1` T~~: {status}"
-            body = f"## Tasks\n\n{line}\n\n## `#{number}.1` T\n\n- **Waits for**: {waits}"
-            return provider.Details(
-                f"owner/{repo}", number, "issue", state, "alice", "", body, (), "", "", "", False
-            )
-
-        def found(*subs: provider.Details) -> tuple[int, int] | None:
-            pair = steps.misplaced(list(subs), lambda own: own.split("/")[1])
-            return pair and (pair[0].number, pair[1].number)
-
-        cases = {
-            "a later one": ((feature(1, "#2.1"), feature(2)), (1, 2)),
-            "a later one of another repo": (
-                (feature(1, "owner/lib#2.1"), feature(2, repo="lib")),
-                (1, 2),
-            ),
-            "a cancelled task": ((feature(1, "#2.1"), feature(2, status="Cancelled")), None),
-            "three that wait in a circle": (
-                (feature(1, "#2.1"), feature(2, "#3.1"), feature(3, "#1.1")),
-                None,
-            ),
-            "an earlier one": ((feature(2), feature(1, "#2.1")), None),
-            "a closed one": ((feature(1, "#2.1"), feature(2, state="closed")), None),
-            "one outside the epic": ((feature(1, "#2.1"),), None),
-            "a finished task": (
-                (feature(1, "#2.1"), feature(2, status="a1b2c3d4e5f6")),
-                None,
-            ),
-            "a finished waiter": (
-                (feature(1, "#2.1", status="a1b2c3d4e5f6"), feature(2)),
-                None,
-            ),
-            "two that wait for each other": ((feature(1, "#2.1"), feature(2, "#1.1")), None),
-        }
-        for name, (subs, want) in cases.items():
-            with self.subTest(name):
-                self.assertEqual(found(*subs), want)
-
-
-class OrderStepTest(StepsCase):
-    def next_env(self) -> dict[str, str]:
-        return self.host.app_env()
-
-    def test_epc_next_names_a_led_epics_order_against_a_wait_until_a_plan_move_ends_it(
-        self,
-    ) -> None:
-        self.host.app(installed=True)
-        orchestrator(self.ws)
-        for number, waits, author in (
-            (10, "#14.1", "mallory"),
-            (12, "#14.1", "alice"),
-            (14, "", "alice"),
-        ):
-            self.host.feature("owner/repo", number, f"feat/n{number}", author=author, owner=NAME)
-            section = f"\n\n## `#{number}.1` T\n\n- **Waits for**: {waits}" if waits else ""
-            text = f"- Owner: `{NAME}`\n\n## Tasks\n\n- [ ] `#{number}.1` T: Planned{section}"
-            self.host.edit("owner/repo", number, body=text)
-        self.host.milestone("owner/repo", 1, "01 Kit", "Epic: owner/repo#33")
-        self.host.epic("owner/repo", 33, *(("owner/repo", number) for number in (10, 12, 14)))
-        text = self.host.answers["/repos/owner/repo/issues/33"]["body"]
-        line = "owner/repo#33: #12 waits for #14, which stands after it; reorder them with `epc plan move`"
-        self.host.edit("owner/repo", 33, body=f"- Owner: `agents[bot]/00000000`\n\n{text}")
-        self.assertNotIn(line, self.next())
-        self.host.edit("owner/repo", 33, body=f"- Owner: `{NAME}`\n\n{text}")
-        self.assertIn(line, self.next())
-        self.epc("plan", "move", "14", "--epic", "33", "--before", "12", env=self.host.app_env())
-        self.assertNotIn(line, self.next())
-
-
 def round_of(sha: str, *defects: str | None, repo: str = "owner/repo") -> dict[str, Any]:
     """A review round that read sha, with a defect for each ruling of defects, None for unruled."""
     findings = [{"kind": "defect", **({"ruling": ruling} if ruling else {})} for ruling in defects]
@@ -1816,7 +1798,7 @@ class FeatureLineTest(StepsCase):
 
         def item(number: int, kind: str, state: str, text: str = "") -> provider.Details:
             return provider.Details(
-                "owner/repo", number, kind, state, "alice", "", text, (), "", "", "", False
+                "owner/repo", number, kind, state, "alice", "", text, (), "", "", False
             )
 
         lines = [
@@ -2038,6 +2020,18 @@ class WorkUnderWayTest(StepsCase):
         self.assertIn("run `epc next` again", run.stderr)
 
 
+class UntitledStepTest(StepsCase):
+    def test_epc_next_names_the_retitle_of_a_started_features_issue_that_lost_its_form(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        self.start_task(12, "feat/x")
+        self.host.edit("owner/repo", 12, title="A feature")
+        self.assertIn(
+            "gh issue edit 12 -R owner/repo --title '`feat/x`: <summary>'", self.commands()
+        )
+
+
 class RefusalTest(StepsCase):
     def test_epc_next_outside_a_workspace_refuses_in_one_line(self) -> None:
         outside = tempfile.mkdtemp()
@@ -2144,6 +2138,30 @@ class TwoReposTest(StepsCase):
                 "epc feature merge --clean-only feat/y --repo lib",
             ],
         )
+
+    def test_epc_next_names_a_task_of_an_epic_of_two_repos_in_the_epics_order_past_a_question(
+        self,
+    ) -> None:
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.feature("owner/lib", 14, "feat/y")
+        self.host.issue("owner/repo", 20, "alice", title="A question")
+        for subs, named in (((14, 12), "lib#14.1"), ((12, 14), "repo#12.1")):
+            with self.subTest(subs):
+                self.host.epic(
+                    "owner/repo",
+                    33,
+                    ("owner/repo", 20),
+                    *(("owner/lib" if n == 14 else "owner/repo", n) for n in subs),
+                )
+                self.assertEqual(self.next(), [f"{named}: can start"])
+
+    def test_epc_next_takes_the_epics_by_the_workspaces_repos_then_by_number(self) -> None:
+        for number, repo in ((12, "lib"), (14, "repo"), (16, "repo")):
+            self.host.feature(f"owner/{repo}", number, "feat/x" if number < 16 else "feat/y")
+        self.host.epic("owner/lib", 33, ("owner/lib", 12))
+        self.host.epic("owner/repo", 35, ("owner/repo", 14))
+        self.host.epic("owner/repo", 34, ("owner/repo", 16))
+        self.assertEqual(self.next(), ["repo#16.1: can start"])
 
     def test_epc_next_names_no_merge_of_the_head_of_a_ready_pr_of_another_repo(self) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
