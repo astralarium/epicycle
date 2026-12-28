@@ -50,10 +50,12 @@ Setup changes nothing: run it again after each step.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Build an empty workspace."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
-A rerun keeps them.
+A rerun keeps them and runs `checkout.setup` in every repo of the workspace.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
-CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
+CONVERT = """Convert the checkout holding a path in place, or gather several into --dir.
+A rerun on a workspace runs `checkout.setup` in every repo."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
+A rerun keeps them and runs their `checkout.setup` again.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 --fork makes the user's fork where none exists,
 gives a listed upstream or fork both remotes,
@@ -100,6 +102,7 @@ In an agent session, and without a terminal or --yes, it changes nothing on the 
 The user runs --fix; an agent runs `epc sync` for the local fixes it shares with --fix."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joining as peers.
 A local branch that start or take began in this workspace resumes.
+One checked out in its folder `<branch>/<repo>` becomes a feature there.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
 A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"
@@ -689,7 +692,7 @@ def parser() -> Root:
         "convert",
         "Convert a checkout, or several, into a workspace",
         CONVERT,
-        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run, a.worktrees),
+        run=lambda a: epicycle.convert.convert(a.paths, a.dir, a.dry_run),
     )
     command.argument(
         "paths",
@@ -698,9 +701,6 @@ def parser() -> Root:
         help="a path in a checkout, with its repo's name; default: here",
     )
     command.argument("--dir", metavar="<dir>", help="the workspace's folder for several checkouts")
-    command.argument(
-        "--worktrees", action="store_true", help="move linked worktrees in as features"
-    )
     command.argument(
         "--dry-run", action="store_true", help="print the plan, each refusal with its fix"
     )

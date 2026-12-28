@@ -300,7 +300,8 @@ def task_peers(ws: layout.Workspace, feature: str, task: str, repos: Iterable[st
 
 
 def check_folder(ws: layout.Workspace, branch: str) -> None:
-    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses."""
+    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses.
+    Where the branch's own worktree is what clashes, the refusal is check_moved's."""
     another = "name the feature another branch"
     try:
         layout.folder(ws, branch)
@@ -309,7 +310,12 @@ def check_folder(ws: layout.Workspace, branch: str) -> None:
     folders = [found.folder for found in layout.checkouts(ws) if found.folder is not None]
     found = workspace.folder_clash(ws.root, branch, folders)
     if found:
-        raise Failure(f"the folder of {branch} clashes with {found[0]}; {another}")
+        for repo in ws.repos:
+            at = layout.path(ws, repo, branch)
+            held = held_elsewhere(layout.path(ws, repo), branch, at)
+            if held and around(held, at):
+                check_moved(ws, repo, branch)
+        raise Failure(f"the folder of {branch} clashes with {found}; {another}")
 
 
 def check_branch(branch: str, primary: Path) -> None:
@@ -394,6 +400,13 @@ def relock(target: Path, reason: str) -> None:
     os.replace(admin / "locked.new", admin / "locked")
 
 
+def user_locked(target: Path) -> bool:
+    """Whether git holds the worktree at target locked, and not by epc."""
+    admin = layout.gitdir_of(target)
+    assert admin is not None
+    return layout.Record(admin, target, target).user_locked
+
+
 def adding(target: Path) -> str | None:
     """Names the live process, other than this one, that is still adding the worktree at target;
     None for no such process."""
@@ -428,7 +441,7 @@ def unfinished(primary: Path, target: Path) -> bool:
 
 def create(plan: Plan) -> None:
     """Adds plan's worktree, or takes the peer or unfinished worktree at its target,
-    locked as unfinished.
+    locked as unfinished; a lock of the user's stays in its place.
     The branch's config comes first: a rerun takes an existing branch as it is.
     It holds what --track would write inside git's longer command,
     which leaves the branch half made where another process holds the config's lock."""
@@ -439,7 +452,8 @@ def create(plan: Plan) -> None:
     if plan.branch is not None and plan.start is not None:
         branch = [plan.branch, plan.start]
     if plan.held:
-        relock(plan.target, reason)
+        if not user_locked(plan.target):
+            relock(plan.target, reason)
         if plan.branch is not None and is_peer(plan.target):
             made = ["--no-track", "-c", *branch] if branch else [plan.branch]
             git("switch", "-q", *made, cwd=plan.target)
@@ -531,7 +545,9 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
             relock(plan.target, layout.PEER_LOCK)
     else:
         for plan in plans:
-            if plan.branch not in (None, task_branch(base or "", MERGE_TASK)):
+            if plan.branch in (None, task_branch(base or "", MERGE_TASK)):
+                continue
+            if not user_locked(plan.target):
                 git("worktree", "unlock", str(plan.target), cwd=plan.primary)
     return failed
 
@@ -637,9 +653,44 @@ def switch_by_user(at: str | Path, branch: str) -> str:
     return f"the user runs `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
 
 
+def move_commands(primary: Path, held: str | Path, at: Path) -> list[str]:
+    """The commands that move the linked worktree of primary at held to at, which is free
+    once held has moved: git moves no folder into itself, so one around at first makes way."""
+    move, steps = f"git -C {shlex.quote(str(primary))} worktree move", []
+    if around(held, at):
+        beside = (Path(f"{held}-{number}") for number in itertools.count(1))
+        parked = next(path for path in beside if not os.path.lexists(path))
+        steps.append(f"{move} {shlex.quote(str(held))} {shlex.quote(str(parked))}")
+        held = parked
+    return [
+        *steps,
+        f"mkdir -p {shlex.quote(str(at.parent))}",
+        f"{move} {shlex.quote(str(held))} {shlex.quote(str(at))}",
+    ]
+
+
+def around(folder: str | Path, at: Path) -> bool:
+    return any(workspace.same_path(folder, parent) for parent in at.parents)
+
+
+def immovable(admin: Path, held: str | Path, at: Path, trees: Iterable[Path]) -> str | None:
+    """Why the linked worktree at held, whose git dir is admin, cannot move to at, else None.
+    A lock is no reason here: git's own refusal names the way on.
+    trees: the linked worktrees of all repos. git moves one with another inside it,
+    or into another, and loses the inner one with the next move."""
+    if (admin / "modules").is_dir():
+        return "it holds submodules, and git moves no such worktree"
+    for tree in trees:
+        if around(held, tree):
+            return f"it holds the worktree {tree}"
+        if around(tree, at) and not workspace.same_path(tree, held):
+            return f"the worktree {tree} is in the way of {at}"
+    return None
+
+
 def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
     """Refuses a feature git records in a linked worktree outside its folder,
-    naming the command for that worktree."""
+    naming the commands for that worktree."""
     at = layout.path(ws, repo, feature)
     held = held_elsewhere(layout.path(ws, repo), feature, at)
     if not held:
@@ -653,9 +704,15 @@ def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
         raise Failure(
             f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
         )
-    raise Failure(
-        f"{feature} of {repo} has its worktree at {held}, not {at}; run `epc convert --worktrees`"
-    )
+    has = f"{feature} of {repo} has its worktree at {held}, not {at}"
+    admin = layout.gitdir_of(real)
+    trees = [r.path for name in ws.repos for r in layout.records(ws, name) if not r.gone]
+    why = immovable(admin, held, at, trees) if admin else None
+    if why:
+        raise Failure(f"{has}, and it stays there: {why}")
+    moves = run_steps(move_commands(layout.path(ws, repo), held, at))
+    free = os.path.lexists(at) and not around(held, at)
+    raise Failure(f"{has}; {'move what is there away, then ' if free else ''}run {moves}")
 
 
 def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: str) -> None:
