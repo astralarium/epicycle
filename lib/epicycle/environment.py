@@ -20,6 +20,52 @@ class Variable:
         return os.environ.get(self.name) or self.default
 
 
+class Secret:
+    """A token whose text only reveal() gives; elsewhere it shows as its source.
+    source: where the token comes from, such as a variable's name.
+    fix: what the refusal of a malformed text tells its reader to do."""
+
+    __slots__ = ("_text", "source")
+
+    def __init__(
+        self, text: str, source: str, fix: str = "set the token anew, as it was issued"
+    ) -> None:
+        self._text, self.source = text.strip(), source
+        if not (self._text.isascii() and self._text.isprintable()) or " " in self._text:
+            problem = "holds a space, a control character or one outside ASCII"
+        elif not self._text:
+            problem = "is empty"
+        else:
+            return
+        raise ValueError(f"the token of {source} {problem}; {fix}")
+
+    def reveal(self) -> str:
+        return self._text
+
+    def __repr__(self) -> str:
+        return f"<token of {self.source}>"
+
+    def __eq__(self, other: object) -> bool:
+        return self._text == other._text if isinstance(other, Secret) else NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(self._text)
+
+
+class TokenVariable:
+    """A variable that holds a token, which only token() reads."""
+
+    default = ""
+
+    def __init__(self, name: str, help: str, listed: bool = True) -> None:
+        self.name, self.help, self.listed = name, help, listed
+
+    def token(self) -> Secret | None:
+        """None where the variable is unset or blank; raises Secret's ValueError."""
+        text = os.environ.get(self.name, "")
+        return Secret(text, self.name) if text.strip() else None
+
+
 CACHE = Variable(
     "EPICYCLE_CACHE",
     "cache folder for the check lock and the agents' tokens; "
@@ -27,19 +73,14 @@ CACHE = Variable(
 )
 GITHUB_API = Variable("EPICYCLE_GITHUB_API", "API base URL", "https://api.github.com")
 GITHUB_GIT = Variable("EPICYCLE_GITHUB_GIT", "push base URL", "https://github.com")
-AGENT = Variable("EPICYCLE_AGENT", "set in an agent session by `epc agent env`")
+AGENT = Variable("EPICYCLE_AGENT", "makes a session an agent's; `epc agent env` sets it")
 MODELS = Variable(
     "EPICYCLE_MODELS",
     "set in an agent session by `epc agent env`: the model of each agent size, `<size>=<model> …`",
 )
-APP = Variable(
-    "EPICYCLE_APP",
-    "the agents' app ID, with EPICYCLE_APP_KEY; default: the workspace's agent, "
-    "else the user's agent.json; unused where the workspace names an account",
-)
-APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app key's text")
-GH_TOKEN = Variable(
-    "GH_TOKEN", "the user's token; default, and in an agent session: `gh auth token`"
+GH_TOKEN = TokenVariable(
+    "GH_TOKEN",
+    "the user's token; default: `gh auth token`, which an agent's session always takes",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -62,18 +103,9 @@ CHECK_INDEX = Variable(
     "EPICYCLE_CHECK_INDEX",
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
-CLAUDECODE = Variable(
-    "CLAUDECODE",
-    "set by Claude Code in its session; read by `epc setup` and `epc agent env`",
-)
-CODEX_SESSION_ID = Variable(
-    "CODEX_SESSION_ID",
-    "set by Codex in its session; read by `epc setup` and `epc agent env`",
-)
-CODEX_THREAD_ID = Variable(
-    "CODEX_THREAD_ID",
-    "set by Codex in its session; read by `epc setup` and `epc agent env`",
-)
+CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
+CODEX_SESSION_ID = Variable("CODEX_SESSION_ID", "set by Codex, whose session is an agent's")
+CODEX_THREAD_ID = Variable("CODEX_THREAD_ID", "set by Codex, whose session is an agent's")
 GIT_CEILING_DIRECTORIES = Variable(
     "GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search", listed=False
 )
@@ -88,8 +120,6 @@ VARIABLES = (
     GITHUB_GIT,
     AGENT,
     MODELS,
-    APP,
-    APP_KEY,
     GH_TOKEN,
     GH_REPO,
     XDG_CACHE_HOME,
@@ -109,8 +139,17 @@ VARIABLES = (
 )
 
 
+def session_harness() -> str | None:
+    if CLAUDECODE.read() == "1":
+        return "claude"
+    if CODEX_SESSION_ID.read() or CODEX_THREAD_ID.read():
+        return "codex"
+    return None
+
+
 def agent_session() -> bool:
-    return bool(AGENT.read().strip())
+    """Whether an agent runs this process, its session's start hook run or not."""
+    return bool(AGENT.read().strip()) or session_harness() is not None
 
 
 def copy(without: tuple[str, ...] = ()) -> dict[str, str]:

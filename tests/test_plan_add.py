@@ -133,7 +133,9 @@ class PlanAddTest(unittest.TestCase):
             k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(
-            GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env(), **given
+            GIT_CONFIG_GLOBAL=str(GITCONFIG),
+            GIT_CONFIG_NOSYSTEM="1",
+            **{**self.host.env(), **given},
         )
         if args and not self.spawned:
             run = main_here(args, epc_env(env), self.scratch)
