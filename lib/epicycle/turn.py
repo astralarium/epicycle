@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from types import FrameType
 from typing import IO
@@ -238,9 +239,13 @@ def load_kit() -> None:
 
 
 def run_passing(
-    argv: list[str], checkout: str | Path, env: dict[str, str], turn: bool = True
+    argv: list[str],
+    checkout: str | Path,
+    env: dict[str, str],
+    turn: bool = True,
+    fds: Iterable[int] = (),
 ) -> tuple[int, str, bool]:
-    """Runs argv in checkout, handing it the descriptors of a turn this process is in.
+    """Runs argv in checkout, handing it fds and the descriptors of a turn this process is in.
     With turn, argv runs in the check turn, through epc lock, epc found on env's PATH.
     Its stderr shows as it comes, a refusal's line held back for the failure.
     Once the process exits, its stderr is read DRAIN seconds more at most,
@@ -267,7 +272,7 @@ def run_passing(
             cwd=checkout,
             env=env,
             stderr=subprocess.PIPE,
-            pass_fds=lock.turn_fds(),
+            pass_fds=(*lock.turn_fds(), *fds),
         )
         passing.started(process)
         assert process.stderr is not None

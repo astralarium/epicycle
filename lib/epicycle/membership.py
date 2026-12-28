@@ -33,10 +33,12 @@ def ours(session: provider.Session, pull: provider.Details) -> bool:
 
 def belongs(session: provider.Session, pull: provider.Details, issue: provider.Details) -> bool:
     """Whether pull, a PR of the branch issue names, is one of issue's:
-    it was open at some time while issue was."""
+    it was open at some time while issue was.
+    An upstream PR as tracking.branch_pulls gives it has the issue's repo as its head's."""
     return (
-        pull.repo.lower() == issue.repo.lower()
+        (pull.head_repo or pull.repo).lower() == issue.repo.lower()
         and (not issue.closed or pull.created < issue.closed)
         and (not pull.closed or issue.created < pull.closed)
-        and ours(session, pull)
+        and not pull.fork
+        and session.trusted(issue.repo, pull.author)
     )

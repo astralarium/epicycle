@@ -524,9 +524,13 @@ def origin(entry: dict[str, Any]) -> str:
 
 
 def entry_origin(entry: object) -> str | None:
-    """The origin's URL of an entry whose schema is unchecked; None without one."""
+    return entry_url(entry, "origin")
+
+
+def entry_url(entry: object, remote: str) -> str | None:
+    """The URL of remote in an entry whose schema is unchecked; None without one."""
     remotes = entry.get("remotes") if isinstance(entry, dict) else None
-    url = remotes.get("origin") if isinstance(remotes, dict) else None
+    url = remotes.get(remote) if isinstance(remotes, dict) else None
     return url if isinstance(url, str) and non_empty(url) else None
 
 

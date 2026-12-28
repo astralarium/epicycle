@@ -644,16 +644,17 @@ class ReviewRecordTest(ReviewCase):
             self.assertEqual(run.returncode, 1, run.stdout)
             self.assertIn(rerun, run.stderr)
             self.assertNotIn("next: ", run.stdout)
-        for name, path in (
-            ("the PR waits", f"/repos/{REPO}/pulls"),
-            ("the line waits", f"/repos/{REPO}/issues/12"),
+        for name, path, status in (
+            ("the PR waits", f"/repos/{REPO}/pulls", 0),
+            ("the line waits", f"/repos/{REPO}/issues/12", 1),
         ):
             with self.subTest(name):
                 self.host.edit(REPO, 12, body=FEATURE.replace("Planned", "In progress"))
                 self.host.refuse(path)
-                run = self.epc(*finish)
+                run = self.epc(*finish, ok=False)
                 self.host.refuse(path, None)
-                self.assertIn(rerun, run.stdout)
+                self.assertEqual(run.returncode, status, run.stdout + run.stderr)
+                self.assertIn(rerun, run.stderr if status else run.stdout)
                 self.assertNotIn("next: ", run.stdout)
         with self.subTest("the issue goes unread"):
             self.host.deny(f"/repos/{REPO}/issues/12", 500, after=0)
@@ -1616,18 +1617,13 @@ class ReviewRecordTest(ReviewCase):
             for number, held in self.host.pulls[REPO].items()
             if held["head"]["ref"] == "feat/x"
         )
-        self.host.pull(
-            REPO, pull, "alice", head="feat/x", base="main", merged=True, body="- Closes #12"
-        )
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "1. fixed\n"),
-            said=f"owner/repo#{pull} is merged, its feature review closed; further work on it is a patch: "
-            "run `epc feature start <type>/<slug> --title <title>`, then `epc task start repo#<n>.1`",
+        sha = self.head("feat/x")
+        self.host.pull(REPO, pull, "alice", head="feat/x", base="main", merged=True, sha=sha)
+        args = "record", "repo#12.2", "--round", "1", "--file", self.file("r", "1. fixed\n")
+        said = self.epc("review", *args, ok=False).stderr
+        self.assertIn(f"owner/repo#{pull}", said)
+        self.assertEqual(
+            re.findall("`(.*?)`", said), ["epc feature start <branch> --title <title>"]
         )
 
     def test_epc_review_record_of_a_feature_whose_branch_the_checkout_lacks_names_its_start_or_where_a_pr_holds_it_the_fetch(

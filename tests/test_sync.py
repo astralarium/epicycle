@@ -252,6 +252,10 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertEqual(git("remote", "get-url", "upstream", cwd=primary), str(upstream))
         self.assertIn(f"epc: added the remote upstream {upstream} to {primary}", out)
+        with self.subTest("origin's fetches keep the records of sends, listed once"):
+            self.sync()
+            held = git("config", "--get-all", "remote.origin.fetch", cwd=primary).splitlines()
+            self.assertEqual(held.count("+refs/epicycle/sent/*:refs/epicycle/sent/*"), 1)
         self.assertEqual(
             git("remote", "get-url", "mirror", cwd=primary), "https://example.invalid/mirror.git"
         )

@@ -71,7 +71,7 @@ class Quiet(Exception):
     """The watch kept waiting through every poll the test allowed."""
 
 
-class WatchTest(unittest.TestCase):
+class WatchCase(unittest.TestCase):
     def setUp(self) -> None:
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
@@ -167,6 +167,21 @@ class WatchTest(unittest.TestCase):
             for path in self.host.requests
         )
 
+    def epoch_now(self) -> float:
+        assert self.host.now is not None
+        return epoch(self.host.now)
+
+    @contextlib.contextmanager
+    def app(self) -> Generator[None]:
+        self.host.app(installed=[REPO])
+        with (
+            mock.patch.dict(os.environ, self.host.app_env()),
+            mock.patch.object(agent.time, "time", self.epoch_now),
+        ):
+            yield
+
+
+class WatchTest(WatchCase):
     def test_epc_watch_with_no_pr_exits_on_a_change_in_each_of_two_repos_of_the_workspace(
         self,
     ) -> None:
@@ -1204,7 +1219,7 @@ class WatchTest(unittest.TestCase):
                     mock.patch.dict(os.environ, self.host.env()),
                     contextlib.redirect_stdout(out),
                 ):
-                    failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
+                    failed = sync.host_steps(config.load_workspace(self.ws), {}, set(), {}, {})
                 self.assertEqual(len(failed), 1, failed)
                 self.assertEqual(failed[0].count(said), 1, failed)
                 self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)
@@ -1216,7 +1231,7 @@ class WatchTest(unittest.TestCase):
             mock.patch.dict(os.environ, {**self.host.env(), **self.host.app_env()}),
             contextlib.redirect_stdout(out),
         ):
-            failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
+            failed = sync.host_steps(config.load_workspace(self.ws), {}, set(), {}, {})
         return failed, out.getvalue()
 
     def feature_checkout(self, name: str, branch: str) -> tuple[str, str]:
@@ -1447,19 +1462,6 @@ class WatchTest(unittest.TestCase):
             if path.startswith(f"/repos/{REPO}/issues")
         ]
         self.assertEqual((reads[0], reads[-1]), ("Bearer ghs_minted1", "Bearer ghs_minted2"))
-
-    def epoch_now(self) -> float:
-        assert self.host.now is not None
-        return epoch(self.host.now)
-
-    @contextlib.contextmanager
-    def app(self) -> Generator[None]:
-        self.host.app(installed=[REPO])
-        with (
-            mock.patch.dict(os.environ, self.host.app_env()),
-            mock.patch.object(agent.time, "time", self.epoch_now),
-        ):
-            yield
 
     def test_epc_watch_leaves_out_a_comment_the_agents_bot_wrote(self) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
@@ -2700,6 +2702,287 @@ class WatchTest(unittest.TestCase):
             (run.returncode, run.stderr),
             (1, "epc watch: no GitHub token; set GH_TOKEN or run `gh auth login`\n"),
         )
+
+
+class UpstreamTest(WatchCase):
+    """The feature feat/x of issue 12, in a worktree of a repo that lists the upstream up/repo."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        primary = self.ws / "main" / "repo"
+        git("init", "-q", "-b", "main", str(primary), cwd=self.ws)
+        git("commit", "-q", "--allow-empty", "-m", "Start", cwd=primary)
+        git("worktree", "add", "-q", "-b", "feat/x", str(self.ws / "feat/x/repo"), cwd=primary)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["remotes"]["upstream"] = "https://github.com/up/repo.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        self.host.repo("up/repo")
+        self.host.association("up/repo", "kim", "MEMBER")
+        self.host.feature(REPO, 12, "feat/x")
+
+    def sent(self, number: int = 5, head: str = "send/feat/x", **fields: Any) -> None:
+        fields.setdefault("created", at(-60))
+        self.host.pull("up/repo", number, "alice", head=head, head_repo=REPO, **fields)
+
+    def test_the_watch_reports_an_upstream_pr_the_user_opens_from_a_send_branch(self) -> None:
+        def opened() -> None:
+            self.sent(6, head="send/feat/other", created=self.host.now)
+            self.sent(created=self.host.now)
+
+        self.assertEqual(
+            self.changes(lambda: None, opened),
+            ["up/repo#5 pr (upstream) open: opened by alice (core)"],
+        )
+
+    def test_the_watch_reports_a_comment_and_a_review_by_a_maintainer_and_none_by_a_stranger(
+        self,
+    ) -> None:
+        self.sent()
+
+        def written(login: str) -> None:
+            self.host.comment("up/repo", 5, login, "A question.", self.host.now)
+            self.host.review("up/repo", 5, login, "Rename this.", self.host.now)
+
+        self.assertWaits(lambda: written("mallory"))
+        self.assertEqual(
+            self.changes(lambda: written("kim")),
+            [
+                "up/repo#5 pr (upstream) open: comment by kim (team)",
+                "up/repo#5 pr (upstream) open: review by kim (team)",
+            ],
+        )
+
+    def test_the_watch_reports_an_upstream_prs_finished_checks_and_names_no_command(self) -> None:
+        for draft in (False, True):
+            for result, verdict in (("failure", "failed"), ("success", "passed")):
+                with self.subTest(draft=draft, result=result):
+                    self.sent(draft=draft)
+                    sha = f"{5:040x}"
+                    self.host.check_run("up/repo", sha, "build", status="in_progress")
+                    (line,) = self.changes(
+                        partial(self.host.check_run, "up/repo", sha, "build", conclusion=result)
+                    )
+                    self.assertIn(f"checks {verdict} (build {result})", line)
+                    self.assertNotIn("epc", line)
+
+    def test_the_watch_reports_an_upstream_prs_merge_and_its_close_without_one(self) -> None:
+        for kind, fields in (("merged", {"merged": True}), ("closed", {"state": "closed"})):
+            with self.subTest(kind):
+                self.sent()
+
+                def ended(kind: str = kind, fields: dict[str, Any] = fields) -> None:
+                    self.host.edit("up/repo", 5, **fields)
+                    self.host.event("up/repo", 5, kind, actor="kim")
+
+                self.assertEqual(
+                    self.changes(ended),
+                    [f"up/repo#5 pr (upstream) {kind}: {kind} by kim (team)"],
+                )
+
+    def test_the_watch_reports_no_edit_of_an_upstream_prs_text_and_no_other_pr_of_upstream(
+        self,
+    ) -> None:
+        self.sent()
+        self.sent(6, head="send/feat/other")
+        self.host.pull("up/repo", 7, "kim", created=at(-60))
+
+        def change() -> None:
+            self.host.edit("up/repo", 5, title="Another", body="Another.", editor="alice")
+            self.host.event(
+                "up/repo", 5, "renamed", actor="alice", rename={"from": "A", "to": "Another"}
+            )
+            for number in (6, 7):
+                self.host.comment("up/repo", number, "kim", "A question.", self.host.now)
+                self.host.edit("up/repo", number, state="closed")
+
+        # Without the agents' app the watch reports no edit of any text.
+        with self.app():
+            self.assertWaits(change)
+
+    def comment(self, login: str = "kim", repo: str = "up/repo", number: int = 5) -> None:
+        self.host.comment(repo, number, login, "A question.", self.host.now)
+
+    def test_an_upstream_that_refuses_each_read_is_noted_once_and_stops_no_other_repo(self) -> None:
+        self.sent()
+        self.host.deny("/repos/up/repo/pulls", 403)
+        _, lines, err = self.watch(
+            lambda: None, lambda: None, lambda: self.comment("alice", REPO, 12)
+        )
+        self.assertEqual(
+            (lines or [])[:-1], ["owner/repo#12 issue open: comment by alice (core)"], err
+        )
+        self.assertEqual(err.count("up/repo unread since"), 1, err)
+
+    def test_a_read_that_upstream_refuses_once_loses_no_change(self) -> None:
+        sha = f"{5:040x}"
+        pulls = "/repos/up/repo/pulls"
+
+        def merge() -> None:
+            self.host.edit("up/repo", 5, merged=True)
+            self.host.event("up/repo", 5, "merged", actor="kim")
+
+        def fail() -> None:
+            self.host.check_run("up/repo", sha, "build", conclusion="failure")
+
+        for what, path, during, after in (
+            ("comment by kim (team)", pulls, self.comment, None),
+            ("checks failed (build failure)", pulls, None, fail),
+            ("merged by kim (team)", "/repos/up/repo/issues/5/events", merge, None),
+            ("merged by kim (team)", "/repos/up/repo/issues/5/comments", merge, None),
+        ):
+            with self.subTest(what, path=path):
+                self.sent()
+                self.host.check_run("up/repo", sha, "build", status="in_progress")
+
+                def refused(path: str = path, during: Callable[[], object] | None = during) -> None:
+                    self.host.deny(path, 404)
+                    if during:
+                        during()
+
+                def answered(path: str = path) -> None:
+                    self.host.deny(path, None)
+
+                (line,) = self.changes(refused, answered, after or (lambda: None))
+                self.assertTrue(line.endswith(f": {what}"), line)
+
+    def test_an_upstream_that_is_limited_or_fails_delays_no_other_repo_and_is_read_later(
+        self,
+    ) -> None:
+        path = "/repos/up/repo/pulls"
+        limited = partial(
+            self.host.deny, path, 403, "API rate limit exceeded", headers={"Retry-After": "150"}
+        )
+        self.sent()
+        for name, fail in (("limited", limited), ("failed", partial(self.host.deny, path, 502))):
+            for start in (True, False):
+                with self.subTest(name, start=start), mock.patch("time.sleep"), self.app():
+                    if start:
+                        fail()
+                    lines = self.changes(fail, lambda: self.comment("alice", REPO, 12))
+                    self.assertEqual(lines, ["owner/repo#12 issue open: comment by alice (core)"])
+                    self.assertEqual(self.waits, [30, 30, 30][: len(self.waits)])
+                    self.host.deny(path, None)
+        with self.subTest("read again once the limit is over"), self.app():
+            limited()
+            lines = self.changes(self.comment, partial(self.host.deny, path, None), polls=5)
+            self.assertEqual(lines, ["up/repo#5 pr (upstream) open: comment by kim (team)"])
+            self.assertGreaterEqual(len(self.waits), 3)
+
+    def test_an_upstream_pr_reads_the_same_where_upstream_is_an_entry_or_named_by_repo(
+        self,
+    ) -> None:
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        entry = {"up": {"remotes": {"origin": "https://github.com/up/repo.git"}}}
+        listed = {**data, "repos": {**data["repos"], **entry}}
+        self.host.permission("up/repo", "alice", "write")
+        self.host.permission("up/repo", "kim", "read")
+        sha = f"{5:040x}"
+
+        def edited() -> None:
+            self.host.edit("up/repo", 5, title="Another", body="Another.", editor="alice")
+
+        for config_data, repo in ((listed, None), (data, "up/repo")):
+            (self.ws / "epicycle.json").write_text(json.dumps(config_data))
+            with self.subTest(repo=repo):
+                self.sent()
+                self.host.check_run("up/repo", sha, "build", status="in_progress")
+                (line,) = self.changes(
+                    partial(self.host.check_run, "up/repo", sha, "build", conclusion="failure"),
+                    repo=repo,
+                )
+                self.assertIn("checks failed (build failure)", line)
+                self.assertNotIn("epc", line)
+                self.assertEqual(
+                    self.changes(self.comment, repo=repo),
+                    ["up/repo#5 pr (upstream) open: comment by kim (team)"],
+                )
+                with self.app():
+                    self.assertWaits(edited, repo=repo)
+
+    def list_repo(self, name: str, repo: str) -> None:
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"][name] = {"remotes": {"origin": f"https://github.com/{repo}.git"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+
+    def test_an_upstream_pr_yet_unread_in_a_listed_upstream_prints_once_and_as_upstream(
+        self,
+    ) -> None:
+        self.list_repo("up", "up/repo")
+        self.host.permission("up/repo", "alice", "write")
+        path = "/repos/up/repo/pulls?state=all&head=owner%3Asend%2Ffeat%2Fx&per_page=100"
+        self.host.deny(path, 502)
+
+        def opened() -> None:
+            self.sent(created=self.host.now)
+            self.host.check_run("up/repo", f"{5:040x}", "build", conclusion="failure")
+
+        with mock.patch("time.sleep"):
+            self.assertEqual(
+                self.changes(
+                    opened, lambda: None, lambda: None, lambda: self.host.deny(path, None)
+                ),
+                [
+                    "up/repo#5 pr (upstream) open: opened by alice (core)",
+                    "up/repo#5 pr (upstream) open: checks failed (build failure)",
+                ],
+            )
+
+    def test_no_upstream_change_prints_twice_or_is_lost_across_two_watches(self) -> None:
+        self.list_repo("lib", LIB)
+        self.sent()
+
+        def slow() -> None:
+            self.host.comment("up/repo", 5, "kim", "A question.", at(0.85))
+            self.host.after_read(
+                f"/repos/{REPO}/issues", lambda: setattr(self.host, "now", at(1 + 10 / 60))
+            )
+
+        with self.subTest("the second repo's list comes 10 seconds after the first's"):
+            _, first, _ = self.watch(slow)
+            assert first is not None
+            _, again, _ = self.watch(since=first[-1].removeprefix("since "))
+            printed = [*first, *(again or [])]
+            self.assertEqual(len([line for line in printed if "comment by kim" in line]), 1)
+
+        def change() -> None:
+            self.comment()
+            self.comment("alice", REPO, 12)
+
+        for name, status, headers in (
+            ("limited", 403, {"Retry-After": "3000"}),
+            ("failed", 502, {}),
+            ("refused for good", 403, {}),
+            ("refused token", 401, {}),
+        ):
+            with self.subTest("the first watch ends while upstream is unread", name=name):
+                self.host.deny("/repos/up/repo/pulls", status, headers=headers)
+                with mock.patch("time.sleep"):
+                    _, first, _ = self.watch(change, since=self.host.now)
+                assert first is not None
+                self.assertNotIn("kim", "\n".join(first))
+                since = first[-1].removeprefix("since ")
+                if name.startswith("refused"):
+                    self.assertWaits(since=since)
+                else:
+                    self.host.deny("/repos/up/repo/pulls", None)
+                    lines = self.changes(since=since)
+                    self.assertIn("up/repo#5 pr (upstream) open: comment by kim (team)", lines)
+
+    def test_a_worktree_at_a_place_of_another_repo_leaves_the_watch_running(self) -> None:
+        self.list_repo("lib", LIB)
+        place = self.ws / "feat/z/lib"
+        git("worktree", "add", "-q", "-b", "feat/z", str(place), cwd=self.ws / "main/repo")
+        self.assertWaits()
+
+    def test_the_watch_reports_an_upstream_pr_another_core_author_of_the_fork_opens(self) -> None:
+        def opened() -> None:
+            self.host.pull(
+                "up/repo", 9, "bob", head="send/feat/x", head_repo=REPO, created=self.host.now
+            )
+
+        (line,) = self.changes(opened)
+        self.assertTrue(line.startswith("up/repo#9 "), line)
+        self.assertIn("opened by bob", line)
 
 
 if __name__ == "__main__":

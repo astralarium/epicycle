@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import sys
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 from typing import NamedTuple
@@ -51,6 +52,15 @@ BRANCH_TYPES = (
     "style",
     "revert",
 )
+OPEN = {"open", "draft"}
+# (upstream, the fork, a feature's branch) -> its PRs there, or the failure of their read;
+# kept for the command, a plan of epc next starting afresh.
+SENT: dict[tuple[str, str, str], list[provider.Details] | provider.HostError] = {}
+# (repo, a feature's branch) of each upstream PR left unread -> (the line that notes it,
+# the failure, the host's time then, None where no later read helps).
+UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
+# Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
+REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
 NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
 
@@ -104,14 +114,15 @@ def fix_item(ws: layout.Workspace, issue: provider.Details) -> str:
 def put(text: str, task: layout.Task, status: str, title: str | None = None) -> str:
     """Returns text with the line of task moved forward to status.
     A task without a line gains one where title is given.
-    A line only moves forward; a struck line stays."""
+    A line only moves forward; a struck line stays, but for a commit."""
     lines, newline = body.lines_of(text)
     found = named_lines(lines)
     held = found.get(task.name)
     moved_to = fields.TaskLine(task.name, title or "", status)
     if held is not None:
         index, line = held
-        if line.rank >= moved_to.rank:
+        landed = line.rank == fields.CANCELLED and moved_to.rank == fields.DONE
+        if line.rank >= moved_to.rank and not landed:
             return text
         lines[index] = fields.TaskLine(task.name, line.title, status).text()
         return newline.join(lines)
@@ -170,6 +181,119 @@ def served(ws: layout.Workspace, repo: str) -> tuple[provider.GitHub | None, str
     """Returns (the provider serving the origin of ws's repo, owner/repo), or (None, "")."""
     host, own = provider.provider(config.origin(ws.repos[repo]))
     return host, own or ""
+
+
+def upstream_of(ws: layout.Workspace, repo: str) -> str | None:
+    """The owner/repo that ws's entry of repo lists as upstream, to which its features go
+    without a PR in origin; None for a repo whose features have a PR there."""
+    listed = config.upstream(ws.repos[repo])
+    return provider.provider(listed)[1] if listed is not None else None
+
+
+def sent_branch(branch: str) -> str:
+    """The fork's branch that holds what a send of the feature branch pushed."""
+    return f"send/{branch}"
+
+
+def sent_pulls(
+    session: provider.Session, ws: layout.Workspace, repo: str, branch: str, needed: bool = False
+) -> list[provider.Details] | None:
+    """The upstream PRs of the feature branch of ws's repo:
+    those from its sent_branch in the fork by a core author of the fork.
+    None for an unanswered read, which a note tells, or which raises HostError where needed."""
+    upstream, own = upstream_of(ws, repo), served(ws, repo)[1]
+    if upstream is None:
+        return []
+    key = upstream, own, branch
+    if key not in SENT:
+        try:
+            with session.limits_apart():
+                SENT[key] = [
+                    pull
+                    for pull in session.head_pulls(upstream, sent_branch(branch), fork=own)
+                    if pull.head_repo.lower() == own.lower() and session.trusted(own, pull.author)
+                ]
+        except provider.HostError as error:
+            why = f"{error}; look for the PR on {session.host.pulls_page(upstream)}"
+            SENT[key] = provider.HostError(why, error.status) if error.lasting else error
+    found = SENT[key]
+    if isinstance(found, provider.HostError):
+        if needed:
+            raise found
+        note_unread(repo, branch, found, session.now)
+        return None
+    return found
+
+
+def read_sent(
+    session: provider.Session,
+    ws: layout.Workspace,
+    repo: str,
+    of: str | provider.Details,
+    needed: bool = False,
+) -> tuple[bool, provider.Details | None]:
+    """(whether the host answered, the one of sent_pulls that counts for a feature of ws's repo:
+    an open one, else the newest merged one, else the newest closed one).
+    of: the feature's branch, or its issue, which leaves out each PR
+    that was not open at some time while the issue was.
+    needed: as for sent_pulls."""
+    branch = of if isinstance(of, str) else title_branch(of.title)
+    found = sent_pulls(session, ws, repo, branch, needed) if branch else []
+    if found is None:
+        return False, None
+    if not isinstance(of, str):
+        found = [
+            pull for pull in found if membership.belongs(session, replace(pull, fork=False), of)
+        ]
+    ranked = {(pull.state in OPEN, pull.state == "merged", pull.number): pull for pull in found}
+    return True, ranked[max(ranked)] if ranked else None
+
+
+def sent_pull(
+    session: provider.Session, ws: layout.Workspace, repo: str, issue: provider.Details
+) -> provider.Details | None:
+    """The PR that read_sent gives, read again at each call. Raises HostError."""
+    SENT.clear()
+    return read_sent(session, ws, repo, issue, needed=True)[1]
+
+
+def note_unread(repo: str, branch: str, error: Exception, now: str | None = None) -> None:
+    """Prints once that the upstream PR of branch stays unknown."""
+    if (repo, branch) in UNREAD:
+        return
+    line = f"{repo}: the upstream PR of {branch} went unread: {' '.join(str(error).split())}"
+    if not REPORTED:
+        print(f"epc: {line}", file=sys.stderr, flush=True)
+    UNREAD[repo, branch] = line, error, now
+
+
+def branch_pulls(
+    session: provider.Session, repo: str, of: str | provider.Details, needed: bool = False
+) -> list[provider.Details]:
+    """The PRs of a branch of repo, owner/repo, oldest first:
+    origin's, and that of read_sent, as a PR of the branch
+    whose sha is the last commit of the branch sent into it.
+    Raises HostError for origin's; of, needed: as for read_sent."""
+    from . import worktree
+
+    branch = of if isinstance(of, str) else str(title_branch(of.title))
+    pulls = session.head_pulls(repo, branch)
+    place = repo_of(session, repo)
+    pull = read_sent(session, *place, of, needed)[1] if place else None
+    if place and pull:
+        sha = worktree.sent_commit(*place, branch, pull) or pull.sha
+        pulls.append(replace(pull, head=branch, fork=False, sha=sha))
+    return sorted(pulls, key=lambda pull: pull.created)
+
+
+def feature_pulls(
+    session: provider.Session, issue: provider.Details, needed: bool = False
+) -> list[provider.Details]:
+    """The PRs among branch_pulls that belong to the feature issue, oldest first."""
+    if epic.feature_head(session, issue) is None:
+        return []
+    pulls = branch_pulls(session, issue.repo, issue, needed)
+    return [pull for pull in pulls if membership.belongs(session, pull, issue)]
 
 
 def app_bot(session: provider.Session) -> str:
@@ -244,6 +368,14 @@ class Doubled(Failure):
         self.issues = issues
 
 
+class NoBranch(Failure):
+    """Refuses a base that names no branch of the repo."""
+
+
+# The refusals of the base a feature names, which another base clears.
+BASE_FAULTS = (NoBranch, Doubled)
+
+
 class Unread(Failure):
     """A feature issue the host leaves unread, or whose repo's origin has no provider.
     host: the host failed, so a rerun may read it.
@@ -267,13 +399,11 @@ def feature_issue(
     number: int,
     bare: bool = True,
     command: str | None = "feature start",
-    closed: bool = False,
     rerun: str | None = None,
 ) -> tuple[provider.Session, provider.Details, str]:
-    """Returns (session, Details, branch) of the open feature issue number of ws's repo.
+    """Returns (session, Details, branch) of the feature issue number of ws's repo, open or closed.
     Refuses an origin without a provider, an issue the host lacks or leaves unread,
-    an item opened by an author outside the core trust level, a PR,
-    a closed issue unless closed is set, and a title naming no branch.
+    an item opened by an author outside the core trust level, a PR and a title naming no branch.
     bare: the item was a bare number, which a fix repeats.
     command: the `epc` command a fix names; None for a task's issue.
     rerun: the command a failed read names to run again."""
@@ -333,12 +463,6 @@ def feature_issue(
             raise Failure(f"{found.reference} {lacked}")
         item = feature.number if bare else feature.reference
         raise Failure(f"{found.reference} is a PR; run `epc {command} {item}`")
-    if found.state != "open" and not closed:
-        taker = "a feature worktree" if command == "feature start" else "a task"
-        raise Failure(
-            f"{found.reference} is closed; {taker} takes an open feature issue: "
-            f"run `{reopen_command(found)}`"
-        )
     branch = title_branch(found.title)
     if branch is None:
         raise Failure(
@@ -379,13 +503,11 @@ def unread(branch: str, error: Exception, then: str) -> str:
     return f"{error}; {then}"
 
 
-def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> None:
-    """Prints the rerun; a refused write prints nothing, as `epc` names it on stderr."""
+def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> list[str]:
+    """The failure, naming the rerun; none for a refused write, as `epc` names it on stderr."""
     if str(error) in agent.REFUSED:
-        return
-    style.say_rerun(
-        f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"
-    )
+        return []
+    return [f"{issue.reference}: task {task}'s line went unwritten: {error}; run `{rerun}` again"]
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
@@ -393,7 +515,8 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
     try:
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
-        unwritten(issue, task, error, f"epc task start {task}")
+        for line in unwritten(issue, task, error, f"epc task start {task}"):
+            style.say_rerun(line)
     session.advance(issue, "In progress")
 
 
@@ -405,36 +528,39 @@ def finish(
     commit: str,
     title: str,
     rerun: str,
-) -> None:
-    """A failure warns, naming rerun: the `epc task finish` that redoes the step.
+) -> list[str]:
+    """Writes the task's line and opens the feature's PR.
+    Returns the failure of a refused write of the line; any other failure warns.
+    Each names rerun: the `epc task finish` that redoes the step.
     Owned (another orchestrator's feature) warns with its own message."""
+    failed: list[str] = []
     host, own = served(ws, repo)
     if host is None:
-        return
+        return failed
     try:
         session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
     except (provider.HostError, Failure) as error:
         style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-        return
+        return failed
     if issue is None:
         try:
             fix = issue_fix(issues, own, branch)
         except provider.HostError as error:
             style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-            return
+            return failed
         style.say_rerun(
             f"epc: {branch} has no open feature issue; run `{fix}`, then `{rerun}` again"
         )
-        return
+        return failed
     try:
         if task.number == issue.number:
             write(session, issue, [(task, commit[:12], title)])
         else:
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
-        unwritten(issue, task, error, rerun)
+        failed = unwritten(issue, task, error, rerun)
     except Owned as error:
         print(f"epc: {error}", flush=True)
     try:
@@ -448,12 +574,11 @@ def finish(
         )
     except Owned as error:
         print(f"epc: {error}", flush=True)
-        return
     except (provider.HostError, Failure) as error:
         style.say_rerun(
             f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again"
         )
-        return
+    return failed
 
 
 def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = None) -> str | None:
@@ -465,9 +590,9 @@ def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = N
     or whose branch in primary has commits past the PR."""
     session = issues.session
     pulls = [
-        pull for pull in session.head_pulls(repo, branch) if session.trusted(repo, pull.author)
+        pull for pull in branch_pulls(session, repo, branch) if session.trusted(repo, pull.author)
     ]
-    if not pulls or pulls[-1].state != "merged" or any(map(session.trusted_open, pulls)):
+    if not pulls or pulls[-1].state != "merged" or {pull.state for pull in pulls} & OPEN:
         return None
     sha, local = pulls[-1].sha, f"refs/heads/{branch}"
     issue = issues.feature(branch, repo)
@@ -480,7 +605,10 @@ def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = N
     head = session.branch_head(repo, branch)
     kind, slash, _ = branch.partition("/")
     ended = bool(slash) and kind in BRANCH_TYPES and head == sha
-    return pulls[-1].base if head is None or ended else None
+    if head is not None and not ended:
+        return None
+    sent = pulls[-1].repo.lower() != repo.lower()
+    return default_of(issues, repo, primary) if sent else pulls[-1].base
 
 
 def settling(
@@ -508,7 +636,8 @@ def base_named(
 ) -> tuple[str, provider.Details | None] | None:
     """Returns (the branch the issue's Base line names, its feature issue or None).
     Returns None without a Base line.
-    Refuses a named issue of another repo, and a named item that is no feature issue."""
+    Raises NoBranch for an issue of another repo, one the host lacks and an item that is no
+    feature issue."""
     lines = body.lines_of(issue.body)[0]
     for index in body.preamble(lines):
         written = fields.base_in(lines[index])
@@ -518,18 +647,25 @@ def base_named(
         if ref is None:
             return written, issues.feature(written, issue.repo)
         if ref[0].lower() != issue.repo.lower():
-            raise Failure(
+            raise NoBranch(
                 f"the Base line of {issue.reference} names {written}, an issue of another repo; "
                 f"name a branch or an issue of {issue.repo}"
             )
-        found = issues.session.details(*ref)
+        try:
+            found = issues.session.details(*ref)
+        except provider.HostError as error:
+            if error.status not in epic.GONE:
+                raise
+            raise NoBranch(
+                f"the Base line of {issue.reference} names {written}, an issue the host lacks"
+            ) from None
         branch = title_branch(found.title)
         if (
             found.kind != "issue"
             or branch is None
             or not issues.session.trusted(found.repo, found.author)
         ):
-            raise Failure(
+            raise NoBranch(
                 f"the Base line of {issue.reference} names {found.reference}, no feature issue"
             )
         return branch, found
@@ -638,6 +774,12 @@ def repo_of(session: provider.Session, repo: str) -> tuple[layout.Workspace, str
     return next(
         ((ws, name) for name in ws.repos if served(ws, name)[1].lower() == repo.lower()), None
     )
+
+
+def goes_upstream(session: provider.Session, repo: str) -> bool:
+    """Whether a feature of owner/repo goes to an upstream, without a PR in repo."""
+    held = repo_of(session, repo)
+    return held is not None and upstream_of(*held) is not None
 
 
 def owned_elsewhere(held: str, branch: str, ws: layout.Workspace, repo: str) -> str:
@@ -862,12 +1004,16 @@ def issue_fix(issues: Issues, repo: str, branch: str, pull: provider.Details | N
     """The command that gives branch of repo, owner/repo, its open feature issue:
     work_fix of the issue that holds its work,
     else the start, or the take of a branch only origin holds.
-    pull: the open PR of branch; None looks for one."""
-    session = issues.session
+    pull: the open PR of branch; None looks for one.
+    Refuses a branch whose PR merged (worktree.check_going_on)."""
+    from . import worktree
+
+    session, held = issues.session, repo_of(issues.session, repo)
     pull = pull or open_head(session, repo, branch)
     if work := work_issues(issues, repo, branch, pull):
+        if held:
+            worktree.check_going_on(*held, (session, work[0], branch))
         return work_fix(work[0], branch)
-    held = repo_of(session, repo)
     if held is None:
         return quoted(["epc", "feature", "take", branch, *UNTITLED.flags()])
     primary = layout.path(*held)
@@ -1031,6 +1177,8 @@ class Based:
         named: tuple[provider.Session, provider.Details] | None = None,
         titled: Titled | None = None,
     ) -> None:
+        from . import worktree
+
         self.titled, self.lacking, self.work = titled, {}, {}
         self.ws, self.branch, self.rerun, self.take = ws, branch, rerun, take
         self.bases, self.found, self.others, self.mine, sessions = {}, {}, {}, set(), {}
@@ -1062,6 +1210,8 @@ class Based:
                     pull = open_head(issues.session, own, branch)
                     work = work_issues(issues, own, branch, pull)
                     if work:
+                        read = issues.session, work[0], branch
+                        worktree.check_going_on(ws, repo, read, rerun=rerun)
                         self.work[repo] = work[0]
                     owners = (other_owner(issues.session, issue.body) for issue in work)
                     held = next(filter(None, owners), None)
@@ -1208,9 +1358,17 @@ def open_pull(
     base: str,
 ) -> provider.Details | None:
     """Opens the feature's draft PR of branch into base; prints the PR made.
-    Returns None where a PR of the repo belongs to issue
-    and for an open PR of branch by an author outside the core trust level, which it names.
+    Returns None where a PR of the repo belongs to issue,
+    for an open PR of branch by an author outside the core trust level, which it names,
+    and in a repo with an upstream (upstream_of), where it names epc feature ready.
     The body: `- Closes #<n>`, then the Epic line of a feature in an epic."""
+    if upstream_of(ws, repo):
+        print(
+            f"{issue.reference}: {branch} goes upstream without a PR here; "
+            f"at its end, run `epc feature ready {shlex.quote(branch)}`",
+            flush=True,
+        )
+        return None
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
     if any(membership.belongs(session, pull, issue) for pull in pulls):
@@ -1337,11 +1495,12 @@ def merged_elsewhere(issues: Issues, repo: str, branch: str, number: int) -> boo
     head = title_branch(found.title)
     if head in (None, branch) or not issues.session.trusted(found.repo, found.author):
         return False
-    return merged(issues, found)
+    return merged_pull(issues.session, found) is not None
 
 
 def base_ref(primary: Path, repo: str, branch: str) -> str:
-    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+    held = f"refs/remotes/{branch}" if branch.startswith(f"{config.UPSTREAM}/") else ""
+    for ref in filter(None, (held, f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")):
         if has_ref(primary, ref):
             return ref
     raise Failure(f"the base {branch} names no branch of {repo}, local or of origin")
@@ -1387,16 +1546,49 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
     return failed
 
 
-def merged(issues: Issues, issue: provider.Details) -> bool:
-    states = {pull.state for pull in epic.feature_pulls(issues.session, issue)}
-    return "merged" in states and not states & {"open", "draft"}
+def merged_pull(
+    session: provider.Session,
+    issue: provider.Details | None,
+    repo: str = "",
+    branch: str = "",
+    needed: bool = False,
+) -> provider.Details | None:
+    """The last merged PR of issue's feature; None without one or while one is open.
+    repo and branch: those to read without an issue. needed: as for read_sent."""
+    pulls = (
+        feature_pulls(session, issue, needed)
+        if issue
+        else [
+            pull
+            for pull in branch_pulls(session, repo, branch, needed)
+            if not pull.fork and session.trusted(repo, pull.author)
+        ]
+    )
+    pulls = [pull for pull in pulls if pull.state != "closed" and branch in ("", pull.head)]
+    return pulls[-1] if pulls and all(pull.state == "merged" for pull in pulls) else None
+
+
+def merged_work(
+    issues: Issues, issue: provider.Details | None, repo: str, branch: str
+) -> tuple[provider.Details | None, provider.Details | None]:
+    """(the last merged PR of the feature of branch, its issue).
+    issue: the open one that names branch; for None, the first of work_issues.
+    Without either, the PR goes by name alone and may be an earlier feature's."""
+    pull = merged_pull(issues.session, issue, repo, branch)
+    if pull and issue is None and (work := work_issues(issues, repo, branch, None)):
+        issue = work[0]
+        pull = merged_pull(issues.session, issue, repo, branch)
+    return pull, issue
 
 
 def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
-    unchecked item; refuses two open issues for one branch in one repo.
+    unchecked item but Send; refuses two open issues for one branch in one repo.
+    Where its merged upstream PR lacks commits of the branch, names the commits.
     elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
+    from . import worktree
+
     found, failed, titled = [], [], {}
     for repo in issues.repos:
         try:
@@ -1418,10 +1610,25 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
         if (repo, branch) in elsewhere:
             continue
         try:
-            if body.pending(issue.body) or not merged(issues, issue):
+            # The merge upstream answers the item Send.
+            rest = body.drop_need(issue.body, items.SEND)
+            pull = None if body.pending(rest) else merged_pull(issues.session, issue)
+            if pull is None:
                 continue
-        except provider.HostError as error:
+            place = repo_of(issues.session, repo)
+            sent = place and upstream_of(*place)
+            left = worktree.past_sends(*place, branch, pull) if place and sent else []
+        except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: its PRs went unread: {error}; run `epc sync` again")
+            continue
+        if left:
+            print(
+                f"{pull.reference}, the PR of {branch}, merged without "
+                f"{', '.join(commit[:12] for commit in left)}: put the work on a new branch: run "
+                "`epc feature start <branch> --title <title>`, then "
+                f"`gh issue close {issue.number} -R {issue.repo}`",
+                flush=True,
+            )
             continue
         print(
             f"{issue.reference} is open and its PR merged; run `gh issue close {issue.number} -R {issue.repo}`",
@@ -1431,8 +1638,12 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
 
 
 def closed_pull(
-    session: provider.Session, repo: str, branch: str, issue: provider.Details | None = None
+    session: provider.Session,
+    repo: str,
+    branch: str,
+    issue: provider.Details | None = None,
 ) -> provider.Details | None:
+    """The last PR of branch, where it closed unmerged and none is open."""
     pulls = [
         pull
         for pull in session.head_pulls(repo, branch)
@@ -1450,7 +1661,8 @@ def check_features(
     elsewhere: set[tuple[str, str]],
 ) -> list[str]:
     """Reads each feature of features, {branch: open task folders}.
-    A branch with no issue in the repo gets check_issueless.
+    A branch whose PR merged gets no line: epc sync's kept line names what is left of it.
+    Another with no issue in the repo gets check_issueless.
     Writes the base of a branch whose base merged (follow_base), and nothing else.
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
@@ -1476,6 +1688,7 @@ def check_features(
                     refusal = owned_body(session, issue) if issue is not None else None
                 alone = ["rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes=origin"]
                 lacked = int(git(*alone, cwd=primary)) if refusal and local else 0
+                ended = None if refusal else merged_work(issues, issue, own, branch)[0]
             except (provider.HostError, Failure) as error:
                 failed.append(unread(branch, error, "run `epc sync` again").removeprefix("epc: "))
                 continue
@@ -1489,6 +1702,8 @@ def check_features(
             repo_tasks = [
                 found for found in map(layout.task, tasks) if found and found.repo == repo
             ]
+            if ended:
+                continue
             if issue is None:
                 failed += check_issueless(issues, ws, repo, branch, repo_tasks, local)
             else:
@@ -1620,7 +1835,7 @@ def check_feature(
     unfinished = []
     for task, commit in squashed:
         held = entries.get(task)
-        if task.number == issue.number and (held is None or held[1].rank < fields.DONE):
+        if task.number == issue.number and (held is None or held[1].rank != fields.DONE):
             unfinished.append((task, commit))
         elif task.number != issue.number:
             print(skipped(issue, task), flush=True)
@@ -1669,12 +1884,12 @@ def missing_pull(
     base: str,
 ) -> tuple[list[str], layout.Task | None]:
     """Returns (the failures, the task of the newest task commit the branch origin holds past base,
-    where no PR exists, else None).
+    where no PR exists, else None); none in a repo with an upstream (upstream_of).
     Names an open PR of branch by an author outside the core trust level,
     which blocks the PR `epc` opens."""
     session, primary, own = issues.session, layout.path(ws, repo), served(ws, repo)[1]
     ref = f"refs/remotes/origin/{branch}"
-    if not has_ref(primary, ref):
+    if upstream_of(ws, repo) or not has_ref(primary, ref):
         return [], None
     try:
         if not ahead(primary, base, ref):

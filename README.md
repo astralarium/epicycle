@@ -72,6 +72,18 @@ Fix the typo on the login page
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
+- In a repo that you added with `epc repo add --fork`, a finished feature has no pull request.
+  Its issue has an item `Send`, which links the change to read;
+  edit the message of its commit under Upstream there.
+  Run `epc feature send <branch>` in a terminal: it shows the feature as one commit
+  with your sign-off, pushes it once you agree
+  and opens the form for the pull request upstream.
+  GitHub's checks run on that pull request.
+  After a review there, the item comes back with the rework:
+  the same command adds it to the pull request as one more commit.
+  If a maintainer rebased the pull request and edited your lines,
+  `epc sync` may keep the merged feature and a merge may conflict in those lines:
+  resolve the conflict with upstream's lines, and put work you still want on a new branch.
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.

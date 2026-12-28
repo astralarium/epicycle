@@ -110,7 +110,7 @@ class CollapsedTest(unittest.TestCase):
 
 
 class WaitsForTest(unittest.TestCase):
-    def test_a_waits_for_reads_the_same_in_any_case_marker_or_bold(self) -> None:
+    def test_a_waits_for_reads_the_same_in_each_form_a_person_writes(self) -> None:
         for line in (
             "- **Waits for**: #12.1, owner/lib#14.1",
             "- **Waits for:** #12.1, owner/lib#14.1",
@@ -119,18 +119,29 @@ class WaitsForTest(unittest.TestCase):
             "* **WAITS FOR**: #12.1, owner/lib#14.1",
             "+ Waits For:#12.1,owner/lib#14.1",
             "1. **Waits for**: #12.1, owner/lib#14.1",
+            "Waits for: #12.1, owner/lib#14.1",
+            "**Waits for**: #12.1, owner/lib#14.1",
+            "- [ ] **Waits for**: #12.1, owner/lib#14.1",
+            "[x] Waits for: #12.1, owner/lib#14.1",
+            "  - **Waits for**: #12.1, owner/lib#14.1",
+            "- **Waits for** #12.1, owner/lib#14.1",
+            "__Waits for__ #12.1, owner/lib#14.1",
         ):
             with self.subTest(line=line):
                 self.assertEqual(fields.waits_for([line]), ["#12.1", "owner/lib#14.1"])
 
-    def test_an_indented_item_or_a_sentence_naming_waits_for_is_text(self) -> None:
+    def test_a_sentence_naming_waits_for_is_text(self) -> None:
         lines = [
-            "  - **Waits for**: #12.1",
-            "Waits for: #12.1",
+            "Waits for the host to answer.",
+            "  waits for #12.1 to finish,",
             "- The task Waits for: #12.1",
             "- **Goal**: a Waits for of `none` is refused.",
         ]
         self.assertEqual(fields.waits_for(lines), [])
+
+    def test_an_indented_waits_for_ends_at_the_next_line_as_far_in(self) -> None:
+        lines = ["  - Waits for: #12.1,", "    #12.2", "  - Other item"]
+        self.assertEqual(fields.waits_for(lines), ["#12.1", "#12.2"])
 
     def test_each_entry_of_every_waits_for_is_read_an_empty_one_too(self) -> None:
         lines = ["- Waits for:", "- **Waits for**: none,", "  `#12.1`", "", "  text"]

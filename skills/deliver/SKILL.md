@@ -46,6 +46,8 @@ Each session:
 4. Read the epic's Decisions and open sub-issues, the open questions of your features,
    the open issues that say `After #<n> merges:`,
    and each issue and open PR of the features `epc worktree list` names.
+   Read a PR upstream with `epc pr view <owner>/<repo>#<n>`,
+   and again when a line of the autopilot names it.
    Raise each step for the user whose wait is over, as The user says.
 
 Then take up the features `epc next` lists under `Under way:`.
@@ -70,8 +72,15 @@ Take the rest to its next step, the first in this list that fits:
   then run `epc task finish <task> -m <message>`.
 - `records of rounds`: `epc review view` names their comments; ask the user to delete all but one.
 - `planned`: What to work on says when to start it.
+- `ready to send`: run `epc feature ready <branch>` before you work on its feature,
+  which takes the item `Send` away.
+- `sent as` an open PR, with no task in progress, blocked or planned:
+  wait for the watch to report a review or the merge.
+- `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
   unless the feature's issue says `Ready once #<n> merges`: the autopilot marks that PR ready.
+  For a feature that `goes upstream` or has `rework to send to` an upstream PR,
+  follow A repo with an upstream.
 
 While you wait for an answer, an agent or a check, work on what does not depend on it.
 
@@ -180,10 +189,32 @@ One fix review of the feature then covers every fix that needs one.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once.
 
-Once `epc next` tells you that an epic is over, have the epic reviewed.
+Once `epc next` tells you that an epic is over, have the epic reviewed where the line asks for it.
 Its defects become patches or features of the epic.
 Raise an item on each question that is left, or close it.
 Close the epic once no sub-issue is open.
+
+## A repo with an upstream
+
+A feature of a repo whose workspace entry lists an `upstream` remote has no PR in the fork:
+the user sends it upstream as one commit.
+A feature's end differs in steps 4 and 6:
+
+- Write the commit's message in the first fenced block of a section `## Upstream`,
+  above `## Tasks` of the feature issue, with `epc issue edit`.
+- Run `epc feature ready <branch>` in place of `epc pr ready`.
+
+An epic's review covers no feature sent upstream.
+
+The message under `## Upstream` names upstream's issues as they read there, such as `Closes #7`,
+and no issue, PR or task of the fork: upstream, that number is another issue.
+A task's commit message names no issue or PR of upstream.
+Elsewhere in the fork, write a reference to one in code marks:
+GitHub posts a plain reference to that issue or PR.
+Draft each reply to a maintainer as an item for the user, who posts it.
+Rework that a maintainer asks for is new tasks, then a new message and `epc feature ready` again.
+If a maintainer commits to the send branch, `epc feature ready` names the merge to run first.
+Once upstream merges the PR, `epc sync` names the issue to close.
 
 ## The user
 
@@ -214,7 +245,6 @@ Once nothing else can move, ask your questions in chat together.
 - To ask the user to test something, say what to try, where, and what should happen.
 - Record each answer, one given in chat too, with `epc issue needs --done`,
   and a decision no item asked for with `epc issue decide`.
-- If the user requests changes on a ready PR, run `epc pr draft <pr>` before the fix.
 - Answer a review comment where it was asked: `epc pr reply`.
 - Call the user's step before a merge an approval; a review is an agent's.
 

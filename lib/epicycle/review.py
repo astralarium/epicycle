@@ -31,6 +31,7 @@ from . import tasks
 from . import tracking
 from . import worktree
 from .feature import CHECKED_KEY
+from .feature import change
 from .feature import change_id
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
@@ -536,31 +537,20 @@ def repo_of(ws: layout.Workspace, own: str) -> str:
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
-def finished_refusal(ws: layout.Workspace, review: Review) -> str:
+def finished_refusal(review: Review) -> str:
     """The refusal of a round on the finished task of review: rulings on the last recorded round,
-    else the feature review, else the merged PR's refusal."""
+    else the feature review."""
     read = held_record(review).rounds
     if read:
         return (
             f"{review.task} is finished; its task review takes only rulings: run `epc review record {review.task} "
             f"--round {len(read)} --file <rulings>`"
         )
-    merged = merged_pull(review.session, review.holder)
-    if merged:
-        return merged_refusal(ws, review.session, merged, review.holder, ws.root)
     rounds = held_record(Review(review.session, review.holder, "feature", "")).rounds
     return (
         f"{review.task} is finished without a task review round; its feature review covers the task: "
         f"run `epc review record {review.fix} {flags('feature', rounds)}`"
     )
-
-
-def merged_pull(session: provider.Session, issue: provider.Details) -> provider.Details | None:
-    """The last merged PR of issue's feature; None while one is open, and without one."""
-    pulls = epic.feature_pulls(session, issue)
-    if any(pull.state in ("open", "draft") for pull in pulls):
-        return None
-    return next((pull for pull in reversed(pulls) if pull.state == "merged"), None)
 
 
 def held_line(review: Review) -> fields.TaskLine:
@@ -581,9 +571,7 @@ def task_review(
     """The Review of task, read from its feature issue.
     ranged adds its open line and task branch.
     again: the command a failed read tells the user to run again."""
-    session, issue, titled = tracking.feature_issue(
-        ws, task.repo, task.number, command=None, rerun=again or f"epc review record {task}"
-    )
+    session, issue, titled = worktree.task_issue(ws, task, again or f"epc review record {task}")
     fix = tracking.fix_item(ws, issue)
     review = Review(
         session,
@@ -597,7 +585,7 @@ def task_review(
     if not ranged:
         return review
     if held_line(review).rank == fields.DONE:
-        raise Failure(finished_refusal(ws, review))
+        raise Failure(finished_refusal(review))
     try:
         tasks.open_entry(issue.body, issue.reference, task, fix, "review")
     except ValueError as error:
@@ -640,7 +628,8 @@ def feature_review(
         )
         raise Failure(f"{primary} holds no branch {branch}; run `{fix}`")
     base = tracking.base_branch(tracking.Issues(session, [issue.repo]), issue, ws, repo)
-    start = git("merge-base", head, worktree.base_of(primary, repo, base)[1], cwd=primary)
+    ref = worktree.listed_base(ws, repo, *worktree.base_of(primary, repo, base))[1]
+    start = git("merge-base", head, ref, cwd=primary)
     review.spans = [Span(issue.repo, primary, start, rev(primary, head))]
     return review
 
@@ -660,20 +649,6 @@ def epic_merges(session: provider.Session, held: provider.Details) -> list[provi
 def position(primary: Path, commit: str) -> int:
     """The length of commit's first-parent chain: the earlier of two merges has the smaller."""
     return int(git("rev-list", "--count", "--first-parent", commit, cwd=primary))
-
-
-def fetch_head(primary: Path, pull: provider.Details) -> None:
-    """Fetches pull's head where the primary lacks it; a failure leaves it lacking."""
-    if pull.sha and not has_commit(primary, pull.sha):
-        with contextlib.suppress(WorkspaceRefusal):
-            git(
-                "fetch",
-                "-q",
-                "--no-write-fetch-head",
-                "origin",
-                f"pull/{pull.number}/head",
-                cwd=primary,
-            )
 
 
 def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
@@ -707,10 +682,12 @@ def landings(
     """The commits on the first-parent line of ref, the default branch name, that brought pull:
     its merge, the first commit of its rebase,
     else those of the PRs whose head holds it, any number of merges away."""
-    primary = layout.path(ws, repo_of(ws, pull.repo))
+    repo = repo_of(ws, pull.repo)
+    primary = layout.path(ws, repo)
     out, chain = [], [pull]
     for one in chain:
-        fetch_head(primary, one)
+        with contextlib.suppress(WorkspaceRefusal):
+            worktree.fetch_heads(primary, repo, [one])
         commits = {commit for commit in (one.merge_commit_sha, one.sha) if commit}
         landed = [commit for commit in commits if is_ancestor(primary, commit, ref)]
         for commit in landed:
@@ -720,7 +697,8 @@ def landings(
             continue
         for taker in session.head_pulls(pull.repo, one.base, "closed"):
             if taker.state == "merged" and taker.key not in [seen.key for seen in chain]:
-                fetch_head(primary, taker)
+                with contextlib.suppress(WorkspaceRefusal):
+                    worktree.fetch_heads(primary, repo, [taker])
                 if any(is_ancestor(primary, commit, taker.sha) for commit in commits):
                     chain.append(taker)
     return out
@@ -820,7 +798,7 @@ def item_review(
         raise items.takes_issue(session, held, cwd, f"epc review {command}", rest)
     branch = tracking.title_branch(held.title)
     if branch is not None:
-        merged = merged_pull(session, held) if ranged else None
+        merged = tracking.merged_pull(session, held) if ranged else None
         if merged and command == "record":
             raise Failure(merged_refusal(ws, session, merged, held, cwd))
         return feature_review(ws, session, held, branch, item, ranged and not merged)
@@ -1164,7 +1142,7 @@ def rule(
 ) -> None:
     if not 1 <= number <= len(rounds):
         if not rounds and review.task and held_line(review).rank == fields.DONE:
-            raise Failure(finished_refusal(ws, review))
+            raise Failure(finished_refusal(review))
         if not rounds:
             raise Failure(
                 f"--round {number} names no round of the {review.label}, which records none; run "
@@ -1259,13 +1237,18 @@ def kind_of(ws: layout.Workspace, review: Review, records: list[Record]) -> str:
 
 def settled(ws: layout.Workspace, review: Review, span: Span, read: str) -> bool:
     """Whether each commit of span past read, the head of a round, counts as a fix.
-    A feature's open PR tells its fixes from other commits;
+    A feature's open PR, or its change in a repo with an upstream,
+    tells its fixes from other commits;
     nothing tells more of a task's or an epic's commits, so each counts."""
     if review.key != "feature" or read == span.head:
         return True
     pulls = epic.feature_pulls(review.session, review.holder)
     # The range ends at the branch here, which may be ahead of the PR's head.
-    pulls = [replace(pull, sha=span.head) for pull in pulls if pull.state in ("open", "draft")]
+    pulls = [pull for pull in pulls if pull.state in ("open", "draft")]
+    repo = repo_of(ws, review.holder.repo)
+    if not pulls and tracking.upstream_of(ws, repo):
+        pulls = [change(ws, repo, review.holder)]
+    pulls = [replace(pull, sha=span.head) for pull in pulls]
     return bool(pulls) and not any(
         unreviewed(ws, review, pull, span.primary, read) for pull in pulls
     )
@@ -1607,11 +1590,11 @@ def unreviewed(
     except the commit of a finished task of its feature that finished_task passes
     and a merge of its base that clean_merge passes.
     git reads the commits of a merged PR as start's where start holds its graft."""
+    repo = repo_of(ws, pull.repo)
     try:
         base = [worktree.base_of(primary, pull.repo, pull.base)[1]]
     except WorkspaceRefusal:
         base = []
-    repo = repo_of(ws, pull.repo)
     known = worktree.grafts(ws, repo, pull.sha, start, *base)
     with worktree.replacing(primary, known) as env:
         outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
@@ -1734,7 +1717,7 @@ def ready_gates(
     issue: provider.Details | None,
     cwd: str | Path,
 ) -> list[str]:
-    """The unmet gates of epc pr ready on pull, each naming its fix.
+    """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
     an epicycle.json without problems;
@@ -1754,7 +1737,7 @@ def ready_gates(
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
     held = config_gate(primary, pull)
-    if pull.state == "draft":
+    if pull.kind == "pr" and pull.state == "draft":
         held += message_gates(ws, pull, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
@@ -1777,7 +1760,7 @@ def ready_gates(
     named = shlex.quote(pull.head)
     if pushable:
         held.append(
-            f"check.pr passed on {short(checked)}, the head of {pull.head} here, not the PR's "
+            f"check.pr passed on {short(checked)}, the head of {pull.head} here, not origin's "
             f"{short(pull.sha or '')}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`"
         )
     elif behind:
@@ -1797,7 +1780,7 @@ def ready_gates(
             ]
         )
         held.append(
-            f"the PR's head {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
+            f"origin's {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
             "run "
             + ", then ".join(f"`{command}`" for command in [*forward, f"epc feature check {named}"])
         )
@@ -1844,7 +1827,7 @@ def ready_gates(
             )
         )
     # The PR merges into origin's branch: a local base can hold commits no review read.
-    start = f"refs/remotes/origin/{pull.base}"
+    start = worktree.host_base(primary, pull.base)
     reviewed = last_heads(rounds).get(pull.repo.lower()) if rounds else start
     if not pull.sha or not has_commit(primary, pull.sha):
         held.append(
@@ -1853,7 +1836,7 @@ def ready_gates(
         )
     elif not rounds and not has_ref(primary, start):
         held.append(
-            f"{primary} holds no origin/{pull.base}: run "
+            f"{primary} holds no {start.removeprefix('refs/remotes/')}: run "
             f"`git -C {shlex.quote(str(primary))} fetch origin`"
         )
     elif reviewed is None or rounds and not is_ancestor(primary, reviewed, pull.sha):

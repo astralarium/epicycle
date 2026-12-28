@@ -361,12 +361,10 @@ class RepoAddTest(RepoAddCase):
         self.epc("repo", "add", f"other-app={other / 'app.git'}", cwd=ws)
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
 
-    def test_the_epc_repo_add_a_refused_write_names_adds_the_upstream_of_a_listed_repo(
+    def test_the_epc_repo_add_a_refused_write_names_adds_a_repo_named_like_a_listed_one(
         self,
     ) -> None:
-        ws, data = self.workspace("app"), self.config()
-        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/source/app.git"
-        (ws / "epicycle.json").write_text(json.dumps(data))
+        ws = self.workspace("app")
         shutil.copytree(self.remote("lib"), self.dir / "github" / "source" / "app.git")
         self.env.update(
             GIT_CONFIG_COUNT="1",
@@ -513,6 +511,8 @@ class ForkTest(RepoAddCase):
             )
             self.assertEqual(git("config", "remote.origin.url", cwd=lib), FORK)
             self.assertEqual(git("config", "remote.upstream.url", cwd=lib), UPSTREAM)
+            fetched = git("config", "--get-all", "remote.origin.fetch", cwd=lib)
+            self.assertIn("refs/epicycle/sent/", fetched)
             self.assertEqual(
                 git("rev-parse", "refs/remotes/upstream/main", cwd=lib),
                 git("rev-parse", "HEAD", cwd=lib),

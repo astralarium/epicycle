@@ -162,8 +162,18 @@ def heading_task(line: str) -> str | None:
     return held[2] if held else None
 
 
-# A Waits for: a list item at the left margin, in any case, marker or bold.
-WAITS = re.compile(r"(?:[-*+]|\d+[.)])\s+[*_]*Waits for[*_]*\s*:[*_]*(.*)", re.IGNORECASE)
+# The line a Waits for starts on: its label, in any case, opens the line,
+# after an indent, a list marker or a checkbox at most.
+# The label ends in a colon or is bold, which sets it apart from a sentence.
+WAITS = re.compile(
+    r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?"
+    r"(?:[*_]*Waits for[*_]*\s*:|(\*\*|__)Waits for\1)[*_]*(.*)",
+    re.IGNORECASE,
+)
+
+
+def indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def waits_lines(lines: list[str]) -> list[tuple[int, list[str]]]:
@@ -175,9 +185,9 @@ def waits_lines(lines: list[str]) -> list[tuple[int, list[str]]]:
         found = WAITS.fullmatch(line)
         if not found:
             continue
-        value = [found[1]]
+        value = [found[2]]
         for further in lines[index + 1 :]:
-            if not (further[:1].isspace() and further.strip()):
+            if not (further.strip() and indent(further) > indent(line)):
                 break
             value.append(further.strip())
         out.append((index, [entry.strip() for entry in " ".join(value).split(",")]))

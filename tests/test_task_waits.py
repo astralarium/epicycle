@@ -152,6 +152,23 @@ class TaskStartWaitsTest(TaskWaitsCase):
             lines = "- ~~`#12.4` Fourth~~: Cancelled: covered\n"
             self.host.edit(REPO, 12, body=feature_body("#12.4", lines=lines))
             self.refuses(f"repo#12.3 waits for repo#12.4 (Cancelled: covered); {FIX}")
+        for line in (f"- [x] `#16.1` Done: {COMMIT}", "- [ ] `#16.1` Open: Planned"):
+            with self.subTest("a task of a cancelled feature", line=line):
+                self.issue_of(16, line, state="closed")
+                self.host.edit(REPO, 16, state_reason="not_planned")
+                self.host.edit(REPO, 12, body=feature_body("#16.1"))
+                self.refuses(
+                    "repo#12.3 waits for repo#16.1 (Cancelled: its feature owner/repo#16 was "
+                    f"cancelled); {FIX}"
+                )
+
+        with self.subTest("an unfinished task of a closed feature"):
+            self.issue_of(16, "- [ ] `#16.1` Open: In progress", state="closed")
+            self.host.edit(REPO, 16, state_reason="completed")
+            self.refuses(
+                "repo#12.3 waits for repo#16.1 (Cancelled: its feature owner/repo#16 closed "
+                f"with the task unfinished in its line); {FIX}"
+            )
 
     def test_epc_task_start_starts_a_task_once_each_task_its_waits_for_names_has_a_checked_line(
         self,
