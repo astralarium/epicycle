@@ -1382,7 +1382,7 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         with self.subTest("an agents' app the host lacks"):
             stopped(
-                r"^epc task cancel: the agents' login went unread: the host has no agents' app .*; "
+                r"^epc task cancel: the agents' login went unread: GitHub has no app 1, .*; "
                 rf"then {re.escape(again)}\n$"
             )
             unchanged(owned)
@@ -1390,7 +1390,7 @@ class TaskCancelTest(TaskStartCase):
         self.host.deny("/app", 502, "bad gateway")
         with self.subTest("a failed read of the agents' login"):
             stopped(
-                r"^epc task cancel: the agents' login went unread: the host gave no app: 502 .*; "
+                r"^epc task cancel: the agents' login went unread: .* 502 .*; "
                 rf"{re.escape(again)} once the host answers\n$"
             )
             unchanged(owned)

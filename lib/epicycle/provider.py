@@ -18,7 +18,9 @@ from dataclasses import replace
 from functools import partial
 
 from epicycle import environment
+from epicycle import layout
 from epicycle import lock
+from epicycle import style
 from epicycle.body import normalised
 from epicycle.git import read_git
 
@@ -168,10 +170,10 @@ class Checks:
         if self.runs:
             return listed(self.runs)
         if not self.workflows:
-            return "none; the head holds no workflow file"
-        files = f"; workflows {', '.join(self.workflows)}" if shown else ""
+            return "none; the head has no workflow file"
+        files = style.escaped(f"; workflows {', '.join(self.workflows)}") if shown else ""
         return (
-            "none yet" if self.verdict == "pending" else f"none in {QUIET // 60} minutes"
+            "none so far" if self.verdict == "pending" else f"none in {QUIET // 60} minutes"
         ) + files
 
 
@@ -232,7 +234,7 @@ def unread_entry(setting: str, why: str, page: str) -> tuple[str, str]:
 
 
 def listed(runs: Iterable[Check]) -> str:
-    return ", ".join(f"{run.name} {run.result}" for run in runs)
+    return style.escaped(", ".join(f"{run.name} {run.result}" for run in runs))
 
 
 # {check suite: (series, run number)} of a head's workflow runs, a series being the
@@ -344,14 +346,68 @@ def opener(follow: bool) -> OpenerDirector:
     return urllib.request.build_opener(Redirects)
 
 
+# The host's statuses for a repo that has another name or owner now.
+MOVED = (301, 302, 307, 308)
+
+
+# The remotes to correct for a moved repo that a workspace lists.
+LISTED_REMOTES = f"its remote in the workspace's {layout.CONFIG} and in its checkout"
+
+
+def moved(repo: str, remotes: str = "its remote") -> str:
+    """The message for a repo with another name or owner now; remotes: what to correct."""
+    return f"{repo} moved to another name or owner; correct {remotes}"
+
+
+def item_moved(repo: str) -> str:
+    """The message for a redirected write to an issue of repo,
+    which the host gives for a transferred issue and for a moved repo."""
+    return (
+        f"the issue moved to another repo, or {repo} to another name or owner; "
+        "open the issue on GitHub, and correct the remote only if the repo moved"
+    )
+
+
+def hide(text: str, secrets: Iterable[str]) -> str:
+    """text without the secrets of its request, each as it is or quoted for a URL."""
+    for secret in secrets:
+        for form in (secret, urllib.parse.quote(secret, safe="")):
+            text = text.replace(form, "<secret>")
+    return text
+
+
+def refusal_reason(detail: str, secrets: Sequence[str] = ()) -> str:
+    """Why the host refused a request, from detail, the answer's body:
+    its message, then those of its errors; empty where it has none.
+    secrets: what hide leaves out."""
+    try:
+        data = json.loads(detail)
+    except (ValueError, RecursionError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    errors = data.get("errors")
+    entries = errors if isinstance(errors, list) else [errors]
+    said = [entry.get("message") if isinstance(entry, dict) else entry for entry in entries]
+    texts = [
+        hide(text, secrets).strip().rstrip(".")
+        for text in (data.get("message"), *said)
+        if isinstance(text, str)
+    ]
+    first, *rest = list(dict.fromkeys(filter(None, texts))) or [""]
+    return f"{first}: {'; '.join(rest)}" if rest else first
+
+
 class HostError(Exception):
-    """status: the HTTP status, None without one.
+    """An error's text is one line, with what the host wrote escaped.
+    status: the HTTP status, None without one.
     detail: the answer's body.
     headers: the answer's headers.
     limited: a 429, or a 403 whose headers or body name a rate limit.
     wait, until: as waited gives them; where the answer names no time,
     UNNAMED for a limit and 0 else, and empty.
-    note: what the message appends: the limit, else refused, the fix of a refused token."""
+    reason: why the host refused, which the message appends.
+    note: what the message appends last: the limit, else refused, the fix."""
 
     def __init__(
         self,
@@ -360,8 +416,10 @@ class HostError(Exception):
         detail: str = "",
         headers: Mapping[str, str] | Message[str, str] | None = None,
         refused: str = "",
+        reason: str = "",
     ) -> None:
-        super().__init__(message)
+        super().__init__(style.escaped(message))
+        self.reason = style.escaped(reason)
         self.status, self.detail, self.headers = status, detail, headers or {}
         self.limited = status == 429 or (
             status == 403
@@ -388,7 +446,15 @@ class HostError(Exception):
 
     def __str__(self) -> str:
         message = super().__str__()
+        # The status line can be the reason too, as `404 Not Found`.
+        if self.reason and not message.startswith(f"{self.status} {self.reason} from "):
+            message += f": {self.reason}"
         return message if self.note in message else f"{message}: {self.note}"
+
+    def without_url(self) -> str:
+        """The status, the host's reason and the note, for a request whose URL has a secret."""
+        said = f"{self.status} {self.reason}".strip()
+        return style.escaped(f"{said}: {self.note}" if self.note else said)
 
 
 class NoGraphQL(HostError):
@@ -414,8 +480,8 @@ def overwrote(reference: str) -> None:
     """Prints that the edit of reference stands over another writer's change, and marks the run.
     No error: the command's later steps still run, and a rerun could make the edit twice."""
     print(
-        f"epc: {reference}: this command's edit stands, and overwrote another writer's; "
-        f"put that one back by hand from the edit history of {reference}",
+        f"epc: {reference}: this command's edit overwrote another writer's; "
+        f"restore that one from the edit history of {reference}",
         file=sys.stderr,
         flush=True,
     )
@@ -425,7 +491,7 @@ def overwrote(reference: str) -> None:
 def unverified(reference: str, why: object) -> None:
     """Prints that the edit of reference stands unchecked, and marks the run, as overwrote."""
     print(
-        f"epc: {reference}: its body's write stands unchecked: {why}; "
+        f"epc: {reference}: cannot check whether this command's edit overwrote another writer's: {why}; "
         f"check the edit history of {reference}",
         file=sys.stderr,
         flush=True,
@@ -462,7 +528,7 @@ def login_fix(fix: str, account: str | None = None) -> str:
     named = f" {account}" if account else ""
     return (
         f"this cloud session is not connected as the agents' account{named}; "
-        f"the user follows Cloud sessions of the README, {CLOUD_SESSIONS}"
+        f"ask the user to follow Cloud sessions in the README, {CLOUD_SESSIONS}"
     )
 
 
@@ -681,8 +747,10 @@ class GitHub:
     RULESET_BYPASS = (
         f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
     )
-    ADMIN_READ = "a token with admin access reads these settings"
-    OWNER_READ = "an organization owner's token with the scope admin:org reads these settings"
+    ADMIN_READ = "only a token with admin access can read these settings"
+    OWNER_READ = (
+        "only an organization owner's token with the scope admin:org can read these settings"
+    )
     # The media type under which a team's repo answers the team's role.
     REPOSITORY_TYPE = "application/vnd.github.v3.repository+json"
     # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API
@@ -723,7 +791,7 @@ class GitHub:
     # The line of a default branch without an approval rule;
     # {bypass} words the bypass list it asks for.
     AGENT_LIMITS = (
-        "holds no rule requiring an approval of a PR's last push that only the repository admin role "
+        "has no rule requiring an approval of a PR's last push that only the repository admin role "
         "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
         "unattributed changes off, by a ruleset "
         "{bypass} in " + RULESETS
@@ -1034,7 +1102,7 @@ class GitHub:
         branch = data.get("default_branch")
         if not isinstance(branch, str) or not branch:
             unread += [
-                (name, "the repo names no default branch")
+                (name, "the repo has no default branch")
                 for name in [rule[3] for rule in self.BRANCH_RULES]
                 + [self.ADMINS, "required checks", self.AGENT_RULESET]
             ]
@@ -1100,8 +1168,8 @@ class GitHub:
         elif reported - required:
             standing.append((f"{ruleset} {self.CHECKS_RULESET}", None))
             differs.append(
-                f"{repo}'s {branch} requires no check {', '.join(sorted(reported - required))} of those "
-                f"a merged PR's head reports; require them in a ruleset, {self.RULESETS}"
+                f"{repo}'s {branch} does not require checks that a merged PR's head reports: "
+                f"{', '.join(sorted(reported - required))}; require them in a ruleset, {self.RULESETS}"
             )
             changes += self.ruleset_change(
                 repo,
@@ -1667,9 +1735,9 @@ class GitHub:
         headers: Mapping[str, str] | Message[str, str],
     ) -> HostError:
         detail = "\n".join(str(error.get("message", "")) for error in errors)
+        message = "; ".join(filter(None, detail.splitlines())) or "GraphQL error"
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
-            return HostError(url, 429, detail, headers)
-        message = errors[0].get("message", "GraphQL error")
+            return HostError(f"{url}: {message}", 429, detail, headers)
         # An error without a type is the host's own failure, which passes in time.
         status = 200 if any(error.get("type") for error in errors) else 502
         return HostError(f"{url}: {message}", status, detail)
@@ -2001,7 +2069,9 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
         found = host.item_page(text.strip())
         if found:
             return (host, *found)
-    raise ValueError(f"{text!r} names no issue or PR: give <n>, <owner>/<repo>#<n> or its URL")
+    raise ValueError(
+        f"{text!r} does not name an issue or PR; give <n>, <owner>/<repo>#<n> or its URL"
+    )
 
 
 class Session:
@@ -2038,25 +2108,27 @@ class Session:
         repo: str | None = None,
         token: environment.Secret | None = None,
         accept: str | None = None,
+        secret: str | None = None,
     ) -> tuple[Any, str | None]:
         """(the decoded answer, None for a 204; the next page's URL, or None).
         That URL is url with the query of the host's link, which names the repo by its number:
         the proxy of a cloud session refuses such a path.
         repo: the repo of a request whose URL names none.
+        secret: a secret in url, which an error's text leaves out, as it does the token.
         A 401 of the app's token renews it, and the request runs once more.
         Refuses a next page on another origin."""
-        answer, headers = self.request(url, method, data, repo, token, accept)
+        answer, headers, secrets = self.request(url, method, data, repo, token, accept, secret)
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
         if link is None:
             return answer, None
         problem = "malformed answer"
         with contextlib.suppress(ValueError):
-            following = urllib.parse.urljoin(url, link.group(1))
+            following = hide(urllib.parse.urljoin(url, link.group(1)), secrets)
             if origin(following) == origin(url):
                 query = urllib.parse.urlsplit(following).query
                 return answer, urllib.parse.urlsplit(url)._replace(query=query).geturl()
             problem = f"the next page is on another host, {following}"
-        raise HostError(f"{url}: {problem}", 200)
+        raise HostError(hide(f"{url}: {problem}", secrets), 200)
 
     def request(
         self,
@@ -2066,21 +2138,23 @@ class Session:
         repo: str | None,
         token: environment.Secret | None = None,
         accept: str | None = None,
-    ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:  # ty: ignore[invalid-implicit-return]
-        """(the decoded answer, its headers).
+        secret: str | None = None,
+    ) -> tuple[Any, Mapping[str, str] | Message[str, str], list[str]]:  # ty: ignore[invalid-implicit-return]
+        """(the decoded answer, its headers, what hide leaves out of an error's text:
+        the token and secret).
         Raises outside each except, so that the error holds no exception with the answer's text."""
         # Loaded at the first request: importers of this module stay off the network modules.
+        import email.message
         import http.client
         import urllib.error
         import urllib.request
 
-        repo = repo or self.host.request_repo(url)
+        named, writes = self.host.request_repo(url), self.host.request_writes(url, method, data)
+        repo = repo or named
         for renewed in (False, True):
-            held = token or (
-                self.token
-                if self.tokens is None
-                else self.tokens.token(repo, self.host.request_writes(url, method, data))
-            )
+            held = token or (self.token if self.tokens is None else self.tokens.token(repo, writes))
+            # A refusal's text leaves out the request's token.
+            secrets = [*([held.reveal()] if held else []), *([secret] if secret else [])]
             headers = dict(
                 self.host.headers(held),
                 **({"Content-Type": "application/json"} if data is not None else {}),
@@ -2093,7 +2167,7 @@ class Session:
                     method=method,
                     data=None if data is None else json.dumps(data).encode(),
                 )
-                return self.exchange(request, not self.host.request_writes(url, method, data))
+                return *self.exchange(request, not writes), secrets
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -2117,27 +2191,42 @@ class Session:
                         refused = (
                             f"{self.host.name} refused the app's token; check the app's ID and key"
                         )
+                # A read ends in a redirect only where the redirects do not end.
+                if error.code in MOVED and named and writes:
+                    if url.startswith(f"{self.host.api(named)}/issues/"):
+                        refused = item_moved(named)
+                    elif self.tokens is not None and self.tokens.known(named):
+                        refused = moved(named, LISTED_REMOTES)
+                    else:
+                        refused = moved(named)
+                given = email.message.Message()
+                for name, value in error.headers.items():
+                    given[name] = hide(value, secrets)
                 failure = HostError(
-                    f"{error.code} {error.reason} from {url}",
+                    hide(f"{error.code} {error.reason} from {url}", secrets),
                     error.code,
-                    detail,
-                    error.headers,
+                    hide(detail, secrets),
+                    given,
                     refused,
+                    refusal_reason(detail, secrets),
                 )
                 if self.host.proxy_refuses(failure, self.host.NO_ACCESS):
-                    named = self.host.request_repo(url)
+                    if named:
+                        failure.reason = ""
                     failure.note = (
                         f"this cloud session was opened without {named}; "
-                        f"the user opens a session with {named} too"
+                        f"ask the user to open a session with {named} too"
                         if named
-                        else "a cloud session cannot reach it; run the command on the user's machine"
+                        else "a cloud session cannot reach it; ask the user to run the command on their machine"
                     )
                 if self.tokens is not None:
                     self.tokens.refuse(held, failure)
+            except HostError as error:
+                failure = HostError(hide(str(error), secrets))
             except (OSError, http.client.HTTPException) as error:
-                failure = HostError(f"{url}: {' '.join(str(error).split())}")
+                failure = HostError(hide(f"{url}: {' '.join(str(error).split())}", secrets))
             except ValueError:
-                failure = HostError(f"{url}: the request could not be made")
+                failure = HostError(hide(f"{url}: the request could not be made", secrets))
             raise failure
 
     def exchange(
@@ -2173,13 +2262,17 @@ class Session:
         Where again, a query that failed by the host's own error is sent once more."""
         url, query = request
         try:
-            data, headers = self.request(url, "POST", query, repo)
+            data, headers, secrets = self.request(url, "POST", query, repo)
         except HostError as error:
             if not self.host.proxy_refuses(error, self.host.NO_GRAPHQL):
                 raise
             raise NoGraphQL(str(error), error.status, error.detail, error.headers) from None
         if data.get("errors"):
-            error = self.host.graphql_error(url, data["errors"], headers)
+            errors = [
+                {**entry, "message": hide(str(entry.get("message", "")), secrets)}
+                for entry in data["errors"]
+            ]
+            error = self.host.graphql_error(url, errors, headers)
             reads = not self.host.request_writes(url, "POST", query)
             if again and reads and error.status == 502 and waited(headers) is None:
                 time.sleep(1)
@@ -2391,7 +2484,7 @@ class Session:
         if not isinstance(branch, str) or not branch:
             return replace(
                 found,
-                unread=found.unread + ((self.host.SECRETS, "the repo names no default branch"),),
+                unread=found.unread + ((self.host.SECRETS, "the repo has no default branch"),),
             )
         secrets = self.secrets(repo, branch)
         if isinstance(secrets, Unread):
@@ -2466,9 +2559,9 @@ class Session:
         """Why no change lowers or removes account, as the end of its line; empty where one may."""
         own = self.own()
         if not own:
-            return "; your own login is unread, so `epc` leaves it to you"
+            return "; `epc` cannot read your own login, so it leaves this to you"
         if own == account.lower():
-            return "; it is your own login, so another owner or admin has to do it"
+            return "; it is your own login, so another owner or admin has to do this"
         return ""
 
     def access(
@@ -2487,7 +2580,7 @@ class Session:
         repo = self.host.full_name(data, repo)
         owner = self.host.owner_of(data)
         if owner is None:
-            why = "the repo answer names no owner type"
+            why = "the answer for the repo does not name the owner's type"
             unread = (("agent accounts", why),) if app or agents else ()
             return Settings((), unread, standing=(("*", why),))
         org, organization = owner
@@ -2570,7 +2663,7 @@ class Session:
             return Settings((), (unread_entry(name, why, page),), standing=standing)
 
         if not isinstance(branch, str) or not branch:
-            return unread("the repo names no default branch")
+            return unread("the repo has no default branch")
         rules_url = self.host.rules_url(repo, branch)
         rules, failed = self.read(partial(self.pages, rules_url), rules_url)
         if failed or self.host.rule_types(rules) is None:
@@ -2598,8 +2691,8 @@ class Session:
             team = next((team for team in held if team.number == number), None)
             if team is None:
                 differs.append(
-                    f"{repo}'s {branch} asks the approval of team {number}, which is not among "
-                    f"{org}'s teams you see, as a deleted or hidden one; name a team of persons in "
+                    f"{repo}'s {branch} requires the approval of team {number}, which is not among "
+                    f"{org}'s teams you see: it is deleted or hidden; name a team of persons in "
                     f"{self.host.ruleset_page(repo, answer[0], ruleset)}"
                 )
                 continue
@@ -2625,7 +2718,7 @@ class Session:
             left = needed and self.branch_rules(repo, rules_url, rules)[1] is not False
             first = f"; first, in its ruleset {self.host.AGENT_RULESET}, {' and '.join(needed)}"
             differs.append(
-                f"{repo}'s {branch} asks no team's approval of every file; require one approval of a "
+                f"{repo}'s {branch} does not require a team's approval for every file; require one approval of a "
                 f"team for the pattern * by a ruleset that only admins bypass, {page}"
                 f"{first if left else ''}"
             )
@@ -2693,7 +2786,7 @@ class Session:
         page = self.host.team_page(org, team.slug)
         members = self.listed(self.host.team_members_url(org, team.slug))
         if isinstance(members, Unread):
-            name = f"members of the team {team.name} (a person and no agent account)"
+            name = f"members of the team {team.name} (a person, and no agent account)"
             standing = ((f"{org} team {team.name}, *", members.reason),)
             return Settings((), (unread_entry(name, members.reason, page),), standing=standing)
         lowered = {agent.lower() for agent in agents}
@@ -2701,11 +2794,11 @@ class Session:
         differs, changes, standing = [], [], []
         if len(held) == len(members):
             differs.append(
-                f"{org}'s team {team.name}, which approves, holds no person; add one at {page}"
+                f"{org}'s team {team.name}, which approves, has no person; add one at {page}"
             )
         for member in held:
             account = login(member)
-            line = f"{org}'s team {team.name}, which approves, holds the agent account {account}"
+            line = f"{org}'s team {team.name}, which approves, has the agent account {account} as a member"
             standing.append((f"{org} team {team.name}, {account}", None))
             if member.get("inherited") is True:
                 differs.append(f"{line} through a child team; remove it there, from {page}/teams")
@@ -2735,7 +2828,7 @@ class Session:
             number, slug = entry.get("id"), entry.get("slug")
             if not isinstance(number, int) or not isinstance(slug, str):
                 return Unread(f"{url}: malformed answer")
-            teams.append(Team(number, slug, entry.get("name") or slug))
+            teams.append(Team(number, slug, style.escaped(entry.get("name") or slug)))
         return teams
 
     def new_team(
@@ -2762,17 +2855,17 @@ class Session:
             standing.append((f"{org} team {name}", None))
         own = self.own()
         if not own:
-            differs.append(f"your own login is unread, so no team {name} is made for you")
+            differs.append(f"cannot read your own login, so the team {name} is not made")
         elif own in lowered:
-            differs.append(f"the team {name} would hold you, {own}, an agent account")
+            differs.append(f"the team {name} would include you, {own}, an agent account")
         for member in members:
             found = self.lookup(self.host.membership_url(org, member))
             if member.lower() in lowered:
                 differs.append(f"{member} is an agent account")
             elif isinstance(found, Unread) and not isinstance(found, Absent):
-                differs.append(f"{member}'s membership of {org} is unread: {found.reason}")
+                differs.append(f"cannot read {member}'s membership of {org}: {found.reason}")
             elif not isinstance(found, dict) or found.get("state") != "active":
-                differs.append(f"{member} is no member of {org}")
+                differs.append(f"{member} is not a member of {org}")
             elif team and member in lacks:
                 changes.append(
                     Change(
@@ -2820,7 +2913,7 @@ class Session:
         for account in accounts:
             found = self.membership(org, account)
             if isinstance(found, Unread):
-                name = f"{account}'s membership (no owner)"
+                name = f"{account}'s membership (not an owner)"
                 unreads.append(unread_entry(name, found.reason, people))
                 names = (f"{org} role of {account}", *privileges)
                 standing += [(setting, found.reason) for setting in names]
@@ -2836,7 +2929,7 @@ class Session:
                 if not kept:
                     owners.append(
                         Change(
-                            f"{org}: make the agent account {account} a member, no owner",
+                            f"{org}: make the agent account {account} a member, not an owner",
                             f"{org} role of {account}",
                             "owner",
                             "member",
@@ -2887,7 +2980,7 @@ class Session:
             differs.append(f"{org} lets its members create {kinds} repos; allow none in {page}")
             changes.append(
                 Change(
-                    f"{org}: let members create no {kinds} repos",
+                    f"{org}: stop members from creating {kinds} repos",
                     privileges[1],
                     kinds,
                     "none",
@@ -2968,14 +3061,18 @@ class Session:
         try:
             before = judge(self.anew())
         except HostError as error:
-            why = f"reading it again failed: {error}"
+            why = f"cannot read it again: {error}"
             return [], [f"not applied: {change.line}: {why}" for change in changes], []
         found = {change: change for change in before.changes}
         due = [found[change] for change in changes if change in found and not found[change].waits]
         done, unread = [], []
         unmade = [
             f"not applied: {change.line}: "
-            + ("what it needs was not made" if change in found else "it changed since it was read")
+            + (
+                "the change it needs was not made"
+                if change in found
+                else "it changed since it was read"
+            )
             for change in changes
             if change not in due
         ]
@@ -2997,10 +3094,12 @@ class Session:
             if change in refused:
                 unmade.append(f"refused: {change.line}: {refused[change]}")
             elif held or None in stands:
-                now = f"at {held.now}" if held and held != change else "unchanged"
-                unmade.append(f"refused: {change.line}: it stands {now}")
+                now = f"it is now {held.now}" if held and held != change else "it did not change"
+                unmade.append(f"refused: {change.line}: {now}")
             elif stands:
-                unread.append(f"unread since the change: {change.line}: {stands[0]}")
+                unread.append(
+                    f"cannot read the setting after the change: {change.line}: {stands[0]}"
+                )
             else:
                 done.append(change.line)
         return done, unmade, unread
@@ -3234,8 +3333,8 @@ class Session:
             self.get(url, "PATCH", {"body": other})
         except HostError as error:
             print(
-                f"epc: {reference}: another writer's change stands overwritten: its write-back failed: {error}; "
-                f"put it back by hand from the edit history of {reference}",
+                f"epc: {reference}: this command's edit overwrote another writer's, and writing that one back failed: "
+                f"{error}; restore it from the edit history of {reference}",
                 file=sys.stderr,
                 flush=True,
             )
@@ -3264,12 +3363,16 @@ class Session:
             return None
         except HostError as error:
             if not failed and (error.status == 200 or self.host.refused(error)):
-                print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+                print(
+                    f"epc: {reference}: cannot check whether this command's edit overwrote another writer's: "
+                    f"{error}",
+                    flush=True,
+                )
             else:
                 unverified(reference, error)
             return None
         if True not in held:
-            unverified(reference, "the edit history's first page lacks the write")
+            unverified(reference, "the first page of the edit history does not have this edit")
             return None
         newest = held.index(True)
         below = next((index for index in range(newest, len(edits)) if not held[index]), len(edits))
@@ -3320,7 +3423,7 @@ class Session:
             return
         except NoGraphQL:
             pass
-        failed = HostError("the proxy's route changed nothing")
+        failed = HostError("the cloud session's proxy did not change it")
         try:
             self.get(self.host.proxy_draft_url(repo, number, ready), "POST")
         except HostError as error:
@@ -3557,7 +3660,7 @@ class Session:
     def user_fork(self, upstream: str) -> str | None:
         login = self.token_user.get("login")
         if not login:
-            raise HostError(f"{self.host.user_url()}: the token names no user", 200)
+            raise HostError(f"{self.host.user_url()}: the token does not name a user", 200)
         name = f"{login}/{upstream.split('/', 1)[1]}"
         try:
             data = self.get(self.host.repo_url(name))[0]

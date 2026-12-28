@@ -297,7 +297,7 @@ class EpicycleTest(KitTest):
         lock = Path(os.path.realpath(blocked)) / "lock"
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: the check lock refuses: epc: cannot write {lock}: ", result.stderr
+            f"epc doctor: failed: the check lock failed: epc: cannot write {lock}: ", result.stderr
         )
         self.assertIn(f"; allow writes to {lock}\n", result.stderr)
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)

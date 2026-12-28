@@ -3654,7 +3654,7 @@ class BodyCheckTest(HostCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn("feat/x is owned by other[bot]", run.stderr)
         self.assertIn(
-            f"epc: {REPO}#18: another writer's change stands overwritten: its write-back failed: ",
+            f"epc: {REPO}#18: this command's edit overwrote another writer's, and writing that one back failed: ",
             run.stderr,
         )
         self.assertIn(f"edit history of {REPO}#18\n", run.stderr)

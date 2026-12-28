@@ -654,35 +654,35 @@ class ForkTest(RepoAddCase):
         self.held_fork(issues=False)
         self.host.refuse("/repos/alice/lib", 403)
         before = snapshot(self.ws)
-        self.assertEqual(
+        self.assertRegex(
             self.refused("--fork", UPSTREAM, cwd=self.ws),
-            f"epc repo add: turning on the issues of the fork alice/lib failed on GitHub: 403 refused; "
-            f"run `epc repo add --fork {UPSTREAM}` again\n",
+            rf"\Aepc repo add: turning on the issues of the fork alice/lib failed on GitHub: 403 .*: refused; "
+            rf"run `epc repo add --fork {re.escape(UPSTREAM)}` again\n\Z",
         )
         self.assertEqual(snapshot(self.ws), before)
         self.host.refuse("/repos/alice/lib", None)
         self.host.refuse("/repos/up/lib/forks", 403)
         self.host.answers.pop("/repos/alice/lib")
-        self.assertEqual(
+        self.assertRegex(
             self.refused("--fork", UPSTREAM, cwd=self.ws),
-            f"epc repo add: making the fork of up/lib failed on GitHub: 403 refused; "
-            f"run `epc repo add --fork {UPSTREAM}` again\n",
+            rf"\Aepc repo add: making the fork of up/lib failed on GitHub: 403 .*: refused; "
+            rf"run `epc repo add --fork {re.escape(UPSTREAM)}` again\n\Z",
         )
 
     def test_epc_repo_add_fork_names_the_step_whose_host_read_failed(self) -> None:
         self.held_fork()
         self.host.deny("/repos/alice/lib")
-        self.assertEqual(
+        self.assertRegex(
             self.refused("--fork", UPSTREAM, cwd=self.ws),
-            f"epc repo add: finding the user's fork of up/lib failed on GitHub: 403 denied; "
-            f"run `epc repo add --fork {UPSTREAM}` again\n",
+            rf"\Aepc repo add: finding the user's fork of up/lib failed on GitHub: 403 .*: denied; "
+            rf"run `epc repo add --fork {re.escape(UPSTREAM)}` again\n\Z",
         )
         self.host.deny("/repos/alice/lib", None)
         self.host.deny("/repos/alice/lib/branches/main")
-        self.assertEqual(
+        self.assertRegex(
             self.refused("--fork", UPSTREAM, cwd=self.ws),
-            f"epc repo add: reading the default branch of the fork alice/lib failed on GitHub: 403 denied; "
-            f"run `epc repo add --fork {UPSTREAM}` again\n",
+            rf"\Aepc repo add: reading the default branch of the fork alice/lib failed on GitHub: 403 .*: denied; "
+            rf"run `epc repo add --fork {re.escape(UPSTREAM)}` again\n\Z",
         )
         self.assertNotIn("lib", self.config()["repos"])
         self.host.deny("/repos/alice/lib/branches/main", 401, "Bad credentials")

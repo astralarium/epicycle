@@ -1378,7 +1378,10 @@ class BodyCheckTest(WriteCase):
         self.host.issue(REPO, 7, "alice", body="Text.")
         self.host.refuse("/graphql", 403)
         run = self.ask()
-        self.assertIn(f"epc: {REPO}#7: its body's write stands unchecked: 403 ", run.stdout)
+        self.assertIn(
+            f"epc: {REPO}#7: cannot check whether this command's edit overwrote another writer's: 403 ",
+            run.stdout,
+        )
 
     def test_a_write_answered_by_a_server_error_is_sent_once(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
@@ -2121,7 +2124,8 @@ class ReadyTest(WriteCase):
         self.host.now = minutes(9)
         run = self.ready(f"{REPO}#8")
         self.assertIn(
-            "owner/repo#8 checks pending (none yet; workflows .github/workflows/ci.yml)", run.stdout
+            "owner/repo#8 checks pending (none so far; workflows .github/workflows/ci.yml)",
+            run.stdout,
         )
         self.assertFalse(self.draft())
 
@@ -2154,11 +2158,11 @@ class ReadyTest(WriteCase):
         self.pull(8, draft=True)
         self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.now = minutes(25)
-        self.assertIn("checks pending (none yet", self.ready(f"{REPO}#8").stdout)
+        self.assertIn("checks pending (none so far", self.ready(f"{REPO}#8").stdout)
         self.host.edit(REPO, 8, draft=True)
         self.host.event(REPO, 8, "reopened", minutes(30))
         self.host.now = minutes(35)
-        self.assertIn("checks pending (none yet", self.ready(f"{REPO}#8").stdout)
+        self.assertIn("checks pending (none so far", self.ready(f"{REPO}#8").stdout)
         self.host.edit(REPO, 8, draft=True)
         self.host.now = minutes(40)
         self.assertIn("checks passed (none in 10 minutes", self.ready(f"{REPO}#8").stdout)
@@ -2172,7 +2176,7 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
         self.assertIn(
-            "owner/repo#8 checks passed (none; the head holds no workflow file)", run.stdout
+            "owner/repo#8 checks passed (none; the head has no workflow file)", run.stdout
         )
 
     def test_epc_pr_ready_refuses_a_conflicting_pr_naming_the_merge(self) -> None:
@@ -3813,9 +3817,9 @@ class AppTest(WriteCase):
         self.host.pull(REPO, 8, "alice", title="A change")
         run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("the user runs `epc agent setup`", run.stderr)
+        self.assertIn("ask the user to run `epc agent setup`", run.stderr)
         self.assertTrue(
-            run.stderr.endswith(", or run `gh auth login` for host reads\n"), run.stderr
+            run.stderr.endswith(", or run `gh auth login` to read GitHub\n"), run.stderr
         )
 
     def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(
@@ -3827,7 +3831,7 @@ class AppTest(WriteCase):
         run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn(
-            f"install the app at {INSTALL}, or run `gh auth login` for host reads\n", run.stderr
+            f"install the app at {INSTALL}, or run `gh auth login` to read GitHub\n", run.stderr
         )
 
     def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(

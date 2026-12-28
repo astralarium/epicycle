@@ -1100,7 +1100,7 @@ class RuleTest(unittest.TestCase):
                         result.stderr,
                     )
                     self.assertIn(
-                        "; the user runs `epc agent setup` in a terminal",
+                        "; ask the user to run `epc agent setup` in a terminal",
                         result.stderr,
                     )
 

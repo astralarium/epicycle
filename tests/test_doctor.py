@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -26,6 +28,7 @@ from test_settings import HostCase
 from test_settings import on_terminal
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -335,7 +338,7 @@ class DoctorTest(KitTest):
         note = ws / ".notes" / "conventions" / "consumer.md"
         self.assertRegex(
             self.epc(ws, "doctor", ok=None).stdout,
-            r"epc doctor: note: main/consumer: .* \.notes/conventions/consumer\.md;",
+            r"epc doctor: note: main/consumer: .* \.notes/conventions/consumer\.md is missing;",
         )
         note.parent.mkdir(parents=True)
         note.write_text("# consumer\n")
@@ -437,9 +440,7 @@ class UserTest(HostCase):
 
 
 class AppTest(HostCase):
-    NO_APP = (
-        "epc doctor: needs user: no agents' app; the user runs `epc agent setup` in a terminal\n"
-    )
+    NO_APP = "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup` in a terminal\n"
 
     def configure(self) -> Path:
         """The key's path."""
@@ -474,19 +475,23 @@ class AppTest(HostCase):
         self.host.settings(REPO, reported=["test"], delete_branch_on_merge=None)
         self.host.permission(REPO, "octo-agent", "write")
         run = self.epc(self.ws, "doctor")
-        (unread,) = [line for line in run.stdout.splitlines() if "settings unread" in line]
+        (unread,) = [
+            line for line in run.stdout.splitlines() if "cannot read some settings" in line
+        ]
         self.assertTrue(unread.startswith("epc doctor: note: "), unread)
-        self.assertIn("run `epc doctor` on the user's machine", unread)
+        self.assertIn("ask the user to run `epc doctor` on their machine", unread)
         self.assertNotRegex(run.stdout, "gh auth|agent setup")
         with self.subTest("a path the session's proxy refuses"):
             self.host.organization(REPO.split("/")[0])
             run = self.epc(self.ws, "doctor")
-            lines = [line for line in run.stdout.splitlines() if "membership (no owner)" in line]
+            lines = [
+                line for line in run.stdout.splitlines() if "membership (not an owner)" in line
+            ]
             self.assertTrue(lines, run.stdout)
             for line in lines:
-                self.assertIn("run the command on the user's machine", line)
+                self.assertIn("ask the user to run the command on their machine", line)
             run = self.epc(self.ws, "doctor", "--account", "octo-agent", ok=False)
-            self.assertIn("run the command on the user's machine", run.stderr)
+            self.assertIn("ask the user to run the command on their machine", run.stderr)
         with self.subTest("another login than the account's"):
             self.env["GH_TOKEN"] = "gho_other"
             run = self.epc(self.ws, "doctor")
@@ -498,7 +503,7 @@ class AppTest(HostCase):
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: the app's key {key} is missing; restore the key, or the user runs `epc agent setup` for a new app\n",
+            f"epc doctor: failed: the app's key {key} is missing; restore the key, or ask the user to run `epc agent setup` for a new app\n",
             run.stderr,
         )
 
@@ -585,22 +590,45 @@ class ForkTest(HostCase):
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
     def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self) -> None:
-        fix = "list the repo origin forks as remotes.upstream in the workspace's epicycle.json, or rename that remote"
-        for parent, held in (
-            ("other/consumer", "it forks other/consumer"),
-            (None, "it forks none"),
+        for parent, fix in (
+            ("other/consumer", "list other/consumer as remotes.upstream"),
+            (None, "rename remotes.upstream"),
         ):
             with self.subTest(parent=parent):
                 self.host.repo(REPO, parent=parent)
                 run = self.epc(self.ws, "doctor", ok=False)
                 self.assertIn(
-                    f"epc doctor: failed: main/consumer: origin {REPO} is no fork of upstream upstream/consumer, "
-                    f"{held}; {fix}\n",
+                    f"epc doctor: failed: main/consumer: origin {REPO} is not a fork of upstream upstream/consumer: ",
                     run.stderr,
                 )
+                self.assertIn(fix, run.stderr)
         self.host.repo(REPO, parent="upstream/consumer")
         run = self.epc(self.ws, "doctor")
-        self.assertNotIn("no fork", run.stdout + run.stderr)
+        self.assertNotIn("not a fork", run.stdout + run.stderr)
+
+    def test_epc_doctor_escapes_the_hosts_name_of_the_parent(self) -> None:
+        self.host.repo(REPO, parent="other/c\nx\u202e")
+        run = self.epc(self.ws, "doctor", ok=False)
+        (line,) = [line for line in run.stderr.splitlines() if "not a fork" in line]
+        self.assertIn(r"list other/c\nx\u202e as remotes.upstream", line)
+
+
+class TeamQuestionTest(unittest.TestCase):
+    def test_the_question_for_a_team_escapes_the_hosts_names(self) -> None:
+        for teams in ([], provider.Unread("why")):
+            session = mock.Mock(**{"org_teams.return_value": teams})
+            org = doctor.Organization(session, "org\nx\u202e", ())
+            org.unruled.append("org/a\u2028b")
+            out = io.StringIO()
+            with self.subTest(teams), contextlib.redirect_stdout(out):
+                with (
+                    mock.patch("builtins.input", return_value=""),
+                    mock.patch.dict(os.environ, NO_COLOR="1"),
+                ):
+                    self.assertIsNone(doctor.ask_team(org))
+                self.assertIn(r"org\nx\u202e", out.getvalue())
+                self.assertTrue(out.getvalue().replace("\n", "").isprintable())
+                self.assertNotIn("\nx", out.getvalue())
 
 
 class GhDefaultProblemTest(KitTest):

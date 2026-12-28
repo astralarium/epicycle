@@ -170,7 +170,7 @@ class LoginTest(SetupTest):
         for text, cause in (
             ('{"account": "<account>"}', "account must be a GitHub login"),
             ('{"acount": "octo-agent"}', "unknown field 'acount'"),
-            ("{nope", "is no valid JSON"),
+            ("{nope", "is not valid JSON"),
         ):
             with self.subTest(text):
                 path.write_text(text)
@@ -193,7 +193,7 @@ class LoginTest(SetupTest):
         env = dict(self.env, EPICYCLE_GITHUB_API="http://127.0.0.1:9")
         out = self.printed(self.outside, env, status=1)
         self.assertEqual(steps(out), [])
-        self.assertIn("GitHub went unread", out)
+        self.assertIn("cannot read GitHub", out)
         self.assertIn("run `epc setup` again", out)
         del env["GH_TOKEN"]
         self.assertIn("`gh auth login`", self.step(self.outside, env))
@@ -344,7 +344,7 @@ class WorkspaceTest(SetupTest):
         self.host.repo("alice/read", push=False)
         self.host.repo("alice/app")
         rows = [
-            ("https://example.invalid/app.git", "its origin is off GitHub"),
+            ("https://example.invalid/app.git", "its origin is not on GitHub"),
             ("https://github.com/alice/gone.git", "not found on GitHub"),
             ("https://github.com/alice/read.git", "no write access"),
             ("https://github.com/alice/fork.git", "a fork"),
@@ -395,7 +395,7 @@ class WorkspaceTest(SetupTest):
         self.host.deny("/repos/alice/consumer", 500)
         out = self.printed(ws, status=1)
         self.assertEqual(steps(out), [])
-        self.assertIn("GitHub went unread", out)
+        self.assertIn("cannot read GitHub", out)
         self.assertIn("run `epc setup` again", out)
         self.host.deny("/repos/alice/consumer", 404)
         line = self.step(ws)

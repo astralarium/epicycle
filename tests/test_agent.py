@@ -390,6 +390,17 @@ class OpenedTest(AgentCase):
         self.assertEqual(installed.repos, {self.ONE})
         self.assertEqual(str(caught.exception), said)
 
+    def test_a_redirected_write_to_a_listed_repo_names_the_workspaces_config(self) -> None:
+        self.host.app(installed=[self.ONE])
+        ws = self.workspace("one")
+        self.host.refuse(f"/repos/{self.ONE}/pulls", 307)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            session = provider.session_of(provider.PROVIDERS[0], ws)
+            with self.assertRaises(provider.HostError) as caught:
+                session.get(f"{self.host.url}/repos/{self.ONE}/pulls", "POST", {})
+        self.assertIn(f"{self.ONE} moved", str(caught.exception))
+        self.assertIn(config.CONFIG, str(caught.exception))
+
     def test_outside_a_workspace_the_refusal_of_a_moved_repo_names_the_clones_origin(self) -> None:
         old = "owner/old"
         self.host.app(installed=["owner/new"])
@@ -447,7 +458,7 @@ class OpenedTest(AgentCase):
         self.host.app(installed=[self.ONE])
         self.host.refuse(MINT.format(100), agent.LEFT_OUT)
         said = self.refused(self.ONE, self.workspace("one", "two"))
-        self.assertIn(f"minted no token for {self.ONE}: {agent.LEFT_OUT} refused", said)
+        self.assertIn(f"cannot get a token for {self.ONE}: {agent.LEFT_OUT} ", said)
         self.assertEqual(self.asked(), [["one", "two"], ["one"]])
         self.assertFalse(self.cache.exists())
 
@@ -647,7 +658,7 @@ class RefusalTest(AgentCase):
     def test_agent_token_names_the_hosts_answer_where_a_mint_fails(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
-        for status, said in ((403, "403 refused"), (401, "check the app's ID and key")):
+        for status, said in ((403, "refused"), (401, "check the app's ID and key")):
             with self.subTest(status=status):
                 self.host.refuse(MINT.format(100), status)
                 self.assertIn(said, self.refused(REPO))
@@ -661,7 +672,7 @@ class RefusalTest(AgentCase):
         message = self.refused(REPO)
         self.assertIn(str(self.user_config / "agent.json"), message)
         self.assertIn(
-            "fix its JSON, or the user deletes the file and runs `epc agent setup`", message
+            "fix its JSON, or ask the user to delete the file and run `epc agent setup`", message
         )
 
     def test_agent_token_names_the_keys_path_where_openssl_cannot_sign(self) -> None:
@@ -681,9 +692,9 @@ class RefusalTest(AgentCase):
         for status, said in (
             (
                 401,
-                "401 Bad credentials: GitHub refused the app's token; check the app's ID and key",
+                "Bad credentials: GitHub refused the app's token; check the app's ID and key",
             ),
-            (503, f"the host gave no installation for {REPO}: 503 unavailable"),
+            (503, f"cannot read the installation for {REPO}: 503 "),
         ):
             with self.subTest(status=status):
                 self.host.deny(path, status, "Bad credentials" if status == 401 else "unavailable")
@@ -700,7 +711,7 @@ class RefusalTest(AgentCase):
                     {"token": minted, "expires_at": "2099-01-01T00:00:00Z"},
                 )
                 self.assertIn(
-                    f"the host minted no token for {REPO}: malformed answer",
+                    f"cannot get a token for {REPO}: malformed answer",
                     self.refused(REPO),
                 )
         self.assertFalse(self.cache.exists())
@@ -1011,7 +1022,7 @@ class AccountTest(AgentCase):
                     self.assertEqual(found, read)
                 else:
                     self.assertIn(read, found)
-                self.assertIn("draft it for the user", self.resolved(ws, "up/one", True, **env))
+                self.assertIn("give the user a draft", self.resolved(ws, "up/one", True, **env))
                 other = self.resolved(ws, "other/lib", False, **env)
                 if fix is None:
                     self.assertEqual(other, "gho_stored")
@@ -1029,7 +1040,9 @@ class AccountTest(AgentCase):
             session = provider.session_of(provider.PROVIDERS[0], ws)
             with self.assertRaises(provider.HostError) as caught:
                 session.repo("up/one")
-        self.assertIn("opens a session with up/one too", str(caught.exception))
+        said = str(caught.exception)
+        self.assertIn("open a session with up/one too", said)
+        self.assertNotIn("not enabled", said)
 
     def test_in_a_cloud_session_a_missing_identity_login_or_token_names_its_setup(self) -> None:
         ws = self.upstream_workspace()
@@ -1158,21 +1171,21 @@ class MissingAppTest(AgentCase):
             (
                 "the user's config",
                 plain,
-                f"the app in {config_file}; correct its app and key, "
-                "or the user deletes the file and runs `epc agent setup`",
+                f"the agents' app in {config_file}; correct its app and key, "
+                "or ask the user to delete the file and run `epc agent setup`",
             ),
             (
                 "the workspace's agent field",
                 ws,
-                f"the app in the agent field of {field}; correct that "
-                "field, or the user runs `epc agent setup` and sets the field to the new app",
+                f"the agents' app in the agent field of {field}; correct that "
+                "field, or ask the user to run `epc agent setup` and set the field to the new app",
             ),
         )
         self.configure()
         for label, cwd, said in sources:
             with self.subTest(source=label):
                 message = self.refused(REPO, cwd=cwd)
-                self.assertIn(f"the host has no agents' app 1, {said}", message)
+                self.assertIn(f"GitHub has no app 1, {said}", message)
         self.host.issue(REPO, 7, "alice", title="The title")
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "view", f"{REPO}#7"],
@@ -1184,7 +1197,7 @@ class MissingAppTest(AgentCase):
         )
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn(f"the host has no agents' app 1, the app in {config_file}; ", run.stderr)
+        self.assertIn(f"GitHub has no app 1, the agents' app in {config_file}; ", run.stderr)
         self.assertIn("epc agent setup", run.stderr)
         self.assertEqual(self.host.writes, [])
 
@@ -1195,7 +1208,7 @@ class MissingAppTest(AgentCase):
             with self.assertRaises(provider.HostError) as caught:
                 session.holds(REPO, "README.md", "main")
         self.assertEqual(caught.exception.status, 200)
-        self.assertIn("the host has no agents' app 1, ", str(caught.exception))
+        self.assertIn("GitHub has no app 1, ", str(caught.exception))
 
     def test_epc_doctor_counts_a_configured_app_the_host_lacks_as_a_problem_naming_epc_agent_setup(
         self,
@@ -1206,7 +1219,7 @@ class MissingAppTest(AgentCase):
             problems, notices, _ = agent.doctor(self.scratch, [("repo", REPO)])
         self.assertEqual(notices, [])
         self.assertEqual(len(problems), 1, problems)
-        self.assertIn("the host has no agents' app 1, ", problems[0])
+        self.assertIn("GitHub has no app 1, ", problems[0])
         self.assertIn("epc agent setup", problems[0])
 
 
@@ -2185,9 +2198,7 @@ class ShimTest(AgentCase):
         self.assertNotEqual(token, self.env["GH_TOKEN"])
         self.assertEqual(token, agent.NO_TOKEN)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn(
-            "epc gh shim: the host minted no token for owner/one: 403 refused", run.stderr
-        )
+        self.assertIn("epc gh shim: cannot get a token for owner/one: 403 ", run.stderr)
 
     def test_the_gh_shim_refuses_a_write_where_the_mint_fails_in_one_line_running_no_gh(
         self,
@@ -2204,8 +2215,8 @@ class ShimTest(AgentCase):
         )
         self.assertEqual(run.returncode, 1)
         self.assertEqual(run.stdout, "")
-        self.assertEqual(
-            run.stderr, "epc gh shim: the host minted no token for owner/one: 403 refused\n"
+        self.assertRegex(
+            run.stderr, r"\Aepc gh shim: cannot get a token for owner/one: 403 .*: refused\n\Z"
         )
 
     def test_the_gh_shim_refuses_a_write_where_the_workspaces_epicycle_json_fails_in_one_line_running_no_gh(
@@ -2419,7 +2430,7 @@ class SetupTest(AgentCase):
         self.assertEqual(key.read_text(), PEM)
         text = " ".join(out.split())
         self.assertIn(f"ID 9; its key: {key}.", text)
-        kept = next(line for line in out.splitlines() if "Your default stays" in line)
+        kept = next(line for line in out.splitlines() if "Your default is still" in line)
         self.assertIn(str(self.user_config / "agent.json"), kept)
         self.assertIn(
             f'To use this app in a workspace, add "agent": {{"app": 9, "key": "{key}"}} to its epicycle.json.',
@@ -2461,13 +2472,13 @@ class SetupTest(AgentCase):
     def test_epc_agent_setup_refuses_an_app_another_account_owns_storing_nothing(self) -> None:
         self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory")
         _, err, _, _ = self.setup(ok=False)
-        self.assertIn("the converted app mallory-app belongs to mallory, not to carol", err)
+        self.assertIn("the new app mallory-app belongs to mallory, not to carol", err)
         self.assertFalse(self.user_config.exists())
 
     def test_epc_agent_setup_refuses_a_redirect_whose_state_differs_storing_nothing(self) -> None:
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         _, err, _, _ = self.setup(state="forged", ok=False)
-        self.assertIn("state", err)
+        self.assertIn("redirect", err)
         self.assertIn("run `epc agent setup` again", err)
         self.assertEqual(self.host.writes, [])
         self.assertFalse(self.user_config.exists())
@@ -2478,9 +2489,19 @@ class SetupTest(AgentCase):
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         self.host.refuse(CONVERSION, 422)
         _, err, _, _ = self.setup(ok=False)
-        self.assertIn("the host converted no app: 422 refused", err)
+        self.assertIn("GitHub did not hand over the app: 422 refused", err)
         self.assertEqual([path for path, _ in self.host.writes], [CONVERSION])
         self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setup_leaves_the_code_out_of_the_hosts_answer(self) -> None:
+        code = "dummy/code="
+        quoted = urllib.parse.quote(code, safe="")
+        said = {"message": f"No {code} at /app-manifests/{quoted}/conversions"}
+        self.host.server.posts[f"/app-manifests/{quoted}/conversions"] = lambda data: (422, said)
+        _, err, _, _ = self.setup(code=code, ok=False)
+        self.assertIn("422 No <secret> at ", err)
+        self.assertNotIn(code, err)
+        self.assertNotIn(quoted, err)
 
     def test_epc_agent_setup_refused_before_the_conversion_names_its_rerun_alone(self) -> None:
         for case, options in (
@@ -2526,9 +2547,7 @@ class SetupTest(AgentCase):
                 body = {"id": 9, "owner": {"login": "carol"}, **fields}
                 self.host.server.posts[CONVERSION] = lambda data, body=body: (201, body)
                 _, err, _, _ = self.setup(ok=False)
-                self.assertIn(
-                    "the host's answer to the conversion is unreadable; delete the app", err
-                )
+                self.assertIn("GitHub's answer with the app is malformed; delete the app", err)
                 self.assertIn(f"{page} run `epc agent setup` again", err)
                 self.assertFalse(self.user_config.exists())
 
@@ -2550,7 +2569,7 @@ class SetupTest(AgentCase):
 
         with mock.patch.object(Handler, "answer", answer):
             _, err, _, _ = self.setup(ok=False)
-        self.assertIn("the host's answer to the conversion went unread", err)
+        self.assertIn("cannot read GitHub's answer with the app", err)
         self.assertIn(
             "; delete the app GitHub created, if any, at https://github.com/settings/apps, then run `epc "
             "agent setup` again",
@@ -2570,8 +2589,8 @@ class SetupTest(AgentCase):
             handler.close_connection = True
 
         for case, reply, said in (
-            ("refused", refuse, "the host converted no app: 404; run"),
-            ("ended", end, "the host's answer to the conversion went unread; delete"),
+            ("refused", refuse, "GitHub did not hand over the app: 404; run"),
+            ("ended", end, "cannot read GitHub's answer with the app; delete"),
         ):
 
             def answer(

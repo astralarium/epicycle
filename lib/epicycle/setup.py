@@ -23,11 +23,11 @@ FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
 AGAIN = ", then run `epc setup` again"
 NOT_FOUND = "not found on GitHub"
-OFF_HOST = "its origin is off GitHub"
+OFF_HOST = "its origin is not on GitHub"
 USER, AGENT = "user", "agent"
 NEW_SESSION = (
     "if this session started before the workspace, it lacks the workspace's skills and guard: "
-    "the user opens a new session in {root}"
+    "ask the user to open a new session in {root}"
 )
 
 
@@ -50,7 +50,7 @@ def main() -> int:
             else:
                 workspace(root, session)
     except provider.HostError as error:
-        style.error("epc setup", f"GitHub went unread: {error}; run `epc setup` again")
+        style.error("epc setup", f"cannot read GitHub: {error}; run `epc setup` again")
         return 1
     return 0
 
@@ -221,7 +221,7 @@ def adoption(
     elif local and pull and pull.state == "closed":
         step(
             USER,
-            f"{name}: {link} closed unmerged; reopen it, or tell the agent to end the adoption",
+            f"{name}: {link} was closed without a merge; reopen it, or tell the agent to end the adoption",
         )
     elif local or pull and pull.state == "draft":
         step(
