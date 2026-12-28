@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import config as kit_config
+from . import environment
 from . import harness
 from . import hooks as kit_hooks
 from . import launcher
@@ -281,7 +282,7 @@ def fix(directory: Path, yes: bool) -> int:
         return report(*doctor(directory))
     failed = sync.local_fixes(workspace)
     sys.stdout.flush()
-    changing = not harness.in_agent_session() and (
+    changing = not environment.agent_session() and (
         yes or sys.stdin.isatty() and sys.stdout.isatty()
     )
     if changing:
