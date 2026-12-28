@@ -53,7 +53,7 @@ class Stop(Exception):
 @contextlib.contextmanager
 def alone(root: str | Path) -> Generator[None]:
     """Holds the workspace's autopilot lock; refuses where another autopilot holds it."""
-    folder = Path(root) / layout.VERSIONS
+    folder = Path(root) / layout.LOCAL
     folder.mkdir(exist_ok=True)
     with open(folder / LOCK, "a") as handle:
         while not try_flock(handle, fcntl.LOCK_EX):
@@ -85,7 +85,7 @@ def try_flock(handle: TextIO, kind: int) -> bool:
 def running(root: str | Path) -> bool:
     """Whether an autopilot runs in the workspace at root. Creates no file."""
     try:
-        with open(Path(root) / layout.VERSIONS / LOCK) as handle:
+        with open(Path(root) / layout.LOCAL / LOCK) as handle:
             return not try_flock(handle, fcntl.LOCK_SH)
     except FileNotFoundError:
         return False
@@ -94,14 +94,14 @@ def running(root: str | Path) -> bool:
 def kept_since(root: str | Path) -> str | None:
     """The time the last run read to; None without one."""
     try:
-        return watch.stamp((Path(root) / layout.VERSIONS / SINCE).read_text(encoding="utf-8"))
+        return watch.stamp((Path(root) / layout.LOCAL / SINCE).read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return None
 
 
 def keep_since(root: str | Path, moment: str) -> None:
     """Only the holder of the autopilot's lock calls it."""
-    path = Path(root) / layout.VERSIONS / SINCE
+    path = Path(root) / layout.LOCAL / SINCE
     new = path.with_name(f"{SINCE}.new")
     new.write_text(f"{moment}\n", encoding="utf-8")
     os.replace(new, path)

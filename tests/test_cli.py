@@ -58,6 +58,7 @@ class PythonFloorTest(unittest.TestCase):
             (("doctor",), 1),
             (("hook", "pre-commit"), 1),
             (("guard",), 2),
+            (("lock", "--", "true"), 75),
         ):
             with self.subTest(args=args):
                 run = subprocess.run(

@@ -16,7 +16,7 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-FILE = f"{layout.VERSIONS}/orchestrator"
+FILE = f"{layout.LOCAL}/orchestrator"
 ID = re.compile(r"[0-9a-f]{8}")
 
 

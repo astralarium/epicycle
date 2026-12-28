@@ -1,42 +1,29 @@
-"""epc install and update: a checkout's blocks and pin, or the workspace's pin."""
+"""epc install: a checkout's blocks and minimum version."""
 
 from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 from . import check as kit_check
 from . import config as kit_config
-from . import environment
-from . import harness
 from . import launcher
 from . import layout
-from . import notes
-from . import sync
-from . import workspace
 from .check import AGENTS_IMPORT
 from .check import AGENTS_MD
 from .check import CLAUDE_MD
 from .check import CORE
 from .check import find_blocks
-from .check import is_kit
 from .check import outside_code
 from .check import read_lines
 from .check import words
+from .launcher import KIT
 
-KIT = Path(__file__).resolve().parents[2]
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
-RELEASE = launcher.RELEASE
 MARKER_TEXT = "<!-- epicycle:"
-INSTALLER = "bin/epc"
-
-# Set for the bin/epc of the version a checkout or the workspace pins or moves to: install and
-# update lay the checkout out or write the workspace's harness, doctor examines only the checkout.
-HANDED_OFF = launcher.INSTALLER
 
 
 def git(
@@ -51,30 +38,6 @@ def git(
 
 # A hook's git environment names the project's repository; kit commands drop it.
 KIT_ENV = kit_config.project_env()
-
-
-def requested_version(version: str | None) -> str | None:
-    return f"v{version}" if version and RELEASE.fullmatch(f"v{version}") else version
-
-
-def pin_field_problems(config: dict[str, Any], pinned: bool, repo: str | None = None) -> list[str]:
-    """repo, for a fix made in a task worktree of it and not where the command ran."""
-    install = "run `epc install`" + (f" in a task worktree of {repo}" if repo else "")
-    problems = []
-    for key in kit_config.PIN:
-        value = config.get(key)
-        if value is not None and not isinstance(value, str):
-            problems.append(f"{key} must be a string")
-        elif pinned and not value:
-            problems.append(f"{key} is required; {install}")
-    return problems
-
-
-def config_problems(config: object, pinned: bool, repo: str | None = None) -> list[str]:
-    if not isinstance(config, dict):
-        return ["must be a JSON object"]
-    problems = pin_field_problems(config, pinned, repo)
-    return problems + kit_config.problems(config)
 
 
 def marked_files(root: Path) -> list[str]:
@@ -124,7 +87,7 @@ def checkout_place(directory: Path) -> layout.Place:
     """Refuses outside a workspace and in the kit's own checkout."""
     place = layout.locate(directory)
     root = place.root if place else layout.checkout_root(directory)
-    if root is not None and is_kit(root):
+    if root is not None and launcher.is_kit(root):
         raise Failure(
             "this checkout is the kit: it runs its own working tree; edit its blocks in place, "
             "then run `epc doctor`"
@@ -135,106 +98,28 @@ def checkout_place(directory: Path) -> layout.Place:
     if found is not None and place.kind is None:
         raise Failure(
             f"{found} is no checkout of the workspace's repos: neither a primary checkout nor a linked "
-            "worktree of one; run `epc` in a checkout of the workspace, or at the workspace root outside any "
-            "checkout"
+            "worktree of one; run `epc install` in a task worktree"
         )
     return place
 
 
-def install(directory: Path, version: str | None = None, update: bool = False) -> int:
+def install(directory: Path) -> int:
     place = checkout_place(directory)
-    requested = requested_version(version)
     if place.root is None:
-        if environment.INSTALLER.read() == "1":
-            return workspace.write_harness(place.workspace.root)
-        return workspace.install(place.workspace.root, requested, update)
-    done = install_checkout(place, requested, update)
-    # A primary's AGENTS.md decides the harness's import of the core block.
-    if done == 0 and place.kind == "primary" and environment.INSTALLER.read() != "1":
-        failed = sync.write_harness(place.workspace)
-        if failed:
-            raise Failure("; ".join(failed))
-    return done
-
-
-def install_checkout(place: layout.Place, requested: str | None, update: bool) -> int:
-    root = place.root
-    assert root
+        raise Failure("runs in a checkout; run `epc install` in a task worktree")
+    if place.kind == "primary":
+        raise Failure(
+            f"{place.root} is a primary checkout, which only fast-forwards; run `epc install` in a "
+            f"task worktree of {place.repo}"
+        )
+    release = launcher.own_release()
+    if release is None:
+        raise Failure(
+            "this epc is no release, and no minimum version fits its blocks; "
+            "run `epc install` with a release"
+        )
     text, config = checkout_config(place)
-    if place.workspace.version == layout.MAIN:
-        if requested:
-            raise Failure(
-                f"{place.workspace.root / CONFIG} pins {layout.MAIN}, which runs the kit's primary "
-                "checkout for every command; install and update take no version here"
-            )
-        primary = launcher.kit_primary(place.workspace)
-        texts = kit_check.kit_blocks(primary)
-        return lay_out(root, update, text, config, None, texts)
-    pinned = launcher.pinned_version(config)
-    releases = launcher.Releases()
-    from_pin = not requested and not update and bool(pinned)
-    newest = update and not requested
-    problems = pin_field_problems(config, pinned=True) if newest else []
-    if problems:
-        raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    if (from_pin or newest) and not RELEASE.fullmatch(pinned or ""):
-        raise Failure(
-            f"{CONFIG} pins {pinned}, which is no release version (vMAJOR.MINOR.PATCH); "
-            f"run `epc update <version>` in a task worktree of {place.repo}"
-        )
-    held = place.workspace.version
-    version = requested or (
-        releases.update(pinned)
-        if newest
-        else pinned or (held if held and RELEASE.fullmatch(held) else workspace.own_pin())
-    )
-    if not RELEASE.fullmatch(version):
-        raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
-    if newest and pinned == version:
-        print(f"epc: already on the newest release {version}")
-        update = False  # go on as epc install at this pin
-    moves = pinned not in (None, version)
-    if place.kind == "primary" and moves:
-        command = " ".join(filter(None, ["epc", "update" if update else "install", requested]))
-        raise Failure(
-            f"{root} is a primary checkout, which only fast-forwards; run `{command}` in a task "
-            f"worktree of {place.repo}"
-        )
-
-    def read_again() -> tuple[str | None, dict[str, Any]]:
-        """checkout_config now; refuses a pin that another command moved."""
-        text, config = checkout_config(place)
-        if not requested or pinned == version:
-            held = launcher.pinned_version(config)
-            command = "update" if update else "install"
-            workspace.refuse_moved(str(root), pinned, held, version, command)
-        return text, config
-
-    if from_pin:
-        folder = launcher.pinned_release(place.workspace, version, place.repo, releases)
-    else:
-        folder = launcher.workspace_release(place.workspace, version, releases)
-    # A handed-off epc leaves the notes to the one that called it.
-    reads = update and environment.INSTALLER.read() != "1"
-    with notes.shown(folder, pinned, version if reads else None):
-        if environment.INSTALLER.read() != "1" and not runs_installer(folder):
-            # Each version lays the checkout out by its own rules: its schema, its blocks.
-            read_again()
-            command = folder / INSTALLER
-            env = {**environment.copy(), HANDED_OFF: "1"}
-            sys.stdout.flush()
-            return subprocess.run(
-                [str(command), "update" if update else "install", version], cwd=root, env=env
-            ).returncode
-        # A checkout that keeps its pin writes none, so it goes on where nothing locks.
-        keeps = pinned == version
-        alone = harness.alone_where_possible if keeps else harness.alone
-        with alone(place.workspace.root):
-            text, config = read_again()
-            # Until the pin is written, another command may delete the folder: place it again.
-            folder = launcher.workspace_release(place.workspace, version, releases)
-            texts = kit_check.kit_blocks(folder)
-            return lay_out(root, update, text, config, version, texts)
+    return lay_out(place.root, text, config, release, kit_check.kit_blocks(KIT))
 
 
 def checkout_config(place: layout.Place) -> tuple[str | None, dict[str, Any]]:
@@ -274,22 +159,16 @@ def with_claude_import(root: Path, lines: list[str]) -> list[str] | None:
     return out + [f"@{AGENTS_MD}{newline}"]
 
 
-def runs_installer(folder: Path) -> bool:
-    return launcher.same_kit(folder, KIT)
-
-
 def lay_out(
     root: Path,
-    update: bool,
     text: str | None,
     config: dict[str, Any],
-    version: str | None,
+    release: str,
     texts: dict[str, str],
 ) -> int:
-    """Fills the checkout's blocks from texts and pins it;
-    a version of None, the kit's working tree a workspace pinned to main runs, writes no pin."""
-    # A pin field missing here is one this run writes.
-    problems = config_problems(config, pinned=False)
+    """Fills the checkout's blocks from texts, those of release, which becomes the minimum version
+    where a block changes or the config has no minimum."""
+    problems = kit_config.problems(config)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
     edits = {}  # project file, resolved through links -> its new lines
@@ -297,8 +176,7 @@ def lay_out(
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
             raise Failure(
-                f"{rel}: kit {version or 'working tree'} has no block {', '.join(unknown)}; "
-                "delete its markers"
+                f"{rel}: kit {release} has no block {', '.join(unknown)}; delete its markers"
             )
         new = filled(lines, found, texts)
         if new != lines:
@@ -314,6 +192,8 @@ def lay_out(
                 else f"created {AGENTS_MD} holding the core block"
             )
             edits[agents_path] = with_core(agents, texts[CORE])
+    field = kit_config.MINIMUM.name
+    raises = config.get(field) != release and (bool(edits) or config.get(field) is None)
     claude_path = (root / CLAUDE_MD).resolve()
     claude = with_claude_import(root, edits.get(claude_path) or read_lines(root, CLAUDE_MD))
     if claude is not None:
@@ -325,21 +205,14 @@ def lay_out(
         )
     for path, lines in edits.items():
         layout.write_whole(path, "".join(lines))
-    before = config.get("version")
     if text is None:
-        pin = {"version": version} if version else {}
-        layout.write_whole(
-            root / CONFIG, json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n"
-        )
+        starter = {field: release, **config}
+        layout.write_whole(root / CONFIG, json.dumps(starter, indent=2, ensure_ascii=False) + "\n")
         print(f"epc: created {CONFIG}")
-    elif version is not None and before != version:
-        layout.write_whole(root / CONFIG, kit_config.pinned_text(text, config, version))
-    if version is None:
-        print("epc: filled the blocks from the kit's working tree, which this workspace runs")
-    elif update and before:
-        print(f"epc: updated {before} to {version}")
-    else:
-        print(f"epc: installed {version}")
+    elif raises:
+        layout.write_whole(root / CONFIG, kit_config.minimum_text(text, config, release))
+        done.append(f"set {field} of {CONFIG} to {release}")
+    print(f"epc: installed {release}")
     for line in done:
         print(f"epc: {line}")
     if config.get("check") is None:

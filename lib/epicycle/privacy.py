@@ -18,7 +18,7 @@ from typing import NamedTuple
 from . import config
 from . import layout
 
-LIST = f"{layout.VERSIONS}/private-terms"
+LIST = f"{layout.LOCAL}/private-terms"
 # Bytes of git's output read at a time.
 CHUNK = 1 << 16
 # Ends the place of each name and email.

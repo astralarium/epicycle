@@ -2,12 +2,12 @@
 
 Shared agent workflow: skills, subagents, convention blocks,
 git hooks and the agent git guard.
-Releases are tags `vMAJOR.MINOR.PATCH` of `main`, which projects pin.
-A project's workspace holds the pinned release in `.epicycle/<version>/`.
+Releases are tags `vMAJOR.MINOR.PATCH` of `main`.
+A repo states the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
 
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
-- The kit's workspace pins `main`:
+- The kit's workspace runs its checkout, by `"version": "main"` in its `epicycle.json`:
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check --changed` on every commit; `./check --task` at each finish;
@@ -215,7 +215,7 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
   Its `BREAKING CHANGE:` footer names that edit.
   Put that text in the PR's description too: the release notes are made from it
   where the release has no `releases/<tag>.md`.
-  Text that `epc update` writes, such as a marked block, takes no `!`.
+  Text that `epc install` writes, such as a marked block, takes no `!`.
 - No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check`, `epc check`,

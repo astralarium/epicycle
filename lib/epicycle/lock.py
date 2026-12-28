@@ -15,7 +15,10 @@ import sys
 import time
 from pathlib import Path
 
+from . import HELP
+from . import LOCK_REFUSED as REFUSED
 from . import environment
+from . import launcher
 from . import layout
 
 TYPE_CHECKING = False
@@ -26,17 +29,36 @@ if TYPE_CHECKING:
 
     Handler = Callable[[int, FrameType | None], object] | int | None
 
+SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
+DESCRIPTION = """Run <command> with its arguments, with no shell, in the current directory,
+with the caller's environment and streams, in the machine's check turn:
+one turn at a time per user and machine, across workspaces.
+While another turn holds the lock, epc prints `epc: waiting for the check of <holder>`
+and waits without limit.
+A command inside a turn runs at once: a descendant of the holder, or one carrying its EPICYCLE_TURN.
+It exits with the command's status:
+128 + n for a command ended by signal n, 127 for a command not found, 126 for one not runnable.
+A refusal is one line on stderr and exit status 75, the command unrun.
+The lock is lock/check and lock/holder in EPICYCLE_CACHE,
+else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
+Where the checkout names a check.feature,
+epc task finish and epc feature merge hold a turn from their build to their push;
+epc feature check and epc check run their check in one."""
+UNKNOWN = (
+    "epc lock: unknown option {option}, -h its one option; "
+    f"{launcher.UPGRADE} where a newer epc knows it"
+)
+TAKES = f"epc lock: takes -- and a command: {SYNOPSIS}"
 MARKER = environment.TURN.name
 FOLDER = "lock"
 CHECK = "check"
 HOLDER = "holder"
 # The kinds alone locks, in the order one process takes them, so no two wait for each other.
 KINDS = ("workspace", "repo", "item")
-REFUSED = 75
 WAITING = "epc: waiting for the check of {holder}"
 WAITING_ANY = "epc: waiting for another check"
 WAITING_GONE = (
-    "epc: waiting for the check of {holder}, its launcher gone; the processes holding the turn: "
+    "epc: waiting for the check of {holder}, its epc gone; the processes holding the turn: "
     "{lister} {path}"
 )
 WAITING_NAME = "epc: waiting for another command to finish with {name}"
@@ -408,3 +430,19 @@ def take(command: list[str]) -> int:
         for fd in fds:
             os.close(fd)
         restore(saved)
+
+
+def main(arguments: list[str]) -> int:
+    """epc lock: runs the command that arguments hold after their --."""
+    split = arguments.index("--") if "--" in arguments else len(arguments)
+    options, command = arguments[:split], arguments[split + 1 :]
+    first = options[0] if options else None
+    if [first] in HELP:
+        from . import cli
+
+        return cli.main(["lock", "-h"])
+    if first is None and command and command[0]:
+        return take(command)
+    unknown = first is not None and first.startswith("-") and first != "-"
+    print(UNKNOWN.format(option=first) if unknown else TAKES, file=sys.stderr)
+    return REFUSED

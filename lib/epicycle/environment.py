@@ -19,20 +19,10 @@ class Variable:
         """The value in the process's environment now; the default where it is unset or empty."""
         return os.environ.get(self.name) or self.default
 
-    def write(self, value: str) -> None:
-        """Sets the value in this process's environment, which its children take."""
-        os.environ[self.name] = value
 
-
-INDEX = Variable(
-    "EPICYCLE_INDEX",
-    "the index page that lists the kit's releases, in the Simple API's JSON form; "
-    "it takes no user name or password",
-    "https://pypi.org/simple/epicycle/",
-)
 CACHE = Variable(
     "EPICYCLE_CACHE",
-    "cache folder for kit releases, the check lock and the agents' tokens; "
+    "cache folder for the check lock and the agents' tokens; "
     "default: ${XDG_CACHE_HOME:-~/.cache}/epicycle",
 )
 GITHUB_API = Variable("EPICYCLE_GITHUB_API", "API base URL", "https://api.github.com")
@@ -72,14 +62,6 @@ CHECK_INDEX = Variable(
     "EPICYCLE_CHECK_INDEX",
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
-INSTALLER = Variable(
-    "EPICYCLE_INSTALLER",
-    "set by epc to 1 in the installer's children, which hand off to no other installer",
-)
-INSTALLED = Variable(
-    "EPICYCLE_INSTALLED",
-    "set by the installed epc for the kit it runs: its release, empty where it is a checkout",
-)
 CLAUDECODE = Variable(
     "CLAUDECODE",
     "set by Claude Code in its session; read by `epc setup` and `epc agent env`",
@@ -101,7 +83,6 @@ NO_COLOR = Variable("NO_COLOR", "set, drops the color of a terminal's output", l
 TERM = Variable("TERM", "the terminal's kind; dumb takes no color", listed=False)
 
 VARIABLES = (
-    INDEX,
     CACHE,
     GITHUB_API,
     GITHUB_GIT,
@@ -117,8 +98,6 @@ VARIABLES = (
     CHECK_KIND,
     CHECK_BASE,
     CHECK_INDEX,
-    INSTALLER,
-    INSTALLED,
     CLAUDECODE,
     CODEX_SESSION_ID,
     CODEX_THREAD_ID,
