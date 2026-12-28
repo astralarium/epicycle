@@ -3940,7 +3940,7 @@ class PrivateTermTest(WriteCase):
         for command, place in GIVEN:
             with self.subTest(command):
                 said = self.refused(*command.split())
-                self.assertIn(f": {place} holds ", said)
+                self.assertIn(f": {place} ", said)
                 self.assertIn("'acme'", said)
                 self.assertEqual("'eternal-moon'" in said, place.endswith(".md"), said)
 

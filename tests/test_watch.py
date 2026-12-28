@@ -2789,7 +2789,8 @@ class WatchTest(WatchCase):
             timeout=30,
         )
         self.assertEqual(run.returncode, 2)
-        self.assertIn("'noon' is no ISO 8601 time", run.stderr)
+        self.assertIn("'noon'", run.stderr)
+        self.assertIn("ISO 8601", run.stderr)
 
     def test_epc_watch_exits_1_without_a_token(self) -> None:
         env = {

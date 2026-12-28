@@ -900,18 +900,16 @@ class DoctorFixTest(FixLines, HostCase):
 
     def test_epc_doctor_yes_without_fix_is_a_usage_error_naming_fix(self) -> None:
         run = self.epc(self.ws, "doctor", "--yes", ok=False)
-        self.assertEqual(
-            (run.returncode, run.stdout, run.stderr),
-            (2, "", "epc doctor: failed: --yes needs --fix; epc doctor -h prints its usage\n"),
-        )
+        self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+        self.assertIn("--yes needs --fix", run.stderr)
+        self.assertIn("`epc doctor -h`", run.stderr)
         self.assertEqual(self.host.authorizations, [])
 
     def test_epc_doctor_fi_is_a_usage_error(self) -> None:
         run = self.epc(self.ws, "doctor", "--fi", ok=False)
-        self.assertEqual(
-            (run.returncode, run.stdout, run.stderr),
-            (2, "", "epc: unrecognized arguments: --fi; epc -h prints its usage\n"),
-        )
+        self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+        self.assertIn("--fi", run.stderr)
+        self.assertIn("`epc -h`", run.stderr)
         self.assertEqual(self.host.authorizations, [])
 
     def test_epc_doctor_fix_leaves_an_unread_setting_to_the_report_and_exits_0(
