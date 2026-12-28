@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -594,6 +596,64 @@ class PlanAddTest(unittest.TestCase):
         run = self.post(self.file("a.md", "`feat/old`: an old feature"), ok=False)
         self.assert_refused(run, "a.md", f"{REPO}#12", "drop the file")
 
+    def recover(self, *args: str) -> None:
+        """Changes the posted #34, then runs the two commands that the refused rerun names."""
+        self.host.edit(REPO, 34, body=self.entry(34)["body"] + "\nchanged")
+        run = self.post(*args, ok=False)
+        self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+        cancel, rerun = (shlex.split(found) for found in re.findall("`(epc [^`]*)`", run.stderr))
+        self.epc(*("x" if word == "<text>" else word for word in cancel[1:]))
+        self.epc(*rerun[1:])
+
+    def test_the_commands_of_a_rerun_refusing_a_changed_issue_post_each_file_a_later_one_waiting(
+        self,
+    ) -> None:
+        create = self.host.server.posts[f"/repos/{REPO}/issues"]
+        calls = []
+
+        def failing(data: dict[str, Any]) -> tuple[int, object]:
+            calls.append(data)
+            return (500, {"message": "boom"}) if len(calls) == 2 else create(data)
+
+        self.host.server.posts[f"/repos/{REPO}/issues"] = failing
+        rest = section() + "\n- **Waits for**: `feat/a` task 1\n"
+        args = (
+            "--before",
+            "13",
+            self.file("a.md", "`feat/a`: one"),
+            self.file("b.md", "`feat/b`: two", rest=rest),
+        )
+        self.post(*args, ok=False)
+        self.recover(*args)
+        self.assertEqual(self.subs(), [12, 35, 36, 13])
+        self.assertIn("- **Waits for**: #35.1\n", self.entry(36)["body"])
+
+    def test_the_commands_of_a_rerun_refusing_a_changed_issue_replace_one_with_unfilled_ids(
+        self,
+    ) -> None:
+        self.host.refuse(f"/repos/{REPO}/issues/34")
+        args = (
+            "--before",
+            "13",
+            self.file("a.md", "`feat/a`: one"),
+            self.file("b.md", "`feat/b`: two"),
+        )
+        self.post(*args, ok=False)
+        self.host.refuse(f"/repos/{REPO}/issues/34", None)
+        self.assertIn("`#N.1`", self.entry(34)["body"])
+        self.recover(*args)
+        self.assertEqual(self.subs(), [12, 35, 36, 13])
+        self.assertIn("- [ ] `#35.1` The first: Planned", self.entry(35)["body"])
+
+    def test_epc_plan_add_refuses_an_unfilled_template_and_a_file_outside_utf_8_by_name(
+        self,
+    ) -> None:
+        (self.scratch / "a.md").write_text(template_text("feature.md.tmpl"))
+        (self.scratch / "b.md").write_bytes(b"`feat/b`: caf\xe9\n")
+        for name, said in (("a.md", "fill in"), ("b.md", "UTF-8")):
+            with self.subTest(name=name):
+                self.assert_refused(self.post(name, ok=False), f"{name}: ", said)
+
     def test_epc_plan_add_refuses_a_file_whose_branch_has_an_open_issue_titled_as_it_in_another_epic(
         self,
     ) -> None:
@@ -654,7 +714,7 @@ class PlanAddTest(unittest.TestCase):
 
     def test_epc_plan_add_refuses_a_before_naming_no_sub_issue_posting_nothing(self) -> None:
         run = self.post("--before", "20", self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, "--before owner/repo#20 names no sub-issue")
+        self.assert_refused(run, "--before owner/repo#20", f"name one of {REPO}#12, {REPO}#13")
 
     def other_repo(self) -> None:
         self.host.repo(OTHER)

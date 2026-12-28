@@ -604,6 +604,26 @@ def unissued(reading: Reading, feature: Feature) -> Step:
     return Step(BROKEN, name, why, [], True)
 
 
+def untitled(reading: Reading, feature: Feature) -> Step | None:
+    """The orchestrator's step for a feature with tasks under way and no PR,
+    whose open issue is no longer titled for its branch."""
+    under = any(place.task != worktree.MERGE_TASK for place in feature.tasks)
+    if feature.issue or feature.pull or feature.doubled or not under:
+        return None
+    session = feature.session
+    with unread(session.host, reading.command):
+        issues = reading.issues(session, feature.own)
+        found = tracking.work_issues(issues, feature.own, feature.branch, None)
+        if not found or found[0].state != "open" or tracking.other_owner(session, found[0].body):
+            return None
+    # The list of open issues, which feature.issue comes from, may lag behind.
+    if tracking.title_branch(found[0].title) == feature.branch:
+        return None
+    fix = tracking.retitle_command(found[0], feature.branch)
+    why = f"has no open feature issue; run `{fix}`"
+    return Step(BROKEN, feature.branch, why, [], True)
+
+
 def waits(
     ws: layout.Workspace, reading: Reading, feature: Feature, issue: provider.Details
 ) -> list[Step]:
@@ -857,6 +877,7 @@ def plan(
         for feature in owned
         if not feature.ready() and feature.issue is None and (feature.pull or feature.doubled)
     ]
+    steps += filter(None, (untitled(reading, feature) for feature in features))
     # A waiting PR with no refusal takes no clean move, which would change the checked head,
     # save the one that takes a squashed parent's commits from its base.
     kept, behind = set(), set()

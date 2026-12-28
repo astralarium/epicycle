@@ -194,6 +194,8 @@ def read_file(path: str | Path) -> Plan:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as error:
         raise items.Failure(f"{path}: {error.strerror}; name a feature file") from None
+    except UnicodeDecodeError:
+        raise items.Failure(f"{path}: it is not UTF-8") from None
     lines = text.replace("\r\n", "\n").split("\n")
     title = lines[0].strip()
     if not title or len(lines) < 3 or lines[1].strip():
@@ -204,6 +206,10 @@ def read_file(path: str | Path) -> Plan:
     if branch is None:
         raise items.Failure(
             f"{path}: its title names no branch; open it with `<type>/<slug>`: <summary>"
+        )
+    if "<" in branch:
+        raise items.Failure(
+            f"{path}: its title is the template's, {branch}; fill in each <...> of the file"
         )
     check_branch(branch, path)
     text = "\n".join(lines[2:]).strip("\n") + "\n"
@@ -475,6 +481,17 @@ def check_room(
     )
 
 
+def before_fix(subs: Sequence[provider.Details], but: tuple[str, int] | None = None) -> str:
+    """The fix of a --before that names no usable sub-issue: the epic's open features to name.
+    but: the key of the one that moves."""
+    found = [
+        sub.reference
+        for sub in subs
+        if sub.state == "open" and sub.key != but and title_branch(sub.title)
+    ]
+    return f"name one of {', '.join(found)}, or drop --before" if found else "drop --before"
+
+
 def checked(
     session: provider.Session,
     place: tuple[str, int] | None,
@@ -526,7 +543,9 @@ def checked(
             else:
                 held_by = f"{plan.branch} has the open feature issue {issue.reference}"
                 raise items.Failure(
-                    f"{plan.path}: {held_by}; drop the file, or name another branch in its title"
+                    f"{plan.path}: {held_by}; drop the file, or name another branch in its title; "
+                    "if an earlier run of this command posted the issue, run "
+                    f"`epc plan cancel {issue.reference} --reason <text>`, then `{shlex.join(rerun)}`"
                     if plan.from_file
                     else f"{held_by}, opened meanwhile; run `{shlex.join(rerun)}` again"
                 )
@@ -545,8 +564,7 @@ def checked(
     ):
         assert place is not None  # main refuses --before with --backlog
         raise items.Failure(
-            f"--before {named(before)} names no sub-issue of {named(place)}; "
-            "name one of its sub-issues"
+            f"--before {named(before)} names no sub-issue of {named(place)}; {before_fix(subs)}"
         )
     return Checked(ahead, placed, earlier)
 
@@ -940,8 +958,8 @@ def moving(
         ahead = next((sub for sub in subs if sub.key == key(before) != issue.key), None)
         if ahead is None:
             raise items.Failure(
-                f"--before {named(before)} names no other sub-issue of {named(place)}; name one of "
-                f"its sub-issues besides {issue.reference}"
+                f"--before {named(before)} names no other sub-issue of {named(place)}; "
+                f"{before_fix(subs, issue.key)}"
             )
     order = [sub.key for sub in subs if sub.key != issue.key]
     order.insert(order.index(ahead.key) if ahead else len(order), issue.key)
@@ -1250,8 +1268,9 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         found = moving(session, issue, None, None)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
-    write_move(session, issue, None, found, rerun, out)
+    # First, so that a cancel that stops leaves no feature outside its epic without a reason.
     items.comment_reason(session, issue, held, shlex.join(rerun), out)
+    write_move(session, issue, None, found, rerun, out)
     if name and dropping is not None:
         failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
         if failed:
