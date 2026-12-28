@@ -108,7 +108,7 @@ class BaseTest(UpstreamCase):
         self.assertIn(taken, held)
         self.assertNotIn(fork, held)
         run = self.epc("feature", "merge", "feat/x", "main", ok=False)
-        self.assertIn("holds upstream/main already", run.stderr)
+        self.assertIn("already has upstream/main", run.stderr)
         shown = self.epc("review", "view", "12").stdout
         self.assertIn(f"range: {taken[:12]}..{self.head()[:12]}\n", shown)
 

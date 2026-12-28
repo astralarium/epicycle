@@ -1856,7 +1856,7 @@ class ConvertTest(unittest.TestCase):
         git("worktree", "add", "-q", on_default, "main", cwd=app)
         cases = {
             detached: "it is detached",
-            added("named", "topic"): "topic is no feature name",
+            added("named", "topic"): "topic is not a feature name",
             added("numbered", "12"): "its branch 12 reads as an issue",
             on_default: "it holds the default branch main",
             second: f"{twin} takes its place",

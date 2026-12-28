@@ -705,7 +705,7 @@ class TrackingTest(HostCase):
         line = r".*owner/repo#1[78] and owner/repo#1[78] .*`epc plan cancel <n> --reason <text>`.*"
         run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
         self.assertRegex(run.stdout, rf"\n{line}`epc task finish repo#18\.1 feat/x`")
-        self.assertNotIn("went unread", run.stdout)
+        self.assertNotIn("cannot read", run.stdout)
         run = self.epc("sync", ok=False)
         self.assertRegex(run.stderr, f"{line}`epc sync`")
         self.assertNotIn("went unread", run.stderr)

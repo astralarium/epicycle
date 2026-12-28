@@ -873,8 +873,8 @@ class FeatureStartTest(WorktreeTestCase):
                     stderr,
                     "epc feature start: 'feat/' is no valid branch name\n"
                     if branch == "feat/"
-                    else f"epc feature start: {branch} is no feature name; name it "
-                    f"<type>/<slug>, the type one of {types}\n",
+                    else f"epc feature start: {branch} is not a feature name; name it "
+                    f"<type>/<slug>, with <type> one of {types}\n",
                 )
                 self.assertEqual(sorted(ws.iterdir()), before)
                 self.assertEqual(self.branches(ws), ["main"])
@@ -1325,7 +1325,7 @@ class FeatureStartTest(WorktreeTestCase):
         git("config", "branch.feat/y.epicycleBase", "feat/x", cwd=primary)
         self.assertEqual(
             self.refused("feat/y", "--base", "main", cwd=ws),
-            "epc feature start: feat/y of app holds the base feat/x; a branch keeps its base\n",
+            "epc feature start: feat/y of app already has the base feat/x; a branch keeps its base\n",
         )
         self.assertFalse((ws / "feat/y").exists())
 
@@ -1575,11 +1575,11 @@ class FeatureTakeTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         self.assertEqual(
             self.refused("feat/x", cwd=ws, action="take"),
-            f"epc feature take: feat/x and origin/feat/x diverged: feat/x holds {head[:12]}, which "
-            f"origin's lacks; the user runs `git -C {primary} "
+            f"epc feature take: feat/x and origin/feat/x diverged: feat/x has {head[:12]}, which "
+            f"origin/feat/x does not have; ask the user to run `git -C {primary} "
             f"branch feat/x-local feat/x` to keep them, then `git -C {feature} reset --keep origin/feat/x` "
-            "to move feat/x back; their change "
-            "comes back through a task\n",
+            "to move feat/x back; their changes "
+            "come back through a task\n",
         )
         self.assertEqual(self.head("HEAD", feature), head)
 
@@ -1593,10 +1593,10 @@ class FeatureTakeTest(WorktreeTestCase):
         self.push_commit("app", "feat/x")
         self.assertEqual(
             self.refused("feat/x", cwd=ws, action="take"),
-            f"epc feature take: feat/x and origin/feat/x diverged: feat/x holds {local[:12]}, which "
-            f"origin's lacks; the user runs `git -C {primary} "
+            f"epc feature take: feat/x and origin/feat/x diverged: feat/x has {local[:12]}, which "
+            f"origin/feat/x does not have; ask the user to run `git -C {primary} "
             f"branch feat/x-local feat/x` to keep them, then `git -C {primary} branch -f feat/x "
-            "origin/feat/x` to move feat/x back; their change comes back through a task\n",
+            "origin/feat/x` to move feat/x back; their changes come back through a task\n",
         )
         self.assertFalse((ws / "feat/x").exists())
 
@@ -1625,7 +1625,7 @@ class FeatureTakeTest(WorktreeTestCase):
         self.assertEqual(
             self.refused("feat/x", cwd=ws, action="take"),
             "epc feature take: origin/feat/x shares no commit with its base main; run "
-            "`epc feature take feat/x --base <branch>`, naming the base it grew from\n",
+            "`epc feature take feat/x --base <branch>`, naming the base it started from\n",
         )
         self.assertFalse((ws / "feat/x").exists())
         self.assertEqual(self.branches(ws), ["main"])
@@ -1653,7 +1653,7 @@ class FeatureTakeTest(WorktreeTestCase):
         before = sorted(ws.iterdir())
         self.assertEqual(
             self.refused("feat/x", "--repo", "app,lib", cwd=ws, action="take"),
-            "epc feature take: origin holds no feat/x in app, lib; run "
+            "epc feature take: feat/x is not on origin in app, lib; run "
             "`epc feature start feat/x --repo app,lib`\n",
         )
         self.assertEqual(sorted(ws.iterdir()), before)
@@ -3975,10 +3975,10 @@ class AgentCommitTest(HostCase):
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("the token of the agents' login for the push went unread: ", run.stderr)
+        self.assertIn("cannot read the token of the agents' login for the push: ", run.stderr)
         self.assertTrue(
             run.stderr.endswith(
-                "; feat/x and the task stay as they were: fix the failure, then run "
+                "; feat/x and the task stay as they were: run "
                 "`epc task finish repo#18.1 feat/x -m <message>` again\n"
             ),
             run.stderr,
@@ -3999,12 +3999,12 @@ class AgentCommitTest(HostCase):
         run = self.epc("feature", "merge", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(unannounced(run.stderr)), 1, run.stderr)
-        self.assertIn("the token of the agents' login for the push went unread: ", run.stderr)
+        self.assertIn("cannot read the token of the agents' login for the push: ", run.stderr)
         checkout = self.ws / ".tasks" / "feat/x" / "merge" / "repo"
         self.assertTrue(
             run.stderr.endswith(
-                f"; feat/x and the merge in {checkout} stay as they were: fix the failure, "
-                "then run `epc feature merge --continue feat/x` again\n"
+                f"; feat/x and the merge in {checkout} stay as they were: "
+                "run `epc feature merge --continue feat/x` again\n"
             ),
             run.stderr,
         )
@@ -4044,7 +4044,7 @@ class AgentCommitTest(HostCase):
         )
         self.assertTrue(
             run.stderr.endswith(
-                "; feat/x and the task stay as they were: fix the failure, then run "
+                "; feat/x and the task stay as they were: run "
                 "`epc task finish repo#18.1 feat/x -m <message>` again\n"
             ),
             run.stderr,
@@ -4238,8 +4238,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                "epc task finish: the agents' login, the commit's author, went unread: the host gave no user agents[bot]: "
-                "503 unavailable; run `epc task finish repo#18.1 feat/x -m <message>` again once it reads"
+                "epc task finish: cannot read the agents' login, the commit's author: the host gave no user agents[bot]: "
+                "503 unavailable; run `epc task finish repo#18.1 feat/x -m <message>` again"
             ],
         )
         self.assertNotIn("git commit", run.stdout)
@@ -4498,7 +4498,7 @@ class AgentCommitTest(HostCase):
         self.task()
         self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
         run = self.finish()
-        self.assertIn("epc: the Owner line of feat/x went unread: ", run.stdout)
+        self.assertIn("epc: cannot read the Owner line of feat/x: ", run.stdout)
         self.assertIn("; going on as its owner\n", run.stdout)
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 

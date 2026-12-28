@@ -373,10 +373,8 @@ class TurnCase(test_worktree.WorktreeTestCase):
         return branch
 
     def unchanged(self, feature: Path, checkout: Path, task: str, head: str, stderr: str) -> None:
-        branch = self.kept(feature, checkout, task, head)
-        self.assertIn(
-            f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}", stderr
-        )
+        self.kept(feature, checkout, task, head)
+        self.assertIn(f"; feat/x stays at {head[:12]}: fix the failure in {checkout}", stderr)
         self.assertIn(f"run `epc task finish {task} feat/x -m <message>` again", stderr)
 
     def finish_refused(
@@ -390,7 +388,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
             ),
             stderr,
         )
-        self.assertNotIn("fix the failure there", stderr)
+        self.assertNotIn("fix the failure", stderr)
 
     def running(self, *late: object) -> tuple[str, Path]:
         """(the command, its started file)."""
@@ -675,7 +673,7 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertEqual((first, second), (1, 1), one + two)
         conflict, refusal = sorted((one, two), key=lambda text: "under way" in text)
         self.assertIn("conflicts in work.txt", conflict)
-        self.assertIn("plain holds task/feat/x/merge, a merge under way", refusal)
+        self.assertIn("plain has task/feat/x/merge, a merge under way", refusal)
 
     def resolve(self) -> None:
         """Commits the resolution of the conflicting merge of plain."""

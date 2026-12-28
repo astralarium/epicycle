@@ -1166,7 +1166,7 @@ class TaskFinishTest(TaskStartCase):
         feature = self.committed_task()
         self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
-        self.assertRegex(run.stdout, r"(?m)^epc: the PR of feat/x went unread: .*503")
+        self.assertRegex(run.stdout, r"(?m)^epc: cannot read the PR of feat/x: .*503")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
