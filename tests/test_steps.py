@@ -434,7 +434,7 @@ class EpicStepTest(StepsCase):
         self.epc("epic", "refresh", "owner/repo#33")
         self.assertEqual(self.next(), [])
         body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
-        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "))
+        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "), assignees=[])
         self.assertEqual(self.commands(), ["epc epic refresh 33"])
 
     def test_epc_next_names_the_refresh_that_reopens_an_epic(self) -> None:
@@ -609,6 +609,22 @@ class DraftStepTest(StepsCase):
         listed = [path for path in self.host.requests if "/repo/issues?state=open" in path]
         self.assertEqual(len(listed), 1, listed)
 
+    def test_epc_next_names_epc_sync_for_each_wrong_assignment_and_none_without_a_user(
+        self,
+    ) -> None:
+        needs = "## Needs attention\n\n"
+        self.host.issue("owner/repo", 5, "alice", body=f"{needs}- [ ] A")
+        self.host.issue("owner/repo", 6, "alice", assignees=["alice"], body=f"{needs}- [x] A")
+        self.host.issue("owner/repo", 7, "alice", assignees=["bob"], body=f"{needs}- [ ] A")
+        (line,) = self.next()
+        self.assertTrue(line.startswith("owner/repo#5, owner/repo#6: "), line)
+        self.assertTrue(line.endswith("run `epc sync`"), line)
+        path = self.ws / "epicycle.json"
+        config = json.loads(path.read_text())
+        del config["user"]
+        path.write_text(json.dumps(config))
+        self.assertEqual(self.next(), [])
+
     def test_epc_next_lists_the_open_issues_of_a_repo_once_whatever_its_prs(self) -> None:
         def lists() -> int:
             del self.host.requests[:]
@@ -675,7 +691,7 @@ class DraftStepTest(StepsCase):
     def test_epc_next_drafts_a_ready_pr_whose_issue_gains_an_unchecked_item(self) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         asked = "## Needs attention\n\n- [ ] **q.** Which?"
-        self.host.edit("owner/repo", 12, body=asked)
+        self.host.edit("owner/repo", 12, body=asked, assignees=["alice"])
         lines = self.next()
         self.assertEqual(self.commands(lines), ["epc pr draft 13"])
         self.assertIn("**q.** Which?", lines[0])
@@ -1080,6 +1096,16 @@ class OwnerTest(StepsCase):
         self,
     ) -> None:
         self.assertEqual(self.ready_with_task("agents[bot]/00000000"), [])
+
+    def test_epc_next_names_epc_sync_for_no_unassigned_item_of_another_orchestrator(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        for number, owner in ((5, "other[bot]/00000000"), (6, NAME)):
+            text = f"- Owner: `{owner}`\n\n## Needs attention\n\n- [ ] A"
+            self.host.issue("owner/repo", number, "alice", body=text)
+        (line,) = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
+        self.assertTrue(line.startswith("owner/repo#6: "), line)
+        self.assertTrue(line.endswith("run `epc sync`"), line)
 
     def test_epc_next_names_no_draft_for_a_feature_without_a_worktree_in_the_workspace(
         self,

@@ -261,6 +261,7 @@ class WorkspaceTest(SetupTest):
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
         self.host.answers["/repos/alice/consumer"].update(SETTINGS)
+        self.host.permission("alice/consumer", "alice", "admin")
         self.list("consumer")
 
     def list(self, name: str, url: str | None = None) -> None:
@@ -268,6 +269,7 @@ class WorkspaceTest(SetupTest):
         data = json.loads(path.read_text())
         origin = url or f"https://github.com/alice/{name}.git"
         data["repos"][name] = {"remotes": {"origin": origin}}
+        data["user"] = "alice"
         path.write_text(json.dumps(data, indent=2) + "\n")
 
     def add(self, name: str, url: str | None = None, **repo: object) -> None:
@@ -282,10 +284,29 @@ class WorkspaceTest(SetupTest):
         return self.ws
 
     def test_a_workspace_without_repos_asks_the_agent_for_urls(self) -> None:
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}, "user": "alice"}))
         line = self.step(self.ws)
         self.assertTrue(line.startswith("agent: "), line)
         self.assertIn("`epc repo add <url>...`", line)
+
+    def test_a_workspace_without_a_user_gets_the_login_of_a_person_proposed(self) -> None:
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        del data["user"]
+        # The environment's app counts for nothing beside an account.
+        for login, agent, proposed in (
+            ("dana", None, True),
+            ("ci[bot]", None, False),
+            ("dana", {"account": "Dana"}, False),
+        ):
+            with self.subTest(login=login, agent=agent):
+                self.host.login = login
+                path.write_text(json.dumps({**data, **({"agent": agent} if agent else {})}))
+                line = self.step(self.ws)
+                self.assertTrue(line.startswith("user: "), line)
+                self.assertIn(str(path), line)
+                self.assertIn('"user": ', line)
+                self.assertEqual(f'"{login}"' in line, proposed, line)
 
     def test_github_decides_each_adoption_step(self) -> None:
         def pull(name: str, **fields: object) -> None:
@@ -411,7 +432,7 @@ class WorkspaceTest(SetupTest):
         self.assertIn("agent: lib: go on with its adoption", lib)
 
     def test_an_agent_session_without_epicycle_agent_reads_of_a_new_session_first(self) -> None:
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}, "user": "alice"}))
         self.host.stored = "token"
         out = self.printed(self.ws, dict(self.env, CLAUDECODE="1"))
         new, add = f"new session in {self.ws}", "`epc repo add"
@@ -438,6 +459,7 @@ class AdoptionTest(SetupTest):
         run("git", "clone", "-q", "--bare", self.source("app"), self.bare, cwd=self.dir)
         self.host.repo("alice/app")
         self.host.answers["/repos/alice/app"].update(SETTINGS)
+        self.host.permission("alice/app", "alice", "admin")
         self.ws = self.clone(self.bare, self.outside / "app")
 
     def setup_steps(self) -> list[str]:
@@ -455,10 +477,12 @@ class AdoptionTest(SetupTest):
         run(EPC, *args, cwd=cwd or self.ws, env=self.env)
 
     def on_github(self) -> None:
+        """Lists the repo at its URL on GitHub, and names the user."""
         url = "https://github.com/alice/app.git"
         git("remote", "set-url", "origin", url, cwd=self.ws / "main" / "app")
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["app"]["remotes"]["origin"] = url
+        data["user"] = "alice"
         (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
 
     def adopt(self, number: int = 1) -> None:

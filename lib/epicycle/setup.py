@@ -18,6 +18,10 @@ from .git import Failure as GitFailure
 from .git import has_ref
 from .workspace import work_branch_line
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any
+
 # The branch of the patch that adopts the workflow in a repo.
 FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
@@ -100,9 +104,14 @@ def folder(cwd: Path) -> None:
 
 
 def workspace(root: Path, session: provider.Session) -> None:
-    """The step of each adoption under way, then a line on the repos without the kit,
+    """The user's step where the workspace names no user;
+    else the step of each adoption under way, then a line on the repos without the kit,
     then the last step where no adoption is under way."""
     held = config.load_workspace(root)
+    data = config.read_object(root)
+    if data.get(config.USER.name) is None:
+        step(USER, user_step(root, data, session))
+        return
     if not held.repos:
         step(AGENT, "run `epc repo add <url>...` with the URLs the user gives")
         return
@@ -142,6 +151,16 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, "run `epc doctor`, and fix what each line names")
     else:
         step(USER, "the folder is set up: give an agent work", again=False)
+
+
+def user_step(root: Path, data: dict[str, Any], session: provider.Session) -> str:
+    """The step that names the user: with the token's login where it is a person's
+    and not the agents' account."""
+    login = session.host.person(session.token_user)
+    account = config.agent_account(data)
+    if login is None or account is not None and account.lower() == login.lower():
+        login = "<your GitHub login>"
+    return f'add "{config.USER.name}": "{login}" to {root / config.CONFIG}'
 
 
 def unfit(session: provider.Session, url: str) -> str | None:

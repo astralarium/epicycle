@@ -18,26 +18,26 @@ class VariableTest(unittest.TestCase):
     def test_a_variable_unset_or_empty_reads_as_its_default_and_one_holding_no_default_as_the_empty_string(
         self,
     ) -> None:
-        with mock.patch.dict(os.environ, {"EPICYCLE_INDEX": "", "EPICYCLE_USER": ""}):
+        with mock.patch.dict(os.environ, {"EPICYCLE_INDEX": "", "EPICYCLE_MODELS": ""}):
             os.environ.pop("EPICYCLE_GITHUB_API", None)
             os.environ.pop("EPICYCLE_AGENT", None)
             self.assertEqual(environment.INDEX.read(), environment.INDEX.default)
             self.assertEqual(environment.GITHUB_API.read(), "https://api.github.com")
-            self.assertEqual(environment.USER.read(), "")
+            self.assertEqual(environment.MODELS.read(), "")
             self.assertEqual(environment.AGENT.read(), "")
 
     def test_a_read_takes_the_process_environment_as_it_stands_at_the_call(self) -> None:
-        with mock.patch.dict(os.environ, {"EPICYCLE_USER": "first"}):
-            self.assertEqual(environment.USER.read(), "first")
-            os.environ["EPICYCLE_USER"] = "second"
-            self.assertEqual(environment.USER.read(), "second")
+        with mock.patch.dict(os.environ, {"EPICYCLE_MODELS": "first"}):
+            self.assertEqual(environment.MODELS.read(), "first")
+            os.environ["EPICYCLE_MODELS"] = "second"
+            self.assertEqual(environment.MODELS.read(), "second")
 
     def test_the_copy_a_child_process_takes_holds_the_process_environment_less_the_names_given(
         self,
     ) -> None:
-        with mock.patch.dict(os.environ, {"EPICYCLE_USER": "a", "EPICYCLE_AGENT": "1"}):
-            taken = environment.copy(without=("EPICYCLE_USER",))
-            self.assertNotIn("EPICYCLE_USER", taken)
+        with mock.patch.dict(os.environ, {"EPICYCLE_MODELS": "a", "EPICYCLE_AGENT": "1"}):
+            taken = environment.copy(without=("EPICYCLE_MODELS",))
+            self.assertNotIn("EPICYCLE_MODELS", taken)
             self.assertEqual(taken["EPICYCLE_AGENT"], "1")
             self.assertEqual(environment.copy(), dict(os.environ))
             self.assertIsNot(environment.copy(), os.environ)

@@ -72,8 +72,12 @@ A fork's refused sync prints one note.
 A branch whose base merged moves to the base of the merged PR,
 in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
-Sync writes nothing else on the host: it names each task line, PR, PR base, issue,
-assignment or epic list that differs, with its fix.
+On each open issue by a core author that has a section Needs attention,
+it assigns the user where an item is unchecked, nobody is assigned
+and the Owner line names no other orchestrator,
+and unassigns them where none is unchecked.
+Sync writes nothing else on the host: it names each task line, PR, PR base, issue
+or epic list that differs, with its fix.
 A feature another orchestrator owns gets one line, its owner, in place of its fixes.
 An epic no orchestrator leads gets one line, its take,
 and so does another's epic whose Needs attention lacks a feature quiet for two days.
@@ -232,16 +236,14 @@ Not shown again: lines a session ended without reading, and what changed in a re
 It prints a `can start` line only while no task is in progress.
 One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
-core (the user, writers and bots of their apps;
-in a repo the workspace does not list, the user and the agents' app alone),
+core (who can write to the repo, and the bots of their apps;
+in a repo the workspace does not list, the owner of the agents' app and its bot alone),
 team (the repo's other members and collaborators) or community (everyone else).
 Team and community text is fenced.{more}"""
 NEEDS = """Raise an item on an issue for the user, or check one off.
-Takes --ask <name> with <text>, with --assign or without; --assign alone;
-or --done <name>, with an <answer> as <text>.
+Takes --ask <name> with <text>, or --done <name>, with an <answer> as <text>.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
-and leaves the assignment; it refuses while the issue's PR is ready: run epc pr draft first.
---assign assigns the user where Needs attention holds an unchecked item.
+and assigns the user; it refuses while the issue's PR is ready: run epc pr draft first.
 --done checks the item and unassigns the user at the last one.
 An <answer> first writes the Decision <name>."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last."""
@@ -1069,7 +1071,7 @@ def parser() -> Root:
         "needs",
         "Raise an item for the user",
         NEEDS,
-        run=lambda a: epicycle.items.needs(a.item, a.ask, a.done, a.text, a.repo, a.assign),
+        run=lambda a: epicycle.items.needs(a.item, a.ask, a.done, a.text, a.repo),
     )
     command.argument("item", metavar="<issue>", help="the issue")
     command.text(
@@ -1077,7 +1079,6 @@ def parser() -> Root:
     )
     command.text("--ask", metavar="<name>", help="the item to list under Needs attention")
     command.argument("--done", metavar="<name>", help="the item to check")
-    command.argument("--assign", action="store_true", help="assign the user")
     repo_option(command, "the issue's repo")
     command = add_command(
         issue,

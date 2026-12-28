@@ -91,6 +91,8 @@ class SelfConsumptionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit", "main")
+        config = self.dir / "ws" / "epicycle.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "user": "alice"}))
         copy_kit(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         self.assert_ok(self.epc("install", cwd=self.kit.parent.parent))
