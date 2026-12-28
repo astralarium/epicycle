@@ -82,7 +82,6 @@ class Details:
     title: str
     body: str
     assignees: tuple[str, ...]
-    milestone: str  # empty without one
     base: str  # a PR's base branch; empty for an issue
     head: str  # a PR's head branch; empty for an issue
     fork: bool  # a PR whose head lives in another repo
@@ -104,6 +103,8 @@ class Details:
     updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
     # (owner/repo, number) of the issue whose sub-issue it is
     parent: tuple[str, int] | None = None
+    subs: int = 0  # how many sub-issues an issue has, closed ones included
+    completed_subs: int = 0  # how many of them the host counts as completed
 
     @property
     def reference(self) -> str:
@@ -122,14 +123,6 @@ class Details:
         title = printable(self.title.removeprefix(DRAFT_PREFIX))
         text = (line if index in shown else "" for index, line in enumerate(lines))
         return [f"{title} (#{self.number})", "", *text]
-
-
-@dataclass(frozen=True)
-class Milestone:
-    number: int
-    title: str
-    description: str
-    closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -364,6 +357,11 @@ class HostError(Exception):
         until = f" until {self.until}" if self.until else ""
         self.note = f"rate limit reached{until}" if self.limited else refused
 
+    @property
+    def lasting(self) -> bool:
+        """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
+        return not self.limited and self.status in (200, 403, 404, 410)
+
     def __str__(self) -> str:
         message = super().__str__()
         return message if self.note in message else f"{message}: {self.note}"
@@ -491,14 +489,11 @@ class GitHub:
     def issue_types_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issue-types"
 
-    def issue_data(
-        self, title: str, body: str, kind: str | None, milestone: int | None = None
-    ) -> dict[str, Any]:
+    def issue_data(self, title: str, body: str, kind: str | None) -> dict[str, Any]:
         return {
             "title": title,
             "body": body,
             **({"type": kind} if kind else {}),
-            **({"milestone": milestone} if milestone is not None else {}),
         }
 
     def type_names(self, data: list[Any]) -> list[str]:
@@ -1537,14 +1532,8 @@ class GitHub:
     def comment_url(self, repo: str, comment: int) -> str:
         return f"{self.api(repo)}/issues/comments/{comment}"
 
-    def milestones_url(self, repo: str, state: str) -> str:
-        return f"{self.api(repo)}/milestones?state={state}&per_page=100"
-
     def open_issues_url(self, repo: str) -> str:
         return f"{self.api(repo)}/issues?state=open&per_page=100"
-
-    def milestone_issues_url(self, repo: str, number: int) -> str:
-        return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
     def head_pulls_url(
         self, repo: str, branch: str, state: str = "all", fork: str | None = None
@@ -1726,7 +1715,6 @@ class GitHub:
             pull is not None
             and (head.get("repo") or {}).get("full_name", "").lower() != repo.lower()
         )
-        milestone = issue.get("milestone") or {}
         return Details(
             repo=repo,
             number=issue["number"],
@@ -1736,7 +1724,6 @@ class GitHub:
             title=issue.get("title") or "",
             body=issue.get("body") or "",
             assignees=tuple(login(user) for user in issue.get("assignees") or ()),
-            milestone=milestone.get("title") or "",
             base=((pull or {}).get("base") or {}).get("ref", ""),
             head=head.get("ref", ""),
             fork=fork,
@@ -1753,6 +1740,8 @@ class GitHub:
             conflicts=conflict_of(pull),
             updated=issue.get("updated_at") or "",
             parent=self.parent_issue(issue.get("parent_issue_url")),
+            subs=(issue.get("sub_issues_summary") or {}).get("total", 0),
+            completed_subs=(issue.get("sub_issues_summary") or {}).get("completed", 0),
         )
 
     def parent_issue(self, url: str | None) -> tuple[str, int] | None:
@@ -1779,7 +1768,6 @@ class GitHub:
             title=pull.get("title") or "",
             body=pull.get("body") or "",
             assignees=tuple(login(user) for user in pull.get("assignees") or ()),
-            milestone=(pull.get("milestone") or {}).get("title") or "",
             base=(pull.get("base") or {}).get("ref", ""),
             head=head.get("ref", ""),
             merge_commit_sha=merge_commit(pull),
@@ -1799,14 +1787,6 @@ class GitHub:
 
     def entry_repo(self, data: dict[str, Any]) -> str:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
-
-    def milestone(self, data: dict[str, Any]) -> Milestone:
-        return Milestone(
-            data["number"],
-            data.get("title") or "",
-            data.get("description") or "",
-            data.get("state") == "closed",
-        )
 
     def default_branch(self, data: dict[str, Any]) -> str:
         return data.get("default_branch") or ""
@@ -3223,12 +3203,6 @@ class Session:
             return True
         return False
 
-    def set_milestone(self, repo: str, number: int, milestone: int) -> None:
-        self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
-
-    def clear_milestone(self, repo: str, number: int) -> None:
-        self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
-
     def set_title(self, repo: str, number: int, title: str) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
@@ -3276,19 +3250,18 @@ class Session:
         title: str,
         body: str,
         kind: str | None = None,
-        milestone: int | None = None,
     ) -> Details:
         """A type the host refuses gives way to none."""
         offered = kind is not None and kind in self.issue_types(repo)
         url = self.host.new_issue_url(repo)
         try:
             data = self.get(
-                url, "POST", self.host.issue_data(title, body, kind if offered else None, milestone)
+                url, "POST", self.host.issue_data(title, body, kind if offered else None)
             )[0]
         except HostError as error:
             if not (offered and error.status == 422):
                 raise
-            data = self.get(url, "POST", self.host.issue_data(title, body, None, milestone))[0]
+            data = self.get(url, "POST", self.host.issue_data(title, body, None))[0]
         return self.host.details(repo, data, None)
 
     def comment(self, repo: str, number: int, text: str) -> None:
@@ -3352,20 +3325,6 @@ class Session:
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
-    def reopen(self, issue: Details, status: str) -> bool:
-        """Best effort for the status: a refused write passes.
-        Whether the status wrote."""
-        self.get(
-            self.host.item_url(issue.repo, issue.number),
-            "PATCH",
-            {"state": "open", "state_reason": "reopened"},
-        )
-        try:
-            self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
-        except HostError:
-            return False
-        return True
-
     def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
         self.get(
             self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
@@ -3375,18 +3334,6 @@ class Session:
         return [
             self.host.details(self.host.entry_repo(data), data, None)
             for data in self.pages(self.host.sub_issues_url(repo, number))
-        ]
-
-    def milestones(self, repo: str, state: str = "all") -> list[Milestone]:
-        return [
-            self.host.milestone(data) for data in self.pages(self.host.milestones_url(repo, state))
-        ]
-
-    def milestone_issues(self, repo: str, number: int) -> list[Details]:
-        return [
-            self.host.details(repo, data, None)
-            for data in self.pages(self.host.milestone_issues_url(repo, number))
-            if "pull_request" not in data
         ]
 
     def open_issues(self, repo: str) -> list[Details]:

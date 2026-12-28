@@ -343,7 +343,7 @@ class HostStub:
             self.server.requests,
             self.server.writes,
         )
-        self.milestones, self.issues, self.pulls = {}, {}, {}
+        self.issues, self.pulls = {}, {}
         # (repo, number) -> its id on the host; (repo, number) -> its sub-issues,
         # each (repo, number).
         self.ids, self.subs = {}, {}
@@ -445,21 +445,13 @@ class HostStub:
 
     def patch(self, path: str, data: Json) -> None:
         """Updates the entry at path with data and stamps it at now; a new title adds its event.
-        A milestone number takes that milestone; a PR's base branch its base.
+        A PR's base branch takes its base.
         An issues entry of a PR updates its pulls entry too.
         A pulls entry updates the state of its issues entry."""
         if "/pulls/" in path and "base" in data:
             head = self.base_head(path.removeprefix("/repos/").split("/pulls/")[0], data["base"])
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"], sha=head))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
-        if "milestone" in data and rest.isdigit():
-            found = next(
-                (m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None
-            )
-            data = dict(
-                data,
-                milestone={"title": found["title"], "number": found["number"]} if found else None,
-            )
         if "status" in data and rest.isdigit():
             ended = {"Done": "completed", "Not planned": "not_planned"}
             data = dict(
@@ -537,21 +529,12 @@ class HostStub:
                 "errors": [{"message": f"type {kind} is not offered"}],
             }
         number = max(self.issues.get(repo) or {0: None}) + 1
-        milestone = next(
-            (
-                m["title"]
-                for m in self.milestones.get(repo, ())
-                if m["number"] == data.get("milestone")
-            ),
-            None,
-        )
         self.issue(
             repo,
             number,
             self.actor(),
             title=data.get("title", ""),
             body=data.get("body", ""),
-            milestone=milestone,
         )
         self.issues[repo][number]["type"] = {"name": kind} if kind else None
         return 201, self.issues[repo][number]
@@ -818,16 +801,11 @@ sys.exit(answer["status"])
         title: str = "",
         body: str = "",
         assignees: Iterable[str] = (),
-        milestone: str | None = None,
         state: str = "open",
         created: str | None = None,
     ) -> None:
-        """An issue stamped at created (default: now, else 2026-01-01), its body unedited.
-        milestone names the title of one of repo's milestones, or any title."""
+        """An issue stamped at created (default: now, else 2026-01-01), its body unedited."""
         self.edits.pop((repo, number), None)
-        number_of = next(
-            (m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0
-        )
         created = created or self.now or "2026-01-01T00:00:00Z"
         entry = self.answers[f"/repos/{repo}/issues/{number}"] = {
             "number": number,
@@ -838,7 +816,6 @@ sys.exit(answer["status"])
             "assignees": [user(login) for login in assignees],
             "labels": [],
             "comments": 0,
-            "milestone": {"title": milestone, "number": number_of} if milestone else None,
             "created_at": created,
             "updated_at": created,
             "repository_url": f"{self.url}/repos/{repo}",
@@ -846,7 +823,7 @@ sys.exit(answer["status"])
             "author_association": self.associated(repo, author),
         }
         self.issues.setdefault(repo, {})[number] = entry
-        self.link_parent((repo, number))
+        self.sub_issues(repo, number, *self.subs.get((repo, number), ()))
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
         self.server.posts[comments] = lambda data: self.post_comment(repo, number, data)
@@ -880,12 +857,7 @@ sys.exit(answer["status"])
         found = [
             entry
             for _, entry in sorted(self.issues.get(repo, {}).items(), reverse=True)
-            if state in ("all", entry["state"])
-            and entry["updated_at"] >= params.get("since", "")
-            and (
-                "milestone" not in params
-                or str((entry["milestone"] or {}).get("number")) == params["milestone"]
-            )
+            if state in ("all", entry["state"]) and entry["updated_at"] >= params.get("since", "")
         ]
         if params.get("sort") == "updated":
             found.sort(
@@ -915,6 +887,8 @@ sys.exit(answer["status"])
         if "body" in fields:
             self.record(repo, number, fields["body"], time, editor or self.login)
         entry.update(fields, updated_at=time)
+        if "state" in fields:
+            self.link()
         if pull is not None:
             pull.update(
                 {name: value for name, value in fields.items() if name in pull}, updated_at=time
@@ -1088,7 +1062,6 @@ sys.exit(answer["status"])
                     "body",
                     "user",
                     "assignees",
-                    "milestone",
                     "created_at",
                     "updated_at",
                     "author_association",
@@ -1476,13 +1449,6 @@ sys.exit(answer["status"])
             )
         ]
 
-    def milestone(
-        self, repo: str, number: int, title: str, description: str = "", state: str = "open"
-    ) -> None:
-        self.milestones.setdefault(repo, []).append(
-            {"number": number, "title": title, "description": description, "state": state}
-        )
-
     def feature(
         self,
         repo: str,
@@ -1517,8 +1483,7 @@ sys.exit(answer["status"])
             )
 
     def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:
-        """An open epic named by an open milestone, its sub-issues subs, each (repo, number)."""
-        self.milestone(repo, 1, "01 Kit", f"Epic: {repo}#{number}")
+        """An open epic, its sub-issues subs, each (repo, number)."""
         self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.sub_issues(repo, number, *subs)
 
@@ -1553,23 +1518,27 @@ sys.exit(answer["status"])
         )
 
     def sub_issues(self, repo: str, number: int, *refs: tuple[str, int]) -> None:
-        held = self.subs.get((repo, number), [])
         self.subs[(repo, number)] = list(refs)
-        for ref in {*held, *refs}:
-            self.link_parent(ref)
+        self.link()
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]
         ]
 
-    def link_parent(self, ref: tuple[str, int]) -> None:
-        """Keeps the issue's parent_issue_url, absent without a parent, as the sub-issues are."""
-        entry = self.issues.get(ref[0], {}).get(ref[1])
-        if entry is None:
-            return
-        entry.pop("parent_issue_url", None)
+    def link(self) -> None:
+        """Keeps each issue's sub_issues_summary, and its parent_issue_url, absent without a parent,
+        as the sub-issues are."""
+        for repo, issues in self.issues.items():
+            for number, entry in issues.items():
+                subs = self.subs.get((repo, number), ())
+                closed = [
+                    self.issues.get(own, {}).get(n, {}).get("state") == "closed" for own, n in subs
+                ]
+                entry["sub_issues_summary"] = {"total": len(subs), "completed": sum(closed)}
+                entry.pop("parent_issue_url", None)
         for (repo, number), subs in self.subs.items():
-            if ref in subs:
-                entry["parent_issue_url"] = f"{self.url}/repos/{repo}/issues/{number}"
+            for other, sub in subs:
+                if entry := self.issues.get(other, {}).get(sub):
+                    entry["parent_issue_url"] = f"{self.url}/repos/{repo}/issues/{number}"
 
     def sub_ref(self, data: Json) -> tuple[str, int] | None:
         return next(
@@ -1585,10 +1554,8 @@ sys.exit(answer["status"])
             return 422, {"message": "Validation Failed"}
         for subs in held:
             subs.remove(ref)
-        if (repo, number) not in self.subs:
-            self.sub_issues(repo, number)
         self.subs[(repo, number)].append(ref)
-        self.link_parent(ref)
+        self.link()
         return 201, self.issues[repo][number]
 
     def move_sub(self, repo: str, number: int, data: Json) -> Reply:
@@ -1612,7 +1579,7 @@ sys.exit(answer["status"])
             return 404, {"message": "Not Found"}
         assert ref is not None
         self.subs[(repo, number)].remove(ref)
-        self.link_parent(ref)
+        self.link()
         return 200, self.issues[repo][number]
 
     def post_comment(self, repo: str, number: int, data: Json) -> Reply:
@@ -1630,7 +1597,7 @@ sys.exit(answer["status"])
         """A repo with default branch default, a fork where fork,
         a fork of the repo parent where given.
         The token's user writes to it where push.
-        Its lists of PRs, issues and milestones answer, empty at first.
+        Its lists of PRs and issues answer, empty at first.
         Its Actions approve no pull request.
         A fork answers a POST of merge-upstream (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {
@@ -1649,11 +1616,6 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
-        self.answers[f"/repos/{repo}/milestones"] = lambda params: [
-            entry
-            for entry in self.milestones.get(repo, ())
-            if params.get("state", "open") in ("all", entry["state"])
-        ]
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         self.answers[f"/repos/{repo}/actions/permissions/workflow"] = {

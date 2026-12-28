@@ -409,7 +409,9 @@ class TwoWorkspacesTest(HostCase):
     ) -> None:
         _, owner = self.started()
         self.host.edit(REPO, 18, "2026-02-03T04:05:06Z")
-        self.host.issue(REPO, 19, "mallory", title="mine", body=f"- Owner: `{owner}`")
+        body = f"- Owner: `{owner}`"
+        self.host.issue(REPO, 19, "mallory", title="`feat/m`: mine", body=body)
+        self.host.issue(REPO, 20, "alice", title="An epic", body=body)
         self.host.issue(REPO, 17, "alice", title="`feat/w`: a base", body=f"- Owner: `{BOT}`")
         out = self.run_in(self.first, "worktree", "list").stdout
         group, _, rows = out.partition("other orchestrators\n")

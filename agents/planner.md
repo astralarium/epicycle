@@ -27,7 +27,7 @@ A plan holds, in order:
 
 1. Its research, in the parts of a research report.
 2. Foundational changes, each marked `!` where it breaks an interface others depend on,
-   as `AGENTS.md` defines `!`, and with its release where `AGENTS.md` names releases.
+   as `AGENTS.md` defines `!`.
 3. Features, in merge order, each one repo, one branch and one PR; work across repos is an epic.
    The next to start holds its tasks; each later one is an outline.
    Features that build on nothing unmerged run in parallel.
