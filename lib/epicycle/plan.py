@@ -13,7 +13,6 @@ from typing import Optional
 from typing import TextIO
 
 from epicycle import body
-from epicycle import commit_message
 from epicycle import config
 from epicycle import epic
 from epicycle import fields
@@ -78,10 +77,10 @@ class Plan:
 
 def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slug>") -> None:
     kind, _, slug = branch.partition("/")
-    if kind not in commit_message.TYPES or not slug or any(char.isspace() for char in branch):
+    if kind not in tracking.BRANCH_TYPES or not slug or any(char.isspace() for char in branch):
         raise items.Failure(
             f"{where}: its branch {branch} is outside <type>/<slug>; {fix}, the type one of "
-            f"{', '.join(commit_message.TYPES)}"
+            f"{', '.join(tracking.BRANCH_TYPES)}"
         )
 
 

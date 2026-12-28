@@ -12,7 +12,6 @@ from typing import NamedTuple
 
 from . import agent
 from . import body
-from . import commit_message
 from . import config
 from . import epic
 from . import fields
@@ -39,6 +38,20 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASKS = "Tasks"
+# The <type> of a feature's branch `<type>/<slug>`, which tells it from a lasting branch.
+BRANCH_TYPES = (
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "test",
+    "docs",
+    "build",
+    "ci",
+    "chore",
+    "style",
+    "revert",
+)
 OPEN = {"open", "draft"}
 # (upstream, the fork, a feature's branch) -> its PRs there, or the failure of their read;
 # kept for the command, a plan of epc next starting afresh.
@@ -49,14 +62,11 @@ UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
 # Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
 REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
-SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
 NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
 
 
 def summary(message: str) -> str:
-    header = message.strip().split("\n", 1)[0].strip()
-    match = SUMMARY.fullmatch(header)
-    return match.group(1) if match else header
+    return message.strip().split("\n", 1)[0].strip()
 
 
 def title_branch(title: str) -> str | None:
@@ -594,7 +604,7 @@ def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = N
             return None
     head = session.branch_head(repo, branch)
     kind, slash, _ = branch.partition("/")
-    ended = bool(slash) and kind in commit_message.TYPES and head == sha
+    ended = bool(slash) and kind in BRANCH_TYPES and head == sha
     if head is not None and not ended:
         return None
     sent = pulls[-1].repo.lower() != repo.lower()
@@ -1375,7 +1385,7 @@ def open_pull(
         return None
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
-    title = f"{branch.partition('/')[0]}: {issue.title[named.end() :].strip()}"
+    title = issue.title[named.end() :].strip()
     text = fields.closes_line(issue.number)
     held = epic_of(session, issue)
     if held:

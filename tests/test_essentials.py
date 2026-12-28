@@ -10,7 +10,6 @@ import unittest
 import test_epicycle
 from test_epicycle import EPC
 from test_epicycle import KitTest
-from test_epicycle import update_worktree
 
 
 def setUpModule() -> None:
@@ -23,24 +22,20 @@ def tearDownModule() -> None:
 
 class EssentialsTest(KitTest):
     def test_each_refusal_epc_prints_is_one_line(self) -> None:
-        checkout = self.consumer(install=False)
-        worktree = update_worktree(checkout)
-        self.edit_config(worktree, bogus=1, check=5)
+        checkout = self.consumer()
         refusals = {
-            ("install",): (worktree, "install", 2),
-            ("worktree", "list"): (self.dir, "worktree list", 1),
-            ("hook",): (checkout, "hook", 1),
-            ("clone",): (self.dir, "clone", 1),
-            ("worktree",): (self.dir, "worktree", 1),
-            ("check",): (self.dir, "check", 1),
+            ("worktree", "list"): (self.dir, "worktree list"),
+            ("hook",): (checkout, "hook"),
+            ("clone",): (self.dir, "clone"),
+            ("worktree",): (self.dir, "worktree"),
+            ("check",): (self.dir, "check"),
         }
-        for args, (cwd, label, lines) in refusals.items():
+        for args, (cwd, label) in refusals.items():
             with self.subTest(args=args):
                 result = self.epc(cwd, *args, ok=False)
                 printed = result.stderr.splitlines()
-                self.assertEqual(len(printed), lines, result.stderr)
-                for line in printed:
-                    self.assertRegex(line, r"^epc %s: \S" % re.escape(label))
+                self.assertEqual(len(printed), 1, result.stderr)
+                self.assertRegex(printed[0], r"^epc %s: \S" % re.escape(label))
 
     def test_epc_with_no_command_prints_a_row_per_command_with_its_summary_and_exits_0(
         self,

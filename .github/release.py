@@ -27,7 +27,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from epicycle import commit_message
+import commit_message
+
 from epicycle import environment
 
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -178,7 +179,6 @@ def trial(wheel: Path) -> None:
         for command in (("repo", "add", str(app)), ("feature", "start", "feat/trial")):
             output("epc", *command, cwd=root / "workspace", env=env)
         feature = root / "workspace" / "feat/trial" / "app"
-        output("epc", "install", cwd=feature, env=env)
         commit = ["git", "commit", "-q", "--allow-empty", "-m", "feat: unchecked"]
         run = subprocess.run(commit, cwd=feature, env=env, capture_output=True, text=True)
         if run.returncode == 0 or not (feature / "checked").exists():

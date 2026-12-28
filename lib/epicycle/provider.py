@@ -152,6 +152,7 @@ class Check:
     name: str
     result: str  # one of PENDING while it runs, then its conclusion
     time: str  # when it finished; empty while pending
+    suite: int = 0  # the check suite of a check run; 0 for a commit status
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,39 @@ def unread_entry(setting: str, why: str, page: str) -> tuple[str, str]:
 
 def listed(runs: Iterable[Check]) -> str:
     return ", ".join(f"{run.name} {run.result}" for run in runs)
+
+
+# {check suite: (series, run number)} of a head's workflow runs, a series being the
+# (workflow, event, head branch, head repository) within which a later run replaces an earlier one.
+# Two PRs of one branch share a series: a run does not always name its PR.
+Placed = dict[int, tuple[tuple[int, str, str, int], int]]
+
+
+def standing_runs(
+    runs: tuple[Check, ...], workflow_runs: Callable[[], Placed]
+) -> tuple[Check, ...]:
+    """runs less each one that a run of its name in a later run of its series replaces;
+    a skipped run replaces none.
+    workflow_runs is read only where a failed run shares its name with a run of another suite."""
+    suites: dict[str, set[int]] = {}
+    for run in runs:
+        suites.setdefault(run.name, set()).add(run.suite)
+    if not any(run.result in FAILED and len(suites[run.name]) > 1 for run in runs):
+        return runs
+    placed = workflow_runs()
+    newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
+    for run in runs:
+        if run.suite in placed and run.result != "skipped":
+            series, number = placed[run.suite]
+            newest[run.name, series] = max(number, newest.get((run.name, series), 0))
+
+    def stands(run: Check) -> bool:
+        if run.suite not in placed:
+            return True
+        series, number = placed[run.suite]
+        return number >= newest.get((run.name, series), 0)
+
+    return tuple(filter(stands, runs))
 
 
 def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
@@ -516,6 +550,9 @@ class GitHub:
 
     def check_runs_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
+
+    def workflow_runs_url(self, repo: str, sha: str) -> str:
+        return f"{self.api(repo)}/actions/runs?head_sha={sha}&per_page=100"
 
     def statuses_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}/status?per_page=100"
@@ -1802,13 +1839,26 @@ class GitHub:
         )
 
     def check_run(self, data: dict[str, Any]) -> Check:
+        name, suite = data.get("name", ""), (data.get("check_suite") or {}).get("id", 0)
         if data.get("status") != "completed":
-            return Check(data.get("name", ""), data.get("status") or "queued", "")
+            return Check(name, data.get("status") or "queued", "", suite)
         return Check(
-            data.get("name", ""),
-            data.get("conclusion") or "neutral",
-            data.get("completed_at") or "",
+            name, data.get("conclusion") or "neutral", data.get("completed_at") or "", suite
         )
+
+    def workflow_runs(self, data: list[Any]) -> Placed:
+        return {
+            run["check_suite_id"]: (
+                (
+                    run["workflow_id"],
+                    run["event"],
+                    run["head_branch"] or "",
+                    (run.get("head_repository") or {}).get("id", 0),
+                ),
+                run["run_number"],
+            )
+            for run in data
+        }
 
     def status(self, data: dict[str, Any]) -> Check:
         state = data.get("state", "pending")
@@ -2981,13 +3031,26 @@ class Session:
         self, repo: str, sha: str, status: dict[str, Any] | None = None
     ) -> tuple[Check, ...]:
         """status: the host's combined status of sha, where already read."""
-        runs = tuple(
-            self.host.check_run(data)
-            for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
+        runs = standing_runs(
+            tuple(
+                self.host.check_run(data)
+                for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
+            ),
+            lambda: self.workflow_runs(repo, sha),
         )
         if status is None:
             status = self.get(self.host.statuses_url(repo, sha))[0]
         return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
+
+    def workflow_runs(self, repo: str, sha: str) -> Placed:
+        """GitHub.workflow_runs of sha; none where the host refuses the list."""
+        try:
+            found = self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs")
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            return {}
+        return self.host.workflow_runs(found)
 
     def head(self, repo: str, sha: str) -> tuple[str, tuple[str, ...]]:
         """(the commit's time, its workflow files), each read once."""

@@ -933,14 +933,14 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.hooked(self.probe())
         self.hold()
         stderr = subprocess.run(
-            [str(a) for a in self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", "no type")],
+            [str(a) for a in self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", "")],
             cwd=self.ws,
             env=self.env,
             capture_output=True,
             text=True,
             timeout=TIMEOUT,
         ).stderr
-        self.assertIn("the commit message fails its check", stderr)
+        self.assertIn("the commit message is empty", stderr)
         self.assertNotIn(WAITING, stderr)
 
     def test_a_finish_whose_pr_turns_ready_or_closes_while_it_waits_is_refused_in_the_turn(

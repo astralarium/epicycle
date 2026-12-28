@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     import epicycle.doctor
     import epicycle.feature
     import epicycle.harness
-    import epicycle.install
     import epicycle.items
     import epicycle.listing
     import epicycle.plan
@@ -81,15 +80,7 @@ and unassigns them where none is unchecked.
 Sync writes nothing else on the host: it names each task line, PR, PR base
 or issue that differs, with its fix.
 A feature another orchestrator owns gets one line, its owner, in place of its fixes.
-It names each task in progress in the workspace.
-A primary checkout's marked block that differs from the running kit's fails, naming the fix."""
-INSTALL = """In a task or feature worktree: fill the marked blocks from this release,
-add the core block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each.
-A task worktree of a repo new to the kit gains `epicycle.json`.
-`minimum_version` becomes this release where a block changes or the file has none.
-Refused at the workspace's root, where `epc sync` writes the harness.
-A repo's files: The consumer interface in
-https://github.com/astralarium/epicycle/blob/main/DEVELOPMENT.md."""
+It names each task in progress in the workspace."""
 DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses.
@@ -105,7 +96,7 @@ FEATURE_START = """Add the feature worktree `<branch>/<repo>`, other repos joini
 A local branch that start or take began in this workspace resumes.
 One checked out in its folder `<branch>/<repo>` becomes a feature there.
 Start refuses any other local branch, and a branch that origin alone holds, naming the ways on.
-A new branch is named `<type>/<slug>` with a commit type and starts at --base.
+A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 A branch without a feature issue takes --title, which opens one titled "`<branch>`: <title>"
 with the task `#<n>.1`, in each repo named.
 A rerun completes the issue; start refuses a branch whose issue has another title.
@@ -155,9 +146,7 @@ It refuses for each gate of epc pr ready that needs no PR, a base besides upstre
 an open PR of the branch, an upstream PR with the feature's files,
 commits of another feature that upstream's default branch lacks,
 a merged upstream PR, a commit of `send/<branch>` that is no send and that <branch> lacks,
-no message, the title of an earlier send
-and, in a repo holding epicycle.json, one that fails the commit-message check
-or lacks the `!` of a breaking commit.
+and a message that is missing, has the title of an earlier send or holds a Task: trailer.
 Where the issue holds the item for an earlier commit, the new one takes its place.
 Where upstream goes unread, ready adds no item and judges the one there by the copy last fetched.
 Where the issue holds the item and a gate fails, ready takes the item and the assignment away,
@@ -301,9 +290,7 @@ A draft holding another open PR's commits, or whose base is its branch, stays a 
 its issue's Needs attention gets `Ready once #<n> merges`,
 and epc autopilot marks the PR after the merge.
 Ready refuses
-for a draft in a repo holding epicycle.json, a title that with ` (#<n>)` is no commit header,
-there, a title without `!` where a commit of the feature is breaking,
-there, a title or description whose closing words stand ahead of an issue outside a Closes line,
+for a draft in a repo holding epicycle.json, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own merged PR,
 a base besides the default without an open PR,
 a failed check,
@@ -317,10 +304,8 @@ a head lacking the commit that a squash or a rebase made of a PR whose commits i
 a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item on its issue,
 a head holding files that check.pr passed on in no finish, resolved merge or epc feature check,
-a head commit that needs a newer epc,
-or with a marked block that differs from the running kit's,
-no feature review, for which a feature of one task takes its task's review:
-by two reviewers for a breaking commit and, in a draft, for a breaking title,
+a head commit whose `epicycle.json` is wrong or needs a newer epc,
+no feature review, for which a feature of one task takes its task's review,
 a last round with a defect not ruled refuted, documented, answered or confirmed,
 a finished task whose change differs from the one its last round or ruling was recorded on,
 and another commit, other than a clean base merge, that no feature review round read.
@@ -769,13 +754,6 @@ def parser() -> Root:
         help="clone the user's fork of each URL as origin and list the URL as upstream",
     )
     add_command(top, "sync", "Sync the workspace", SYNC, run=lambda a: epicycle.sync.sync())
-    add_command(
-        top,
-        "install",
-        "Install the epicycle workflow",
-        INSTALL,
-        run=lambda a: epicycle.install.install(Path.cwd()),
-    )
     command = add_command(
         top,
         "doctor",

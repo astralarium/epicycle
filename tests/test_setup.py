@@ -378,7 +378,7 @@ class WorkspaceTest(SetupTest):
         self.assertIn("`epc doctor`", self.step(self.ws))
 
     def test_a_failing_doctor_is_the_last_step(self) -> None:
-        (self.laid_out() / "main" / "consumer" / "CLAUDE.md").unlink()
+        self.edit_config(self.laid_out() / "main" / "consumer", extra=True)
         line = self.step(self.ws)
         self.assertTrue(line.startswith("agent: "), line)
         self.assertIn("`epc doctor`", line)
@@ -460,9 +460,7 @@ class AdoptionTest(SetupTest):
         checkout = self.ws / ".tasks" / FEATURE / f"app-{number}.1" / "app"
         self.command("feature", "start", FEATURE, "--title", "Adopt it", "--repo", "app")
         self.command("task", "start", task)
-        self.command("install", cwd=checkout)
-        config = json.loads((checkout / "epicycle.json").read_text())
-        config.update(check={"feature": "true"}, checkout={"setup": "true"})
+        config = {"check": {"feature": "true"}, "checkout": {"setup": "true"}}
         (checkout / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(checkout, "chore: adopt the epicycle workflow")
         # A push as the app's bot passes the insteadOf by.

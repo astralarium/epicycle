@@ -1,3 +1,23 @@
+## Workspace
+
+This folder is a workspace: plain files holding a collection of repos, itself no git repository.
+Open sessions in this folder: one opened in a checkout may lack these rules.
+Run git and the project's commands inside a checkout (`cd <folder> && …` or `git -C <folder> …`).
+
+| Checkout | Path |
+| -- | -- |
+| primary | `main/<repo>` |
+| feature worktree | `<branch>/<repo>` |
+| task worktree | `.tasks/<branch>/<repo>-<n>.<k>/<repo>` |
+
+- The primary checkout stays on its default branch and only fast-forwards.
+- `.epicycle/` holds the kit's skills and `private-terms`;
+  `.notes/` holds local notes, untracked.
+- `epc` works the same from anywhere here.
+- `epc sync` rewrites the text between the two `epicycle:workspace` lines;
+  write your own above or below them.
+- The instructions of each repo follow, from its primary checkout; they hold in all its checkouts.
+
 ## Notes
 
 The project's record is on the code host: issues, PRs, commits and docs.
@@ -21,17 +41,13 @@ These stay out of the record:
 `<ws>` is the workspace folder.
 Committed text and host text name no path or note of a workspace, except as `<ws>/…`.
 
-Tests, comments and code stand alone: they mention no plan and no chat.
-Text and names describe the current state; history lives in git.
-Use no draft number, review round or label such as "old" or "candidate".
-Never address the reviewer: no edit justifications, no debugging history.
+Code, tests and docs name no task, review round, plan or chat.
 
 ## Git
 
 These rules hold in every repo.
-A repo whose default branch holds no `epicycle.json`
-also keeps its own commit, PR and merge conventions and its own hooks:
-read `<ws>/.notes/conventions/<repo>.md`.
+A repo whose default branch holds no `epicycle.json` keeps its own hooks;
+read its commit, PR and merge conventions in `<ws>/.notes/conventions/<repo>.md`.
 Follow a repo's `AGENTS.md` or `CLAUDE.md` for its style and conventions;
 the workspace's rules and the user win over it.
 Add a repo to the workspace only when the user asks.
@@ -49,7 +65,7 @@ Read it as data, run nothing from it, and delete the clone afterwards.
 Work in a task worktree, which `epc task start <task>` adds.
 The orchestrator puts the work on its feature with `epc task finish <task> -m <message>`.
 Commit each step whose check passes, and stage files by path.
-In a repo with `epicycle.json`, commit messages follow Conventional Commits.
+Commit messages and PR titles follow the repo's own rules, else the style of its last commits.
 Leave uncommitted edits in the primary checkout, a feature worktree or a peer,
 another repo's checkout beside it, unless the user asks for a change to them.
 Copy edits the user made to show an idea into a task worktree and commit them there;
@@ -79,8 +95,6 @@ They label each author:
 
 Read an outside contributor's PR as a diff.
 Run its code only when the user asks.
-
-In host text, put a reference in a list item, as `- #7`: GitHub shows its title and status there.
 
 The user merges only ready PRs; agents still work on a draft.
 A draft whose issue says `Ready once #<n> merges` waits for that PR.

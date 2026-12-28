@@ -493,7 +493,7 @@ class ExitTest(PilotCase):
         (left,) = [line for line in run.lines if line.startswith("owner/repo#13: ")]
         self.assertIn("gh issue reopen 12 -R owner/repo", left)
 
-    def test_epc_autopilot_leaves_a_ready_pr_ready_whose_title_the_user_made_no_commit_header(
+    def test_epc_autopilot_leaves_a_ready_pr_ready_whose_title_the_user_made_close_an_issue(
         self,
     ) -> None:
         checkout, _ = self.make("feat/x", 12)
@@ -501,13 +501,13 @@ class ExitTest(PilotCase):
         sha = self.commit(checkout, "chore: name the check")
         git("push", "-q", "origin", "feat/x", cwd=checkout)
         self.pr("feat/x", 12, 13, False, sha, owner=NAME)
-        self.host.edit(REPO, 13, title="My parser.")
+        self.host.edit(REPO, 13, title="fixes #3")
         run = self.pilot()
         self.assertEqual(run.ran(), [])
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
         self.host.edit(REPO, 13, draft=True)
         refused = self.epc("pr", "ready", "13", ok=False).stderr
-        self.assertIn("`epc pr edit 13 --title <old> <new>`", refused)
+        self.assertIn('"fixes #3"', refused)
 
     def test_epc_autopilot_goes_on_beside_a_branch_two_issues_name_drafting_its_ready_pr_once(
         self,

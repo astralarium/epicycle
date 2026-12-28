@@ -7,11 +7,11 @@ import itertools
 import json
 import re
 import shlex
+import subprocess
 import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -19,8 +19,6 @@ from typing import NamedTuple
 from typing import TextIO
 
 from . import body
-from . import check
-from . import commit_message
 from . import config
 from . import epic
 from . import fields
@@ -1030,7 +1028,6 @@ def recorded(
             if rounds
             else {
                 "size": next(size for size in SIZES if size in {size for size, _ in outputs}),
-                "reviewers": len(outputs),
             }
         ),
         "findings": [
@@ -1638,27 +1635,12 @@ def task_gate(ws: layout.Workspace, gated: Review, task: layout.Task) -> Review:
     return replace(gated, key=task.name, task=task, fix=fix)
 
 
-def feature_due(
-    ws: layout.Workspace, gated: Review, pull: provider.Details, primary: Path
-) -> str | None:
+def feature_due(ws: layout.Workspace, gated: Review, pull: provider.Details) -> str | None:
     """Why pull's feature, whose review gated holds no round, needs one;
-    None for a feature of one task, whose review counts for it.
-    Only a draft needs a second reviewer for its title, which the user may edit once it is ready."""
-    issue = gated.holder
-    lines = tracking.task_lines(body.lines_of(issue.body)[0], repo_of(ws, pull.repo))
+    None for a feature of one task, whose review counts for it."""
+    lines = tracking.task_lines(body.lines_of(gated.holder.body)[0], repo_of(ws, pull.repo))
     left = [task for task, (_, line) in lines.items() if line.rank != fields.CANCELLED]
-    if len(left) != 1:
-        return "no feature review round"
-    rounds = held_record(task_gate(ws, gated, left[0])).rounds
-    if not rounds:
-        return None  # finished_task names the review the task lacks.
-    found = breaking_commits(issue, ws, pull, primary)
-    titled = commit_message.LOOSE_HEADER.fullmatch(pull.title.removeprefix(provider.DRAFT_PREFIX))
-    if pull.state == "draft" and titled and titled["breaking"]:
-        found.append(f"title `{pull.title}`")
-    if found and rounds[0].get("reviewers", 1) < 2:
-        return f"no feature review round, and one reviewer read the breaking {', '.join(found)}"
-    return None
+    return None if len(left) == 1 else "no feature review round"
 
 
 def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
@@ -1668,58 +1650,29 @@ def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
     return bool(pull.sha) and read_git("cat-file", "-e", held, cwd=primary) is not None
 
 
-def block_gate(primary: Path, pull: provider.Details) -> list[str]:
-    """Each marked block of pull's head commit, read in primary, that differs from the kit,
-    with its fix.
-    The kit is the running one; in the kit's own repo, the head's blocks/.
-    check.verification compares them.
-    A head that needs a newer epc is one line, its blocks uncompared;
-    a head without epicycle.json has none."""
-    if not head_uses_kit(primary, pull):
-        return []
+def head_config(primary: Path, pull: provider.Details) -> dict[str, Any] | None:
+    """The fields of the epicycle.json that pull's head commit holds; None without one,
+    and for a head primary lacks, which ready_gates names.
+    A link leads to the file of the same commit, as it does in a checkout."""
+    if not pull.sha:
+        return None
+    run = subprocess.run(
+        ["git", "cat-file", "--batch", "--follow-symlinks"],
+        cwd=primary,
+        env=config.project_env(),
+        input=f"{pull.sha}:{layout.CONFIG}\n".encode(),
+        capture_output=True,
+    )
+    found, _, text = run.stdout.partition(b"\n")
+    return None if found.endswith(b" missing") else config.as_object(config.parse(text))
+
+
+def config_gate(primary: Path, pull: provider.Details) -> list[str]:
     try:
-        refused, own = check.commit_kit(primary, pull.sha)
-        if refused:
-            return [f"{layout.CONFIG} of the head {short(pull.sha)}: {refused}"]
-        kit = (lambda: check.commit_blocks(primary, pull.sha)) if own else check.KIT
-        fix = partial(check.block_fix, primary, of=pull.head, own=own)
-        problems = check.verification(primary, kit, pull.sha, fix)
+        found = [f"{layout.CONFIG}: {p}" for p in config.problems(head_config(primary, pull) or {})]
     except config.ConfigError as error:
-        return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
-    return [f"the head {short(pull.sha)} holds {problem}" for problem in problems]
-
-
-def breaking_commits(
-    issue: provider.Details, ws: layout.Workspace, pull: provider.Details, primary: Path
-) -> list[str]:
-    """Each breaking commit of pull's head whose Task: trailer names a task of its feature issue,
-    as its short hash and header.
-    The head's commits past its base are those tracking.task_commits reads."""
-    if not pull.sha or not has_commit(primary, pull.sha):
-        return []
-    repo = repo_of(ws, pull.repo)
-    base = worktree.base_of(primary, pull.repo, pull.base)[1]
-    named = []
-    for task, commit, _ in tracking.task_commits(ws, repo, base, pull.head, pull.sha):
-        if task.number == issue.number:
-            named.append(commit)
-    found = []
-    for commit in dict.fromkeys(named):
-        header = git("log", "-1", "--no-show-signature", "--format=%s", commit, cwd=primary).strip()
-        if commit_message.marks_breaking(header):
-            found.append(f"{short(commit)} `{header}`")
-    return found
-
-
-def marked(title: str) -> str:
-    """The words of `epc pr edit --title` that put `!` ahead of title's colon;
-    <old> <new> for a title outside the commit header's form."""
-    title = title.removeprefix(provider.DRAFT_PREFIX)
-    found = commit_message.LOOSE_HEADER.fullmatch(title)
-    if not found:
-        return "<old> <new>"
-    at = found.start("summary") - len(": ")
-    return shlex.join([title, f"{title[:at]}!{title[at:]}"])
+        found = [str(error)]
+    return [f"the head {short(pull.sha)}: {problem}" for problem in found]
 
 
 def closing_words(text: str) -> list[str]:
@@ -1731,23 +1684,18 @@ def closing_words(text: str) -> list[str]:
 def message_gates(
     ws: layout.Workspace,
     pull: provider.Details,
-    issue: provider.Details | None,
     primary: Path,
     item: str,
 ) -> list[str]:
-    """Why pull's title, with ` (#<n>)`, is no commit header,
-    its title or description closes an issue by words outside a Closes line,
-    or its title lacks the `!` of a breaking commit; each names the edit.
-    None for a head without epicycle.json, whose repo's titles are its own."""
+    """Why pull's title or description closes an issue by words outside a Closes line;
+    each names the edit.
+    None for a head without epicycle.json: such a repo keeps its own PR conventions,
+    which may close issues by these words."""
     if not head_uses_kit(primary, pull):
         return []
-    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
-    edit = f"run `epc pr edit {item} --title"
-    title = f"{edit} <old> <new>`"
+    title = f"run `epc pr edit {item} --title <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
     out = []
-    if errors := commit_message.check(header):
-        out.append(style.escaped(f"the title `{header}`: {', '.join(errors)}: {title}"))
     held_lines = body.lines_of(pull.body)[0]
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
@@ -1760,11 +1708,6 @@ def message_gates(
             out.append(
                 f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
             )
-    found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if found and not commit_message.marks_breaking(header):
-        out.append(
-            f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
-        )
     return out
 
 
@@ -1777,7 +1720,7 @@ def ready_gates(
     """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
     The gates read epc's records and pull's head commit:
-    marked blocks as the kit holds them (block_gate);
+    an epicycle.json without problems;
     a draft's title and description (message_gates),
     which the user may edit once it is ready;
     check.pr passed on the head's files;
@@ -1793,9 +1736,9 @@ def ready_gates(
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = block_gate(primary, pull)
+    held = config_gate(primary, pull)
     if pull.kind == "pr" and pull.state == "draft":
-        held += message_gates(ws, pull, issue, primary, item)
+        held += message_gates(ws, pull, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_commit(primary, pull.sha)
@@ -1860,7 +1803,7 @@ def ready_gates(
     gated = Review(session, issue, "feature", issue.reference, comments=comments)
     try:
         rounds = held_record(gated).rounds
-        due = None if rounds else feature_due(ws, gated, pull, primary)
+        due = None if rounds else feature_due(ws, gated, pull)
     except Failure as error:
         return [*held, str(error)]
     item = items.fix_item(issue, cwd)

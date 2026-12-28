@@ -14,7 +14,6 @@ from collections.abc import Collection
 from collections.abc import Container
 from collections.abc import Iterable
 from collections.abc import Iterator
-from functools import partial
 from pathlib import Path
 
 from . import agent
@@ -644,23 +643,6 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     return failed
 
 
-def block_failures(primaries: Iterable[Path]) -> list[str]:
-    from . import check
-
-    failed = []
-    for primary in primaries:
-        if not (primary / layout.CONFIG).is_file():
-            continue
-        kit = primary if launcher.is_kit(primary) else launcher.KIT
-        try:
-            problems = check.verification(primary, kit, fix=partial(check.block_fix, primary))
-        except config.ConfigError as error:
-            failed.append(f"the marked blocks of {primary} went unread: {error}")
-            continue
-        failed += [f"{primary}/{problem}" for problem in problems]
-    return failed
-
-
 def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     listed, failed = ws.repos[repo]["remotes"], []
     held = {
@@ -1045,7 +1027,6 @@ def sync(cwd: str | Path | None = None) -> int:
     primaries = {repo: primary for repo, primary in primaries.items() if repo not in newer}
     entries = {repo: entry for repo, entry in ws.repos.items() if repo not in newer}
     whole, ws = ws, layout.Workspace(ws.root, entries, ws.version)
-    failed += block_failures(primaries.values())
     listed, folders = todo.listed, todo.folders
     features = {
         folder: task_names(ws, folder, listed) for folder, why in folders.items() if why is None

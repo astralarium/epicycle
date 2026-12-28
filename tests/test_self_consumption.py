@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -13,23 +12,16 @@ import unittest
 from pathlib import Path
 
 from test_epicycle import ENV
-from test_epicycle import FIXTURES
 from test_epicycle import ROOT
 from test_epicycle import commit
 from test_epicycle import git
-from test_epicycle import merge_update
-from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import update_worktree
-from test_epicycle import with_block
 from test_epicycle import workspace
 from test_epicycle import write_harness
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
-VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
 def kit_files() -> list[str]:
@@ -54,30 +46,18 @@ def copy_kit(target: Path) -> None:
     commit(target, "feat: kit")
 
 
-def changed(text: str, heading: str = "") -> str:
-    """The file content with its first level-2 heading opening with heading changed."""
-    return re.sub(rf"(?m)^## (?={heading})", "## Changed ", text, count=1)
-
-
-def line_of(path: Path, block: str) -> str:
-    lines = path.read_text().splitlines()
-    return str(lines.index(f"<!-- epicycle:{block} -->") + 1)
-
-
-# setUpModule's folder, the folder in it holding the epc on PATH, and the epc of a release.
+# setUpModule's folder, and the folder in it holding the epc on PATH.
 TMP: Path
 BIN: Path
-RELEASE: Path
 
 
 def setUpModule() -> None:
-    global TMP, BIN, RELEASE
+    global TMP, BIN
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-self.")).resolve()
     BIN = TMP / "bin"
     BIN.mkdir()
     (BIN / "epc").write_text(f'#!/bin/sh\nexec {sys.executable} -B -c "{LAUNCHER}" "$@"\n')
     (BIN / "epc").chmod(0o755)
-    RELEASE = release_epc(TMP, "v0.1.0", ROOT)
 
 
 def tearDownModule() -> None:
@@ -159,47 +139,7 @@ class SelfConsumptionTest(unittest.TestCase):
                 self.assert_ok(self.epc(*command, source, cwd=ws if name == "added" else self.dir))
                 self.assertIn(name, json.loads((ws / "epicycle.json").read_text())["repos"])
 
-    def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self) -> None:
-        core = self.kit / "blocks" / "core.md"
-        core.write_text(changed(core.read_text()))
-        result = self.epc("doctor")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("AGENTS.md", result.stderr)
-        self.assertIn("block core differs from the kit's working tree", result.stderr)
-
-    def test_the_kits_check_names_each_marked_block_that_differs_from_its_working_trees_blocks_and_a_commit_in_the_kits_checkout_runs_check_commit_alone(
-        self,
-    ) -> None:
-        for name in ("core", "verify"):
-            block = self.kit / "blocks" / f"{name}.md"
-            block.write_text(changed(block.read_text()))
-        config = json.loads((self.kit / "epicycle.json").read_text())
-        config["check"] = {"commit": 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'}
-        (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-        run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
-        self.stub_suite()
-        # The lint would download its Python grammar into the copied kit.
-        env = dict(ENV, KIT_LINT="skip")
-        check = run(self.kit / "check", cwd=self.kit, env=env, check=False)
-        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
-        self.assertEqual(self.steps_run(), [])
-        self.assertEqual(check.stderr.splitlines()[-1], "check failed: marked blocks")
-        problems = [line for line in check.stderr.splitlines() if line.startswith("verification: ")]
-        named = [
-            f"verification: {rel}:{line_of(self.kit / rel, name)}: block {name} differs from the kit's "
-            "blocks/ at word "
-            for rel, name in (("AGENTS.md", "core"), (VERIFY_SKILL, "verify"))
-        ]
-        self.assertEqual(len(problems), len(named), check.stderr)
-        for problem, start, name in zip(problems, named, ("core", "verify")):
-            self.assertTrue(problem.startswith(start), problem)
-            self.assertIn(f"blocks/{name}.md", problem)
-        commit = self.commit("feat(blocks): reword the core block")
-        self.assertEqual(commit.returncode, 0, commit.stderr)
-        self.assertNotIn("pre-commit:", commit.stderr)
-        self.assertEqual((self.kit / ".git" / "check.log").read_text(), f"{self.kit.resolve()}\n")
-
-    def test_a_commit_of_one_markdown_file_under_the_kits_own_check_runs_the_verification_and_the_lint_and_no_test_module(
+    def test_a_commit_of_one_markdown_file_under_the_kits_own_check_runs_the_lint_and_no_test_module(
         self,
     ) -> None:
         config = json.loads((self.kit / "epicycle.json").read_text())
@@ -209,17 +149,8 @@ class SelfConsumptionTest(unittest.TestCase):
         self.stub_suite()
         lint = self.kit / "tests" / "lint"
         lint.write_text(f"#!/bin/sh\necho lint \"$@\" >> '{self.dir}/steps'\n")
-        # A changed block: the verification has a problem to report.
-        agents = self.kit / "AGENTS.md"
-        text = agents.read_text()
-        agents.write_text(changed(text, "Notes"))
-        git("add", "AGENTS.md", cwd=self.kit)
-        result = self.commit("docs: change a heading")
-        self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertIn("verification: AGENTS.md:", result.stderr)
-        self.assertIn("check failed: marked blocks", result.stderr)
-        self.assertEqual(self.steps_run(), [])
-        agents.write_text(f"{text}\nA line outside the blocks.\n")
+        with open(self.kit / "AGENTS.md", "a") as agents:
+            agents.write("\nA line more.\n")
         git("add", "AGENTS.md", cwd=self.kit)
         self.assert_ok(self.commit("docs: add a line"))
         self.assertEqual(self.steps_run(), ["AGENTS.md", "lint"])
@@ -240,21 +171,6 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("needs the build tools in this Python", result.stdout)
         self.assertIn("build, setuptools>=77, setuptools-scm>=8", result.stdout)
-
-    def test_epc_install_refuses_in_the_kit_and_changes_nothing(self) -> None:
-        result = self.epc("install")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("this checkout is the kit", result.stderr)
-        self.assertEqual(git("status", "--porcelain", cwd=self.kit), "")
-
-    def test_epc_doctor_reports_a_broken_verify_skill_link_in_the_kit(self) -> None:
-        os.rename(self.kit / "docs" / "skills" / "verify", self.kit / "docs" / "skills" / "checks")
-        result = self.epc("doctor")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(
-            "link .claude/skills/verify is broken; it points at ../../docs/skills/verify",
-            result.stderr,
-        )
 
     def behind_origin(
         self, path: str, old: str, new: str, repos: dict[str, str] | None = None
@@ -358,141 +274,6 @@ class SelfConsumptionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by epc guard", result.stderr)
-
-    def consumer(self, verify: bool = True) -> Path:
-        consumer = workspace(self.dir / "consumer-ws", "consumer")
-        shutil.copytree(FIXTURES / "core-block" / "titled", consumer, dirs_exist_ok=True)
-        if verify:
-            skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
-            skill.parent.mkdir(parents=True)
-            skill.write_text(
-                "# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n\n## Ladder\n"
-            )
-            (consumer / ".claude" / "skills").mkdir(parents=True)
-            os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
-        (consumer / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
-        commit(consumer, "chore: start")
-        self.assert_ok(self.released_epc(update_worktree(consumer), "install"))
-        merge_update(consumer)
-        write_harness(consumer.parent.parent, RELEASE, self.env)
-        return consumer
-
-    def released_epc(self, consumer: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        return run(RELEASE, *args, cwd=consumer, env=self.env, check=False)
-
-    def installed_epc(self, consumer: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        return run("epc", *args, cwd=consumer, env=self.env, check=False)
-
-    def test_a_repo_in_a_workspace_that_runs_main_is_compared_with_the_kit_primarys_blocks_and_refused_an_install(
-        self,
-    ) -> None:
-        ws = self.dir / "both"
-        (ws / "main").mkdir(parents=True)
-        repos = {
-            name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
-            for name in ("kit", "app")
-        }
-        (ws / "epicycle.json").write_text(
-            json.dumps({"repos": repos, "version": "main"}, indent=2) + "\n"
-        )
-        kit, app = ws / "main" / "kit", ws / "main" / "app"
-        for repo in (kit, app):
-            run("git", "init", "-q", "-b", "main", repo, cwd=ws)
-            hooks.write_entries(repo)
-        copy_kit(kit)
-        shutil.copytree(FIXTURES / "core-block" / "titled", app, dirs_exist_ok=True)
-        (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
-        for rel in ("blocks/core.md", "AGENTS.md"):
-            (kit / rel).write_text(changed((kit / rel).read_text(), "Notes"))
-        agents = app / "AGENTS.md"
-        core = f"\n{(kit / 'blocks/core.md').read_text()}\n"
-        agents.write_text(with_block(agents.read_text(), "core", core))
-        (app / "CLAUDE.md").write_text("@AGENTS.md\n")
-        run("git", "add", "-A", cwd=app)
-        self.assert_ok(
-            run("git", "commit", "-qm", "chore: take epicycle", cwd=app, env=self.env, check=False)
-        )
-        write_harness(ws, kit / "bin" / "epc", self.env)
-        doctor = self.installed_epc(app, "doctor")
-        self.assert_ok(doctor)
-        self.assertIn("epc doctor: ok: the kit's working tree", doctor.stdout)
-        refused = self.installed_epc(update_worktree(app), "install")
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("run `epc install` with a release", refused.stderr)
-
-    def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self) -> None:
-        consumer = self.consumer(verify=False)
-        self.assertFalse((consumer / ".claude" / "skills" / "verify").exists())
-        self.assert_ok(self.released_epc(consumer, "doctor"))
-
-    def test_a_consumer_of_the_kits_release_passes_doctor_until_its_verify_skill_breaks(
-        self,
-    ) -> None:
-        consumer = self.consumer()
-        skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
-        written = skill.read_text()
-        with self.subTest("the installed release passes doctor"):
-            self.assert_ok(self.released_epc(consumer, "doctor"))
-            self.assertEqual(
-                sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"]
-            )
-            self.assertTrue(skill.is_file())
-
-        with self.subTest("a block differing from the kit's is named"):
-            skill.write_text(
-                written.replace(
-                    "<!-- epicycle:verify -->\n", "<!-- epicycle:verify -->\nA stale line.\n", 1
-                )
-            )
-            stale = self.released_epc(consumer, "doctor")
-            self.assertEqual(stale.returncode, 1)
-            self.assertIn("block verify differs from kit v0.1.0", stale.stderr)
-
-        with self.subTest("a skill without the block is named"):
-            skill.write_text("# Verify\n\n## Ladder\n")
-            unmarked = self.released_epc(consumer, "doctor")
-            self.assertEqual(unmarked.returncode, 1)
-            self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
-
-        skill.write_text(written)
-        os.rename(consumer / "docs" / "skills" / "verify", consumer / "docs" / "skills" / "checks")
-        with self.subTest("a link to a missing folder is named"):
-            folder = self.released_epc(consumer, "doctor")
-            self.assertEqual(folder.returncode, 1)
-            self.assertIn(
-                "link .claude/skills/verify is broken; it points at ../../docs/skills/verify",
-                folder.stderr,
-            )
-
-        with self.subTest("a link to a missing file is named"):
-            link = consumer / ".claude" / "skills" / "verify"
-            link.unlink()
-            link.mkdir()
-            os.symlink("../../../docs/skills/verify/SKILL.md", link / "SKILL.md")
-            file = self.released_epc(consumer, "doctor")
-            self.assertEqual(file.returncode, 1)
-            self.assertIn("link .claude/skills/verify/SKILL.md is broken", file.stderr)
-
-    def test_doctor_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self) -> None:
-        consumer = self.consumer(verify=False)
-        (consumer / ".gitignore").write_text(".claude/skills/verify/\n")
-        skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
-        skill.parent.mkdir(parents=True)
-        verify = (self.kit / "blocks" / "verify.md").read_text()
-        skill.write_text(
-            f"# Verify\n\n<!-- epicycle:verify -->\n{verify}<!-- epicycle:verify -->\n"
-        )
-        write_harness(consumer.parent.parent, RELEASE, self.env)
-        self.assert_ok(self.released_epc(consumer, "doctor"))
-
-        skill.write_text(
-            f"# Verify\n\n<!-- epicycle:verify -->\n{verify}A stale line.\n<!-- epicycle:verify -->\n"
-        )
-        stale = self.released_epc(consumer, "doctor")
-        self.assertEqual(stale.returncode, 1)
-        self.assertIn(
-            ".claude/skills/verify/SKILL.md:3: block verify differs from kit v0.1.0", stale.stderr
-        )
 
 
 if __name__ == "__main__":

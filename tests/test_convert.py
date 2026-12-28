@@ -271,13 +271,21 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(git("config", "--local", "fixture.key", cwd=main), "kept")
 
+    def test_epc_convert_runs_the_setups_where_the_folders_agents_md_is_refused(self) -> None:
+        folder = self.outside / "proj"
+        folder.mkdir()
+        self.checkout(self.configured(), folder / "app")
+        (folder / "AGENTS.md").symlink_to("app/README.md")
+        self.assertIn("the harness: the workspace's AGENTS.md ", self.refused(cwd=folder))
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
+
     def test_epc_convert_names_what_of_the_repos_own_agent_setup_stays_in_its_checkout(
         self,
     ) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
         out = self.convert(cwd=app).stdout
         self.assertIn(
-            "epc: by hand: each repo's own agent settings (.mcp.json, a CLAUDE.md beside an AGENTS.md, and .claude/ but its skills and agents) load only in sessions opened "
+            "epc: by hand: each repo's own agent settings (.mcp.json and .claude/ but its skills and agents) load only in sessions opened "
             f"in that repo; move what the workspace needs to {app}\n",
             out,
         )

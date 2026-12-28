@@ -216,7 +216,7 @@ def finish(root: str | Path, repos: Collection[str]) -> int:
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
     makes origin gh's default repo in each present primary,
     and runs the setup of those in repos;
-    a failing setup raises Failure once every setup has run."""
+    what failed raises Failure once every setup has run."""
     workspace = config.load_workspace(Path(root).resolve())
     if config.read_object(workspace.root).get(config.USER.name) is None:
         print(f"epc: {config.no_user(workspace.root)}")
@@ -226,7 +226,10 @@ def finish(root: str | Path, repos: Collection[str]) -> int:
         if (layout.path(workspace, repo) / ".git").exists()
     }
     failed = write_hooks(workspace)
-    harness.write(workspace.root)
+    try:
+        harness.write(workspace.root)
+    except (config.ConfigError, layout.LayoutError) as error:
+        failed.append(f"the harness: {error}")
     for repo, primary in primaries.items():
         try:
             if repo in repos:

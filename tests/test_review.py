@@ -11,10 +11,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from typing import cast
 from unittest import mock
 
+from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import NAME
 from hoststub import land
@@ -29,6 +31,7 @@ from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
+from epicycle import launcher  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
@@ -2538,13 +2541,10 @@ class ReadyCase(ReviewCase):
         git("gc", "-q", "--prune=now", cwd=self.primary)
         self.assertFalse(all(has_commit(self.primary, sha) for sha in read))
 
-    def finish_reviewed_task(self, k: int | str, message: str = "", reviewers: int = 1) -> None:
+    def finish_reviewed_task(self, k: int | str) -> None:
         self.task(k, number=12)
-        outputs = [
-            arg for at in range(reviewers) for arg in ("--md", self.file(f"task-{k}-{at}", CLEAN))
-        ]
-        self.epc("review", "record", f"repo#12.{k}", *outputs)
-        self.epc("task", "finish", f"repo#12.{k}", "-m", message or f"feat: task {k}")
+        self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", CLEAN))
+        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
 
 
 class FixViewTest(ReadyCase):
@@ -2674,44 +2674,6 @@ class OneTaskTest(ReadyCase):
         self.checked()
         self.assertIn(later[:12], self.ready_refused())
 
-    def finish_breaking(self, reviewers: int, marked: bool = True) -> None:
-        message = "feat!: drop the field" if marked else "feat: drop the field"
-        self.finish_reviewed_task("2", message, reviewers)
-        self.host.edit(REPO, 13, title="feat!: a feature")
-        self.checked()
-
-    def test_a_breaking_one_task_feature_one_reviewer_read_is_refused_until_a_feature_round(
-        self,
-    ) -> None:
-        self.finish_breaking(reviewers=1)
-        refused = self.ready_refused()
-        self.assertIn(self.head("feat/x")[:12], refused)
-        self.assertIn("run `epc review record 12 ", refused)
-        self.round()
-        self.ready()
-
-    def test_a_one_task_feature_whose_title_alone_marks_a_breaking_change_takes_two_reviewers(
-        self,
-    ) -> None:
-        self.finish_breaking(reviewers=1, marked=False)
-        self.assertIn("run `epc review record 12 ", self.ready_refused())
-        self.host.edit(REPO, 13, draft=False)
-        self.ready()
-        self.host.edit(REPO, 13, draft=True)
-        self.round()
-        self.ready()
-
-    def test_a_breaking_one_task_feature_counts_the_reviewers_of_its_first_round(self) -> None:
-        checkout = self.task("2", number=12)
-        outputs = [arg for name in "ab" for arg in ("--md", self.file(name, CLEAN))]
-        self.epc("review", "record", "repo#12.2", *outputs)
-        self.commit(checkout, "fix: x", name="fix.txt")
-        self.epc("review", "record", "repo#12.2", "--md", self.file("c", CLEAN))
-        self.epc("task", "finish", "repo#12.2", "-m", "feat!: x")
-        self.host.edit(REPO, 13, title="feat!: a feature")
-        self.checked()
-        self.ready()
-
 
 class ReadyChecksTest(ReadyCase):
     def setUp(self) -> None:
@@ -2755,6 +2717,65 @@ class ReadyChecksTest(ReadyCase):
                 for comment in named[key]:
                     self.assertIn(f"1 round recorded in comment {comment}\n", out)
                 self.assertEqual(out.count("round 1 ("), 2, out)
+
+    def head_config(self, text: str, encoding: str = "utf-8") -> str:
+        """The commit of an epicycle.json holding text, made without its checks."""
+        checkout = self.ws / "feat/x" / "repo"
+        (checkout / "epicycle.json").write_text(text, encoding=encoding)
+        git("add", "epicycle.json", cwd=checkout)
+        git(*HOOKLESS, "commit", "-q", "-m", "chore: change the config", cwd=checkout)
+        return self.head("feat/x")
+
+    def test_the_epicycle_json_of_a_head_is_judged_by_the_release_that_reads_it(self) -> None:
+        self.assertEqual(self.gate(self.head("feat/x")), [])
+        for text, named in (
+            ('{"check": "true"}', None),
+            ('{"minimum_version": "v0.9.0"}', None),
+            ('{"minimum_version": "v0.10.0", "gates": "true"}', "v0.10.0"),
+            ('{"gates": "true"}', "'gates'"),
+            ("{", "not valid JSON"),
+            ("[]", "JSON object"),
+        ):
+            with self.subTest(text):
+                sha = self.head_config(text)
+                found = self.gate(sha)
+                self.assertEqual(len(found), 1 if named else 0, found)
+                for line in found:
+                    for word in (sha[:12], "epicycle.json", str(named)):
+                        self.assertIn(word, line)
+
+    def test_the_epicycle_json_of_a_head_is_read_through_a_link_and_refused_in_another_encoding(
+        self,
+    ) -> None:
+        with self.subTest("not UTF-8"):
+            found = self.gate(self.head_config('{"check": "é"}', encoding="latin-1"))
+            self.assertEqual(len(found), 1)
+            self.assertIn("not valid JSON", found[0])
+        with self.subTest("a link"):
+            checkout = self.ws / "feat/x" / "repo"
+            (checkout / "real.json").write_text('{"gates": "true"}')
+            (checkout / "epicycle.json").unlink()
+            (checkout / "epicycle.json").symlink_to("real.json")
+            git("add", "epicycle.json", "real.json", cwd=checkout)
+            git(*HOOKLESS, "commit", "-q", "-m", "chore: link the config", cwd=checkout)
+            found = self.gate(self.head("feat/x"))
+            self.assertEqual(len(found), 1)
+            self.assertIn("'gates'", found[0])
+
+    def gate(self, sha: str) -> list[str]:
+        """The problems that the epc v0.9.0 finds in the epicycle.json of the head sha."""
+        pull = cast(provider.Details, SimpleNamespace(sha=sha))
+        with mock.patch.object(launcher, "own_release", return_value="v0.9.0"):
+            return review.config_gate(self.primary, pull)
+
+    def test_epc_pr_ready_reads_the_epicycle_json_of_the_head_not_that_of_the_worktree(
+        self,
+    ) -> None:
+        sha = self.head_config('{"gates": "true"}')
+        self.host.pulls[REPO][13]["head"]["sha"] = sha
+        self.host.commit(REPO, sha, "2026-01-01T00:00:00Z")
+        (self.ws / "feat/x" / "repo" / "epicycle.json").write_text('{"check": "true"}')
+        self.assertRegex(self.ready_refused(), rf"{sha[:12]}: epicycle\.json: .*'gates'")
 
     def test_epc_pr_ready_refuses_a_commit_made_between_the_feature_review_and_its_record(
         self,

@@ -2837,19 +2837,6 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pulls[REPO][number].update(held)
         self.host.issues[REPO][number].update(held)
 
-    def test_epc_pr_ready_refuses_a_title_past_72_characters_with_the_pr_number_staying_a_draft(
-        self,
-    ) -> None:
-        self.own_check()
-        self.titled("feat: " + "a" * 61)
-        self.round()
-        self.checked()
-        self.host.writes.clear()
-        refused = self.ready_refused()
-        for part in ("73 characters", "`epc pr edit 13 --title <old> <new>`"):
-            self.assertIn(part, refused)
-        self.assertEqual(self.host.writes, [])
-
     def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
         self.own_check()
         self.titled(
@@ -2882,66 +2869,29 @@ class ReadyRecordsTest(ReviewCase):
                 self.ready()
                 self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def breaking(self, task: str) -> str:
-        """Commits a breaking change of task on the feature; returns its short hash."""
-        message = f"feat!: change of {task}\n\nTask: {task}"
-        return self.commit(self.feature, message, name=f"{task}.txt")[:12]
-
-    def test_epc_pr_ready_refuses_a_title_without_the_mark_of_a_breaking_commit_of_the_feature_naming_the_marked_title_and_passes_that_title(
-        self,
-    ) -> None:
+    def test_epc_pr_ready_takes_a_title_of_any_style(self) -> None:
         self.own_check()
-        self.titled("feat: child")
-        parent = self.breaking("#7.1")
-        own = self.breaking("#12.2")
-        self.round()
-        self.checked()
-        refused = self.ready_refused()
-        for part in (f"{own} `feat!: change of #12.2`", "--title 'feat: child' 'feat!: child'`"):
-            self.assertIn(part, refused)
-        self.assertNotIn(parent, refused)
-        self.titled("feat!: child")
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_asks_no_second_mark_of_a_marked_title_that_fails_the_header_form(
-        self,
-    ) -> None:
-        self.own_check()
-        self.titled("feat(a b)!: child")
-        own = self.breaking("#12.2")
-        self.round()
-        self.checked()
-        refused = self.ready_refused()
-        self.assertNotIn(own, refused)
-        self.assertNotIn("!!", refused)
-
-    def test_epc_pr_ready_passes_a_title_without_the_mark_where_a_parents_commit_alone_is_breaking(
-        self,
-    ) -> None:
-        self.own_check()
-        self.titled("feat: child")
-        self.breaking("#7.1")
+        self.titled("Improve the parser. " + "a" * 60)
         self.round()
         self.checked()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_takes_any_title_in_a_repo_without_epicycle_json(
-        self,
-    ) -> None:
-        self.titled("Improve the parser.")
+    def test_epc_pr_ready_takes_closing_words_in_a_repo_without_epicycle_json(self) -> None:
+        self.titled("fixes #3")
         self.round()
         self.checked()
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_reads_the_title_by_the_heads_epicycle_json_not_the_primarys(self) -> None:
-        self.titled("Improve the parser.")
+    def test_epc_pr_ready_reads_closing_words_by_the_heads_epicycle_json_not_the_primarys(
+        self,
+    ) -> None:
+        self.titled("fixes #3")
         self.own_check()
         self.round()
         self.checked()
-        self.assertIn("`epc pr edit 13 --title <old> <new>`", self.ready_refused())
+        self.assertIn('"fixes #3"', self.ready_refused())
 
     def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
         self.own_check()
@@ -3355,6 +3305,31 @@ class ReadyRecordsTest(ReviewCase):
         self.assertIn(
             "stays as it is: no feature review round: run `epc review record", self.ready_refused()
         )
+
+    def retitled_check(self, later: str = "feat/x") -> None:
+        """A title check that failed on feat/x, then passed in a later run of its workflow
+        on the branch later."""
+        self.round()
+        head = self.checked()
+        for suite, conclusion, branch in ((1, "failure", "feat/x"), (2, "success", later)):
+            self.host.check_run(REPO, head, "title", conclusion=conclusion, suite=suite)
+            self.host.workflow_run(REPO, head, suite, 7, suite, "pull_request", branch)
+
+    def test_epc_pr_ready_passes_a_check_that_a_later_run_of_its_workflow_passed(self) -> None:
+        self.retitled_check()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_counts_a_failed_check_that_another_branch_of_the_head_passed(
+        self,
+    ) -> None:
+        self.retitled_check(later="release/2.x")
+        self.assertIn("checks failed: title failure;", self.ready_refused())
+
+    def test_epc_pr_ready_counts_every_run_where_the_workflow_runs_go_unread(self) -> None:
+        self.retitled_check()
+        self.host.deny(f"/repos/{REPO}/actions/runs", 403)
+        self.assertIn("checks failed: title failure;", self.ready_refused())
 
     def test_epc_pr_ready_refuses_an_unchecked_item_and_a_failed_check(self) -> None:
         self.round()
@@ -3854,12 +3829,48 @@ class PrivateTermTest(WriteCase):
         self.assertEqual(run.returncode, 0, run.stderr)
 
 
-class MarkedTitleTest(unittest.TestCase):
-    def test_a_marked_title_keeps_its_scope_quote_and_backtick_through_the_shell(self) -> None:
-        self.assertEqual(
-            shlex.split(review.marked("Draft: fix(parser): don't drop `x`")),
-            ["fix(parser): don't drop `x`", "fix(parser)!: don't drop `x`"],
-        )
+class StandingRunsTest(unittest.TestCase):
+    def test_a_run_gives_way_only_to_a_later_run_of_its_series(self) -> None:
+        def run(suite: int, result: str, name: str = "test") -> provider.Check:
+            return provider.Check(name, result, "", suite)
+
+        pulls = (7, "pull_request", "feat/x", 1)
+        # check suite: (series, run number)
+        placed = {
+            1: (pulls, 1),
+            2: (pulls, 2),
+            3: ((8, "pull_request", "feat/x", 1), 1),
+            4: ((7, "push", "feat/x", 1), 3),
+            5: ((7, "pull_request", "release/2.x", 1), 4),
+            6: ((7, "pull_request", "feat/x", 2), 5),
+        }
+        failed, passed = run(1, "failure"), run(2, "success")
+        # (the runs, those kept by index, whether the workflow runs are read)
+        cases = {
+            "two workflows on one event": ([failed, run(3, "success")], [0, 1], True),
+            "a matrix with one name": ([failed, run(1, "success")], [0, 1], False),
+            "a matrix beside a workflow": (
+                [failed, run(1, "success"), run(3, "success")],
+                [0, 1, 2],
+                True,
+            ),
+            "a later skipped run": ([failed, run(2, "skipped")], [0, 1], True),
+            "push and pull_request": ([failed, run(4, "success")], [0, 1], True),
+            "two branches": ([failed, run(5, "success")], [0, 1], True),
+            "one branch name of two repositories": ([failed, run(6, "success")], [0, 1], True),
+            "failure, then success": ([failed, passed], [1], True),
+            "success, then failure": ([run(1, "success"), run(2, "failure")], [1], True),
+            "a later run pending": ([failed, run(2, "in_progress")], [1], True),
+            "a suite of no workflow run": ([run(9, "failure"), passed], [0, 1], True),
+            "no failure": ([run(1, "success"), passed], [0, 1], False),
+            "another name": ([failed, run(2, "success", "lint")], [0, 1], False),
+        }
+        for case, (runs, kept, read) in cases.items():
+            with self.subTest(case):
+                reads = mock.Mock(return_value=placed)
+                found = provider.standing_runs(tuple(runs), reads)
+                self.assertEqual(found, tuple(runs[at] for at in kept))
+                self.assertEqual(reads.called, read)
 
 
 class PutWaitingTest(unittest.TestCase):

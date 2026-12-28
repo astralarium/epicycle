@@ -27,8 +27,6 @@ MODEL_NAME = re.compile(
     r"|\b(?:claude|gpt|o[134]|codex)-[\w.]+",
     re.IGNORECASE,
 )
-# The `lib/` modules run as commands: their docstrings hold a Usage and an Environment too.
-COMMAND_MODULES = {"check.py"}
 
 
 def load_lint() -> types.ModuleType:
@@ -290,7 +288,7 @@ class KitTextTest(unittest.TestCase):
         self,
     ) -> None:
         texts = [ROOT / name for name in ("README.md", "DEVELOPMENT.md", "AGENTS.md")]
-        for folder in ("skills", "agents", "blocks", "docs", "lib"):
+        for folder in ("skills", "agents", "docs", "lib"):
             texts += sorted(p for p in (ROOT / folder).rglob("*") if p.suffix in (".md", ".tmpl"))
         for path in texts:
             name = path.relative_to(ROOT).as_posix()
@@ -309,33 +307,13 @@ class KitTextTest(unittest.TestCase):
 
 
 class DocstringTest(unittest.TestCase):
-    def problem(self, name: str, text: str) -> str | None:
-        """What the docstring of a `lib/` module breaks, else None."""
-        doc = ast.get_docstring(ast.parse(text))
-        if doc is None:
-            return None
-        first, *rest = doc.split("\n\n")
-        if "\n" in first:
-            return "runs past one line"
-        if name not in COMMAND_MODULES:
-            return "runs past one line" if rest else None
-        if any(not p.startswith(("Usage:", "Environment:")) for p in rest):
-            return "holds more than its Usage and Environment"
-        return None
-
-    def test_a_lib_module_whose_docstring_runs_past_one_line_fails_a_command_modules_usage_and_environment_aside(
-        self,
-    ) -> None:
-        usage = '"""One line.\n\nUsage: x\n\nEnvironment: A, a folder.\n"""\n'
-        self.assertTrue(self.problem("a.py", '"""One line.\n\nMore.\n"""\n'))
-        self.assertTrue(self.problem("a.py", '"""One\nline.\n"""\n'))
-        self.assertTrue(self.problem("check.py", '"""One line.\n\nMore.\n"""\n'))
-        self.assertIsNone(self.problem("check.py", usage))
+    def test_the_docstring_of_each_lib_module_is_one_line(self) -> None:
         modules = sorted((ROOT / "lib").rglob("*.py"))
         self.assertTrue(modules)
         for path in modules:
             with self.subTest(path=str(path.relative_to(ROOT))):
-                self.assertIsNone(self.problem(path.name, path.read_text(encoding="utf-8")))
+                doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8")))
+                self.assertNotIn("\n", doc or "")
 
 
 class ToolVersionTest(unittest.TestCase):

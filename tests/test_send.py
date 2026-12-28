@@ -243,8 +243,7 @@ class ReadyTest(ReadyCase):
 
     def test_a_gate_that_fails_later_takes_the_item_and_the_assignment_away(self) -> None:
         self.ready()
-        self.write("Feature.")
-        (self.feature / "epicycle.json").write_text('{"check": "true"}')
+        self.write("feat: a feature\n\nTask: #12.1")
         self.pass_gates(self.work("more.txt"))
         said = self.ready()
         self.assertIn("epc issue edit 12 ", said)
@@ -454,23 +453,6 @@ class ReadyTest(ReadyCase):
     def test_a_task_trailer_in_the_message_refuses_in_a_repo_without_epicycle_json(self) -> None:
         self.write("Rework the parser.\n\nTask: #12.1")
         self.assert_refused("`Task:`", "run `epc issue edit 12 ")
-
-    def test_a_message_without_the_mark_of_a_breaking_commit_refuses(self) -> None:
-        (self.feature / "epicycle.json").write_text('{"check": "true"}')
-        sha = self.work(message="feat!: drop the field\n\nTask: #12.1")
-        self.pass_gates(sha)
-        self.assert_refused("lacks `!`", sha[:12])
-        self.write("feat!: drop the field")
-        self.ready()
-        self.assertIsNotNone(self.asked())
-
-    def test_a_breaking_message_of_a_one_task_feature_takes_two_reviewers(self) -> None:
-        text = self.text().replace(f"\n- [x] `#12.2` Second: {'0' * 12}", "")
-        self.assertNotEqual(text, self.text())
-        self.host.edit(REPO, 12, body=text)
-        self.host.review_record(REPO, 12, self.head(), review="#12.1")
-        self.write("feat!: a feature")
-        self.assert_refused("one reviewer read the breaking", "run `epc review record 12 ")
 
     def test_an_upstream_pr_with_the_features_files_takes_the_item_away_until_a_new_commit(
         self,

@@ -28,7 +28,6 @@ from typing import NamedTuple
 from typing import TypeVar
 
 from . import agent
-from . import commit_message
 from . import config
 from . import environment
 from . import items
@@ -156,13 +155,13 @@ HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
 
 
 def check_feature_name(branch: str) -> None:
-    """Refuses a name outside `<type>/<rest>`, <type> a commit type.
+    """Refuses a name outside `<type>/<rest>`, <type> one of tracking.BRANCH_TYPES.
     check_branch refuses an empty rest."""
     kind, slash, _ = branch.partition("/")
-    if kind not in commit_message.TYPES or not slash:
+    if kind not in tracking.BRANCH_TYPES or not slash:
         raise Failure(
             f"{branch} is no feature name; name it <type>/<slug>, the type one of "
-            f"{', '.join(commit_message.TYPES)}"
+            f"{', '.join(tracking.BRANCH_TYPES)}"
         )
 
 
@@ -1340,14 +1339,9 @@ def squash_task(
     checkout = layout.path(ws, repo, feature, task)
     branch = task_branch(feature, task)
     rerun = tracking.finish_command(task, feature, tracking.MESSAGE)
+    if not message.strip():
+        raise Failure(f"the commit message is empty; run `{rerun}`")
     paragraphs = [message, f"Task: {task.name}"]
-    errors = (
-        commit_message.check("\n\n".join(paragraphs))
-        if (checkout / layout.CONFIG).is_file()
-        else []
-    )
-    if errors:
-        raise Failure(f"the commit message fails its check: {'; '.join(errors)}")
     if not has_ref(primary, f"refs/heads/{branch}"):
         raise Failure(f"{repo} holds no branch {branch}")
     check_held(primary, checkout, feature, branch)

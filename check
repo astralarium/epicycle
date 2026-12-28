@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# The kit's check: marked blocks, lint and script tests, up to the first that fails;
+# The kit's check: lint and script tests, up to the first that fails;
 # --full adds package tests.
 # The package tests, tests/test_bootstrap.py, build the PyPI package offline
 # and install it into fresh virtual environments.
 # They need build, setuptools>=77 and setuptools-scm>=8 in python3 (DEVELOPMENT.md, Tests).
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
-# marked blocks and lint on those paths, and no test.
+# lint on those paths, and no test.
 # A commit that only deletes files lints the whole kit.
 # The index is EPICYCLE_CHECK_INDEX, else the checkout's own.
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
 # Beside staged paths, it names the tracked files whose changes the commit leaves out.
 # --task runs the script tests of the change from the commit EPICYCLE_CHECK_BASE:
 # each test module it adds or edits, test_<name> of each lib/epicycle/<name>.py it changes,
-# and test_release for .github/release.py or .github/workflows/release.yml.
+# test_release for .github/release.py or .github/workflows/release.yml,
+# and test_commit_message for .github/commit_message.py.
 # Without EPICYCLE_CHECK_BASE, or for a change to bin/ or to a file of tests/ that is
 # test_epicycle.py or no test module, it runs them all.
 #
@@ -57,11 +58,6 @@ fail() {
   exit 1
 }
 
-verify_blocks() {
-  step "the kit's marked blocks against its blocks/ (lib/epicycle/check.py)"
-  (cd "$ROOT/lib" && python3 -B -m epicycle.check "$ROOT") || fail "marked blocks"
-}
-
 # git diff through the index of the commit. GIT_INDEX_FILE is set only for this command:
 # a git command in another repository would write into that index.
 index_diff() {
@@ -99,7 +95,6 @@ if [ -n "$changed" ]; then
   if [ -n "$unstaged" ]; then
     echo "check: the commit leaves out the changes of $unstaged"
   fi
-  verify_blocks
   if [ "${#paths[@]}" -gt 0 ]; then
     step "the lint on the changed paths (tests/lint)"
     (cd "$ROOT" && tests/lint "${paths[@]}") || fail "lint"
@@ -124,6 +119,7 @@ if [ -n "$task" ] && [ -n "${EPICYCLE_CHECK_BASE-}" ]; then
       tests/*) whole=1 ;;
       lib/epicycle/*.py) module="test_${path#lib/epicycle/}" ;;
       .github/release.py | .github/workflows/release.yml) module=test_release.py ;;
+      .github/commit_message.py) module=test_commit_message.py ;;
     esac
     if [ -n "$module" ] && [ -f "$ROOT/tests/$module" ]; then
       tests+=("${module%.py}")
@@ -131,7 +127,6 @@ if [ -n "$task" ] && [ -n "${EPICYCLE_CHECK_BASE-}" ]; then
   done <"$listed"
 fi
 
-verify_blocks
 step "the lint (tests/lint)"
 "$ROOT/tests/lint" || fail "lint"
 if [ -n "$whole" ]; then
