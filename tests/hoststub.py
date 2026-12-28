@@ -247,9 +247,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "PATCH":
                 for action in self.server.between.pop(path, ()):
                     action()
+            repo = re.match(r"/repos/([^/]+/[^/]+)", path)
             if len(self.server.writes) == self.server.failing:
                 self.server.failing = None
                 answered = 500, {"message": "failed"}
+            elif repo and not stub.opens(token, repo[1]):
+                answered = 403, {"message": "Resource not accessible by integration"}
             elif path in self.server.refused:
                 status, stub.reply_headers = self.server.refused[path]
                 answered = status, {"message": "refused"}
@@ -340,7 +343,7 @@ class HostStub:
             self.server.requests,
             self.server.writes,
         )
-        self.milestones, self.issues, self.pulls = {}, {}, {}
+        self.issues, self.pulls = {}, {}
         # (repo, number) -> its id on the host; (repo, number) -> its sub-issues,
         # each (repo, number).
         self.ids, self.subs = {}, {}
@@ -366,8 +369,8 @@ class HostStub:
         self.bot, self.acting = None, None
         # The app's installations by account; whether the app is installed on each repo added.
         self.installations, self.everywhere = {}, False
-        # The token of gh's stored login, None for none; tokens answered 401.
-        self.stored, self.revoked = None, set()
+        # The token of gh's stored login, None for none, and its host; tokens answered 401.
+        self.stored, self.stored_host, self.revoked = None, "github.com", set()
         # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
         self.nodes, self.repo_ids = {}, {}
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
@@ -379,7 +382,10 @@ class HostStub:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         # authorizations: each request's (method, path as sent, Authorization header);
         # minted_for: minted token -> the owner of its installation.
+        # minted_repos: minted token -> the lowercased repos it opens; the stub refuses its writes
+        # and pushes to any other.
         self.authorizations, self.minted, self.minted_for = [], [], {}
+        self.minted_repos: dict[str, set[str]] = {}
         # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         # owner/repo -> the bare repo git_remote serves;
@@ -439,21 +445,13 @@ class HostStub:
 
     def patch(self, path: str, data: Json) -> None:
         """Updates the entry at path with data and stamps it at now; a new title adds its event.
-        A milestone number takes that milestone; a PR's base branch its base.
+        A PR's base branch takes its base.
         An issues entry of a PR updates its pulls entry too.
         A pulls entry updates the state of its issues entry."""
         if "/pulls/" in path and "base" in data:
             head = self.base_head(path.removeprefix("/repos/").split("/pulls/")[0], data["base"])
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"], sha=head))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
-        if "milestone" in data and rest.isdigit():
-            found = next(
-                (m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None
-            )
-            data = dict(
-                data,
-                milestone={"title": found["title"], "number": found["number"]} if found else None,
-            )
         if "status" in data and rest.isdigit():
             ended = {"Done": "completed", "Not planned": "not_planned"}
             data = dict(
@@ -531,21 +529,12 @@ class HostStub:
                 "errors": [{"message": f"type {kind} is not offered"}],
             }
         number = max(self.issues.get(repo) or {0: None}) + 1
-        milestone = next(
-            (
-                m["title"]
-                for m in self.milestones.get(repo, ())
-                if m["number"] == data.get("milestone")
-            ),
-            None,
-        )
         self.issue(
             repo,
             number,
             self.actor(),
             title=data.get("title", ""),
             body=data.get("body", ""),
-            milestone=milestone,
         )
         self.issues[repo][number]["type"] = {"name": kind} if kind else None
         return 201, self.issues[repo][number]
@@ -595,10 +584,10 @@ sys.exit(answer["status"])
 
     def gh(self, data: Json) -> Json:
         args = data["args"]
-        token = data["token"] or self.stored
-        if args == ["auth", "token"] and token:
-            return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
-        if args == ["auth", "token"]:
+        if args[:3] == ["auth", "token", "--hostname"]:
+            token = data["token"] or (self.stored if args[3] == self.stored_host else None)
+            if token:
+                return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
             return {"status": 1, "stdout": "", "stderr": "no oauth token found for github.com\n"}
         return {
             "status": 1,
@@ -633,7 +622,16 @@ sys.exit(answer["status"])
         }
 
     def app_env(self, number: int = 1) -> dict[str, str]:
-        return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
+        """XDG_CONFIG_HOME of a folder whose agent.json names the app; it goes after env()'s."""
+        base = self.xdg / f"app{number}"
+        folder = base / "epicycle"
+        if not folder.exists():
+            folder.mkdir(parents=True, mode=0o700)
+            key = folder / "app.pem"
+            key.touch(mode=0o600)
+            key.write_text(app_key())
+            (folder / "agent.json").write_text(json.dumps({"app": number, "key": str(key)}))
+        return {"XDG_CONFIG_HOME": str(base)}
 
     def app(
         self,
@@ -647,7 +645,8 @@ sys.exit(answer["status"])
         """The agents' app numbered number.
         GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
         Each repo of installed answers its installation, one per owner.
-        Its POST of access_tokens mints a token expiring expires seconds after now.
+        Its POST of access_tokens mints a token of the repos it names,
+        expiring expires seconds after now, and answers 422 where the app is left out of one.
         installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {
             "id": number,
@@ -689,7 +688,7 @@ sys.exit(answer["status"])
             "html_url": f"https://github.com/settings/installations/{number}",
         }
         self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
-            self.expires, account
+            self.expires, account, data["repositories"]
         )
 
     def install(self, repo: str) -> None:
@@ -721,7 +720,7 @@ sys.exit(answer["status"])
 
     def serve_git(self, handler: Handler) -> None:
         """Answers a git smart HTTP request through git http-backend.
-        A push's requests take a Basic password among self.minted, else 401."""
+        A push's requests take a Basic password among self.minted that opens the repo, else 401."""
         path, _, query = handler.path.partition("?")
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
@@ -731,10 +730,12 @@ sys.exit(answer["status"])
         if match is None or remote is None:
             handler.answer(404, {"message": "Not Found"})
             return
-        password = None
+        password = ""
         if auth and auth.startswith("Basic "):
             password = base64.b64decode(auth[len("Basic ") :]).decode().partition(":")[2]
-        if "git-receive-pack" in handler.path and password not in self.minted:
+        if "git-receive-pack" in handler.path and (
+            password not in self.minted or not self.opens(password, match[1])
+        ):
             handler.send_response(401)
             handler.send_header("WWW-Authenticate", 'Basic realm="stub"')
             handler.send_header("Content-Length", "0")
@@ -769,7 +770,16 @@ sys.exit(answer["status"])
         handler.end_headers()
         handler.wfile.write(answer)
 
-    def mint(self, expires: int, account: str | None = None) -> Reply:
+    def opens(self, token: str, repo: str) -> bool:
+        """Whether a write to repo may carry token; any but a minted one may."""
+        opened = self.minted_repos.get(token)
+        return opened is None or repo.lower() in opened
+
+    def mint(self, expires: int, account: str, names: Sequence[str]) -> Reply:
+        repos = {f"{account}/{name}".lower() for name in names}
+        paths = {path.lower() for path in self.answers}
+        if not repos or any(f"/repos/{repo}/installation" not in paths for repo in repos):
+            return 422, {"message": "a repository is not accessible to the installation"}
         now = (
             datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc
@@ -779,6 +789,7 @@ sys.exit(answer["status"])
         )
         self.minted.append(f"ghs_minted{len(self.minted) + 1}")
         self.minted_for[self.minted[-1]] = account
+        self.minted_repos[self.minted[-1]] = repos
         stamp = (now + datetime.timedelta(seconds=expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return 201, {"token": self.minted[-1], "expires_at": stamp}
 
@@ -790,16 +801,11 @@ sys.exit(answer["status"])
         title: str = "",
         body: str = "",
         assignees: Iterable[str] = (),
-        milestone: str | None = None,
         state: str = "open",
         created: str | None = None,
     ) -> None:
-        """An issue stamped at created (default: now, else 2026-01-01), its body unedited.
-        milestone names the title of one of repo's milestones, or any title."""
+        """An issue stamped at created (default: now, else 2026-01-01), its body unedited."""
         self.edits.pop((repo, number), None)
-        number_of = next(
-            (m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0
-        )
         created = created or self.now or "2026-01-01T00:00:00Z"
         entry = self.answers[f"/repos/{repo}/issues/{number}"] = {
             "number": number,
@@ -810,7 +816,6 @@ sys.exit(answer["status"])
             "assignees": [user(login) for login in assignees],
             "labels": [],
             "comments": 0,
-            "milestone": {"title": milestone, "number": number_of} if milestone else None,
             "created_at": created,
             "updated_at": created,
             "repository_url": f"{self.url}/repos/{repo}",
@@ -818,7 +823,7 @@ sys.exit(answer["status"])
             "author_association": self.associated(repo, author),
         }
         self.issues.setdefault(repo, {})[number] = entry
-        self.link_parent((repo, number))
+        self.sub_issues(repo, number, *self.subs.get((repo, number), ()))
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
         self.server.posts[comments] = lambda data: self.post_comment(repo, number, data)
@@ -852,12 +857,7 @@ sys.exit(answer["status"])
         found = [
             entry
             for _, entry in sorted(self.issues.get(repo, {}).items(), reverse=True)
-            if state in ("all", entry["state"])
-            and entry["updated_at"] >= params.get("since", "")
-            and (
-                "milestone" not in params
-                or str((entry["milestone"] or {}).get("number")) == params["milestone"]
-            )
+            if state in ("all", entry["state"]) and entry["updated_at"] >= params.get("since", "")
         ]
         if params.get("sort") == "updated":
             found.sort(
@@ -887,6 +887,8 @@ sys.exit(answer["status"])
         if "body" in fields:
             self.record(repo, number, fields["body"], time, editor or self.login)
         entry.update(fields, updated_at=time)
+        if "state" in fields:
+            self.link()
         if pull is not None:
             pull.update(
                 {name: value for name, value in fields.items() if name in pull}, updated_at=time
@@ -1060,7 +1062,6 @@ sys.exit(answer["status"])
                     "body",
                     "user",
                     "assignees",
-                    "milestone",
                     "created_at",
                     "updated_at",
                     "author_association",
@@ -1448,13 +1449,6 @@ sys.exit(answer["status"])
             )
         ]
 
-    def milestone(
-        self, repo: str, number: int, title: str, description: str = "", state: str = "open"
-    ) -> None:
-        self.milestones.setdefault(repo, []).append(
-            {"number": number, "title": title, "description": description, "state": state}
-        )
-
     def feature(
         self,
         repo: str,
@@ -1489,8 +1483,7 @@ sys.exit(answer["status"])
             )
 
     def epic(self, repo: str, number: int, *subs: tuple[str, int]) -> None:
-        """An open epic named by an open milestone, its sub-issues subs, each (repo, number)."""
-        self.milestone(repo, 1, "01 Kit", f"Epic: {repo}#{number}")
+        """An open epic, its sub-issues subs, each (repo, number)."""
         self.issue(repo, number, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.sub_issues(repo, number, *subs)
 
@@ -1525,23 +1518,27 @@ sys.exit(answer["status"])
         )
 
     def sub_issues(self, repo: str, number: int, *refs: tuple[str, int]) -> None:
-        held = self.subs.get((repo, number), [])
         self.subs[(repo, number)] = list(refs)
-        for ref in {*held, *refs}:
-            self.link_parent(ref)
+        self.link()
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]
         ]
 
-    def link_parent(self, ref: tuple[str, int]) -> None:
-        """Keeps the issue's parent_issue_url, absent without a parent, as the sub-issues are."""
-        entry = self.issues.get(ref[0], {}).get(ref[1])
-        if entry is None:
-            return
-        entry.pop("parent_issue_url", None)
+    def link(self) -> None:
+        """Keeps each issue's sub_issues_summary, and its parent_issue_url, absent without a parent,
+        as the sub-issues are."""
+        for repo, issues in self.issues.items():
+            for number, entry in issues.items():
+                subs = self.subs.get((repo, number), ())
+                closed = [
+                    self.issues.get(own, {}).get(n, {}).get("state") == "closed" for own, n in subs
+                ]
+                entry["sub_issues_summary"] = {"total": len(subs), "completed": sum(closed)}
+                entry.pop("parent_issue_url", None)
         for (repo, number), subs in self.subs.items():
-            if ref in subs:
-                entry["parent_issue_url"] = f"{self.url}/repos/{repo}/issues/{number}"
+            for other, sub in subs:
+                if entry := self.issues.get(other, {}).get(sub):
+                    entry["parent_issue_url"] = f"{self.url}/repos/{repo}/issues/{number}"
 
     def sub_ref(self, data: Json) -> tuple[str, int] | None:
         return next(
@@ -1557,10 +1554,8 @@ sys.exit(answer["status"])
             return 422, {"message": "Validation Failed"}
         for subs in held:
             subs.remove(ref)
-        if (repo, number) not in self.subs:
-            self.sub_issues(repo, number)
         self.subs[(repo, number)].append(ref)
-        self.link_parent(ref)
+        self.link()
         return 201, self.issues[repo][number]
 
     def move_sub(self, repo: str, number: int, data: Json) -> Reply:
@@ -1584,7 +1579,7 @@ sys.exit(answer["status"])
             return 404, {"message": "Not Found"}
         assert ref is not None
         self.subs[(repo, number)].remove(ref)
-        self.link_parent(ref)
+        self.link()
         return 200, self.issues[repo][number]
 
     def post_comment(self, repo: str, number: int, data: Json) -> Reply:
@@ -1602,7 +1597,7 @@ sys.exit(answer["status"])
         """A repo with default branch default, a fork where fork,
         a fork of the repo parent where given.
         The token's user writes to it where push.
-        Its lists of PRs, issues and milestones answer, empty at first.
+        Its lists of PRs and issues answer, empty at first.
         Its Actions approve no pull request.
         A fork answers a POST of merge-upstream (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {
@@ -1621,11 +1616,6 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
-        self.answers[f"/repos/{repo}/milestones"] = lambda params: [
-            entry
-            for entry in self.milestones.get(repo, ())
-            if params.get("state", "open") in ("all", entry["state"])
-        ]
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         self.answers[f"/repos/{repo}/actions/permissions/workflow"] = {

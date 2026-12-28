@@ -810,9 +810,8 @@ def host_steps(
             continue
         assert session.tokens is not None
         refusals = session.tokens.refusals = {}
-        found = epic.sync_host(session, repos, sys.stdout)
         issues = tracking.Issues(session, repos)
-        found += tracking.check_features(ws, issues, features, elsewhere)
+        found = tracking.check_features(ws, issues, features, elsewhere)
         found += set_stale_bases(ws, issues)
         sys.stdout.flush()
         found += items.correct_assignees(issues, sys.stdout)

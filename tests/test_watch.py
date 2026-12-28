@@ -31,9 +31,12 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import watch  # noqa: E402
+
+TOKEN = environment.Secret("token", "the test")
 
 REPO, LIB = "owner/repo", "owner/lib"
 # A body whose Needs attention leaves the user nothing to do.
@@ -76,6 +79,9 @@ class WatchTest(unittest.TestCase):
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
         self.workspace(repo=REPO)
+        env = mock.patch.dict(os.environ, self.host.env())
+        env.start()
+        self.addCleanup(env.stop)
         orchestrator(self.ws)
         for repo in (REPO, LIB):
             self.host.repo(repo)
@@ -129,15 +135,14 @@ class WatchTest(unittest.TestCase):
         held = os.getcwd()
         os.chdir(ws or self.ws)
         try:
-            with mock.patch.dict(os.environ, self.host.env()):
-                status = watch.main(
-                    repo,
-                    since and watch.stamp(since),
-                    str(ws or self.ws),
-                    out=out,
-                    err=err,
-                    sleep=sleep,
-                )
+            status = watch.main(
+                repo,
+                since and watch.stamp(since),
+                str(ws or self.ws),
+                out=out,
+                err=err,
+                sleep=sleep,
+            )
         except Quiet:
             return None, None, err.getvalue()
         finally:
@@ -762,19 +767,6 @@ class WatchTest(unittest.TestCase):
             )
         )
 
-    def test_epc_watch_stays_waiting_through_a_refresh_of_the_epics_lists(self) -> None:
-        body = (
-            "The epic.\n\n<!-- epc-lists -->\n## Open PRs\n\n- owner/repo#1\n<!-- epc-lists -->\n"
-        )
-        self.host.issue(REPO, 2, "alice", title="An epic", body=body, created=at(-60))
-        self.assertWaits(
-            lambda: self.host.edit(
-                REPO,
-                2,
-                body=body.replace("- owner/repo#1\n", "- owner/repo#1\n- owner/repo#3\n"),
-            )
-        )
-
     def test_epc_watch_stays_waiting_through_a_comment_a_review_and_a_new_pr_by_an_author_outside_the_core_trust_level(
         self,
     ) -> None:
@@ -1206,7 +1198,7 @@ class WatchTest(unittest.TestCase):
         ):
             with self.subTest(status=status):
                 for repo in (REPO, LIB):
-                    self.host.deny(f"/repos/{repo}/milestones", status, headers=headers)
+                    self.host.deny(f"/repos/{repo}/issues", status, headers=headers)
                 out = io.StringIO()
                 with (
                     mock.patch.dict(os.environ, self.host.env()),
@@ -1243,7 +1235,7 @@ class WatchTest(unittest.TestCase):
         self.workspace(repo=REPO, lib=LIB)
         self.host.app(installed=[REPO, LIB], expires=10**8)
         for repo in (REPO, LIB):
-            self.host.deny(f"/repos/{repo}/milestones", headers={"Retry-After": "600"})
+            self.host.deny(f"/repos/{repo}/issues", headers={"Retry-After": "600"})
         failed, _ = self.sync_steps()
         self.assertEqual(len(failed), 1, failed)
         self.assertIn("rate limit reached until", failed[0])
@@ -1262,7 +1254,7 @@ class WatchTest(unittest.TestCase):
         old, head = self.feature_checkout("repo", "feat/b")
         self.host.pull(REPO, 3, "alice", head="feat/b", sha=head)
         self.host.pulls[REPO][3]["base"]["sha"] = old
-        for listed in ("milestones", "issues", "pulls"):
+        for listed in ("issues", "pulls"):
             self.host.deny(f"/repos/{LIB}/{listed}", 401)
         failed, out = self.sync_steps()
         self.assertEqual(len(failed), 1, failed)
@@ -2031,17 +2023,15 @@ class WatchTest(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "chore: begin", cwd=primary)
         git("branch", branch, cwd=primary)
 
-    def test_epc_watch_reports_once_the_take_of_a_feature_or_an_epic_and_a_removed_owner_line(
+    def test_epc_watch_reports_once_the_take_of_a_feature_and_a_removed_owner_line(
         self,
     ) -> None:
         self.feature(1, NAME)
-        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(NAME), created=at(-60))
         self.feature(5, NAME)
         self.host.issue(REPO, 9, "alice", created=at(-60))
 
         def change() -> None:
             self.host.edit(REPO, 1, body=owned(SECOND), editor=BOT)
-            self.host.edit(REPO, 2, body=owned(SECOND), editor=BOT)
             self.host.comment(REPO, 9, "alice", "Go on.", self.host.now)
             # Dated in the last 15 seconds before the poll, whose window ends before it.
             self.host.edit(REPO, 5, at(50 / 60), body="## Tasks\n", editor=BOT)
@@ -2051,7 +2041,6 @@ class WatchTest(unittest.TestCase):
                 self.changes(change),
                 [
                     f"owner/repo#1 issue open: owner {SECOND}",
-                    f"owner/repo#2 issue open: owner {SECOND}",
                     "owner/repo#9 issue open: comment by alice (core)",
                 ],
             )
@@ -2261,20 +2250,17 @@ class WatchTest(unittest.TestCase):
         self,
     ) -> None:
         self.feature(1, NAME)
-        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(NAME), created=at(-60))
 
         def comment_and_take() -> None:
-            for number in (1, 2):
-                self.host.comment(REPO, number, "alice", "A question.", at(0.1))
-                self.host.edit(REPO, number, at(0.3), body=owned(SECOND), editor=BOT)
+            self.host.comment(REPO, 1, "alice", "A question.", at(0.1))
+            self.host.edit(REPO, 1, at(0.3), body=owned(SECOND), editor=BOT)
 
         with self.app():
             self.assertEqual(
                 self.changes(comment_and_take),
                 [
-                    f"owner/repo#{number} issue open: {what}"
-                    for number in (1, 2)
-                    for what in (f"owner {SECOND}", "comment by alice (core)")
+                    f"owner/repo#1 issue open: owner {SECOND}",
+                    "owner/repo#1 issue open: comment by alice (core)",
                 ],
             )
 
@@ -2316,12 +2302,15 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(self.changes(end), lines)
             self.assertEqual(self.changes(since=T0, ws=third), lines)
 
-    def test_epc_watch_leaves_out_the_users_comment_on_an_epic_another_orchestrator_leads(
+    def test_epc_watch_reports_the_users_comment_on_an_epic_that_holds_anothers_owner_line(
         self,
     ) -> None:
         self.host.issue(REPO, 2, "alice", title="An epic", body=owned(SECOND), created=at(-60))
         with self.app():
-            self.assertWaits(lambda: self.host.comment(REPO, 2, "alice", "Go on.", self.host.now))
+            self.assertEqual(
+                self.changes(lambda: self.host.comment(REPO, 2, "alice", "Go on.", self.host.now)),
+                ["owner/repo#2 issue open: comment by alice (core)"],
+            )
 
     def test_epc_watch_reports_an_owned_feature_issues_owner_line_naming_another_bot_as_owner_login(
         self,
@@ -2648,7 +2637,7 @@ class WatchTest(unittest.TestCase):
         self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
         self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
         with mock.patch.dict(os.environ, self.host.env()):
-            body, edits = provider.Session(provider.GitHub(), "token").body_edits(REPO, 3)
+            body, edits = provider.Session(provider.GitHub(), TOKEN).body_edits(REPO, 3)
         self.assertEqual(
             [(edit.time, edit.editor, edit.body) for edit in edits],
             [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")],

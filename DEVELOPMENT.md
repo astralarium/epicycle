@@ -121,8 +121,11 @@ It gives no trust, and names another login than `agent.account`.
 `agent` of the same file names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
 or `account`, the GitHub login of a machine account.
+An app's token opens the repos of one owner that the workspace lists, where the app is installed,
+and GitHub refuses a write with it to any other repo.
+In an agent's session `gh` reads no other private repo with it.
 With an `account` the workspace uses no app.
-`epc` holds no token for the account: in an agent session its writes wait for the user.
+`epc` holds no token for the account: in an agent's session its writes wait for the user.
 In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
 from loading a second copy of an imported repo's instructions from a checkout,
 a `SessionStart` hook of `compact` runs `epc agent compacted`,
@@ -161,7 +164,7 @@ and, in a task worktree, a missing config:
 | -- | -- |
 | Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, releases, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
 | Kit config | `epicycle.json` (fields: `epc -h`) |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 
@@ -296,10 +299,16 @@ runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hook
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run;
-its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
-which makes the commands only the user runs refuse.
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
+
+A session is an agent's where `EPICYCLE_AGENT`, Claude Code's `CLAUDECODE`,
+or Codex's `CODEX_SESSION_ID` or `CODEX_THREAD_ID` is set,
+whether or not its start hook ran.
+There the commands only the user runs refuse,
+`epc` takes the user's token from `gh`, not from `GH_TOKEN`,
+and without the agents' app its writes wait for the user.
 
 ## Repository settings
 
@@ -434,8 +443,8 @@ Before the first run, the repo's owner makes these settings on GitHub:
 Before each release, check the GitHub previews the kit uses:
 a preview that reached general availability leaves this list; a changed one is fixed first.
 
-- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`,
-  `Session.set_status` and `Session.reopen` of `lib/epicycle/provider.py` write.
+- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
+  and `Session.set_status` of `lib/epicycle/provider.py` write.
 
 Check also the `core` block's rules that work around a habit of current models:
 
