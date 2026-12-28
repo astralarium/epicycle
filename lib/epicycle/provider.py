@@ -30,8 +30,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Sequence
     from email.message import Message
+    from http.client import HTTPMessage
     from pathlib import Path
+    from typing import IO
     from typing import Any
+    from urllib.request import OpenerDirector
     from urllib.request import Request
 
     from epicycle import agent
@@ -274,6 +277,41 @@ def waited(headers: Mapping[str, str] | Message[str, str]) -> tuple[float, str] 
     wait = max(at - now, 0)
     until = datetime.datetime.fromtimestamp(now + wait, datetime.timezone.utc)
     return wait, until.strftime(STAMP)
+
+
+def origin(url: str) -> tuple[str, str | None, int | None]:
+    """(scheme, host, port) of url, the port its scheme's default where url names none.
+    Raises ValueError for a url that does not parse."""
+    parts = urllib.parse.urlsplit(url)
+    port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    return parts.scheme, parts.hostname, port
+
+
+@functools.cache
+def opener(follow: bool) -> OpenerDirector:
+    """Opens requests as urlopen does; a redirect to another origin goes without the token.
+    Without follow, a redirect raises the HTTPError of its status."""
+    import urllib.request
+
+    class Redirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(
+            self,
+            req: Request,
+            fp: IO[bytes],
+            code: int,
+            msg: str,
+            headers: HTTPMessage,
+            newurl: str,
+        ) -> Request | None:
+            if not follow:
+                return None
+            found = super().redirect_request(req, fp, code, msg, headers, newurl)
+            # A proxy changes req.host and leaves req.full_url.
+            if found is not None and origin(found.full_url) != origin(req.full_url):
+                found.remove_header("Authorization")
+            return found
+
+    return urllib.request.build_opener(Redirects)
 
 
 class HostError(Exception):
@@ -1553,10 +1591,11 @@ class GitHub:
         )
 
     def gh_env(self) -> dict[str, str]:
-        """The environment the user's token is read in; an agent session's names no token."""
+        """The environment the user's token is read in, without its blank token variables;
+        an agent session's names no token."""
         env = cli_env()
-        if environment.agent_session():
-            for name in (*TOKEN_VARIABLES, "GH_ENTERPRISE_TOKEN"):
+        for name in TOKEN_VARIABLES:
+            if environment.agent_session() or not env.get(name, "").strip():
                 env.pop(name, None)
         return env
 
@@ -1565,29 +1604,40 @@ class GitHub:
         env = self.gh_env()
         return not any(env.get(name) for name in TOKEN_VARIABLES)
 
-    def token(self) -> str | None:
-        """The user's token, or None.
-        An agent session reads `gh auth token` with GH_TOKEN,
-        GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
-        if environment.GH_TOKEN.read() and not environment.agent_session():
-            return environment.GH_TOKEN.read()
+    def token(self) -> environment.Secret | None:
+        """The user's token, or None: GH_TOKEN outside an agent session, else gh_token().
+        Raises HostError for a malformed one."""
+        try:
+            held = None if environment.agent_session() else environment.GH_TOKEN.token()
+            return held or self.gh_token()
+        except ValueError as error:
+            raise HostError(str(error), 200) from None
+
+    def gh_token(self) -> environment.Secret | None:
+        """The token gh holds for github.com, or None; raises ValueError for a malformed one."""
         try:
             run = subprocess.run(
-                ["gh", "auth", "token"],
+                ["gh", "auth", "token", "--hostname", "github.com"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 env=self.gh_env(),
                 stdin=subprocess.DEVNULL,
                 timeout=TIMEOUT,
             )
         except (OSError, subprocess.TimeoutExpired):
             return None
-        token = run.stdout.strip() if run.returncode == 0 else ""
-        return token or None
+        if run.returncode or not run.stdout.strip():
+            return None
+        return environment.Secret(
+            run.stdout,
+            "`gh auth token`",
+            "run `gh auth login`, or correct GITHUB_TOKEN where it is set",
+        )
 
-    def headers(self, token: str | None) -> dict[str, str]:
+    def headers(self, token: environment.Secret | None) -> dict[str, str]:
         return {
-            **({"Authorization": f"Bearer {token}"} if token else {}),
+            **({"Authorization": f"Bearer {token.reveal()}"} if token else {}),
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
@@ -1848,17 +1898,19 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
 class Session:
     """Calls of one host's API, each with token, else with the token tokens gives its repo.
     of_app: token is the agents' app's JWT or installation token.
+    follow: whether a GET follows a redirect, else a HostError of the redirect's status.
     now: the host's time at its last answer, started at its first;
     None for an answer without a Date."""
 
     def __init__(
         self,
         host: GitHub,
-        token: str | None = None,
+        token: environment.Secret | None = None,
         tokens: agent.Tokens | None = None,
         of_app: bool = False,
+        follow: bool = True,
     ) -> None:
-        self.of_app = of_app
+        self.of_app, self.follow = of_app, follow
         self.host, self.token, self.tokens, self.permissions, self.repos = (
             host,
             token,
@@ -1875,15 +1927,24 @@ class Session:
         method: str = "GET",
         data: dict[str, Any] | None = None,
         repo: str | None = None,
-        token: str | None = None,
+        token: environment.Secret | None = None,
         accept: str | None = None,
     ) -> tuple[Any, str | None]:
         """(the decoded answer, None for a 204; the next page's URL, or None).
         repo: the repo of a request whose URL names none.
-        A 401 of the app's token renews it, and the request runs once more."""
+        A 401 of the app's token renews it, and the request runs once more.
+        Refuses a next page on another origin."""
         answer, headers = self.request(url, method, data, repo, token, accept)
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
-        return answer, link.group(1) if link else None
+        if link is None:
+            return answer, None
+        problem = "malformed answer"
+        with contextlib.suppress(ValueError):
+            following = urllib.parse.urljoin(url, link.group(1))
+            if origin(following) == origin(url):
+                return answer, following
+            problem = f"the next page is on another host, {following}"
+        raise HostError(f"{url}: {problem}", 200)
 
     def request(
         self,
@@ -1891,10 +1952,11 @@ class Session:
         method: str,
         data: dict[str, Any] | None,
         repo: str | None,
-        token: str | None = None,
+        token: environment.Secret | None = None,
         accept: str | None = None,
     ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:  # ty: ignore[invalid-implicit-return]
-        """(the decoded answer, its headers)."""
+        """(the decoded answer, its headers).
+        Raises outside each except, so that the error holds no exception with the answer's text."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import http.client
         import urllib.error
@@ -1912,13 +1974,13 @@ class Session:
                 **({"Content-Type": "application/json"} if data is not None else {}),
                 **({"Accept": accept} if accept else {}),
             )
-            request = urllib.request.Request(
-                url,
-                headers=headers,
-                method=method,
-                data=None if data is None else json.dumps(data).encode(),
-            )
             try:
+                request = urllib.request.Request(
+                    url,
+                    headers=headers,
+                    method=method,
+                    data=None if data is None else json.dumps(data).encode(),
+                )
                 return self.exchange(request, not self.host.request_writes(url, method, data))
             except urllib.error.HTTPError as error:
                 try:
@@ -1931,7 +1993,7 @@ class Session:
                     and not renewed
                     and token is None
                     and self.tokens is not None
-                    and self.tokens.renew(repo)
+                    and self.tokens.renew(repo, held)
                 ):
                     continue
                 refused = ""
@@ -1941,7 +2003,7 @@ class Session:
                         refused = (
                             f"{self.host.name} refused the app's token; check the app's ID and key"
                         )
-                refusal = HostError(
+                failure = HostError(
                     f"{error.code} {error.reason} from {url}",
                     error.code,
                     detail,
@@ -1949,32 +2011,37 @@ class Session:
                     refused,
                 )
                 if self.tokens is not None:
-                    self.tokens.refuse(held, refusal)
-                raise refusal from error
-            except (OSError, ValueError, http.client.HTTPException) as error:
-                raise HostError(f"{url}: {' '.join(str(error).split())}") from error
+                    self.tokens.refuse(held, failure)
+            except (OSError, http.client.HTTPException) as error:
+                failure = HostError(f"{url}: {' '.join(str(error).split())}")
+            except ValueError:
+                failure = HostError(f"{url}: the request could not be made")
+            raise failure
 
     def exchange(
         self, request: Request, again: bool
     ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
-        """(the decoded answer, its headers); where again, a request with no answer,
-        or a server error naming no wait, is sent once more, a second later."""
+        """(the decoded answer, its headers); where again, a request with no answer
+        or a malformed one, or a server error naming no wait, is sent once more, a second later."""
         import http.client
         import urllib.error
-        import urllib.request
 
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            with opener(self.follow).open(request, timeout=TIMEOUT) as response:
                 self.clock(response.headers)
-                answer = None if response.status == 204 else json.load(response)
-            return answer, response.headers
-        except (OSError, ValueError, http.client.HTTPException) as error:
+                body = b"null" if response.status == 204 else response.read()
+        except (OSError, http.client.HTTPException) as error:
             if isinstance(error, urllib.error.HTTPError):
                 again = again and error.code >= 500 and waited(error.headers) is None
             if not again:
                 raise
-            time.sleep(1)
-            return self.exchange(request, False)
+        else:
+            with contextlib.suppress(ValueError):
+                return json.loads(body), response.headers
+            if not again:
+                raise HostError(f"{request.full_url}: malformed answer")
+        time.sleep(1)
+        return self.exchange(request, False)
 
     def graphql(
         self, repo: str, request: tuple[str, dict[str, Any]], again: bool = True

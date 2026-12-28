@@ -177,7 +177,7 @@ A branch diverged from origin's, an issue's Owner line naming another orchestrat
 or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS.
-In an agent session (EPICYCLE_AGENT) without the app,
+In an agent's session without the app,
 finish commits locally, leaves the push and host steps for a rerun, and exits 1."""
 TASK_CANCEL = """Drop the task folder and branch with their work, strike the task's line,
 `Cancelled: <reason>`, and drop its section."""

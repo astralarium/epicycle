@@ -1029,7 +1029,10 @@ class HarnessTest(unittest.TestCase):
             harness.instruction_excludes(layout.read_workspace(ws))[0],
         )
         exports = self.dir / "session.env"
-        for app in ({}, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
+        config = self.dir / "app-config"
+        (config / "epicycle").mkdir(parents=True)
+        (config / "epicycle" / "agent.json").write_text('{"app": 1, "key": "app.pem"}')
+        for app in ({}, {"XDG_CONFIG_HOME": str(config)}):
             with self.subTest(app=bool(app)):
                 exports.write_text("")
                 env = dict(self.env, CLAUDE_ENV_FILE=str(exports), **app)

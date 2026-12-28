@@ -121,8 +121,11 @@ It gives no trust, and names another login than `agent.account`.
 `agent` of the same file names the agents' one identity:
 an app, as `app` and `key`, over the machine's `agent.json`,
 or `account`, the GitHub login of a machine account.
+An app's token opens the repos of one owner that the workspace lists, where the app is installed,
+and GitHub refuses a write with it to any other repo.
+In an agent's session `gh` reads no other private repo with it.
 With an `account` the workspace uses no app.
-`epc` holds no token for the account: in an agent session its writes wait for the user.
+`epc` holds no token for the account: in an agent's session its writes wait for the user.
 In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
 from loading a second copy of an imported repo's instructions from a checkout,
 a `SessionStart` hook of `compact` runs `epc agent compacted`,
@@ -296,10 +299,16 @@ runs from the workspace's `.claude/settings.json` (Claude Code) and `.codex/hook
 approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run;
-its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints,
-which makes the commands only the user runs refuse.
+its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
+
+A session is an agent's where `EPICYCLE_AGENT`, Claude Code's `CLAUDECODE`,
+or Codex's `CODEX_SESSION_ID` or `CODEX_THREAD_ID` is set,
+whether or not its start hook ran.
+There the commands only the user runs refuse,
+`epc` takes the user's token from `gh`, not from `GH_TOKEN`,
+and without the agents' app its writes wait for the user.
 
 ## Repository settings
 
