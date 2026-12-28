@@ -999,7 +999,7 @@ class TrackingTest(HostCase):
         (self.ws / ".remotes" / "repo.git").rename(self.ws / ".remotes" / "away.git")
         run = self.epc("pr", "ready", f"{REPO}#40", ok=False)
         self.assertEqual((run.returncode, run.stderr.count("\n")), (1, 1), run.stderr)
-        self.assertIn(f"run `epc pr ready '{REPO}#40'` again once origin answers", run.stderr)
+        self.assertIn(f"run `epc pr ready '{REPO}#40'` again once origin is reachable", run.stderr)
 
     def test_epc_sync_names_a_landed_task_whose_line_is_struck_and_leaves_the_line(self) -> None:
         self.workspace("repo")

@@ -168,7 +168,7 @@ class TaskAddTest(TaskCase):
                     "12",
                     "--title",
                     title,
-                    said=f"--title takes the task's title, one line: {title!r}",
+                    said=f"--title takes one line, the task's title, not {title!r}",
                 )
         title = "Report: Blocked by items"
         self.refused(
@@ -1362,7 +1362,7 @@ class TaskCancelTest(TaskStartCase):
                         "repo#12.2",
                         "--reason",
                         reason,
-                        said=f"--reason takes why the task ends, one line: {reason!r}",
+                        said=f"--reason takes one line, why the task ends, not {reason!r}",
                     )
             unchanged(STARTED)
         with self.subTest("an unread feature issue"):

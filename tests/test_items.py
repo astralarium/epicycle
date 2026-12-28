@@ -531,7 +531,7 @@ class ItemsTest(HostCase):
     def test_epc_pr_view_refuses_a_named_repo_that_differs_from_r(self) -> None:
         run = self.epc("pr", "view", "other/x#5", "-R", REPO)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("other/x#5 names other/x, and -R owner/repo; drop one", run.stderr)
+        self.assertIn("other/x#5 names other/x but -R names owner/repo", run.stderr)
         self.assertEqual(self.host.requests, [])
 
     def test_a_fenced_blocks_fence_is_longer_than_the_backtick_runs_of_its_text(self) -> None:
@@ -577,7 +577,8 @@ class ItemsTest(HostCase):
         self.workspace("repo", "lib")
         run = self.epc("pr", "view", "38")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owner/repo, owner/lib; pass -R <owner>/<repo>", run.stderr)
+        self.assertIn("owner/repo, owner/lib", run.stderr)
+        self.assertIn("<owner>/<repo>#<n>", run.stderr)
 
     def test_epc_pr_view_refuses_a_command_with_no_item(self) -> None:
         run = self.epc("pr", "view")
@@ -718,8 +719,8 @@ class NeedsTest(WriteCase):
         self,
     ) -> None:
         for held, said in (
-            (f"{NEEDS}- [ ] **name.** Choose the name\n- [ ] **other.** B", "holds another text"),
-            (f"{NEEDS}- [ ] **name.** Choose\n  - a1\n- [ ] **other.** B", "holds another text"),
+            (f"{NEEDS}- [ ] **name.** Choose the name\n- [ ] **other.** B", "has another text"),
+            (f"{NEEDS}- [ ] **name.** Choose\n  - a1\n- [ ] **other.** B", "has another text"),
             (f"{NEEDS}- [x] **name.** Choose\n- [ ] **other.** B", "is checked"),
         ):
             with self.subTest(held=held):
@@ -2423,7 +2424,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(
             run.stderr,
-            r"^epc pr ready: owner/repo#8 is ready; its review request of alice failed: .*; "
+            r"^epc pr ready: owner/repo#8 is ready, .*review of alice failed: .*; "
             r"run `epc pr ready 8` again\n$",
         )
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", None)
@@ -2714,7 +2715,7 @@ class DraftTest(WriteCase):
         run = self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.host.reviewers(REPO, 8), [])
-        self.assertIn("owner/repo#18 left its status as it was", run.stdout)
+        self.assertIn("owner/repo#18: cannot set its status", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
     def test_epc_pr_draft_goes_on_where_withdrawing_the_review_request_is_refused(self) -> None:
@@ -2722,7 +2723,7 @@ class DraftTest(WriteCase):
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertIn("owner/repo#8 left the review request of alice as it was", run.stdout)
+        self.assertIn("owner/repo#8: cannot remove the review request of alice", run.stdout)
 
     def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
         self.ready_pull()
@@ -3398,7 +3399,7 @@ class ReadyRecordsTest(ReviewCase):
             )
             self.assertTrue(details["draft"])
         with self.subTest("a task worktree names its finish and its cancel"):
-            self.assertIn("task repo#12.3 of feat/x stands in ", stderr)
+            self.assertIn("task repo#12.3 of feat/x has a worktree at ", stderr)
             self.assertIn("epc task finish repo#12.3", stderr)
             self.assertIn("epc task cancel repo#12.3 --reason <text>", stderr)
 
@@ -3410,7 +3411,7 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("feature", "merge", "feat/x", ok=False)
         self.checked()
         stderr = self.ready_refused()
-        self.assertIn("a merge of feat/x stands in ", stderr)
+        self.assertIn("a merge of feat/x has a worktree at ", stderr)
         self.assertIn("`epc feature merge --continue feat/x`", stderr)
         self.assertIn("`epc feature merge --abort feat/x`", stderr)
 
@@ -3646,7 +3647,7 @@ class AppTest(WriteCase):
         self.host.comment(REPO, 8, "helper[bot]", f"A note.{FOOTER}", T1)
         self.host.edit(REPO, 8, body=f"Another text.{FOOTER}", editor="alice")
         view = ("pr", "view", f"{REPO}#8")
-        unread = "description edits unread"
+        unread = "cannot read the edits of the description"
         self.assertNotIn(unread, self.as_account(*view, GH_TOKEN="gho_x").stdout)
         self.host.refuse("/graphql", 403)
         self.assertIn("403", self.as_account(*view, ok=False).stderr)

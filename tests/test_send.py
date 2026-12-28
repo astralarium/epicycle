@@ -418,7 +418,7 @@ class ReadyTest(ReadyCase):
 
     def test_a_branch_origin_lacks_refuses(self) -> None:
         git("push", "-q", "origin", ":feat/x", cwd=self.feature)
-        self.assert_refused("origin holds no branch feat/x")
+        self.assert_refused("origin has no branch feat/x")
 
     def test_a_base_other_than_the_default_branch_refuses(self) -> None:
         git("push", "-q", "origin", "main:feat/base", cwd=self.primary)

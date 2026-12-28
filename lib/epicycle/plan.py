@@ -79,7 +79,7 @@ def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slu
     kind, _, slug = branch.partition("/")
     if kind not in tracking.BRANCH_TYPES or not slug or any(char.isspace() for char in branch):
         raise items.Failure(
-            f"{where}: its branch {branch} is outside <type>/<slug>; {fix}, the type one of "
+            f"{where}: its branch {branch} is not <type>/<slug>; {fix}, the type one of "
             f"{', '.join(tracking.BRANCH_TYPES)}"
         )
 
@@ -100,7 +100,7 @@ def task_headings(
         found = TASK_HEADING.fullmatch(line)
         if not found:
             raise items.Failure(
-                f"{path}:{first + index}: the heading {line.strip()!r} names a task id in another "
+                f"{path}:{first + index}: the heading {line.strip()!r} has a task id in the wrong "
                 f"form; write {SECTION}"
             )
         if found["name"] in seen:
@@ -174,7 +174,7 @@ def check_plain(path: str | Path, lines: list[str], first: int) -> None:
         if task or found:
             form = SECTION if task or (found and found[2]) else f"## {body.DECISIONS}"
             raise items.Failure(
-                f"{path}:{first + index}: the collapsed section {lines[index].strip()!r}; "
+                f"{path}:{first + index}: the section {lines[index].strip()!r} is collapsed; "
                 f"write its opening as {form} and drop its </details> line"
             )
     starts = body.sections(lines)
@@ -204,7 +204,7 @@ def read_file(path: str | Path) -> Plan:
     branch = title_branch(title)
     if branch is None:
         raise items.Failure(
-            f"{path}: its title names no branch; open it with `<type>/<slug>`: <summary>"
+            f"{path}: its title does not name a branch; start it with `<type>/<slug>`: <summary>"
         )
     if "<" in branch:
         raise items.Failure(
@@ -218,12 +218,12 @@ def read_file(path: str | Path) -> Plan:
     base = base_index(text)
     if base is None:
         raise items.Failure(
-            f"{path}: its body holds no Base line; add - Base: <feature or base branch>"
+            f"{path}: its body has no Base line; add - Base: <feature or base branch>"
         )
     named = base_branch(text)
     if not fields.BRANCH_OR_ITEM.fullmatch(named):
         raise items.Failure(
-            f"{path}:{first + base}: {held[base].strip()!r} names no base; write - Base: <branch> "
+            f"{path}:{first + base}: {held[base].strip()!r} does not name a base; write - Base: <branch> "
             "or - Base: <item>, with nothing after it"
         )
     for name in (body.NEEDS_ATTENTION, tracking.TASKS):
@@ -235,12 +235,12 @@ def read_file(path: str | Path) -> Plan:
             )
     headings = task_headings(path, held, first)
     if not headings:
-        raise items.Failure(f"{path}: its body holds no task section; add {SECTION}")
+        raise items.Failure(f"{path}: its body has no task section; add {SECTION}")
     owners = {found["own"].lower(): found["own"] for _, found in headings if found["own"]}
     if len(owners) > 1:
         raise items.Failure(
             f"{path}: its task sections name the repos {', '.join(sorted(owners.values()))}; a feature "
-            "is one repo: split it into a file per repo"
+            "belongs to one repo: split it into one file for each repo"
         )
     repo = next(iter(owners.values()), "")
     if repo:
@@ -280,9 +280,9 @@ def with_siblings(plans: list[Plan]) -> list[Plan]:
                 and found_id["own"].lower() != plan.repo.lower()
             ):
                 raise items.Failure(
-                    f"{plan.path}:{number}: the Waits for entry {entry!r} is no task id; write "
+                    f"{plan.path}:{number}: the Waits for entry {entry!r} is not a task id; write "
                     f"{fields.NAME_FORM}, {fields.OWNED_FORM}, #N.<k> or `<branch>` task <k> of an "
-                    "earlier file, with commas between them; drop the line for a task that waits for none"
+                    "earlier file, with commas between them; drop the line for a task that waits for nothing"
                 )
         out.append(dataclasses.replace(plan, earlier=earlier))
     return out
@@ -298,8 +298,8 @@ def placed_in(plans: list[Plan], cwd: str | Path) -> list[Plan]:
                 repo = items.default_repo(cwd)[1]
             except items.Failure as error:
                 raise items.Failure(
-                    f"{plan.path}: its task ids name no repo: {str(error).split('; ')[0]}; open each task "
-                    "with ## <owner>/<repo>#N.<k> <title>, or run `epc plan add` in a checkout of its repo"
+                    f"{plan.path}: its task ids do not name a repo: {str(error).split('; ')[0]}; start each "
+                    "task with ## <owner>/<repo>#N.<k> <title>, or run `epc plan add` in a checkout of the repo"
                 ) from None
         # One spelling for each repo, which later comparisons read.
         placed.append(dataclasses.replace(plan, repo=spelled.setdefault(repo.lower(), repo)))
@@ -475,7 +475,7 @@ def check_room(
     )
     raise items.Failure(
         f"{named(place)} has room for {room} more feature{'' if room == 1 else 's'}, and this adds "
-        f"{len(added)}; name the next epic, which the plan skill opens under A full epic"
+        f"{len(added)}; name the next epic (the plan skill says how to open one, under A full epic)"
         + (f", and run {moves}" if moves else "")
     )
 
@@ -518,7 +518,7 @@ def checked(
         )
         if twin is not None:
             raise items.Failure(
-                f"{plan.path} and {twin.path} each name {plan.branch} of {plan.repo}; drop one"
+                f"{plan.path} and {twin.path} both name {plan.branch} of {plan.repo}; drop one"
             )
     for plan in plans:
         base = base_branch(plan.body)
@@ -563,7 +563,7 @@ def checked(
     ):
         assert place is not None  # main refuses --before with --backlog
         raise items.Failure(
-            f"--before {named(before)} names no sub-issue of {named(place)}; {before_fix(subs)}"
+            f"--before {named(before)} is not a sub-issue of {named(place)}; {before_fix(subs)}"
         )
     return Checked(ahead, placed, earlier)
 
@@ -597,7 +597,8 @@ def put_status(
         session.set_status(issue, status)
     except provider.HostError as error:
         print(
-            f"{issue.reference}: its status {status} went unwritten: {error}; run `{shlex.join(rerun)}` again",
+            f"{issue.reference}: cannot set its status to {status}: {error}; "
+            f"run `{shlex.join(rerun)}` again",
             file=out,
         )
 
@@ -669,9 +670,8 @@ def post(
         ]
         left = plans[len(posted) :]
         if left:
-            kind = "files" if left[0].from_file else "issues"
-            names = (plan.path if plan.from_file else f"{plan.repo}'s" for plan in left)
-            parts.append(f"{kind} left {', '.join(names)}")
+            names = (plan.path if plan.from_file else plan.repo for plan in left)
+            parts.append(f"the steps of {', '.join(names)}")
         done = ", ".join(issue.reference for issue in posted) or "none"
         raise items.Failure(
             f"{failing} failed: {error}; posted {done}; still to do: {'; '.join(parts)}; "
@@ -694,7 +694,7 @@ def open_features(
         # Of what a start names, the epic alone may be missing.
         missing = titled.epic is not None and error.status in epic.GONE
         raise items.Failure(
-            f"the feature issue of {based.branch} went unopened: {error}; run `{based.rerun}` again"
+            f"cannot open the feature issue of {based.branch}: {error}; run `{based.rerun}` again"
             + (", with an epic that exists" if missing else "")
         ) from None
 
@@ -718,7 +718,7 @@ def opening_features(
     for issue in made:
         if place and issue.parent and not is_at(issue, place):
             raise items.Failure(
-                f"{issue.reference} has another place than {named(place)}; run "
+                f"{issue.reference} is in another epic than {named(place)}; run "
                 f"`epc plan move {issue.reference} --epic {named(place)}`, then `{based.rerun}` again"
             )
     with lock.alone("repo", *names.values()):
@@ -826,7 +826,8 @@ def feature_of(
     branch = title_branch(issue.title)
     if branch is None:
         raise items.Failure(
-            f"the title of {issue.reference} names no branch; run `{tracking.retitle_command(issue)}`"
+            f"the title of {issue.reference} does not name a branch; "
+            f"run `{tracking.retitle_command(issue)}`"
         )
     return issue, branch
 
@@ -926,7 +927,7 @@ def check_dependents(
     raise items.Failure(
         f"the Base {'line' if one else 'lines'} of {stacked} {'names' if one else 'name'} "
         f"{issue.reference}; unstack {'the feature' if one else 'each feature'} first, "
-        f"{'its Base' if one else 'their Bases'} becoming {default}: {fixes}"
+        f"so that {'its Base is' if one else 'their Bases are'} {default}: {fixes}"
     )
 
 
@@ -963,7 +964,7 @@ def moving(
         ahead = next((sub for sub in subs if sub.key == key(before) != issue.key), None)
         if ahead is None:
             raise items.Failure(
-                f"--before {named(before)} names no other sub-issue of {named(place)}; "
+                f"--before {named(before)} is not another sub-issue of {named(place)}; "
                 f"{before_fix(subs, issue.key)}"
             )
     order = [sub.key for sub in subs if sub.key != issue.key]
@@ -1134,7 +1135,7 @@ def check_local(ws: layout.Workspace, name: str, branch: str) -> None:
     )
     paths = ", ".join(entry.path for entry in found)
     raise items.Failure(
-        f"{paths} {'holds' if len(found) == 1 else 'hold'} {branch} or its tasks; first run "
+        f"{paths} {'has' if len(found) == 1 else 'have'} {branch} or its tasks; first run "
         + ", then ".join(f"`{fix}`" for fix in fixes)
     )
 
@@ -1218,12 +1219,13 @@ def check_no_tasks(
         return
     if any(task.number == twin.number for task in tasks):
         cancels = (f"`epc task cancel {task} --reason <text>`" for task in own)
-        fix = f"{', '.join(cancels)}, then `{rerun}` again"
+        fix = f"{', then '.join(cancels)}, then `{rerun}` again"
     else:
         fix = f"`epc plan cancel {tracking.fix_item(ws, twin)} --reason <text>`"
+    folders = "a task folder" if len(own) == 1 else "task folders"
     raise items.Failure(
-        f"{', '.join(own)} of {issue.reference} stands on {branch}, "
-        f"which {twin.reference} names too: run {fix}"
+        f"{issue.reference} still has {folders} ({', '.join(own)}) on {branch}, "
+        f"which {twin.reference} also names: run {fix}"
     )
 
 
@@ -1242,7 +1244,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         session = provider.session_of(host, cwd)
         issue, branch = feature_of(session, (repo, number), names, rerun)
         if issue.state != "open":
-            print(f"{issue.reference} is closed, already", file=out)
+            print(f"{issue.reference} is already closed", file=out)
             return 0
         tracking.check_owner(session, issue)
         issues = tracking.Issues(session, [issue.repo])
@@ -1260,7 +1262,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
                     f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
                     f"then {fix}"
                 )
-            raise items.Failure(f"{merged.reference}, the PR of {branch}, merged: run {fix}")
+            raise items.Failure(f"{merged.reference}, the PR of {branch}, is merged; run {fix}")
         name = held_repo(names, issue.repo)
         dropping = None
         if name:
@@ -1284,7 +1286,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         session.close_issue(issue.repo, issue.number, "not_planned")
     except provider.HostError as error:
         raise items.Failure(
-            f"{issue.reference}: its close failed: {error}; run `{shlex.join(rerun)}` again"
+            f"{issue.reference}: cannot close the issue: {error}; run `{shlex.join(rerun)}` again"
         ) from None
     left = f"; {branch} stays with {twin.reference}" if twin else ""
     print(f"{issue.reference} closed as not planned{left}", file=out)

@@ -347,7 +347,7 @@ class PlanAddTest(unittest.TestCase):
                 )
                 self.assert_refused(
                     run,
-                    f"b.md: its branch {branch} is outside <type>/<slug>; name it <type>/<slug>, "
+                    f"b.md: its branch {branch} is not <type>/<slug>; name it <type>/<slug>, "
                     "the type one of feat, fix, ",
                 )
 
@@ -404,7 +404,7 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         self.host.server.status_refused.add(f"/repos/{REPO}/issues/34")
         out = self.backlog(self.file("a.md", "`feat/a`: one", rest=section())).stdout
-        self.assertIn(f"{REPO}#34: its status Backlog went unwritten: 422 ", out)
+        self.assertIn(f"{REPO}#34: cannot set its status to Backlog: 422 ", out)
         self.assertIn("; run `epc plan add --backlog a.md` again\n", out)
 
     def test_epc_plan_add_backlog_rerun_completes_a_file_posted_before(
@@ -427,7 +427,7 @@ class PlanAddTest(unittest.TestCase):
                 run = self.post(
                     self.file("a.md", "`feat/a`: one"), self.file("b.md", title), ok=False
                 )
-                self.assert_refused(run, "b.md", "names no branch")
+                self.assert_refused(run, "b.md", "does not name a branch")
 
     def test_epc_plan_add_refuses_a_file_whose_branch_has_an_open_feature_issue_posting_nothing(
         self,
@@ -523,7 +523,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("posting b.md failed: ", run.stderr)
         self.assertIn(
-            f"; posted {REPO}#34; still to do: files left b.md, c.md; "
+            f"; posted {REPO}#34; still to do: the steps of b.md, c.md; "
             f"run `epc plan add 33 a.md b.md c.md` again\n",
             run.stderr,
         )
@@ -676,7 +676,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn(f"{REPO}#34: its place among {EPIC}'s sub-issues failed: ", run.stderr)
         self.assertIn(
             f"; posted {REPO}#34; still to do: {REPO}#34 lacks its place among {EPIC}'s sub-issues; "
-            f"files left b.md; run `epc plan add 33 a.md b.md` again\n",
+            f"the steps of b.md; run `epc plan add 33 a.md b.md` again\n",
             run.stderr,
         )
         self.assertEqual(self.entry(34)["body"], one_task())
@@ -699,7 +699,7 @@ class PlanAddTest(unittest.TestCase):
         run = self.post(
             self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/a`: again"), ok=False
         )
-        self.assert_refused(run, "a.md and b.md each name feat/a")
+        self.assert_refused(run, "a.md and b.md both name feat/a")
 
     def test_epc_plan_add_to_an_issue_without_sub_issues_posts_the_first_feature_of_the_epic(
         self,
@@ -814,7 +814,7 @@ class PlanAddTest(unittest.TestCase):
             ),
             ok=False,
         )
-        self.assert_refused(run, "a.md", "owner/other, owner/repo", "a feature is one repo")
+        self.assert_refused(run, "a.md", "owner/other, owner/repo", "a feature belongs to one repo")
         self.assertNotIn(OTHER, self.host.issues)
 
     def test_a_feature_file_filled_from_the_feature_template_posts_with_its_wait_and_a_planned_line_for_each_task(
