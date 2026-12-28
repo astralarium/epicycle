@@ -322,6 +322,10 @@ AGENT_COMPACTED = """Print the reminder for a session whose context was compacte
 The workspace's Claude settings run this after each compaction."""
 AGENT_COMPACTING = """Print what the summary of a compaction is to leave out and to keep.
 The workspace's Claude settings run this before each compaction."""
+AGENT_SETTINGS = """Print the Claude Code settings that a cloud session needs:
+the kit's hooks, and no attribution lines in commits and PRs.
+Save them in the setup script of the session's environment:
+epc agent settings > ~/.claude/settings.json"""
 CHECK = """Run check.feature, or with --pr check.pr, of the checkout that you are in, from its root.
 It waits for the machine's check turn, so that one check runs at a time.
 The command comes from the checkout's own epicycle.json,
@@ -1200,6 +1204,14 @@ def parser() -> Root:
         "Instruct a compaction's summary",
         AGENT_COMPACTING,
         run=lambda a: epicycle.harness.compacting(),
+        writes=False,
+    )
+    add_command(
+        actions,
+        "settings",
+        "Print the Claude Code settings of a cloud session",
+        AGENT_SETTINGS,
+        run=lambda a: epicycle.harness.user_settings(),
         writes=False,
     )
     command = add_command(
