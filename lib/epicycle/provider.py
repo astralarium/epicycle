@@ -331,6 +331,10 @@ class HostError(Exception):
         return message if self.note in message else f"{message}: {self.note}"
 
 
+class NotAssigned(HostError):
+    """The host left the login out of an assignment, as it does for each issue of the repo."""
+
+
 @contextlib.contextmanager
 def item_lock(reference: str) -> Generator[None]:
     """lock.alone of the item; its lock.Refusal is a HostError,
@@ -1472,6 +1476,10 @@ class GitHub:
         return isinstance(permissions, dict) and any(
             permissions.get(role) is True for role in ("admin", "maintain", "push")
         )
+
+    def epic_room(self, subs: Sequence[Details]) -> int:
+        """How many more features an epic takes whose sub-issues, closed ones included, are subs."""
+        return max(0, 100 - len(subs))
 
     def sub_issues_base(self, repo: str, number: int) -> str:
         return f"{self.item_url(repo, number)}/sub_issues"
@@ -3157,8 +3165,19 @@ class Session:
     def set_title(self, repo: str, number: int, title: str) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
-    def assign(self, repo: str, number: int, login: str) -> None:
-        self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
+    def assign(self, repo: str, number: int, user: str) -> None:
+        """Assigns the workspace's user.
+        GitHub reports no error for a login without access: its answer lacks the login."""
+        from epicycle import config
+
+        url = self.host.assignees_url(repo, number)
+        answer = self.get(url, "POST", {"assignees": [user]})[0]
+        if user.lower() not in (login(held).lower() for held in answer.get("assignees") or ()):
+            assert self.tokens is not None and self.tokens.root is not None  # user's source
+            raise NotAssigned(
+                f"{self.host.name} did not assign {user} to {repo}#{number}; give it access to "
+                f"{repo}, or correct `user` in {self.tokens.root / config.CONFIG}"
+            )
 
     def unassign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
@@ -3227,7 +3246,13 @@ class Session:
     def add_sub_issue(
         self, repo: str, number: int, sub: Details, before: Details | None = None
     ) -> None:
-        self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
+        """Makes sub the issue's last sub-issue, or places it ahead of before;
+        it leaves a parent it had in the same write."""
+        self.get(
+            self.host.sub_issues_base(repo, number),
+            "POST",
+            {"sub_issue_id": sub.id, "replace_parent": True},
+        )
         if before is not None:
             self.move_sub_issue(repo, number, sub, before_id=before.id)
 
@@ -3433,9 +3458,10 @@ class Session:
     def trusted(self, repo: str, author: str) -> bool:
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        only the user and the token's login are core.
+        only the app's owner and the token's login are core.
         With tokens, in a repo the workspace does not list,
-        only the user and the agents' bot are core, and the host is not asked."""
+        only the app's owner and the agents' bot are core, and the host is not asked.
+        The workspace's user field gives no trust."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
@@ -3476,7 +3502,9 @@ class Session:
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
         return (
-            self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
+            self.host.writes(data)
+            or name == self.own_login()
+            or name == (self.principal or "").lower()
         )
 
     def unpushed(self, repo: str, error: HostError) -> bool:
@@ -3522,10 +3550,22 @@ class Session:
         return data
 
     @functools.cached_property
+    def principal(self) -> str | None:
+        """The login the credentials act for: the agents' app's owner, else the token's person."""
+        owner = None if self.tokens is None else self.tokens.owner()
+        return owner or self.host.person(self.token_user)
+
+    @property
     def user(self) -> str | None:
-        held = environment.USER.read().strip()
-        owner = None if held or self.tokens is None else self.tokens.owner()
-        return held or owner or self.host.person(self.token_user)
+        """The login that takes assignments and review requests; None where none is named.
+        Trust reads principal instead."""
+        return None if self.tokens is None else self.tokens.user_login()
+
+    def no_user(self) -> str:
+        """The message where user is None."""
+        from epicycle import config
+
+        return config.no_user(None if self.tokens is None else self.tokens.root)
 
 
 PROVIDERS = (GitHub(),)

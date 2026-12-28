@@ -28,7 +28,7 @@ from test_epicycle import write_harness
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
-LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
@@ -94,7 +94,9 @@ class SelfConsumptionTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit")
         config = self.dir / "ws" / "epicycle.json"
-        config.write_text(json.dumps({**json.loads(config.read_text()), "version": "main"}))
+        config.write_text(
+            json.dumps({**json.loads(config.read_text()), "version": "main", "user": "alice"})
+        )
         copy_kit(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         write_harness(self.dir / "ws", self.kit / "bin" / "epc", self.env)
@@ -180,7 +182,7 @@ class SelfConsumptionTest(unittest.TestCase):
         env = dict(ENV, KIT_LINT="skip")
         check = run(self.kit / "check", cwd=self.kit, env=env, check=False)
         self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
-        self.assertEqual(self.steps_run(), ["run-tests"])
+        self.assertEqual(self.steps_run(), [])
         self.assertEqual(check.stderr.splitlines()[-1], "check failed: marked blocks")
         problems = [line for line in check.stderr.splitlines() if line.startswith("verification: ")]
         named = [
@@ -209,12 +211,17 @@ class SelfConsumptionTest(unittest.TestCase):
         lint.write_text(f"#!/bin/sh\necho lint \"$@\" >> '{self.dir}/steps'\n")
         # A changed block: the verification has a problem to report.
         agents = self.kit / "AGENTS.md"
-        agents.write_text(changed(agents.read_text(), "Notes"))
+        text = agents.read_text()
+        agents.write_text(changed(text, "Notes"))
         git("add", "AGENTS.md", cwd=self.kit)
         result = self.commit("docs: change a heading")
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("verification: AGENTS.md:", result.stderr)
         self.assertIn("check failed: marked blocks", result.stderr)
+        self.assertEqual(self.steps_run(), [])
+        agents.write_text(f"{text}\nA line outside the blocks.\n")
+        git("add", "AGENTS.md", cwd=self.kit)
+        self.assert_ok(self.commit("docs: add a line"))
         self.assertEqual(self.steps_run(), ["AGENTS.md", "lint"])
 
     def test_the_package_tests_fail_naming_the_build_tools_in_a_python_without_them(

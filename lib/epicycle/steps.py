@@ -302,6 +302,38 @@ class Reading:
             opened = self.issues(session, repo).opened(repo)
         return [issue for issue in opened if issue.milestone == milestone.title]
 
+    def misassigned(self) -> list[tuple[str, str]]:
+        """(issue, why) of each open issue of the workspace's repos
+        whose assignment epc sync corrects; none for a repo the host cannot find."""
+        out = []
+        for host in provider.PROVIDERS:
+            for repo in dict.fromkeys(epic.workspace_repos(self.ws.root, host)):
+                session = self.session(host)
+                with unread(host, self.command):
+                    if session.user is None:
+                        continue
+                    try:
+                        opened = self.issues(session, repo).opened(repo)
+                    except provider.HostError as error:
+                        if error.status not in epic.GONE:
+                            raise
+                        continue
+                    for issue in opened:
+                        change = items.wrong_assignee(session, issue)
+                        # The reason names the issue: the autopilot runs a command again
+                        # only for another reason.
+                        if change == "assign":
+                            why = f"nobody is assigned to {issue.reference}, which has an unchecked item"
+                        elif change == "unassign":
+                            why = (
+                                f"{session.user} is assigned to {issue.reference}, "
+                                "which has no unchecked item"
+                            )
+                        else:
+                            continue
+                        out.append((issue.reference, why))
+        return out
+
     def epics(self) -> list[Epic]:
         """Each epic of an open milestone of the workspace's repos, as epc sync reads them."""
         found = []
@@ -844,6 +876,7 @@ def plan(
         for feature in features
         if feature.base_stale()
     ]
+    held += reading.misassigned()
     if held:
         held.sort(key=lambda entry: entry[0])
         steps.append(
@@ -935,6 +968,25 @@ def task_words(
     return ["in progress", *counted, *tree, "no review"]
 
 
+def task_fix(
+    feature: Feature,
+    tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
+    recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
+) -> str | None:
+    """What epc pr ready asks of the review of a feature's only task, finished, with its command;
+    None where that review passes, and where a feature review is due."""
+    left = [(task, line) for task, (_, line) in tasks.items() if line.rank != fields.CANCELLED]
+    if len(left) != 1:
+        return None
+    ((task, line),) = left
+    rounds, _ = recorded(task.name)
+    if len(rounds) != 1 or not has_commit(feature.primary, line.status):
+        return None
+    made = review.commit_change(feature.primary, line.status)
+    gap = review.task_gap(task, rounds[0], made)
+    return f"{task.name}, {gap.reason}: {gap.fix}" if gap and gap.fix else None
+
+
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
     """What stands of feature, whose issue is issue: facts alone, and no text of the host.
     None for a ready PR without an open task. Else reads the issue's comments, once."""
@@ -970,7 +1022,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = sync.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append("no feature review")
+        states.append(task_fix(feature, tasks, recorded) or "no feature review")
     kind = "ready" if feature.ready() else "draft"
     states.append(f"{kind} PR #{feature.pull.number}" if feature.pull else "no PR")
     return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"

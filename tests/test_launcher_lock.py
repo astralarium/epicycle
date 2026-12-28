@@ -19,14 +19,12 @@ from typing import Any
 from unittest import mock
 
 from test_epicycle import ENV
-from test_epicycle import EPC
-from test_epicycle import KIT_BIN
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import release_epc
 
 from epicycle import hooks
 from epicycle import lock
-from epicycle.launcher import LOCK_TAKES
 
 # `PROBE <record> <lock/check> [<status>]`: appends a JSON line to record and exits with status.
 PROBE = r"""
@@ -85,7 +83,7 @@ print(json.dumps(held))
 
 TIMEOUT = 30
 WAITING = "epc: waiting for the check of "
-UPGRADE = "pipx upgrade epicycle"
+UPGRADE = "`pipx install --force epicycle`"
 
 
 class LauncherLockTest(unittest.TestCase):
@@ -100,7 +98,7 @@ class LauncherLockTest(unittest.TestCase):
         self.epc.write_text(
             "#!/bin/sh\n"
             f"exec {shlex.quote(sys.executable)} -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); "
-            f'from epicycle.launcher import main; sys.exit(main())\' {shlex.quote(str(ROOT / "lib"))} "$@"\n'
+            f'from epicycle import launch; sys.exit(launch())\' {shlex.quote(str(ROOT / "lib"))} "$@"\n'
         )
         self.epc.chmod(0o755)
         self.probe_script = self.dir / "probe.py"
@@ -157,10 +155,9 @@ class LauncherLockTest(unittest.TestCase):
         *args: object,
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
-        epc: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(epc or self.epc), *map(str, args)],
+            [str(self.epc), *map(str, args)],
             cwd=cwd or self.dir,
             env=env or self.env,
             capture_output=True,
@@ -276,7 +273,7 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([found["held"] for found in self.records(record)], [True])
 
-    def test_epc_lock_with_an_option_it_does_not_know_refuses_in_one_line_naming_pipx_upgrade_epicycle(
+    def test_epc_lock_with_an_option_it_does_not_know_refuses_in_one_line_naming_the_upgrade(
         self,
     ) -> None:
         for option in ("-x", "--fair"):
@@ -302,7 +299,7 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertTrue(line.startswith("epc lock: "), line)
                 self.assertFalse(made.exists())
 
-    def test_epc_lock_h_and_help_print_the_launchers_usage_of_it_and_run_no_command(self) -> None:
+    def test_epc_lock_h_and_help_print_its_usage_and_run_no_command(self) -> None:
         made = self.dir / "made"
         for args in (["-h"], ["--help", "--", "touch", made]):
             with self.subTest(args=args):
@@ -372,7 +369,7 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertFreeTurn()
         with self.subTest(command="an empty name"):
             result = self.run_epc("lock", "--", "")
-            self.assertEqual((result.returncode, result.stderr), (75, f"{LOCK_TAKES}\n"))
+            self.assertEqual((result.returncode, result.stderr), (75, f"{lock.TAKES}\n"))
 
     def test_epc_lock_whose_parent_exits_while_it_waits_runs_its_command_in_its_turn(self) -> None:
         holder, release = self.hold()
@@ -427,34 +424,32 @@ class LauncherLockTest(unittest.TestCase):
         (line,) = result.stderr.splitlines()
         self.assertRegex(line, r"^pre-commit: .*epicycle\.json")
 
-    def test_the_kits_bin_epc_lock_names_epc_lock_with_exit_status_75_and_runs_nothing(
+    def test_a_turn_that_one_copy_of_the_kit_holds_makes_epc_lock_of_another_copy_wait(
         self,
     ) -> None:
-        made = self.dir / "made"
+        other = release_epc(self.dir)
+        holder, release = self.hold()
+        record = self.dir / "record"
+        waiter, err = self.start([other, "lock", "--", *self.probe(record)])
+        self.waiting(err)
+        self.assertFalse(record.exists())
+        release.touch()
+        self.assertEqual(holder.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(waiter.wait(timeout=TIMEOUT), 0)
+        self.assertEqual([found["held"] for found in self.records(record)], [True])
+
+    def test_epc_lock_runs_its_command_from_a_folder_that_is_gone(self) -> None:
+        gone = self.dir / "gone"
+        gone.mkdir()
+        script = 'cd "$1" && rmdir "$1" && exec "$2" lock -- echo ran'
         result = subprocess.run(
-            [sys.executable, "-B", str(EPC), "lock", "--", "touch", str(made)],
-            cwd=self.dir,
+            ["sh", "-c", script, "sh", str(gone), str(self.epc)],
             env=self.env,
             capture_output=True,
             text=True,
             timeout=TIMEOUT,
         )
-        self.assertEqual(result.returncode, 75)
-        (line,) = result.stderr.splitlines()
-        self.assertIn("run `epc lock`", line)
-        self.assertFalse(made.exists())
-
-    def test_tests_bin_epc_lock_runs_its_command_in_a_turn_of_the_working_trees_launcher(
-        self,
-    ) -> None:
-        record = self.dir / "record"
-        result = self.run_epc("lock", "--", *self.probe(record), epc=KIT_BIN / "epc")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        (found,) = self.records(record)
-        self.assertTrue(found["held"])
-        self.assertTrue(found["marker"].endswith(f":{os.path.realpath(self.check)}"))
-        usage = self.run_epc("lock", "-h", epc=KIT_BIN / "epc")
-        self.assertTrue(usage.stdout.startswith("usage: epc lock "), usage.stdout)
+        self.assertEqual((result.returncode, result.stdout), (0, "ran\n"), result.stderr)
 
 
 if __name__ == "__main__":

@@ -940,6 +940,10 @@ class RemoteUrlTest(unittest.TestCase):
         patched = mock.patch.dict(os.environ, env, clear=True)
         patched.start()
         self.addCleanup(patched.stop)
+        # install reads its environment at import.
+        kit_env = mock.patch.dict(install.KIT_ENV, env)
+        kit_env.start()
+        self.addCleanup(kit_env.stop)
 
     def test_a_remotes_url_is_read_without_the_user_part_the_config_or_an_insteadof_gives_it(
         self,

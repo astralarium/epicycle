@@ -21,6 +21,10 @@ from . import layout
 LIST = f"{layout.LOCAL}/private-terms"
 # Bytes of git's output read at a time.
 CHUNK = 1 << 16
+# Ends the place of each name and email.
+IDENTITY = " (from `git config user.name` and `user.email`)"
+# A commit's hash, author, committer and message, for messages_and_paths.
+NAMES_FORMAT = "--format=%x01%H%n%an <%ae>%n%cn <%ce>%n%B"
 
 
 class Term(NamedTuple):
@@ -89,15 +93,39 @@ def decoded(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def maker(role: str, made: str) -> str:
+    """The place of a name and email: role is author, committer or tagger."""
+    return f"the {role} of {made}{IDENTITY}"
+
+
+def tag_texts(place: str, tag: str) -> Iterator[tuple[str, str]]:
+    """(place, text) of the tagger, and of the name and message, of a tag object."""
+    head, _, message = tag.partition("\n\n")
+    for tagger in re.findall(r"^tagger (.*>)", head, re.MULTILINE):
+        yield maker("tagger", place), tagger
+    name = "".join(re.findall(r"^tag (.*)", head, re.MULTILINE))
+    yield place, f"{name}\n{message}"
+
+
+def merged_tags(out: bytes) -> Iterator[tuple[str, str]]:
+    """(place, text) of each signed tag that a merge in `log -z --format=raw` holds whole."""
+    for commit in map(decoded, out.split(b"\0")):
+        head = commit.partition("\n\n")[0]
+        for tag in re.findall(r"^mergetag (.*(?:\n .*)*)", head, re.MULTILINE):
+            yield from tag_texts(f"the tag merged in {commit[7:19]}", tag.replace("\n ", "\n"))
+
+
 def messages_and_paths(out: bytes) -> Iterator[tuple[str, str]]:
-    """(place, text) of each message and added path in `log -z --name-status --format=%x01%H%n%B`;
-    a combined status adds a path where no parent held it."""
+    """(place, text) of each author, committer, message and added path in `log -z --name-status`
+    with NAMES_FORMAT; a combined status adds a path where no parent held it."""
     fields = iter(out.split(b"\0"))
     commit = ""
     for field in fields:
         if field.startswith(b"\x01"):
-            head, _, message = field[1:].partition(b"\n")
+            head, author, committer, message = field[1:].split(b"\n", 3)
             commit = head.decode()[:12]
+            yield maker("author", commit), decoded(author)
+            yield maker("committer", commit), decoded(committer)
             yield f"the message of {commit}", decoded(message)
             continue
         status = decoded(field.lstrip(b"\n"))
@@ -184,23 +212,31 @@ def added_files(lines: Iterable[bytes]) -> Iterator[tuple[str, str, list[tuple[i
 def scan(
     checkout: str | Path,
     tips: Sequence[str],
-    skipped: Sequence[str] = (),
+    skipped: Iterable[str] = (),
     workspace: Path | None = None,
     named: Iterable[tuple[str, str]] = (),
+    remotes: Sequence[str] = ("origin", config.UPSTREAM),
 ) -> list[str]:
-    """One line for each private term in the commits of tips that origin, upstream and skipped lack.
+    """One line for each private term in the commits of tips
+    that the tracking refs of remotes and the revisions skipped lack.
+    skipped and named are read only where the workspace has terms and tips are given.
     workspace: the root whose list holds the terms; None finds it from checkout.
     named: (place, text) of further text to scan."""
     held = listed(workspace or holding(checkout))
     if not tips or not held:
         return []
-    revisions = [*tips, "--not", "--remotes=origin", f"--remotes={config.UPSTREAM}", *skipped]
+    revisions = [*tips, "--not", *(f"--remotes={name}" for name in remotes), *skipped]
     out: dict[tuple[str, str], str] = {}
 
     def keep(near: Sequence[Term], place: str, text: str) -> None:
         for term in found(near, text):
-            # The first line of a file that holds a term stands for the rest.
-            key = (re.sub(r":\d+ in ", " in ", place), term.text)
+            # The first line of a file that holds a term stands for the rest,
+            # and so does the first commit or tag of an identity in its role.
+            if place.endswith(IDENTITY):
+                same = f"{place.partition(' of ')[0]} {text}"
+            else:
+                same = re.sub(r":\d+ in ", " in ", place)
+            key = (same, term.text)
             out.setdefault(key, f"{place} holds the private term {term.text!r}")
 
     for place, text in named:
@@ -213,10 +249,12 @@ def scan(
         "-c",
         "-z",
         "--name-status",
-        "--format=%x01%H%n%B",
+        NAMES_FORMAT,
         "--no-textconv",
     )
-    for place, text in messages_and_paths(b"".join(names)):
+    merges = log(checkout, revisions, chunks, "--merges", "-z", "--format=raw", "--no-notes")
+    texts = itertools.chain(messages_and_paths(b"".join(names)), merged_tags(b"".join(merges)))
+    for place, text in texts:
         keep(held, place, text)
     patch = log(
         checkout,
@@ -247,14 +285,15 @@ def refusals(
     tips: Sequence[str],
     fix: str,
     then: str = "",
-    skipped: Sequence[str] = (),
+    skipped: Iterable[str] = (),
     workspace: Path | None = None,
     named: Iterable[tuple[str, str]] = (),
+    remotes: Sequence[str] = ("origin", config.UPSTREAM),
 ) -> list[str]:
     """scan's lines and after them one line, fix and then; [] where scan finds nothing.
     A list or commits that fail to read give one line, ending in then."""
     try:
-        found = scan(checkout, tips, skipped, workspace, named)
+        found = scan(checkout, tips, skipped, workspace, named, remotes)
     except (OSError, layout.LayoutError) as error:
         found, fix = [], f"cannot scan for private terms: {error}; fix that"
     else:

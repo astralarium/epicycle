@@ -1177,9 +1177,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         feature, checkout = self.plain()
         head = self.head("HEAD", feature)
         self.hold()
-        # A finish that takes no turn needs no epc on PATH.
-        env = dict(self.env, PATH=restricted_path(self.dir / "tools"))
-        result = self.finish("plain#1.1", env=env)
+        result = self.finish("plain#1.1")
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 

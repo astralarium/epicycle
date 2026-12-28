@@ -27,6 +27,8 @@ from test_tracking import overwritten  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import fields  # noqa: E402
+from epicycle import items  # noqa: E402
+from epicycle import plan  # noqa: E402
 from epicycle import tracking  # noqa: E402
 
 REPO = "owner/repo"
@@ -78,6 +80,29 @@ def filled(template: str, values: dict[str, str]) -> str:
             ahead = "" if char == "\n" else ahead + char
     assert not depth, "a placeholder without its closing >"
     return "".join(out)
+
+
+class CheckRoomTest(unittest.TestCase):
+    def test_check_room_refuses_more_new_features_than_the_room_a_listed_one_taking_none(
+        self,
+    ) -> None:
+        listed = {("owner/repo", 12)}
+        held, new = ("owner/repo", 12), ("owner/repo", 20)
+        for room, joining, passes in (
+            (1, [None], True),
+            (1, [None, None], False),
+            (1, [new, None], False),
+            (0, [None], False),
+            (0, [new], False),
+            (0, [held], True),
+            (1, [held, None], True),
+        ):
+            with self.subTest(room=room, joining=joining):
+                if passes:
+                    plan.check_room(("owner/repo", 33), room, listed, joining)
+                    continue
+                with self.assertRaisesRegex(items.Failure, f"owner/repo#33 has room for {room} "):
+                    plan.check_room(("owner/repo", 33), room, listed, joining)
 
 
 class PlanAddTest(unittest.TestCase):
@@ -224,6 +249,31 @@ class PlanAddTest(unittest.TestCase):
             [self.entry(n)["milestone"]["title"] for n in (34, 35)], ["01 Kit", "01 Kit"]
         )
         self.assertEqual(self.subs(), [12, 13, 34, 35])
+
+    def test_epc_plan_add_to_a_full_epic_is_refused_naming_it_and_writes_nothing(self) -> None:
+        done = [(REPO, number) for number in range(100, 198)]
+        for _, number in done:
+            self.host.issue(REPO, number, "alice", title=f"done {number}", state="closed")
+        self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13), *done)
+        run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"{EPIC} has room for 0 more features", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_a_rerun_into_an_epic_filled_meanwhile_names_the_move_of_the_issue_posted_earlier(
+        self,
+    ) -> None:
+        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues")
+        args = self.file("a.md", "`feat/a`: one")
+        self.post(args, ok=False)
+        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues", None)
+        done = [(REPO, number) for number in range(100, 198)]
+        for _, number in done:
+            self.host.issue(REPO, number, "alice", title=f"done {number}", state="closed")
+        self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13), *done)
+        run = self.post(args, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"`epc plan move {REPO}#34 --epic <next epic>`", run.stderr)
 
     def test_epc_plan_add_places_the_issues_ahead_of_the_sub_issue_before_names(self) -> None:
         self.post(

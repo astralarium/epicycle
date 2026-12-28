@@ -85,7 +85,8 @@ class EpicTest(unittest.TestCase):
                     "repos": {
                         name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
                         for name in ("repo", "lib")
-                    }
+                    },
+                    "user": "alice",
                 }
             )
         )

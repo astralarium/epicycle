@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The kit's check: marked blocks, lint and script tests; --full adds package tests.
+# The kit's check: marked blocks, lint and script tests, up to the first that fails;
+# --full adds package tests.
 # The package tests, tests/test_bootstrap.py, build the PyPI package offline
 # and install it into fresh virtual environments.
 # They need build, setuptools>=77 and setuptools-scm>=8 in python3 (DEVELOPMENT.md, Tests).
@@ -9,8 +10,12 @@
 # The index is EPICYCLE_CHECK_INDEX, else the checkout's own.
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
 # Beside staged paths, it names the tracked files whose changes the commit leaves out.
+# --task runs the script tests of the change from the commit EPICYCLE_CHECK_BASE:
+# each test module it adds or edits, and test_<name> of each lib/epicycle/<name>.py it changes.
+# Without EPICYCLE_CHECK_BASE, or for a change to bin/ or to a file of tests/ that is
+# test_epicycle.py or no test module, it runs them all.
 #
-# Usage: ./check [-h | --full | --changed [<base>]]
+# Usage: ./check [-h | --full | --task | --changed [<base>]]
 #
 # Environment: KIT_TEST_JOBS, the test jobs at a time (default: the usable cores);
 # in a container with a processor quota, set it to the quota's cores.
@@ -23,9 +28,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 index="${EPICYCLE_CHECK_INDEX-}"
 unset EPICYCLE_CHECK_INDEX
 
-usage() { echo "usage: ./check [-h | --full | --changed [<base>]]" >&2; exit 2; }
+usage() { echo "usage: ./check [-h | --full | --task | --changed [<base>]]" >&2; exit 2; }
 
 changed=
+task=
 base=HEAD
 case "${1-}" in
   "") ;;
@@ -34,6 +40,7 @@ case "${1-}" in
     exit 0
     ;;
   --full) export KIT_PACKAGE_TESTS=1 ;;
+  --task) task=1 ;;
   --changed)
     changed=1
     [ "$#" -le 2 ] || usage
@@ -44,19 +51,14 @@ esac
 
 step() { echo "==> $*"; }
 
-failed=()
+fail() {
+  echo "check failed: $1" >&2
+  exit 1
+}
 
 verify_blocks() {
   step "the kit's marked blocks against its blocks/ (lib/epicycle/check.py)"
-  (cd "$ROOT/lib" && python3 -B -m epicycle.check "$ROOT") || failed+=("marked blocks")
-}
-
-report() {
-  if [ "${#failed[@]}" -gt 0 ]; then
-    list=$(printf '%s, ' "${failed[@]}")
-    echo "check failed: ${list%, }" >&2
-    exit 1
-  fi
+  (cd "$ROOT/lib" && python3 -B -m epicycle.check "$ROOT") || fail "marked blocks"
 }
 
 # git diff through the index of the commit. GIT_INDEX_FILE is set only for this command:
@@ -69,9 +71,10 @@ index_diff() {
   fi
 }
 
+listed=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
+trap 'rm -f "$listed"' EXIT
+
 if [ -n "$changed" ]; then
-  listed=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
-  trap 'rm -f "$listed"' EXIT
   index_diff --cached --name-only -z --diff-filter=d "$base" -- >"$listed"
   paths=()
   while IFS= read -r -d '' path; do
@@ -98,19 +101,43 @@ if [ -n "$changed" ]; then
   verify_blocks
   if [ "${#paths[@]}" -gt 0 ]; then
     step "the lint on the changed paths (tests/lint)"
-    (cd "$ROOT" && tests/lint "${paths[@]}") || failed+=("lint")
+    (cd "$ROOT" && tests/lint "${paths[@]}") || fail "lint"
   elif [ -n "$deleted" ]; then
     # ty reads the kit: an import of a deleted module fails.
     step "the lint (tests/lint)"
-    "$ROOT/tests/lint" || failed+=("lint")
+    "$ROOT/tests/lint" || fail "lint"
   fi
-  report
   exit 0
+fi
+
+whole=1
+tests=()
+if [ -n "$task" ] && [ -n "${EPICYCLE_CHECK_BASE-}" ]; then
+  whole=
+  git -C "$ROOT" diff --name-only --no-renames -z "$EPICYCLE_CHECK_BASE" -- >"$listed"
+  while IFS= read -r -d '' path; do
+    module=
+    case "$path" in
+      bin/* | tests/test_epicycle.py) whole=1 ;;
+      tests/test_*.py) module="${path#tests/}" ;;
+      tests/*) whole=1 ;;
+      lib/epicycle/*.py) module="test_${path#lib/epicycle/}" ;;
+    esac
+    if [ -n "$module" ] && [ -f "$ROOT/tests/$module" ]; then
+      tests+=("${module%.py}")
+    fi
+  done <"$listed"
 fi
 
 verify_blocks
 step "the lint (tests/lint)"
-"$ROOT/tests/lint" || failed+=("lint")
-step "the script tests (tests/run-tests)"
-"$ROOT/tests/run-tests" || failed+=("script tests")
-report
+"$ROOT/tests/lint" || fail "lint"
+if [ -n "$whole" ]; then
+  step "the script tests (tests/run-tests)"
+  "$ROOT/tests/run-tests" || fail "script tests"
+elif [ "${#tests[@]}" -gt 0 ]; then
+  step "the script tests of the change (tests/run-tests)"
+  "$ROOT/tests/run-tests" "${tests[@]}" || fail "script tests"
+else
+  echo "check: the change holds no script test; none ran"
+fi

@@ -21,12 +21,12 @@ from . import launcher
 from . import layout
 from .git import branch_config
 from .git import read_git
+from .launcher import KIT
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-KIT = Path(__file__).resolve().parent.parent.parent
 CORE = "core"
 AGENTS_MD = "AGENTS.md"
 # blocks that only AGENTS.md holds
@@ -119,10 +119,6 @@ def outside_code(lines: list[str]) -> list[tuple[int, str]]:
     return split_code(lines)[0]
 
 
-def is_kit(root: Path) -> bool:
-    return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
-
-
 def copy_block(name: str) -> str:
     """The fix for a block epc install does not write."""
     return f"copy the block's text from the kit's blocks/{name}.md between its markers"
@@ -137,7 +133,7 @@ def block_fix(
     own, a head compared with its own blocks/ as the kit's is.
     epc install refuses in the kit's own checkout and a lacked block,
     and skips a git-ignored file."""
-    own = own or is_kit(primary)
+    own = own or launcher.is_kit(primary)
     where = "" if own else f" in a task worktree of {of or primary.name}"
     if lacks:
         return f"delete its markers{where}"

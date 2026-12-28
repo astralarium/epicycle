@@ -11,6 +11,8 @@ Agentic development with the human outside the loop.
 ## Install
 
 Requirements: git 2.54+, Python 3.11+, pipx, gh, openssl.
+Commit and push with the git that `epc` uses:
+another git older than 2.54, or a client without git, runs none of the hooks.
 
 Run in a terminal:
 
@@ -38,6 +40,8 @@ Use `epc setup` to set up this folder
 The agent takes the steps and tells you each one that is yours.
 
 The folder becomes a workspace.
+Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
+`epc` assigns you what needs you and requests your review.
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
@@ -63,6 +67,8 @@ Fix the typo on the login page
 
 - A plan becomes issues, each a feature with its decisions and tasks.
 - Agents implement, check and review one task at a time, on a draft pull request.
+- The issues assigned to you are what needs you,
+  and the ready pull requests are what you can merge.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
@@ -70,7 +76,8 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-To take a new release, run `pipx upgrade epicycle`, then `epc sync` in each workspace.
+To take a new release, run `pipx install --force epicycle`,
+then `epc sync` in each workspace.
 Where a repo should have the release's new blocks,
 ask an agent to run `epc install` there, through a pull request.
 A repo's `epicycle.json` may name a `minimum_version`:
@@ -114,7 +121,10 @@ The field takes effect in the next session.
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.
-A push is refused for a term in a commit, a new branch or tag name, or a tag's message.
+A push from any clone of the workspace is refused for a term in a commit,
+a new branch or tag name, or a tag's message;
+the names and emails of author, committer and tagger count.
+Binary and UTF-16 files are not read.
 A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
 is refused for a term;
 `epc issue edit` and `epc pr edit` pass one that the replaced text holds.

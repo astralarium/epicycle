@@ -18,7 +18,7 @@ def role_table(text: str) -> list[list[str]]:
     lines = text.splitlines()
     for i, line in enumerate(lines):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if cells == ["Role", "Agent", "Size", "Effort"]:
+        if cells == ["Role", "Agent", "Size"]:
             rows = []
             for row in lines[i + 2 :]:
                 if not row.startswith("|"):
@@ -34,7 +34,7 @@ class ModelSizesTest(unittest.TestCase):
     ) -> None:
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
         named = set()
-        for role, _agent, size, _effort in rows:
+        for role, _agent, size in rows:
             head = re.split(r"[;,]|\bfor a\b", size)[0]
             words = set(re.findall(r"\b[a-z]{2}\b", head)) - {"or", "an"}
             with self.subTest(role=role):
