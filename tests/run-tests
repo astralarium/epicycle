@@ -180,7 +180,7 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
 
 # The variables of the person's login, of git, of an agent session and of epc;
 # a test sets those it needs.
-OUTSIDE = ("GH_", "GITHUB_", "GIT_", "EPICYCLE_", "CLAUDECODE", "CLAUDE_", "CODEX_")
+OUTSIDE = ("GH_", "GITHUB_", "GIT_", "EPICYCLE_", "CLAUDECODE", "CLAUDE_")
 
 
 def logged_out_gh(folder: str) -> str:

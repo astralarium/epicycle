@@ -129,20 +129,6 @@ A title, body or comment given to `epc` or an agent's `gh`, in an argument or in
 is refused for a term;
 `epc issue edit` and `epc pr edit` pass one that the replaced text holds.
 
-## Codex
-
-The kit installs its skills, agents and guard hook for Codex too, untested in a Codex session.
-Approve the hook with `/hooks`, again after each change to it.
-Codex sessions have these limits:
-
-- The repos' rules do not load:
-  [#28](https://github.com/astralarium/epicycle/issues/28).
-- The agents' own `gh` commands write to GitHub as you; `epc` writes as the app's bot.
-  The guard blocks `gh pr merge`; a merge or approval through `gh api` passes with your rights.
-- Codex does not ask you before `epc repo add`.
-- Sizes have no effect: each agent runs on the session's model.
-- Agents have no tool limits: a reviewer can edit files.
-
 ## Contribute
 
 To work on epicycle itself, read
