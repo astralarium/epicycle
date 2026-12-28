@@ -16,9 +16,7 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import NAME  # noqa: E402
 from hoststub import HostStub  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
 from test_epic import main_here  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -34,7 +32,6 @@ from epicycle import tracking  # noqa: E402
 REPO = "owner/repo"
 OTHER = "owner/other"
 EPIC = f"{REPO}#33"
-MARK = "<!-- epc-lists -->"
 BASE = "- Base: `main`"
 
 
@@ -121,13 +118,9 @@ class PlanAddTest(unittest.TestCase):
                 {"repos": {"repo": {"remotes": {"origin": f"https://github.com/{REPO}.git"}}}}
             )
         )
-        self.host.milestone(REPO, 1, "01 Kit", f"The kit.\r\nEpic: {EPIC}")
-        self.host.milestone(REPO, 2, "02 Other", f"Epic: {REPO}#40")
-        self.host.issue(
-            REPO, 33, "alice", title="The epic", body="## Aim\n\nThe aim.", milestone="01 Kit"
-        )
-        self.host.issue(REPO, 12, "alice", title="`feat/old`: an old feature", milestone="01 Kit")
-        self.host.issue(REPO, 13, "alice", title="`feat/next`: a later feature", milestone="01 Kit")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nThe aim.")
+        self.host.issue(REPO, 12, "alice", title="`feat/old`: an old feature")
+        self.host.issue(REPO, 13, "alice", title="`feat/next`: a later feature")
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13))
 
     def epc(
@@ -194,9 +187,7 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         def first() -> None:
-            self.host.issue(
-                REPO, 34, "alice", title="`feat/a`: one", body=one_task(), milestone="01 Kit"
-            )
+            self.host.issue(REPO, 34, "alice", title="`feat/a`: one", body=one_task())
             self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13), (REPO, 34))
 
         run = overtaken(
@@ -222,8 +213,6 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(f"{REPO}#34", run.stderr)
         self.assertEqual(self.subs(), [12, 13, 34, 35])
-        epic = self.entry(33)["body"]
-        self.assertIn(MARK, epic)
 
     def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(
         self,
@@ -243,13 +232,10 @@ class PlanAddTest(unittest.TestCase):
             f"{block('Decisions', *held)}\n{block('`#34.1` The first', 'The first.')}\n{later}",
         )
 
-    def test_epc_plan_add_puts_each_issue_in_the_milestone_naming_the_epic_as_the_epics_last_sub_issue(
+    def test_epc_plan_add_makes_each_issue_the_epics_last_sub_issue(
         self,
     ) -> None:
         self.post(self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/b`: two"))
-        self.assertEqual(
-            [self.entry(n)["milestone"]["title"] for n in (34, 35)], ["01 Kit", "01 Kit"]
-        )
         self.assertEqual(self.subs(), [12, 13, 34, 35])
 
     def test_epc_plan_add_to_a_full_epic_is_refused_naming_it_and_writes_nothing(self) -> None:
@@ -261,6 +247,13 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(f"{EPIC} has room for 0 more features", run.stderr)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_plan_add_to_a_closed_epic_is_refused_naming_its_reopening_and_posts_nothing(
+        self,
+    ) -> None:
+        self.host.edit(REPO, 33, state="closed")
+        run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
+        self.assert_refused(run, f"`gh issue reopen 33 -R {REPO}`")
 
     def test_a_rerun_into_an_epic_filled_meanwhile_names_the_move_of_the_issue_posted_earlier(
         self,
@@ -393,17 +386,15 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn("--before is empty", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_plan_add_backlog_posts_with_no_epic_line_milestone_or_sub_issue_status_backlog(
+    def test_epc_plan_add_backlog_posts_with_no_epic_line_or_sub_issue_status_backlog(
         self,
     ) -> None:
         out = self.backlog(
             self.file("a.md", "`feat/a`: one", base="- Epic: #<n>\n- Base: `main`")
         ).stdout
         self.assertEqual(self.entry(34)["body"], one_task(head=BASE))
-        self.assertIsNone(self.entry(34)["milestone"])
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
         self.assertEqual(self.subs(), [12, 13])
-        self.assertNotIn(MARK, self.entry(33)["body"])
         self.assertEqual(out, f"{REPO}#34 posted: `feat/a`: one\n")
 
     def test_epc_plan_add_backlog_names_a_status_left_unwritten_and_its_rerun_exiting_0(
@@ -414,7 +405,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn(f"{REPO}#34: its status Backlog went unwritten: 422 ", out)
         self.assertIn("; run `epc plan add --backlog a.md` again\n", out)
 
-    def test_epc_plan_add_backlog_rerun_completes_a_file_posted_before_its_open_issue_holding_no_milestone(
+    def test_epc_plan_add_backlog_rerun_completes_a_file_posted_before(
         self,
     ) -> None:
         self.host.refuse(f"/repos/{REPO}/issues/34")
@@ -507,43 +498,6 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(self.entry(35)["body"].startswith("- Epic: #33\n- Base: #34\n"))
         self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
 
-    def test_epc_plan_add_refreshes_the_epics_lists(self) -> None:
-        out = self.post(self.file("a.md", "`feat/a`: one")).stdout
-        self.assertIn(MARK, self.entry(33)["body"])
-        self.assertIn(f"{EPIC} refreshed", out)
-
-    def test_epc_plan_add_leaves_the_lists_of_an_epic_it_does_not_lead_naming_the_lead_or_the_take(
-        self,
-    ) -> None:
-        self.host.app(installed=True)
-        orchestrator(self.scratch, "22222222")
-        for number, line, said in (
-            (34, f"- Owner: `{NAME}`\n\n", NAME),
-            (35, "", "`epc epic refresh 33 --take`"),
-        ):
-            with self.subTest(line=line):
-                held = f"{line}## Aim\n\nThe aim."
-                self.host.edit(REPO, 33, body=held)
-                file = self.file("a.md", f"`feat/{number}`: one")
-                out = self.epc("plan", "add", EPIC, file, env=self.host.app_env()).stdout
-                self.assertIn(f"{REPO}#{number} posted", out)
-                self.assertIn(number, self.subs())
-                self.assertEqual(self.entry(33)["body"], held)
-                self.assertIn(said, out)
-
-    def test_epc_plan_add_by_another_than_the_lead_passes_where_the_reads_of_its_lists_fail(
-        self,
-    ) -> None:
-        self.host.app(installed=True)
-        orchestrator(self.scratch, "22222222")
-        self.host.edit(REPO, 33, body=f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim.")
-        self.host.deny(f"/repos/{REPO}/pulls?state=open&per_page=100", 502)
-        self.host.deny(f"/repos/{REPO}/milestones?state=all&per_page=100", 502)
-        file = self.file("a.md", "`feat/a`: one")
-        run = self.epc("plan", "add", EPIC, file, env=self.host.app_env())
-        self.assertIn(34, self.subs())
-        self.assertIn(NAME, run.stdout)
-
     def test_epc_plan_add_stops_at_a_failed_host_step_naming_the_issues_posted_and_the_files_left(
         self,
     ) -> None:
@@ -571,7 +525,6 @@ class PlanAddTest(unittest.TestCase):
         )
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.subs(), [12, 13, 34])
-        self.assertNotIn(MARK, self.entry(33)["body"])
 
     def test_a_rerun_after_a_failed_post_links_the_base_of_a_feature_posted_earlier(self) -> None:
         create = self.host.server.posts[f"/repos/{REPO}/issues"]
@@ -641,12 +594,13 @@ class PlanAddTest(unittest.TestCase):
         run = self.post(self.file("a.md", "`feat/old`: an old feature"), ok=False)
         self.assert_refused(run, "a.md", f"{REPO}#12", "drop the file")
 
-    def test_epc_plan_add_refuses_a_file_whose_branch_has_an_open_issue_titled_as_it_outside_the_epics_milestone(
+    def test_epc_plan_add_refuses_a_file_whose_branch_has_an_open_issue_titled_as_it_in_another_epic(
         self,
     ) -> None:
-        self.host.issue(REPO, 20, "alice", title="`feat/a`: one", milestone="02 Other")
+        self.host.issue(REPO, 34, "alice", title="`feat/a`: one", body=one_task())
+        self.host.epic(REPO, 40, (REPO, 34))
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, "a.md", f"{REPO}#20")
+        self.assert_refused(run, "a.md", f"{REPO}#34")
 
     def test_a_failed_sub_issue_step_names_the_posted_issue_lacking_its_place_and_the_rerun_of_the_files_left(
         self,
@@ -666,14 +620,16 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(self.entry(34)["body"], one_task())
         self.assertEqual(len(self.issue_posts()), 1)
 
-    def test_epc_plan_add_refuses_posting_nothing_an_epic_opened_by_an_author_outside_the_core_trust_level_or_a_pr(
+    def test_epc_plan_add_refuses_posting_nothing_an_epic_that_is_a_feature_an_outsiders_issue_or_a_pr(
         self,
     ) -> None:
-        self.host.issue(REPO, 33, "bob", title="The epic", milestone="01 Kit")
+        run = self.epc("plan", "add", "12", self.file("a.md", "`feat/a`: one"), ok=False)
+        self.assert_refused(run, f"{REPO}#12 is a feature")
+        self.host.issue(REPO, 33, "bob", title="The epic")
         self.host.permission(REPO, "bob", "read")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, "outside the core trust level")
-        self.host.pull(REPO, 33, "alice", head="feat/epic", milestone="01 Kit")
+        self.host.pull(REPO, 33, "alice", head="feat/epic")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, "is a PR")
 
@@ -683,12 +639,12 @@ class PlanAddTest(unittest.TestCase):
         )
         self.assert_refused(run, "a.md and b.md each name feat/a")
 
-    def test_epc_plan_add_refuses_an_epic_named_by_a_closed_milestone_alone_posting_nothing(
+    def test_epc_plan_add_to_an_issue_without_sub_issues_posts_the_first_feature_of_the_epic(
         self,
     ) -> None:
-        self.host.milestones[REPO][0]["state"] = "closed"
-        run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, f"a.md: {REPO} has no open milestone naming {EPIC}")
+        self.host.issue(REPO, 40, "alice", title="A plan")
+        self.epc("plan", "add", "40", self.file("a.md", "`feat/a`: one"))
+        self.assertEqual(self.host.subs[(REPO, 40)], [(REPO, 41)])
 
     def test_epc_plan_add_counts_an_open_feature_issue_only_from_a_core_author(self) -> None:
         self.host.issue(REPO, 20, "bob", title="`feat/a`: a claim")
@@ -700,7 +656,7 @@ class PlanAddTest(unittest.TestCase):
         run = self.post("--before", "20", self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, "--before owner/repo#20 names no sub-issue")
 
-    def other_repo(self, milestone: bool = True) -> None:
+    def other_repo(self) -> None:
         self.host.repo(OTHER)
         self.host.permission(OTHER, "alice", "write")
         (self.scratch / "epicycle.json").write_text(
@@ -713,17 +669,14 @@ class PlanAddTest(unittest.TestCase):
                 }
             )
         )
-        if milestone:
-            self.host.milestone(OTHER, 5, "Other 01", f"Epic: {EPIC}")
 
-    def test_epc_plan_add_posts_a_feature_file_whose_ids_name_another_repo_in_that_repos_milestone_as_a_sub_issue_of_the_epic_with_the_epics_repo_qualified_epic_line(
+    def test_epc_plan_add_posts_a_feature_file_whose_ids_name_another_repo_there_as_a_sub_issue_of_the_epic_with_the_epics_repo_qualified_epic_line(
         self,
     ) -> None:
         self.other_repo()
         out = self.post(self.file("a.md", "`feat/a`: one", rest=section("owner/other#N.1"))).stdout
         entry = self.host.issues[OTHER][1]
         self.assertEqual(entry["body"], one_task(1, f"- Epic: {EPIC}\n{BASE}"))
-        self.assertEqual(entry["milestone"], {"title": "Other 01", "number": 5})
         self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 12), (REPO, 13), (OTHER, 1)])
         self.assertEqual(self.issue_posts(), [])
         self.assertIn(f"{OTHER}#1 posted: `feat/a`: one", out)
@@ -788,23 +741,6 @@ class PlanAddTest(unittest.TestCase):
         (self.scratch / "epicycle.json").unlink()
         self.post(self.file("a.md", "`feat/a`: one", rest=section("owner/repo#N.1")))
         self.assertEqual(self.entry(34)["body"], one_task())
-
-    def test_epc_plan_add_refuses_a_file_whose_repo_has_no_milestone_of_the_epic_naming_the_file(
-        self,
-    ) -> None:
-        self.other_repo(milestone=False)
-        run = self.post(
-            self.file("a.md", "`feat/a`: one", rest=section("owner/repo#N.1")),
-            self.file("b.md", "`feat/b`: two", rest=section("owner/other#N.1")),
-            ok=False,
-        )
-        self.assert_refused(
-            run,
-            f"b.md: {OTHER} has no open milestone naming {EPIC}; open one whose description "
-            f"holds Epic: {EPIC}, or move the file's tasks to a repo of the epic",
-        )
-        self.assertEqual(self.issue_posts(), [])
-        self.assertNotIn(OTHER, self.host.issues)
 
     def test_epc_plan_add_refuses_a_feature_file_whose_task_ids_name_two_repos_posting_nothing(
         self,
@@ -1006,7 +942,6 @@ class PlanAddTest(unittest.TestCase):
             config.write_text(json.dumps(data))
             self.host.repo("owner/third")
             self.host.permission("owner/third", "alice", "write")
-            self.host.milestone("owner/third", 6, "Third 01", f"Epic: {EPIC}")
             waits = section("owner/third#N.1") + "\n- **Waits for**: `feat/a` task 1\n"
             run = self.post(
                 self.file("c.md", "`feat/a`: here", rest=section("owner/repo#N.1")),
