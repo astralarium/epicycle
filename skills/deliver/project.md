@@ -1,0 +1,71 @@
+# What a project may tell the agents
+
+A project speaks to the agents in three places: its `AGENTS.md`, its verify skill
+and the checks of its `epicycle.json`.
+Everything here is optional.
+
+## `AGENTS.md`
+
+Every agent of the workspace reads the whole file.
+Name these in it, each with its path, skill or rule:
+
+| Name | What follows | Without it |
+| -- | -- | -- |
+| Commit style: the form, the scopes, the mark of a breaking change | Commit messages and PR titles follow it; `epc` checks no commit style. A feature or patch that breaks an interface carries the mark, and two reviewers of the largest sizes read it. | the style of the repo's last commits |
+| Attribution | Commits and PRs carry the attribution lines it asks for, or none. | the harness decides |
+| Pre-authorized actions | Agents take these actions without asking the user. The guard still refuses what it blocks. | agents ask as usual |
+| Rules on tests | The implementer writes tests by them. A test that breaks one is a defect in review. | no rule on the form of tests |
+| Spec | Plans follow it and tasks cite its sections. Code that contradicts it is a defect. | the issue alone says what to build |
+| Increments | An epic is planned as one increment. | an epic is any features planned together |
+| Preconditions | They hold before the first task of a feature starts. | only the repo's check has to pass |
+| Accepted designs | The user accepts each screen before a feature builds it. UI that departs from its design without a recorded decision is a defect. | no design is asked for |
+| Design skill | It proposes a screen that the accepted designs lack. | no skill proposes one |
+| UI skill | The implementer uses it for UI work. | no skill for UI work |
+| Architecture doc | The implementer follows it. Code that breaks one of its rules is a defect. | no such review |
+| Security-sensitive code | Two reviewers of the largest sizes read a feature or patch that changes it. | code that handles credentials, keys or permissions, or runs unattended |
+
+## The verify skill
+
+The skill is the file `.claude/skills/verify/SKILL.md`.
+Agents that plan, implement or review read it, and look for these sections:
+
+| Section | What follows | Without it |
+| -- | -- | -- |
+| Check per change kind | A task's plan takes its check from here. | `check.feature`, else the tests that the change touches |
+| Quick runs | The implementer runs them before each commit, a reviewer to prove a finding. | the tests that the change touches |
+| User checks | The implementer lists those that the change needs, and claims none. | the implementer judges which checks only the user can make |
+| Golden file at a revision | A reviewer views accepted screens this way, to compare new ones with them. | `git show <revision>:<path>` |
+| Review scratch folder | Reviewers put their scratch files there. | a folder from `mktemp -d` |
+
+## The checks of `epicycle.json`
+
+Under `check`, name up to three shell commands. Each runs from the checkout's root.
+Without any, `epc` warns and goes on.
+
+| Check | Covers | Runs at |
+| -- | -- | -- |
+| `check.commit` | the change alone, fast | each commit |
+| `check.feature` | the full local check | `epc task finish`, `epc feature merge --continue`, `epc check` |
+| `check.pr`, by default `check.feature` | the whole project | `epc feature check`, `epc check --pr` |
+
+- `"check": "<command>"` names `check.feature`.
+- Name a `check.pr` if `check.feature` runs only some of the tests or reads `EPICYCLE_CHECK_KIND`:
+  where both are one command, a finish's pass counts for the pull request too.
+- `check.feature` and `check.pr` run one at a time on a machine; `check.commit` never waits.
+- `check.feature` and `check.pr` leave no uncommitted file, and neither does `checkout.setup`:
+  `epc task finish`, `epc feature merge --continue` and `epc feature check` fail
+  where `HEAD`, the index or a file changed during the check.
+  Have git ignore what they write.
+
+A check can read these variables:
+
+- `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
+- `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the work joins,
+  unset where git names none.
+  A task joins its feature, a feature its base, any other checkout the default branch.
+  `git diff --name-only "$EPICYCLE_CHECK_BASE"` lists the changed files.
+- `EPICYCLE_CHECK_INDEX`: for `check.commit`, the absolute path of the commit's index.
+  `GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only`
+  lists the files of the commit.
+  Set `GIT_INDEX_FILE` for that one command only:
+  a git command in another repository would write into the index.

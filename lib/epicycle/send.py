@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TextIO
 
 from . import body
-from . import commit_message
 from . import config
 from . import feature
 from . import harness
@@ -22,7 +21,6 @@ from . import items
 from . import layout
 from . import privacy
 from . import provider
-from . import review
 from . import style
 from . import tasks
 from . import tracking
@@ -157,8 +155,8 @@ def message_gates(
     change: provider.Details,
     message: str,
 ) -> list[str]:
-    """Why message, the first block of the section Upstream, is no message for change;
-    for a head without epicycle.json any text without a Task: trailer passes."""
+    """Why message, the first block of the section Upstream, is no message for change:
+    its style is the upstream's matter."""
     fix = edit_fix(ws, issue)
     if not message.strip():
         return [f"{issue.reference} holds no message in a fenced block under `## {SECTION}`: {fix}"]
@@ -172,15 +170,6 @@ def message_gates(
             out.append(f"{name} has the title of an earlier send, `{title}`: {fix}")
     if any(map(tasks.TASK_TRAILER.match, message.splitlines())):
         out.append(f"{name} holds a `Task:` trailer, whose number is another issue upstream: {fix}")
-    if not review.head_uses_kit(primary, change):
-        return out
-    if errors := commit_message.check(message):
-        out.append(f"{name}: {', '.join(errors)}: {fix}")
-    # A header that fails the strict form holds its `!` all the same.
-    held = commit_message.LOOSE_HEADER.fullmatch(commit_message.message_lines(message)[0])
-    found = review.breaking_commits(issue, ws, change, primary)
-    if found and not (held and held["breaking"]):
-        out.append(f"the title of {name} lacks `!`, {', '.join(found)} being breaking: {fix}")
     return out
 
 

@@ -48,7 +48,7 @@ Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
 It asks before it changes a GitHub setting, such as the approval a merge needs.
-From then on, the pull request titles and the commits of finished tasks follow Conventional Commits.
+Commit messages and pull request titles follow each repo's own style.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
@@ -93,8 +93,6 @@ To take a new release, run `pipx install --force epicycle`,
 then `epc sync` in each workspace.
 The [releases page](https://github.com/astralarium/epicycle/releases)
 lists each release's pull requests; one with `!` in its title says what to edit.
-Where a repo should have the release's new blocks,
-ask an agent to run `epc install` there, through a pull request.
 A repo's `epicycle.json` may name a `minimum_version`:
 an older `epc` refuses to work in the repo and names the upgrade.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it.
@@ -204,6 +202,10 @@ with an alias that Claude Code takes:
 ```
 
 The field takes effect in the next session.
+
+A project may tell the agents its commit style, its spec, its checks and more:
+[project.md](https://github.com/astralarium/epicycle/blob/main/skills/deliver/project.md)
+lists what they look for, and what follows from each.
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.

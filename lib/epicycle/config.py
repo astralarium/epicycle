@@ -150,9 +150,7 @@ ENTRY_CHECK = Field(
 )
 
 # A checkout's `epicycle.json`.
-MINIMUM = Field(
-    "minimum_version", "the oldest release that works in the repo; install writes it", OPTIONAL
-)
+MINIMUM = Field("minimum_version", "the oldest release of epc that works in the repo", OPTIONAL)
 CHECKOUT_FIELDS = (MINIMUM, *COMMAND_FIELDS)
 
 REMOTES = Field(
@@ -407,7 +405,7 @@ def read(root: str | Path) -> tuple[str, Any]:
     return text, parse(text)
 
 
-def parse(text: str) -> object:
+def parse(text: str | bytes) -> object:
     try:
         return json.loads(text, object_pairs_hook=Pairs)
     except ValueError as error:
@@ -666,42 +664,3 @@ def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) 
         raise ConfigError(f"the workspace's {CONFIG} holds no repo {repo!r}")
     entry = workspace.repos[repo]
     return Config({group: entry[group] for group in GROUPS if group in entry})
-
-
-def nesting(text: str, at: int) -> int:
-    depth, quoted, escaped = 0, False, False
-    for char in text[:at]:
-        if quoted:
-            escaped, quoted = (False, True) if escaped else (char == "\\", char != '"')
-        elif char == '"':
-            quoted = True
-        elif char in "{[":
-            depth += 1
-        elif char in "}]":
-            depth -= 1
-    return depth
-
-
-def minimum_text(text: str, config: dict[str, Any], version: str) -> str:
-    """The config text with version as its minimum_version,
-    keeping the project's layout where it can."""
-    field = MINIMUM.name
-    want = {**config, field: version}
-    edited = text
-    pattern = re.compile(rf'("{field}"\s*:\s*)"[^"\\]*"')
-    top = next((m for m in pattern.finditer(text) if nesting(text, m.start()) == 1), None)
-    opening = re.match(r"\s*\{(\s*)", text)
-    if top:
-        edited = text[: top.start()] + top.group(1) + json.dumps(version) + text[top.end() :]
-    elif opening:
-        # A missing key opens the object, followed by the space before its first key.
-        space = opening.group(1) or " "
-        added = f'"{field}": {json.dumps(version)},'
-        edited = text[: opening.end()] + added + space + text[opening.end() :]
-    try:
-        if json.loads(edited) == want:
-            return edited
-    except ValueError:
-        pass
-    ordered = {field: version, **want}
-    return json.dumps(ordered, indent=2) + "\n"

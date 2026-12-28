@@ -1,8 +1,15 @@
-"""Conventional-commit rules: `type(scope): summary`, any well-formed scope."""
+"""The rules of this repo's commit headers: `type(scope): summary`, any well-formed scope.
+
+Usage: PYTHONPATH=lib PR_TITLE=<title> PR_NUMBER=<n> python3 .github/commit_message.py
+  checks the header that the squash merge of the PR takes, the title with ` (#<n>)`
+"""
 
 from __future__ import annotations
 
 import re
+import sys
+
+from epicycle import environment
 
 TYPES = (
     "feat",
@@ -36,18 +43,7 @@ def marks_breaking(header: str) -> bool:
     return bool(match and match["breaking"])
 
 
-def message_lines(message: str) -> list[str]:
-    lines = message.splitlines()
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return lines
-
-
-def check(message: str) -> list[str]:
-    lines = message_lines(message)
-    if not lines or not lines[0].strip():
-        return ["empty message"]
-    header = lines[0]
+def check(header: str) -> list[str]:
     if header.startswith('Revert "'):  # the header that git and the host give a revert
         return []
     match = LOOSE_HEADER.fullmatch(header)
@@ -67,6 +63,17 @@ def check(message: str) -> list[str]:
         errors.append("summary starts with an uppercase letter")
     if match["summary"].endswith("."):
         errors.append("summary ends with a period")
-    if len(lines) > 1 and lines[1].strip():
-        errors.append("second line must be blank")
     return errors
+
+
+def main() -> int:
+    env = environment.copy()
+    header = f"{env['PR_TITLE']} (#{env['PR_NUMBER']})"
+    if errors := check(header):
+        print(f"title: {'; '.join(errors)}: edit the PR's title", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

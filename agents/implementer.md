@@ -18,18 +18,12 @@ Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
 - Follow the binding decisions, the architecture doc,
   if `AGENTS.md` names one, and the accepted designs, if it names them.
   UI work uses the skill that `AGENTS.md` names for UI work, if it names one.
-- Write the acceptance tests with the code, each named by the behaviour it shows.
-  Acceptance lines that share a setup and a run share a test,
-  and a line an existing test shows takes no new test.
-  A line that names a rule takes one table test of the rule's function.
-  A change that removes a flag, command, output line or write
-  removes its tests and assertions and adds none for its absence,
-  except for user data a command now keeps.
-  Test each behaviour at the cheapest level:
-  unit tests for functions, end-to-end tests for what only a run of the program shows.
-  Each test goes through the public seam; none pins the wording of prose.
-  Loosen a test that fails only on a message's wording to the message's values.
-  An acceptance line on what prose says is a review check and takes no test.
+- Write the acceptance tests with the code,
+  by the rules on tests in the repo's `AGENTS.md` or `CLAUDE.md`.
+- Never record a golden file, such as a snapshot or a fixture's output, again
+  to silence a failure that you cannot explain.
+- List the checks that only the user can make, the verify skill's User checks among them;
+  never claim them.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch, with the brief's trailer if it gives one.
   Before the commit, run the verify skill's Quick runs, else the tests the change touches,

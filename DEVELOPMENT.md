@@ -1,9 +1,9 @@
 # Development
 
-The installed package holds `LICENSE`, `bin/`, `lib/`, `skills/`, `agents/` and `blocks/`.
+The installed package holds `LICENSE`, `bin/`, `lib/`, `skills/` and `agents/`.
 A consumer reads The consumer interface, Git hooks and agent guard, and Repository settings.
 What a user needs: `README.md`.
-Workflow: `blocks/core.md`; the kit's own rules: `AGENTS.md`.
+The rules every agent of a workspace gets: `lib/epicycle/rules.md`; the kit's own: `AGENTS.md`.
 Commands and config fields: bare `epc` and `epc -h`.
 
 ## Setup
@@ -51,8 +51,6 @@ uv tool install --force --editable ./main/epicycle
 
 It follows each edit of the code;
 after a change of `pyproject.toml`, run the command again.
-After editing a block in `blocks/`,
-copy the block between its markers in `AGENTS.md` or the `verify` skill.
 
 The lint, `tests/lint`, takes each tool at its pinned version from `PATH`;
 a missing tool, or one at another version, fails the check:
@@ -86,12 +84,11 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | Path | Holds |
 | -- | -- |
 | `skills/`, `agents/` | skills and subagents; the workspace links them all |
-| `blocks/` | shared prose a project keeps between `<!-- epicycle:<name> -->` markers: `core`, `verify`, `workspace` |
 | `bin/` | `epc` |
-| `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints |
+| `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints; `rules.md`, which `epc sync` writes into a workspace |
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which calls `launch` in `lib/epicycle/__init__.py` |
 
-A file that commands read sits under `bin/`, `lib/`, `skills/`, `agents/` or `blocks/`,
+A file that commands read sits under `bin/`, `lib/`, `skills/` or `agents/`,
 since the package holds only these folders.
 
 ## The consumer interface
@@ -100,18 +97,18 @@ A workspace holds a project's repos.
 The installed `epc` runs each command and hook there, and one serves every workspace of the machine.
 The user decides which repos the workspace holds, and each repo's own setup is in use.
 The workspace links each repo's skills and agents.
-`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents, `core` block and `lib/`,
+`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents and `lib/`,
 and its file `release` names the release.
-The harness's links, the import of `core` and the `gh` shim lead there.
+The harness's links and the `gh` shim lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
 A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
-Where a repo's checkout holds `epicycle.json`, its commands, marked blocks,
-commit rules and expected host settings hold.
-Without that file, the workspace's entry for the repo holds its check and checkout commands,
-and the repo keeps its own conventions.
+Where a repo's checkout holds `epicycle.json`, its commands and expected host settings hold,
+and `epc` refuses a commit or a PR whose words close an issue.
+Without that file, the workspace's entry for the repo holds its check and checkout commands.
+With or without it, each repo keeps its own commit rules.
 Each clone's git config names the kit's hooks, which its checkouts share.
 `pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
 In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
@@ -119,16 +116,23 @@ In a session opened in the workspace, Claude Code asks the user before `epc repo
 `epc` assigns issues to it and requests its review.
 It gives no trust, and names another login than the agents' account.
 Whom agents write as: Agents' login, below.
-In the workspace's `.claude/settings.json`, `claudeMdExcludes` keeps Claude Code
-from loading a second copy of an imported repo's instructions from a checkout,
-a `SessionStart` hook of `compact` runs `epc agent compacted`,
+In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep Claude Code
+from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
+an agent there works by the primary checkout's instructions.
+A `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
-The harness removes its own stale excludes and keeps every other entry of the settings.
-The workspace's `AGENTS.md`, written by the harness,
-imports the kit's `core` block while no repo that uses the kit holds it in its `AGENTS.md`,
-then each repo's `AGENTS.md`, else its `CLAUDE.md`.
-The conventions note of a repo without `epicycle.json`, `<ws>/.notes/conventions/<repo>.md`,
-which the deliver skill writes, follows them.
+`epc sync` adds a missing entry of the settings and keeps every other one.
+The workspace's `AGENTS.md` holds the kit's rules in full.
+`epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:
+the layout, the rules, then an import of each repo's instructions from its primary checkout:
+its `CLAUDE.md`, and its `AGENTS.md` unless that `CLAUDE.md` imports it or the two are one file.
+An import of the conventions note of each repo without `epicycle.json`,
+`<ws>/.notes/conventions/<repo>.md`, which the deliver skill writes, follows them.
+The text above and below the two lines is the user's.
+A file without them gets them at its top.
+`epc sync` refuses a file with one such line or more than two,
+and a link in place of the workspace's `AGENTS.md` or `CLAUDE.md`,
+unless the `CLAUDE.md` leads to the `AGENTS.md`.
 With the agents' login, `.epicycle/orchestrator` holds the workspace's ID, 8 hex digits,
 which the first claim of a feature makes (`lib/epicycle/orchestrator.py`).
 Owner lines name the workspace's orchestrator with it, as `<login>/<id>`.
@@ -141,7 +145,7 @@ Once the feature ended, the user deletes the two branches on GitHub's page of th
 The refs hold no work of their own and can stay.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
 It names the repos without the kit, which the user may ask an agent to adopt.
-An adoption is the patch `chore/epicycle`, holding `epc install`'s files and the repo's check
+An adoption is the patch `chore/epicycle`, which adds the repo's `epicycle.json` with its check
 (`skills/deliver/adopt.md`).
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
@@ -154,68 +158,26 @@ is the lock of the commands that write that workspace, repo, issue or PR
 (`alone` in `lib/epicycle/lock.py`).
 These files stay: a deleted one would let two commands in.
 
-An adopted repo holds the items below.
-`epc install` writes a missing `core` block and `CLAUDE.md`,
-and, in a task worktree, a missing config:
+An adopted repo has an `epicycle.json` (fields: `epc -h`), and nothing else of the kit's.
+`epc` writes and checks no other file of a repo.
+What a repo may tell the agents in its `AGENTS.md`, its verify skill and its checks:
+`skills/deliver/project.md`.
 
-| Item | Where |
-| -- | -- |
-| Workflow | `AGENTS.md`, the `core` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
-| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `core` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, UI skill, security-sensitive code, if any | `AGENTS.md`, the project's own sections naming them; the deliver and plan skills and the agents follow those sections |
-| Kit config | `epicycle.json` (fields: `epc -h`) |
-| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block. Without one, the check is `check.feature` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
-
-Each block names the project sections that follow it.
-
-A repo's `check` in `epicycle.json` names up to three shell commands, run from the checkout root:
-
-- `check.commit`, a check scoped to the change:
-  the pre-commit hook runs it at each commit and takes no check turn.
-- `check.feature`, the full local check:
-  `epc task finish`, `epc feature merge --continue` and `epc check` run it in the check turn.
-  A clean base merge runs no `check.feature`.
-- `check.pr`, `check.feature` by default:
-  `epc feature check` and `epc check --pr` run it in the check turn.
-  A repo whose `check.feature` selects tests, or reads `EPICYCLE_CHECK_KIND`,
-  names a whole run here.
-  A pass counts for each head that holds the same files.
-  A pass judges its own repo's files, so it stands after another repo of the feature changes.
-  Where the repo's own `epicycle.json` names the check,
-  `epc feature check` runs nothing on a head with the files of a recorded pass.
-  It records its passes, and where `check.pr` and `check.feature` are one command,
-  so do `epc task finish`, for a commit holding the files it checked,
-  and `epc feature merge --continue`.
-
-A pass of `check.feature` or `check.pr` counts for files that stood still:
-`epc task finish`, `epc feature merge --continue` and `epc feature check` fail
-where `HEAD`, the index or a file changed during the check.
-So the check, and the setup that `epc feature check` runs before it, leave no uncommitted file:
-have git ignore what they write.
-
-A plain `"check": "<command>"` names `check.feature`.
+A clean base merge runs no `check.feature`.
+A pass of `check.pr` counts for each head that holds the same files.
+It judges its own repo's files, so it stands after another repo of the feature changes.
+Where the repo's own `epicycle.json` names the check,
+`epc feature check` runs nothing on a head with the files of a recorded pass.
+It records its passes, and where `check.pr` and `check.feature` are one command,
+so do `epc task finish`, for a commit holding the files it checked,
+and `epc feature merge --continue`.
 A workspace entry's `check` holds no `commit`.
-A check reads these variables:
-
-- `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
-- `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the checkout's work joins,
-  unset where git names none.
-  A task joins its feature, a feature its base, any other checkout origin's default branch.
-  `git diff --name-only "$EPICYCLE_CHECK_BASE"` lists the changed files.
-- `EPICYCLE_CHECK_INDEX`: the absolute path of the index a commit is made from,
-  set for the `check.commit` that `pre-commit` runs.
-  `GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git diff --cached --name-only`
-  lists the files the index changes from `HEAD`.
-  Set `GIT_INDEX_FILE` only for that git command:
-  a git command in another repository would write into the index.
 
 A repo may state the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
 An older `epc` refuses to work there and names the upgrade.
 That check comes before every other check of the file, whose fields a newer release may have added.
-`epc install`, on a branch, fills the repo's blocks from the running release
-and sets `minimum_version` to it where a block changes or the file has none.
-An `epc` that is no release, run from a checkout or a commit, meets every minimum,
-and its `epc install` refuses: no minimum fits the text of its blocks.
+`epc` never writes the field: whoever uses something that a newer release brought raises it.
+An `epc` that is no release, run from a checkout or a commit, meets every minimum.
 
 A caller of `epc lock` can rely on this:
 
@@ -301,9 +263,8 @@ To give `gh`, 2.40 or later, the account's login beside yours:
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
 
-In the kit, every form of `./check` verifies the marked blocks against `blocks/`.
-In a consumer, `epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's,
-and `epc pr ready` a PR head's.
+`epc doctor` names the problems of each primary checkout's `epicycle.json`,
+and `epc pr ready` refuses a PR for those of its head.
 Both hooks refuse in a checkout whose `minimum_version` is newer than the `epc` that runs them.
 
 `epc clone`, `epc convert`, `epc repo add`, `epc sync` and `epc doctor --fix`
@@ -328,8 +289,10 @@ The user's override `git push --no-verify` skips them all, and with them the Git
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json`.
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
-`$1` the command about to run;
-its session also exports `EPICYCLE_AGENT=1`, as `epc agent env` prints.
+`$1` the command about to run.
+Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:
+that marks the session as an agent's
+and puts the `gh` of the agents' app first on its `PATH`.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
@@ -416,13 +379,12 @@ and `./check --full` runs on Python 3.11 and the latest 3.x.
 Those jobs set `KIT_LINT=skip`, since the lint job runs the lint.
 The 3.11 job holds what ruff and ty pass,
 such as a library call newer than 3.11.
+A job of `.github/workflows/title.yml` checks each PR's title with `.github/commit_message.py`.
 
 `tests/lint [<path>...]` runs the lint alone, on the tracked files or the paths given;
 ty reads every Python source either way.
 `tests/lint --fix` first writes what `ruff check --fix`, `ruff format` and mdformat fix.
 `KIT_LINT=skip` skips the lint and the tests that run its tools.
-Fixture marker pairs stay empty;
-`tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them.
 
 `tests/run-tests` runs the tests as parallel jobs,
 each a `unittest` process for up to eight tests of one class.
@@ -482,7 +444,7 @@ a preview that reached general availability leaves this list; a changed one is f
 - Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
   and `Session.set_status` of `lib/epicycle/provider.py` write.
 
-Check also the `core` block's rules that work around a habit of current models:
+Check also the rules of `lib/epicycle/rules.md` that work around a habit of current models:
 
 - Waiting on background work, in Checks:
   retires once the models the kit supports wait on their completion notices unprompted.

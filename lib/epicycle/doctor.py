@@ -15,7 +15,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import check as kit_check
 from . import config as kit_config
 from . import environment
 from . import harness
@@ -24,20 +23,6 @@ from . import launcher
 from . import layout
 from . import style
 from . import sync
-from .check import AGENTS_IMPORT
-from .check import AGENTS_MD
-from .check import AGENTS_MD_BLOCKS
-from .check import CLAUDE_MD
-from .check import CORE
-from .check import block_fix
-from .check import block_problems
-from .check import find_blocks
-from .check import first_difference
-from .check import outside_code
-from .check import read_lines
-from .check import words
-from .install import marked_files
-from .install import project_blocks
 from .launcher import KIT
 from .workspace import gh_default_problem
 
@@ -52,115 +37,6 @@ CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
 
 
-VERIFY_SKILL = kit_check.VERIFY_SKILL
-
-
-def check_verify_skill(root: Path, texts: dict[str, str], at: str) -> list[str]:
-    """A file check_blocks reads already has its words compared; a git-ignored one does not."""
-    path = root / VERIFY_SKILL
-    parts = Path(VERIFY_SKILL).parts
-    for i in range(1, len(parts) + 1):
-        link = root.joinpath(*parts[:i])
-        if link.is_symlink() and not link.exists():
-            return [
-                f"link {Path(*parts[:i]).as_posix()} is broken; it points at {os.readlink(link)}"
-            ]
-    if not path.is_file():
-        return []
-    try:
-        with open(path, encoding="utf-8", newline="") as f:
-            lines = f.readlines()
-        found = [b for b in find_blocks(VERIFY_SKILL, lines) if b.name == "verify"]
-        compared = {(root / rel).resolve() for rel in marked_files(root)}
-    except UnicodeDecodeError as error:
-        return [f"{VERIFY_SKILL}: {error}"]
-    except Failure as error:
-        return [str(error)]
-    if not found:
-        return [f"{VERIFY_SKILL} holds no verify block; open the skill with the kit's verify block"]
-    if path.resolve() in compared or "verify" not in texts:
-        return []
-    kit = words(texts["verify"])
-    return [
-        f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}; "
-        f"{kit_check.copy_block('verify')}"
-        for b in found
-        for here in [words("".join(lines[b.start + 1 : b.end]))]
-        if here != kit
-    ]
-
-
-def check_blocks(root: Path, texts: dict[str, str], at: str) -> list[str]:
-    """at names the kit's source."""
-    problems = []
-    for rel, lines, found in project_blocks(root):
-        for block in found:
-            if (
-                block.name in AGENTS_MD_BLOCKS
-                and (root / rel).resolve() != (root / AGENTS_MD).resolve()
-            ):
-                problems.append(
-                    f"{rel}:{block.start + 1}: block {block.name} belongs only in {AGENTS_MD}, "
-                    "which every agent loads"
-                )
-        problems += block_problems(rel, lines, found, texts, at, partial(block_fix, root))
-    return problems
-
-
-def check_core(root: Path, texts: dict[str, str]) -> list[str]:
-    if CORE not in texts:
-        return []
-    # epc install refuses in the kit's own checkout.
-    if launcher.is_kit(root):
-        fix = f"add blocks/{CORE}.md to it between two lines <!-- epicycle:{CORE} -->"
-    else:
-        fix = block_fix(root, AGENTS_MD, CORE, False)
-    if not (root / AGENTS_MD).is_file():
-        return [f"{AGENTS_MD} is missing; {fix}"]
-    try:
-        found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
-    except Failure as error:
-        return [str(error)]
-    if any(b.name == CORE for b in found):
-        return []
-    return [f"{AGENTS_MD} holds no core block; {fix}"]
-
-
-def check_claude_import(root: Path) -> list[str]:
-    """Claude Code loads the core block through CLAUDE.md's import of AGENTS.md."""
-    path = root / CLAUDE_MD
-    if not path.is_file() or path.resolve() == (root / AGENTS_MD).resolve():
-        return []
-    try:
-        lines = read_lines(root, CLAUDE_MD)
-    except Failure as error:
-        return [str(error)]
-    if any(AGENTS_IMPORT.search(line) for _, line in outside_code(lines)):
-        return []
-    return [f"{CLAUDE_MD} imports no {AGENTS_MD}; add the line @{AGENTS_MD}"]
-
-
-def check_claude_file(root: Path) -> list[str]:
-    claude = root / CLAUDE_MD
-    # epc install refuses in the kit's own checkout.
-    if launcher.is_kit(root):
-        where, add = "", f"add {CLAUDE_MD} with the line @{AGENTS_MD}"
-        again = add
-    else:
-        where, again = f"in a task worktree of {root.name}, ", "run `epc install`"
-        add = f"{again} in a task worktree of {root.name}"
-    if claude.is_symlink() and not claude.exists():
-        return [
-            f"link {CLAUDE_MD} is broken, pointing at {os.readlink(claude)}; "
-            f"{where}delete the link, then {again}"
-        ]
-    if not claude.exists():
-        return [f"{CLAUDE_MD} is missing; {add}"]
-    if not claude.is_file():
-        return [f"{CLAUDE_MD} is no file; {where}delete {CLAUDE_MD}, then {again}"]
-    return []
-
-
 def kit_name() -> str:
     """The running kit, as doctor names it."""
     release = launcher.own_release()
@@ -168,29 +44,10 @@ def kit_name() -> str:
 
 
 def checkout_problems(root: Path) -> list[str]:
-    """One line alone for a checkout whose config needs a newer epc."""
-    problems, config = [], None
     try:
-        config = kit_config.read_object(root)
-        refused = kit_config.too_new(config)
-        if refused:
-            return [f"{CONFIG}: {refused}"]
-        problems += [f"{CONFIG}: {p}" for p in kit_config.problems(config)]
+        return [f"{CONFIG}: {p}" for p in kit_config.problems(kit_config.read_object(root))]
     except Failure as error:
-        problems.append(str(error))
-    if config is not None:
-        own = launcher.is_kit(root)
-        texts = kit_check.kit_blocks(root if own else KIT)
-        at = "the kit's working tree" if own else kit_name()
-        problems += check_verify_skill(root, texts, at)
-        try:
-            problems += check_blocks(root, texts, at)
-        except Failure as error:
-            problems.append(str(error))
-        problems += check_core(root, texts)
-    problems += check_claude_file(root)
-    problems += check_claude_import(root)
-    return list(dict.fromkeys(problems))
+        return [str(error)]
 
 
 # A repo's line: (the repo's folder, what holds).
@@ -702,6 +559,7 @@ def workspace_doctor(
     try:
         dry = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write()
         problems += [f"the harness's {stale}; run `epc sync`" for stale in dry.stale]
+        problems += [f"the harness: {refusal}" for refusal in dry.refused]
         notices += [
             (getattr(note, "kind", style.NOTE), f"the harness: {note}") for note in dry.notes
         ]

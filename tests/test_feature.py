@@ -865,7 +865,12 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual((feature / "latin.txt").read_bytes(), b"caf\xe9 cr\xe8me\n")
 
-    def test_epc_task_finish_takes_any_message_in_a_repo_without_its_own_epicycle_json(
+    def test_epc_task_finish_takes_a_message_of_any_style_and_adds_the_task_trailer(self) -> None:
+        ws, feature, _ = self.task()
+        self.finish("app#1.1", "feat/x", "-m", "Land the work.")
+        self.assertEqual(self.message("HEAD", feature), "Land the work.\n\nTask: #1.1")
+
+    def test_epc_task_finish_takes_closing_words_in_a_repo_without_its_own_epicycle_json(
         self,
     ) -> None:
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
@@ -1035,15 +1040,12 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertIn("differs from the task's own", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
 
-    def test_epc_task_finish_refuses_a_message_the_commit_message_rules_refuse_before_any_change(
+    def test_epc_task_finish_refuses_an_empty_message_and_one_that_closes_an_issue_before_any_change(
         self,
     ) -> None:
         ws, feature, checkout = self.task()
-        result = self.finish("app#1.1", "feat/x", "-m", "Land the work.", ok=False)
-        self.assertIn(
-            "the commit message fails its check: header must be `type(scope): summary`",
-            result.stderr,
-        )
+        result = self.finish("app#1.1", "feat/x", "-m", " \n", ok=False)
+        self.assertIn("run `epc task finish app#1.1 feat/x -m <message>`", result.stderr)
         for value in ("app#1 went unread", "the finish of app#1.1 on feat/x goes on unchecked"):
             self.assertIn(value, result.stdout)
         head, work = self.head("HEAD", feature), self.head("HEAD", checkout)

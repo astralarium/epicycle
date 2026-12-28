@@ -1,0 +1,34 @@
+# Checks a pull request's title, the header of its squash merge (.github/commit_message.py).
+# Its own workflow: an edit of the title runs this job alone,
+# and no skipped run of a check.yml job replaces that job's result.
+name: title
+
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - reopened
+      - synchronize
+
+permissions: {}
+
+concurrency:
+  group: title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PYTHONPATH: lib
+        run: python3 .github/commit_message.py

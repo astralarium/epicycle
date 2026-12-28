@@ -18,18 +18,9 @@ class CheckScriptTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="check-script-"))
         self.addCleanup(shutil.rmtree, self.root)
         shutil.copy(CHECK, self.root / "check")
-        package = self.root / "lib" / "epicycle"
-        package.mkdir(parents=True)
-        (package / "__init__.py").write_text("")
-        self.stub_blocks(0)
         (self.root / "tests").mkdir()
         self.stub("lint", 0)
         self.stub("run-tests", 0)
-
-    def stub_blocks(self, code: int) -> None:
-        (self.root / "lib" / "epicycle" / "check.py").write_text(
-            f"import sys\nopen({str(self.root / 'ran')!r}, 'a').write('blocks\\n')\nsys.exit({code})\n"
-        )
 
     def stub(self, name: str, code: int) -> None:
         path = self.root / "tests" / name
@@ -129,13 +120,13 @@ class CheckScriptTest(unittest.TestCase):
         self.git("read-tree", "HEAD", GIT_INDEX_FILE=index)
         result, ran = self.run_check("--changed", EPICYCLE_CHECK_INDEX=index)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(ran, ["blocks"])
+        self.assertEqual(ran, [])
 
     def test_changed_with_nothing_staged_passes_only_on_a_clean_worktree(self) -> None:
         self.repo("edited.md")
         result, ran = self.run_check("--changed")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(ran, ["blocks"])
+        self.assertEqual(ran, [])
         self.write("edited.md", "changed\n")
         result, ran = self.run_check("--changed")
         self.assertEqual(result.returncode, 1)
@@ -169,15 +160,11 @@ class CheckScriptTest(unittest.TestCase):
 
     def test_a_failed_step_ends_the_check_and_is_named_last(self) -> None:
         for name, steps in (
-            ("script tests", ["blocks", "lint", "run-tests"]),
-            ("lint", ["blocks", "lint"]),
-            ("marked blocks", ["blocks"]),
+            ("script tests", ["lint", "run-tests"]),
+            ("lint", ["lint"]),
         ):
             with self.subTest(name):
-                if name == "marked blocks":
-                    self.stub_blocks(1)
-                else:
-                    self.stub(steps[-1], 1)
+                self.stub(steps[-1], 1)
                 result, ran = self.run_check()
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual([step for step in ran if step != "ran"], steps)
@@ -198,6 +185,7 @@ class CheckScriptTest(unittest.TestCase):
 
     def test_task_runs_the_test_modules_of_the_change_and_all_for_a_shared_file(self) -> None:
         self.repo(
+            ".github/commit_message.py",
             ".github/release.py",
             ".github/workflows/release.yml",
             "README.md",
@@ -205,6 +193,7 @@ class CheckScriptTest(unittest.TestCase):
             "lib/epicycle/untested.py",
             "tests/fixtures/file",
             "tests/hoststub.py",
+            "tests/test_commit_message.py",
             "tests/test_epicycle.py",
             "tests/test_one.py",
             "tests/test_release.py",
@@ -223,6 +212,7 @@ class CheckScriptTest(unittest.TestCase):
         for paths, tests in (
             (("lib/epicycle/one.py", "tests/test_two.py"), ["test_one", "test_two"]),
             (("tests/test_new.py",), ["test_new"]),
+            ((".github/commit_message.py",), ["test_commit_message"]),
             ((".github/release.py",), ["test_release"]),
             ((".github/workflows/release.yml",), ["test_release"]),
             (("README.md", "lib/epicycle/untested.py"), None),

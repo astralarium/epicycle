@@ -27,7 +27,6 @@ FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import git as kit_git  # noqa: E402
-from epicycle import install  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import sync  # noqa: E402
@@ -940,10 +939,6 @@ class RemoteUrlTest(unittest.TestCase):
         patched = mock.patch.dict(os.environ, env, clear=True)
         patched.start()
         self.addCleanup(patched.stop)
-        # install reads its environment at import.
-        kit_env = mock.patch.dict(install.KIT_ENV, env)
-        kit_env.start()
-        self.addCleanup(kit_env.stop)
 
     def test_a_remotes_url_is_read_without_the_user_part_the_config_or_an_insteadof_gives_it(
         self,
@@ -973,7 +968,6 @@ class RemoteUrlTest(unittest.TestCase):
         reads: dict[str, Callable[[], object]] = {
             "git": lambda: kit_git.git("ls-remote", url, cwd=self.dir),
             "sync": lambda: sync.ls_remote(self.dir, url),
-            "install": lambda: install.git("ls-remote", url, cwd=self.dir),
         }
         for name, read in reads.items():
             with self.subTest(name):

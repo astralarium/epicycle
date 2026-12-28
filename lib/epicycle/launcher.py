@@ -41,10 +41,6 @@ class Failure(Exception):
     """A refusal; the command exits 1."""
 
 
-def short(commit: str) -> str:
-    return commit[:12]
-
-
 def release_key(version: object) -> tuple[int, ...] | None:
     """The key that orders releases, a trial ahead of its release; None for no release."""
     match = RELEASE.fullmatch(version) if isinstance(version, str) else None
@@ -215,10 +211,3 @@ def ask_sync() -> None:
             "run `epc sync`",
             file=sys.stderr,
         )
-
-
-def main() -> int:
-    """The entry that an editable install made before launch names in its script."""
-    from . import launch
-
-    return launch()
