@@ -35,6 +35,8 @@ REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # The Needs attention line of a feature whose draft waits for another PR, which epc autopilot reads.
 WAITS = "- Ready once #{} merges"
 WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
+# The item that asks the user to send a feature upstream, which only epc feature ready puts.
+SEND = "Send"
 
 
 class Failure(WorkspaceRefusal):
@@ -439,6 +441,35 @@ def write_decision(
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
 
+def sends(text: str) -> list[str]:
+    """The open items SEND under Needs attention of text."""
+    return [held for held in unchecked(text) if body.name_of(held) == SEND]
+
+
+def without_send(
+    text: str,
+    details: provider.Details,
+    cwd: str | Path,
+    write: Callable[..., str],
+    *args: object,
+) -> str:
+    """write(text, *args); raises ValueError where that puts an open item SEND on details
+    and the workspace holding cwd lists an upstream for the repo of details."""
+    from epicycle import tracking
+    from epicycle import worktree
+
+    out = write(text, *args)
+    root = layout.find_workspace(Path(cwd))
+    if root is None or not set(sends(out)) - set(sends(text)):
+        return out
+    ws = config.load_workspace(root)
+    repo = worktree.origin_repo(ws, details.repo)
+    if repo is not None and tracking.upstream_of(ws, repo) is not None:
+        branch = tracking.title_branch(details.title) or "<branch>"
+        raise ValueError(f"only epc puts the item {SEND}: run `epc feature ready {branch}`")
+    return out
+
+
 def needs(
     item: str,
     ask: str | None = None,
@@ -528,21 +559,25 @@ def needs(
             user = session.user
             if user is None:
                 raise Failure(session.no_user())
-            written = session.edit_body(
-                repo, number, Edit(details.reference, body.put_need, name, text)
-            )
+            edit = Edit(details.reference, without_send, details, cwd, body.put_need, name, text)
+            written = session.edit_body(repo, number, edit)
             print(
                 f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                 file=out,
             )
-            if assigned(details, user):
-                print(f"{details.reference} already assigned {user}", file=out)
-            else:
-                session.assign(repo, number, user)
-                print(f"{details.reference} assigned {user}", file=out)
+            hand(session, details, user, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
+
+
+def hand(session: provider.Session, details: provider.Details, user: str, out: TextIO) -> None:
+    """Assigns user to details, where they are not assigned yet."""
+    if assigned(details, user):
+        print(f"{details.reference} already assigned {user}", file=out)
+        return
+    session.assign(details.repo, details.number, user)
+    print(f"{details.reference} assigned {user}", file=out)
 
 
 def decide(
@@ -622,7 +657,8 @@ def edit(
         if titles:
             retitle(session, details, old, new, cwd)
         else:
-            session.edit_body(repo, number, Edit(details.reference, body.replaced, old, new))
+            edit = Edit(details.reference, without_send, details, cwd, body.replaced, old, new)
+            session.edit_body(repo, number, edit)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
@@ -752,7 +788,7 @@ def conflict_gates(
         with worktree.replacing(primary, known) as env:
             return paths(other.sha, env)
 
-    found = paths(f"refs/remotes/origin/{pull.base}")
+    found = paths(worktree.host_base(primary, pull.base)) if primary else ""
     if judged or found:
         where = f" in {found}" if found else ""
         return [f"conflicts with {pull.base}{where}: run {merge_command(pull, cwd)}"]
@@ -767,7 +803,11 @@ def conflict_gates(
 
 
 def holders(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
+    session: provider.Session,
+    pull: provider.Details,
+    cwd: str | Path,
+    others: Sequence[provider.Details] | None = None,
+    default: str | None = None,
 ) -> list[provider.Details]:
     """The open PRs of pull's repo that pull waits for, by number:
     the PR of its base branch, and each PR it holds a commit of.
@@ -775,24 +815,27 @@ def holders(
     which leaves out what it merged from another branch.
     Of two that hold each other, the descendant waits, else the higher number.
     A fork's PR, one by an author outside the core trust level
-    and one whose head the primary lacks hold nothing back."""
+    and one whose head the primary lacks hold nothing back.
+    For a feature without a PR, others gives the others and default the default branch,
+    each as feature.change does."""
     from epicycle import worktree
 
-    others = other_pulls(session, pull)
+    others = other_pulls(session, pull) if others is None else others
     held = placed(pull, cwd)
     if not others or held is None:
         return []
     ws, repo = held
     primary = layout.path(ws, repo)
-    default = session.default_branch(pull.repo)
-    sides = [pull.sha, *(other.sha for other in others), f"refs/remotes/origin/{default}"]
+    default = default or session.default_branch(pull.repo)
+    last = worktree.host_base(primary, default)
+    sides = [pull.sha, *(other.sha for other in others), last]
     known = worktree.grafts(ws, repo, *sides)
 
     def commits(found: provider.Details, own: bool = False) -> set[str]:
         if not has_commit(primary, found.sha):
             return set()
-        args = [found.sha, f"^refs/remotes/origin/{default}"]
-        base = f"refs/remotes/origin/{found.base}"
+        args = [found.sha, f"^{last}"]
+        base = worktree.host_base(primary, found.base)
         if own and has_ref(primary, base):
             args = ["--first-parent", *args, f"^{base}"]
         return set(git("rev-list", *args, cwd=primary, env=env).split())
@@ -949,6 +992,56 @@ def feature_waits(
     return list(gates.values()), partners
 
 
+def gates(
+    session: provider.Session,
+    pull: provider.Details,
+    issue: provider.Details | None,
+    cwd: str | Path,
+    own: Sequence[str] = (),
+    checks: provider.Checks | None = None,
+) -> tuple[list[str], list[provider.Details]]:
+    """(gates, together): the gates that refuse pull, each naming its fix.
+    pull: a PR, or a feature without one (feature.change); issue: its feature issue.
+    together: as feature_waits gives it.
+    own: the gates of a PR beside these; checks: a PR's head checks.
+    The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
+    each task of the issue finished or cancelled;
+    no gate that feature_waits names;
+    review.ready_gates, read in the workspace holding cwd;
+    no unchecked item on the issue;
+    no failed check, pending ones passing;
+    no conflict that conflict_gates names;
+    no task worktree of the feature in the workspace, a merge under way included."""
+    from epicycle import review
+    from epicycle import worktree
+
+    if place := placed(pull, cwd):
+        default = session.default_branch(pull.repo)
+        base = worktree.host_base(layout.path(*place), pull.base)
+        fix = f"run `gh pr edit {pull.number} -R {pull.repo} --base {default}`"
+        why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
+        if why := why or worktree.finished(*place, pull.base, base, fix):
+            return [why], []
+    out = list(own)
+    if issue and place and (left := unfinished(issue.body, place[1])):
+        out.append(
+            f"{issue.reference} holds unfinished tasks: {left}: finish each, "
+            "or run `epc task cancel <task> --reason <text>`"
+        )
+    waited, together = feature_waits(session, issue) if issue else ([], [])
+    out += waited
+    out += review.ready_gates(session, pull, issue, cwd) + task_gates(pull, cwd)
+    if issue is not None and (found := unchecked(issue.body)):
+        out.append(
+            f"unchecked under {body.NEEDS_ATTENTION} of {issue.reference}: {'; '.join(found)}"
+        )
+    failed = [run for run in checks.runs if run.result in provider.FAILED] if checks else []
+    if failed:
+        out.append(f"checks failed: {provider.listed(failed)}")
+    judged = bool(pull.conflicts) or (checks is not None and checks.verdict == "conflicting")
+    return out + conflict_gates(session, pull, cwd, judged), together
+
+
 def held(
     issues: tracking.Issues, pull: provider.Details, cwd: str | Path
 ) -> tuple[list[str], provider.Checks, provider.Details | None, list[provider.Details]]:
@@ -956,52 +1049,20 @@ def held(
     each naming its fix, pull's head checks, and its feature issue, never None without a gate.
     issues: as for tracking.pull_feature.
     together: as feature_waits gives it.
-    The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
+    The gates: those that gates names, and the PR's own:
     one open feature issue (tracking.pull_feature);
-    each task of that issue finished or cancelled;
-    no gate that feature_waits names;
-    review.ready_gates, read in the workspace holding cwd;
-    an open PR for a base branch other than the default;
-    no unchecked item on that issue;
-    no failed check, pending ones passing;
-    no conflict that conflict_gates names;
-    no task worktree of the PR's feature in the workspace, a merge under way included."""
-    from epicycle import review
+    an open PR for a base branch other than the default."""
     from epicycle import tracking
-    from epicycle import worktree
 
     session = issues.session
     checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
-    if place := placed(pull, cwd):
-        base = f"refs/remotes/origin/{pull.base}"
-        fix = f"run `gh pr edit {pull.number} -R {pull.repo} --base {default}`"
-        why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
-        if why := why or worktree.finished(*place, pull.base, base, fix):
-            return [why], checks, None, []
     # A host failure raises: an issue left unread never passes.
     issue = tracking.pull_feature(session, pull, issues)
-    gates = [] if issue else [tracking.no_feature(issues, pull, "")]
-    if issue and place and (left := unfinished(issue.body, place[1])):
-        gates.append(
-            f"{issue.reference} holds unfinished tasks: {left}: finish each, "
-            "or run `epc task cancel <task> --reason <text>`"
-        )
-    waited, together = feature_waits(session, issue) if issue else ([], [])
-    gates += waited
-    gates += review.ready_gates(session, pull, issue, cwd) + task_gates(pull, cwd)
-    base = base_pull(session, pull)
-    if base is None and default and pull.base != default:
-        gates.append(unopened_base(issues, pull))
-    if issue is not None and (found := unchecked(issue.body)):
-        gates.append(
-            f"unchecked under {body.NEEDS_ATTENTION} of {issue.reference}: {'; '.join(found)}"
-        )
-    failed = [run for run in checks.runs if run.result in provider.FAILED]
-    if failed:
-        gates.append(f"checks failed: {provider.listed(failed)}")
-    judged = bool(pull.conflicts) or checks.verdict == "conflicting"
-    gates += conflict_gates(session, pull, cwd, judged)
-    return gates, checks, issue, together
+    own = [] if issue else [tracking.no_feature(issues, pull, "")]
+    if default and pull.base != default and base_pull(session, pull) is None:
+        own.append(unopened_base(issues, pull))
+    found, together = gates(session, pull, issue, cwd, own, checks)
+    return found, checks, issue, together
 
 
 def has_worktree(pull: provider.Details, cwd: str | Path) -> bool:
@@ -1112,7 +1173,9 @@ def ready(
         assert issue is not None
         for found in together:
             print(
-                f"{details.reference} merges together with {found.reference}, "
+                f"{found.reference}, whose tasks wait for {issue.reference}, goes upstream on its own"
+                if tracking.goes_upstream(session, found.repo)
+                else f"{details.reference} merges together with {found.reference}, "
                 f"whose tasks wait for {issue.reference}",
                 file=out,
             )
@@ -1225,6 +1288,17 @@ def reply(
     return 0
 
 
+def resume(session: provider.Session, issue: provider.Details, out: TextIO) -> None:
+    """Turns the status of the open issue to In progress; a refused write prints one line."""
+    if issue.state != "open" or issue.status not in provider.STATUSES:
+        return
+    try:
+        if session.set_status(issue, "In progress"):
+            print(f"{issue.reference} In progress", file=out)
+    except provider.HostError as error:
+        print(f"{issue.reference} left its status as it was: {error}", file=out)
+
+
 def draft(
     item: str, repo_option: str | None = None, cwd: str | Path = ".", out: TextIO = sys.stdout
 ) -> int:
@@ -1281,12 +1355,8 @@ def draft(
                     f"{details.reference} left the review request of {user} as it was: {error}",
                     file=out,
                 )
-        if feature is not None and feature.state == "open" and feature.status in provider.STATUSES:
-            try:
-                if session.set_status(feature, "In progress"):
-                    print(f"{feature.reference} In progress", file=out)
-            except provider.HostError as error:
-                print(f"{feature.reference} left its status as it was: {error}", file=out)
+        if feature is not None:
+            resume(session, feature, out)
         prefixed = session.to_draft(details)
         print(
             f"{details.reference} returned to draft"

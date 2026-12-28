@@ -80,22 +80,45 @@ def normalised(body: str) -> str:
     ).rstrip()
 
 
-def unfenced(lines: list[str]) -> list[int]:
-    out, fence = [], None
+def fences(lines: list[str]) -> list[tuple[int, int]]:
+    """(index of the opening line, index of the closing line) of each fenced block;
+    the count of lines closes a block left open."""
+    out, fence, start = [], None, 0
     for index, line in enumerate(lines):
         opened = FENCE.match(line)
-        if fence:
-            if (
-                opened
-                and opened.group(1)[0] == fence[0]
-                and len(opened.group(1)) >= len(fence)
-                and not line.strip().strip(fence[0])
-            ):
-                fence = None
-        elif opened:
-            fence = opened.group(1)
-        else:
-            out.append(index)
+        if fence is None:
+            if opened:
+                fence, start = opened.group(1), index
+        elif (
+            opened
+            and opened.group(1)[0] == fence[0]
+            and len(opened.group(1)) >= len(fence)
+            and not line.strip().strip(fence[0])
+        ):
+            out.append((start, index))
+            fence = None
+    return out if fence is None else [*out, (start, len(lines))]
+
+
+def unfenced(lines: list[str]) -> list[int]:
+    held = {index for start, end in fences(lines) for index in range(start, end + 1)}
+    return [index for index in range(len(lines)) if index not in held]
+
+
+def fenced(text: str, name: str) -> list[str]:
+    """The text of each fenced block under the section name; a block left open is none."""
+    lines = lines_of(text)[0]
+    span = section(lines, name)
+    if span is None:
+        return []
+    out = []
+    for start, end in fences(lines):
+        if span[0] < start and end < span[1]:
+            width = len(lines[start]) - len(lines[start].lstrip())
+            held = lines[start + 1 : end]
+            out.append(
+                "\n".join(line[min(width, len(line) - len(line.lstrip())) :] for line in held)
+            )
     return out
 
 
@@ -220,6 +243,31 @@ def unmarked(line: str) -> str:
     return MARKER.sub("", line, count=1) if MARKER.match(line) else line
 
 
+def need_end(lines: list[str], found: list[tuple[int, bool, str]], index: int) -> int:
+    """The index past the item at index, one of found, and its sub-bullets."""
+    starts, after = {at for at, _, _ in found}, index + 1
+    while (
+        after < len(lines)
+        and after not in starts
+        and lines[after][:1].isspace()
+        and lines[after].strip()
+    ):
+        after += 1
+    return after
+
+
+def drop_need(text: str, name: str) -> str:
+    """text without the item of name under Needs attention, checked or not, and its sub-bullets."""
+    lines, newline = lines_of(text)
+    found = needs(lines) or []
+    spans = [
+        (index, need_end(lines, found, index)) for index, _, held in found if name_of(held) == name
+    ]
+    for start, end in reversed(spans):
+        del lines[start:end]
+    return put_first(newline.join(lines), []) if spans else text
+
+
 def put_need(text: str, name: str, item: str) -> str:
     """text with item unchecked under Needs attention:
     the first line after `**<name>.** `, each further line an indented sub-bullet.
@@ -234,19 +282,6 @@ def put_need(text: str, name: str, item: str) -> str:
     found = needs(lines)
     if not found:
         return put_first(text, block)
-    starts = {index for index, _, _ in found}
-
-    def below(index: int) -> int:
-        after = index + 1
-        while (
-            after < len(lines)
-            and after not in starts
-            and lines[after][:1].isspace()
-            and lines[after].strip()
-        ):
-            after += 1
-        return after
-
     names = ", ".join(held for held in (name_of(held) for _, _, held in found) if held)
     for index, checked, held in found:
         if name_of(held) != name:
@@ -255,13 +290,13 @@ def put_need(text: str, name: str, item: str) -> str:
             raise ValueError(
                 f"the item {name} is checked; the items' names: {names}; pass another name"
             )
-        own = [unmarked(line) for line in lines[index + 1 : below(index)]]
+        own = [unmarked(line) for line in lines[index + 1 : need_end(lines, found, index)]]
         if BOLD.sub("", held, count=1).rstrip() != first or own != details:
             raise ValueError(
                 f"the item {name} holds another text; the items' names: {names}; pass another name"
             )
         return text
-    after = below(found[-1][0])
+    after = need_end(lines, found, found[-1][0])
     lines[after:after] = block
     free = set(unfenced(lines))
     span = section(lines, NEEDS_ATTENTION)

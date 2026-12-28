@@ -590,6 +590,10 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
         return Unlisted(
             f"{repo} is no repo of this folder; run the command in {repo}'s workspace or checkout"
         )
+    listing = (layout.workspace_repos(root) or {}).values()
+    upstreams = (config.entry_url(entry, config.UPSTREAM) for entry in listing)
+    if repo.lower() in ((provider.provider(url)[1] or "").lower() for url in upstreams if url):
+        return Unlisted(f"agents write nothing to the upstream {repo}; draft it for the user")
     owner, name = repo.split("/", 1)
     held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
     names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))

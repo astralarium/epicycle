@@ -96,6 +96,8 @@ class Details:
     # None where the host has yet to judge it and in a list's entry.
     conflicts: bool | None = field(default=None, compare=False)
     updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
+    # The owner/repo of a PR's head; empty where head is, and for a deleted fork.
+    head_repo: str = field(default="", compare=False)
     # (owner/repo, number) of the issue whose sub-issue it is
     parent: tuple[str, int] | None = None
     subs: int = 0  # how many sub-issues an issue has, closed ones included
@@ -342,6 +344,12 @@ class HostError(Exception):
     def lasting(self) -> bool:
         """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
         return not self.limited and self.status in (200, 403, 404, 410)
+
+    @property
+    def paced(self) -> bool:
+        """Whether the next read of an upstream waits as after a refusal for good.
+        A 401 does too: the user's login stays refused until they log in again."""
+        return self.lasting or self.status == 401
 
     def __str__(self) -> str:
         message = super().__str__()
@@ -1274,6 +1282,25 @@ class GitHub:
         query = urllib.parse.quote(branch, safe="")
         return f"https://github.com/{repo}/branches/all?query={query}"
 
+    def compare_page(self, repo: str, start: str, end: str) -> str:
+        """The page showing what the commit end of repo changes since start."""
+        return f"https://github.com/{repo}/compare/{start}...{end}"
+
+    def pull_page(self, repo: str, number: int) -> str:
+        return f"https://github.com/{repo}/pull/{number}"
+
+    def pulls_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}/pulls"
+
+    def new_pull_page(self, repo: str, base: str, fork: str, branch: str, body: str = "") -> str:
+        """The form that opens a PR into base of repo from branch of its fork.
+        GitHub fills it from the branch's one commit, and the description from body if given."""
+        head = urllib.parse.quote(branch, safe="/")
+        page = f"https://github.com/{repo}/compare/{urllib.parse.quote(base, safe='/')}"
+        query = {"quick_pull": "1", **({"body": body} if body else {})}
+        filled = urllib.parse.urlencode(query, quote_via=urllib.parse.quote)
+        return f"{page}...{fork.split('/')[0]}:{head}?{filled}"
+
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"
 
@@ -1710,6 +1737,7 @@ class GitHub:
             head=head.get("ref", ""),
             merge_commit_sha=merge_commit(pull),
             fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
+            head_repo=(head.get("repo") or {}).get("full_name", ""),
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
@@ -3304,6 +3332,20 @@ class Session:
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
+
+    @contextlib.contextmanager
+    def limits_apart(self) -> Generator[None]:
+        """For a read that the work goes on without: a refused token or a limit it meets
+        stops no other request of the token and fails no `epc sync`."""
+        tokens = self.tokens
+        if tokens is None or tokens.refusals is None:
+            yield
+            return
+        held, tokens.refusals = tokens.refusals, dict(tokens.refusals)
+        try:
+            yield
+        finally:
+            tokens.refusals = held
 
     def open_pulls(self, repo: str) -> list[Details]:
         return [

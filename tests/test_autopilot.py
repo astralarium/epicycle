@@ -31,12 +31,14 @@ from hoststub import land  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
 from test_bootstrap import INSTALLED  # noqa: E402
 from test_epicycle import release_epc  # noqa: E402
+from test_send import add_upstream  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 
 from epicycle import autopilot  # noqa: E402
+from epicycle import config  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
@@ -335,6 +337,130 @@ class StartableTaskTest(PilotCase):
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertTrue(any(line.startswith("owner/repo#33: ") for line in run.lines), run.lines)
+
+
+class UpstreamTest(PilotCase):
+    def test_a_move_of_upstreams_default_branch_changes_the_tips_the_autopilot_polls(self) -> None:
+        upstream = add_upstream(self)
+        ws = config.load_workspace(self.ws)
+        pilot = autopilot.Autopilot(ws, mock.Mock(), io.StringIO(), io.StringIO(), [])
+        before = pilot.read_branch_tips()
+        self.assertEqual(pilot.read_branch_tips(), before)
+        sha = self.commit(self.primary, "feat: up")
+        git("push", "-q", str(upstream), f"{sha}:main", cwd=self.primary)
+        git("reset", "-q", "--hard", "origin/main", cwd=self.primary)
+        moved = pilot.read_branch_tips()
+        self.assertNotEqual(moved, before)
+        git("branch", "-m", "main", "trunk", cwd=upstream)
+        self.assertNotEqual(pilot.read_branch_tips(), moved)
+
+    def test_epc_autopilot_goes_on_past_an_upstream_left_unread_and_says_so_once(self) -> None:
+        add_upstream(self)
+        self.make("feat/x", 12)
+        git("remote", "set-url", "upstream", str(self.ws / "gone.git"), cwd=self.primary)
+        run = self.pilot(self.advance, lambda: self.advance(fetch=False), self.advance)
+        self.assertEqual((run.status, self.said(run)), (None, []))
+        self.assertEqual(run.err.count("repo: upstream went unread: "), 1, run.err)
+        self.assertIn("failed `epc sync`", run.err)
+
+    def test_epc_autopilot_reports_after_a_restart_what_upstream_held_while_it_went_unread(
+        self,
+    ) -> None:
+        add_upstream(self)
+        self.make("feat/x", 12)
+        self.host.association("up/repo", "kim", "MEMBER")
+        self.host.pull("up/repo", 5, "alice", head="send/feat/x", head_repo=REPO, created=BEFORE)
+        self.host.deny("/repos/up/repo/pulls", 403)
+
+        def comment() -> None:
+            self.host.comment("up/repo", 5, "kim", "A question.", self.host.now)
+
+        run = self.pilot(comment)
+        self.assertEqual((run.status, self.said(run)), (None, []))
+        self.assertGreater(self.kept().splitlines()[0], T0)
+        self.host.deny("/repos/up/repo/pulls", None)
+        run = self.pilot(start=at(60))
+        self.assertEqual(self.said(run), ["up/repo#5 pr (upstream) open: comment by kim (team)"])
+        self.assertEqual(self.said(self.pilot(start=at(120))), [])
+
+    def asking(self) -> str:
+        """The commit of feat/x, whose issue asks the user to send it."""
+        add_upstream(self)
+        _, sha = self.make("feat/x", 12)
+        git("config", "branch.feat/x.epc-checked", sha, cwd=self.primary)
+        self.host.review_record(REPO, 12, sha)
+        self.host.end_tasks(REPO, 12)
+        message = "## Upstream\n\n```\nAdd a feature.\n```\n\n## Tasks"
+        text = self.host.issues[REPO][12]["body"]
+        self.host.edit(REPO, 12, body=text.replace("## Tasks", message))
+        self.epc("feature", "ready", "feat/x", "--repo", "repo")
+        return sha
+
+    def test_epc_autopilot_plans_again_once_an_upstream_pr_it_left_unread_can_be_read(
+        self,
+    ) -> None:
+        sha = self.asking()
+        self.host.pull(
+            "up/repo", 5, "alice", head="send/feat/x", head_repo=REPO, created=BEFORE, sha=sha
+        )
+        path = "/repos/up/repo/pulls"
+        # The watch reads it first, then the plan.
+        self.host.deny(path, 403, after=1, headers={"Retry-After": "150"})
+        run = self.pilot(lambda: self.host.deny(path, None), polls=4)
+        self.assertEqual(run.ran(), ["epc feature ready feat/x"], run.err)
+
+    def test_epc_autopilot_goes_on_at_its_pace_while_upstream_limits_the_read_of_a_sent_feature(
+        self,
+    ) -> None:
+        self.asking()
+        self.host.deny("/repos/up/repo/pulls", 403, headers={"Retry-After": "3000"})
+        run = self.pilot(lambda: self.advance(fetch=False))
+        self.assertEqual((run.status, run.ran()), (None, ["epc sync"]), run.err)
+        self.assertEqual(set(run.waits), {30})
+        self.assertIn("**Send.**", self.host.issues[REPO][12]["body"])
+
+    def test_epc_autopilot_plans_as_often_for_a_401_of_the_upstream_as_for_a_403(self) -> None:
+        self.asking()
+        self.pilot()
+        plans = {}
+        for status, start in ((401, at(60)), (403, at(120))):
+            self.host.deny("/repos/up/repo/pulls", status)
+            with mock.patch.object(steps, "due", wraps=steps.due) as due:
+                self.pilot(polls=12, start=start)
+            plans[status] = due.call_count
+        self.assertEqual(plans[401], plans[403])
+
+    def test_epc_autopilot_takes_the_item_send_away_after_a_new_commit_until_it_is_reviewed(
+        self,
+    ) -> None:
+        add_upstream(self)
+        checkout, sha = self.make("feat/x", 12)
+
+        def passed(sha: str) -> None:
+            git("config", "branch.feat/x.epc-checked", sha, cwd=self.primary)
+            self.host.review_record(REPO, 12, sha)
+
+        def issue() -> dict[str, Any]:
+            return self.host.issues[REPO][12]
+
+        passed(sha)
+        self.host.end_tasks(REPO, 12)
+        message = "## Upstream\n\n```\nAdd a feature.\n```\n\n## Tasks"
+        self.host.edit(REPO, 12, body=issue()["body"].replace("## Tasks", message))
+        self.epc("feature", "ready", "feat/x", "--repo", "repo")
+        self.assertIn(f"...{sha})", issue()["body"])
+        self.assertTrue(issue()["assignees"])
+
+        later = self.commit(checkout, "feat: more", name="more.txt")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        run = self.pilot()
+        self.assertEqual((run.ran(), run.failed()), (["epc feature ready feat/x"], []))
+        self.assertNotIn("**Send.**", issue()["body"])
+        self.assertEqual(issue()["assignees"], [])
+
+        passed(later)
+        self.epc("feature", "ready", "feat/x", "--repo", "repo")
+        self.assertIn(f"...{later})", issue()["body"])
 
 
 class ExitTest(PilotCase):
@@ -663,7 +789,14 @@ class KeptTimeTest(PilotCase):
         self.assertEqual(self.since_file().read_text(), f"{BEFORE}\n")
 
     def test_the_autopilot_reads_on_from_a_time_in_its_file_alone(self) -> None:
-        for held, wanted in ((None, None), ("", None), ("soon\n", None), (f"{T0}\n", T0)):
+        for held, wanted in (
+            (None, (None, {})),
+            ("", (None, {})),
+            ("soon\n", (None, {})),
+            (f"{T0}\n", (T0, {})),
+            (f"{T0}\nup/repo {BEFORE}\n", (T0, {"up/repo": BEFORE})),
+            (f"{T0}\nup/lib\nup/app soon\nup/repo {BEFORE}\n", (T0, {"up/repo": BEFORE})),
+        ):
             with self.subTest(held=held):
                 if held is not None:
                     self.since_file().write_text(held)

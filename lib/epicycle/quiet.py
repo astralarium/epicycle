@@ -34,6 +34,8 @@ DAY = 24 * 60 * 60
 class Feature(NamedTuple):
     issue: provider.Details
     pulls: Sequence[provider.Details]  # its open PRs
+    # Gives (whether the host answered, its upstream PR); None in a repo without an upstream.
+    sent: Callable[[], tuple[bool, provider.Details | None]] | None = None
 
 
 class Quiet(NamedTuple):
@@ -91,9 +93,19 @@ def quiet_features(
     """judge of the open feature issues at the host's time.
     Without the agents' app no feature has an owner, and none is quiet.
     pulls: the open PRs of an owner/repo; known: other items read already."""
+
+    def sent(issue: provider.Details) -> Callable[[], tuple[bool, provider.Details | None]] | None:
+        held = tracking.repo_of(session, issue.repo)
+        if held is None or tracking.upstream_of(*held) is None:
+            return None
+        return lambda: tracking.read_sent(session, *held, issue)
+
     if not session.app() or session.now is None:
         return [], None
-    features = [Feature(issue, epic.claims(session, issue, pulls(issue.repo))) for issue in issues]
+    features = [
+        Feature(issue, epic.claims(session, issue, pulls(issue.repo)), sent(issue))
+        for issue in issues
+    ]
     read = (*known, *(item for feature in features for item in (feature.issue, *feature.pulls)))
     return judge(
         features,
@@ -114,8 +126,9 @@ def changed(feature: Feature) -> str:
 
 def free_since(feature: Feature, find: Find) -> str | None:
     """When the last wait of the feature's work ended, empty for work that never waited;
-    None while all of it waits and where only a PR is missing."""
-    issue, pulls = feature
+    None while all of it waits, where only a PR is missing
+    and while its upstream PR is open or unknown."""
+    issue, pulls, sent = feature
     lines = body.lines_of(issue.body)[0]
     # Only a task's name counts here, so any name serves as its repo's folder.
     held = tracking.task_lines(lines, "repo")
@@ -125,8 +138,15 @@ def free_since(feature: Feature, find: Find) -> str | None:
         if line.rank in (fields.PLANNED, fields.STARTED)
     }
     if not unfinished:
+        if sent is None:
+            waiting = not pulls
+        else:
+            read, upstream = sent()
+            if not read:
+                return None
+            waiting = upstream is not None and upstream.state in ("open", "draft")
         awaited = [((issue.repo, number), "") for number in items.awaited(issue.body)]
-        return ended(awaited, find) if pulls else None
+        return None if waiting else ended(awaited, find)
     found = []
     for task, line in unfinished.values():
         waits = waits_of(issue, lines, task, line)

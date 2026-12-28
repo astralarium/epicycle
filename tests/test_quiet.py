@@ -17,6 +17,8 @@ from hoststub import NAME  # noqa: E402
 from test_autopilot import T0  # noqa: E402
 from test_autopilot import PilotCase  # noqa: E402
 from test_autopilot import at  # noqa: E402
+from test_send import add_upstream  # noqa: E402
+from test_tracking import git  # noqa: E402
 
 from epicycle import provider  # noqa: E402
 from epicycle import quiet  # noqa: E402
@@ -155,6 +157,20 @@ class JudgeTest(unittest.TestCase):
                 self.assertEqual(self.judge(given["body"], *pulls, **more), (False, falls))
                 self.assertEqual(self.judge(given["body"], *pulls, now=falls, **more), (True, None))
 
+    def test_a_finished_feature_that_goes_upstream_is_quiet_without_an_open_pr_there(self) -> None:
+        cases = (
+            ("nobody handed it over", (True, None), True),
+            ("closed", (True, item(5, kind="pr", state="closed")), True),
+            ("open", (True, item(5, kind="pr")), False),
+            ("a draft", (True, item(5, kind="pr", state="draft")), False),
+            ("unread", (False, None), False),
+        )
+        for name, sent, found in cases:
+            with self.subTest(name):
+                feature = quiet.Feature(item(12, text(DONE)), (), mock.Mock(return_value=sent))
+                held, _ = quiet.judge([feature], NAME, T0, {}, lambda key: None)
+                self.assertEqual(bool(held), found)
+
     def test_a_wait_outside_the_items_read_is_read_only_for_a_feature_otherwise_quiet(self) -> None:
         blocked = text("Blocked by #50")
         opened, closed = item(50), item(50, state="closed", updated=at(-60))
@@ -211,6 +227,36 @@ class QuietStepTest(PilotCase):
         self.assertTrue(line.startswith(f"{REPO}#12: "), line)
         for held in (OTHER, "2026-03-01", "`epc feature take feat/x`"):
             self.assertIn(held, line)
+
+    def test_epc_next_names_a_finished_fork_feature_until_its_upstream_pr_opens(self) -> None:
+        add_upstream(self)
+        git("fetch", "-q", "upstream", cwd=self.ws / "main" / "repo")
+        self.host.end_tasks(REPO, 12)
+        self.host.edit(REPO, 12, T0)
+        self.host.now = at(DAY)
+        (line,) = self.next()
+        self.assertTrue(line.startswith(f"{REPO}#12: "), line)
+        self.assertIn("`epc feature take feat/x`", line)
+        self.host.pull("up/repo", 5, "alice", head="send/feat/x", head_repo=REPO)
+        self.assertEqual(self.next(), [])
+
+    def test_an_upstream_pr_left_unread_stops_neither_epc_next_nor_the_autopilot(self) -> None:
+        add_upstream(self)
+        self.host.end_tasks(REPO, 12)
+        self.host.edit(REPO, 12, T0)
+        for name, status, headers in (
+            ("limited", 403, {"Retry-After": "3000"}),
+            ("failed", 502, {}),
+        ):
+            with self.subTest(name):
+                self.host.now = at(DAY)
+                self.host.deny("/repos/up/repo/pulls", status, headers=headers)
+                note = "repo: the upstream PR of feat/x went unread: "
+                lines = self.printed_next()
+                self.assertEqual(sum(note in line for line in lines), 1)
+                self.assertFalse([line for line in lines if line.startswith(f"{REPO}#12: ")])
+                run = self.pilot(start=at(DAY))
+                self.assertEqual((run.status, set(run.waits)), (None, {30}), run.err)
 
     def test_epc_autopilot_exits_once_a_features_day_is_over(self) -> None:
         self.host.edit(REPO, 12, at(3 - DAY))
