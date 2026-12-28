@@ -26,6 +26,7 @@ from test_epicycle import commit
 from test_epicycle import git
 from test_epicycle import release_epc
 from test_epicycle import run
+from test_worktree import follow
 
 from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
 from epicycle import doctor  # noqa: E402
@@ -410,13 +411,17 @@ class AdoptionTest(SetupTest):
     def setup_steps(self) -> list[str]:
         """What epc setup prints, the folder and the host left as they were."""
         folder, writes = snapshot(self.ws), len(self.host.writes)
-        result = run(EPC, "setup", cwd=self.ws, env=self.env)
+        result = run(EPC, "setup", cwd=self.ws, env=self.hosted_env())
         self.assertEqual(result.stderr, "")
         self.assertEqual(snapshot(self.ws), folder)
         self.assertEqual(
             [path for path, _ in self.host.writes[writes:] if not MINT.fullmatch(path)], []
         )
         return steps(result.stdout)
+
+    def hosted_env(self) -> dict[str, str]:
+        """self.env, with git reading the origin as the host's: epc takes the host from that URL."""
+        return {key: value for key, value in self.env.items() if key != "GIT_CONFIG_COUNT"}
 
     def command(self, *args: str, cwd: Path | None = None) -> None:
         run(EPC, *args, cwd=cwd or self.ws, env=self.env)
@@ -464,23 +469,12 @@ class AdoptionTest(SetupTest):
         (line,) = self.setup_steps()
         self.assertTrue(line.startswith("user: app: "), line)
         self.assertTrue(line.endswith("`epc setup` again"), line)
-        self.follow(line, title="a fix")
+        follow([EPC], line, self.outside, self.env, " feature start ", title="a fix")
 
         (line,) = self.setup_steps()
         self.assertIn("`epc sync`", line)
         self.command("sync")
         self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
-
-    def follow(self, line: str, **values: str) -> None:
-        """Runs the commands line prints before `epc setup` as a shell outside the workspace does,
-        with values for their placeholders."""
-        for command in re.findall(r"`([^`]+)`", line):
-            if command == "epc setup":
-                continue
-            for name, value in values.items():
-                command = command.replace(f"<{name}>", shlex.quote(value))
-            script = f'epc() {{ {shlex.quote(str(EPC))} "$@"; }}; {command}'
-            run("sh", "-c", script, cwd=self.outside, env=self.env)
 
     def test_the_steps_for_a_primary_on_a_work_branch_make_it_a_feature_whatever_its_name(
         self,
@@ -498,7 +492,8 @@ class AdoptionTest(SetupTest):
                 line, last = self.setup_steps()
                 self.assertTrue(line.startswith("user: app: "), line)
                 self.assertEqual(last, "user: the folder is set up: give an agent work")
-                self.follow(line, type="feat", slug="dev", title="Brought")
+                values = dict(type="feat", slug="dev", title="Brought")
+                follow([EPC], line, self.outside, self.env, " feature start ", **values)
                 feature = self.ws / branch / "app"
                 self.assertEqual(git("branch", "--show-current", cwd=feature), branch)
                 self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
@@ -510,6 +505,20 @@ class AdoptionTest(SetupTest):
                 self.assertEqual(
                     tracked.stdout.strip(), "refs/heads/feat/x" if held == branch else ""
                 )
+
+    def test_the_steps_for_a_worktree_open_a_feature_issue_only_where_it_has_none(self) -> None:
+        self.command("convert")
+        self.on_github()
+        self.command("feature", "start", "feat/x", "--title", "First")
+        main, places = self.ws / "main" / "app", [self.ws / b / "app" for b in ("feat/x", "feat/y")]
+        git("worktree", "move", places[0], self.outside / "x", cwd=main)
+        git("worktree", "add", "-q", "-b", "feat/y", self.outside / "y", cwd=main)
+        out = run(EPC, "convert", "--dry-run", cwd=self.ws, env=self.hosted_env()).stdout
+        follow([EPC], out, self.outside, self.env, title="Second")
+        for place in places:
+            self.assertTrue((place / ".git").is_file(), place)
+        titles = [data["title"] for path, data in self.host.writes if path.endswith("/issues")]
+        self.assertEqual(titles, ["`feat/x`: First", "`feat/y`: Second"])
 
     def test_the_printed_steps_lead_from_a_lone_clone_to_set_up(self) -> None:
         (line,) = self.setup_steps()

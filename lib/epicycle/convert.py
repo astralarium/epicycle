@@ -9,7 +9,6 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
-from collections.abc import Collection
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -19,17 +18,20 @@ from . import config
 from . import feature
 from . import harness
 from . import layout
-from . import provider
 from . import sync
 from . import worktree
+from .config import START_KEY
 from .git import Failure
+from .git import branch_config
 from .git import git
 from .git import is_bare
 from .git import read_git
 from .workspace import CONFIG
 from .workspace import Spec
 from .workspace import add_to_config
+from .workspace import feature_starts
 from .workspace import finish
+from .workspace import hosted
 from .workspace import is_relative_path
 from .workspace import merged_config
 from .workspace import repo_name
@@ -477,11 +479,7 @@ def move_refusals(moves: list[Move]) -> list[Refusal]:
             for name in (in_progress(gitdir) if gitdir else [])
         ]
     for move in moves:
-        out += [
-            refusal
-            for refusal in (parked_refusal(move), filesystem_refusal(move.source, move))
-            if refusal
-        ]
+        out += [refusal for refusal in (parked_refusal(move), filesystem_refusal(move)) if refusal]
     return out
 
 
@@ -496,11 +494,11 @@ def parked_refusal(move: Move) -> Refusal | None:
     return None
 
 
-def filesystem_refusal(path: Path, move: Move) -> Refusal | None:
+def filesystem_refusal(move: Move) -> Refusal | None:
     existing = next(folder for folder in move.target.parents if folder.exists())
-    if move.moves and path.stat().st_dev != existing.stat().st_dev:
+    if move.moves and move.source.stat().st_dev != existing.stat().st_dev:
         return Refusal(
-            f"{path} sits on another filesystem than {move.target}",
+            f"{move.source} sits on another filesystem than {move.target}",
             f"move it to {existing}'s filesystem, or pick a --dir on its own, then convert",
         )
     return None
@@ -610,15 +608,13 @@ def why_it_stays(
     trees: list[Linked],
     moves: list[Move],
     default: str | None,
-    hosted: Collection[str],
 ) -> str | None:
-    """Why the plan prints no commands that make the worktree tree, outside the layout, a feature;
-    None where it does. What git refuses itself, such as a locked worktree, is no reason.
+    """Why the plan prints no commands that make the worktree tree a feature; None where it does.
     trees: every linked worktree of the conversion's repos.
-    default: the default branch of tree's origin.
-    hosted: the repos whose origin a provider serves, where a feature takes an issue."""
+    default: the default branch of tree's origin."""
+    move = next(move for move in moves if move.name == tree.name)
     if tree.admin is None:
-        primary = next(move.target for move in moves if move.name == tree.name)
+        primary = move.target
         return (
             f"its folder is gone or names no git dir; to link it to {tree.name} once the folder "
             f"is back, run `git -C {shlex.quote(str(primary))} worktree repair "
@@ -629,14 +625,18 @@ def why_it_stays(
     if tree.branch == default:
         return f"it holds the default branch {tree.branch}"
     try:
-        feature.check_startable(tree.branch, tree.name in hosted)
+        feature.check_startable(tree.branch, hosted(move.source))
     except (Failure, layout.LayoutError) as error:
         return str(error)
-    inner = next((t for t in trees if t.admin and tree.source in t.source.parents), None)
-    if inner:
-        return f"it holds the worktree {inner.source}"
     target = root / tree.branch / tree.name
-    return f"{target} is taken" if taken(target, moves) else None
+    if tree.source == target:
+        return None
+    there = [other.source for other in trees if other.admin]
+    why = worktree.immovable(tree.admin, tree.source, target, there)
+    if why:
+        return why
+    free = worktree.around(tree.source, target) or not taken(target, moves)
+    return None if free else f"{target} is taken"
 
 
 def worktree_lines(
@@ -645,22 +645,24 @@ def worktree_lines(
     moves: list[Move],
     defaults: dict[str, str | None],
     several: bool,
-    hosted: Collection[str],
 ) -> list[str]:
-    """A line per linked worktree outside the layout: that it stays where it is,
+    """A line per linked worktree outside the layout, or in its branch's folder
+    without a start commit: that it stays where it is,
     or the commands that bring it in as a feature, which run from any folder.
     The worktrees of one branch in several repos share one line,
     as `epc feature start` puts a peer where a later move would go.
     moves: the primary checkouts'.
     defaults: repo name -> its origin's default branch.
-    several: the workspace holds several repos, so the command names them.
-    hosted: the repos whose origin a provider serves, which alone take --title."""
-    primaries = {move.name: move.target for move in moves}
+    several: the workspace holds several repos, so the command names them."""
+    primaries = {move.name: move for move in moves}
     out, brought = [], {}  # brought: branch -> repo name -> its worktree
     for tree in trees:
-        if not tree.outside:
+        placed = tree.branch is not None and tree.source == root / tree.branch / tree.name
+        if not tree.outside and not (
+            placed and branch_config(primaries[tree.name].source, tree.branch, START_KEY) is None
+        ):
             continue
-        why = why_it_stays(root, tree, trees, moves, defaults[tree.name], hosted)
+        why = why_it_stays(root, tree, trees, moves, defaults[tree.name])
         twin = brought.get(tree.branch, {}).get(tree.name)
         if why is None and twin:
             why = f"{twin.source} takes its place"
@@ -669,26 +671,16 @@ def worktree_lines(
         else:
             brought.setdefault(tree.branch, {})[tree.name] = tree
     for branch, group in brought.items():
-        folder = root / branch
-        commands = [
+        moved = [
             command
             for name, tree in group.items()
-            for command in worktree.move_commands(primaries[name], tree.source, folder / name)
+            if tree.source != (at := root / branch / name)
+            for command in worktree.move_commands(primaries[name].target, tree.source, at)
         ]
-        starts = []
-        for titled in (True, False):
-            names = [name for name in group if (name in hosted) == titled]
-            if names:
-                repos = f" --repo {','.join(names)}" if several else ""
-                title = " --title <title>" if titled else ""
-                starts.append(
-                    f"cd {shlex.quote(str(root))} && "
-                    f"epc feature start {shlex.quote(branch)}{repos}{title}"
-                )
-        steps = ", ".join(f"`{command}`" for command in dict.fromkeys(commands))
-        then = ", then ".join(f"`{command}`" for command in starts)
+        checkouts = {name if several else "": primaries[name].source for name in group}
+        steps = [*dict.fromkeys(moved), *feature_starts(root, branch, checkouts)]
         named = " and ".join(str(tree.source) for tree in group.values())
-        out.append(f"to bring in {named}, run {steps}, then {then}")
+        out.append(f"to bring in {named}, run {worktree.run_steps(steps)}")
     return out
 
 
@@ -920,8 +912,8 @@ def link_to(target: Path, start: Path, link: str) -> str:
     return str(target) if os.path.isabs(link) else os.path.relpath(target, start)
 
 
-def submodule_refusals(primaries: Iterable[Move], moves: list[Move]) -> list[Refusal]:
-    """The Refusal of each linked worktree of a submodule of primaries
+def submodule_refusals(moves: list[Move]) -> list[Refusal]:
+    """The Refusal of each linked worktree of a submodule of the primary checkouts of moves
     where moves move it or the submodule's git dir."""
     return [
         Refusal(
@@ -930,8 +922,8 @@ def submodule_refusals(primaries: Iterable[Move], moves: list[Move]) -> list[Ref
             f"run `git -C {shlex.quote(str(path))} worktree remove {shlex.quote(str(path))}`; "
             "then convert",
         )
-        for primary in primaries
-        for git_dir in submodule_git_dirs(primary.source)
+        for move in moves
+        for git_dir in submodule_git_dirs(move.source)
         for admin in sorted((git_dir / "worktrees").glob("*"))
         if (path := layout.recorded_path(admin)) is not None
         and path.exists()
@@ -1158,7 +1150,7 @@ class Plan:
         self.defaults = {move.name: sync.origin_default(move.source) for move in moves}
         self.linked = self.list_worktrees(root) if root is not None else {}
         self.worktrees = self.lines_on_worktrees(root) if root is not None else []
-        self.refusals += submodule_refusals(self.moves, self.moves)
+        self.refusals += submodule_refusals(self.moves)
         self.updates = self.hand_updates()
         self.refusals = list({str(refusal): refusal for refusal in self.refusals}.values())
 
@@ -1192,14 +1184,7 @@ class Plan:
     def lines_on_worktrees(self, root: Path) -> list[str]:
         trees = [tree for listed in self.linked.values() for tree in listed]
         several = len(self.repo_names()) > 1
-        held = self.workspace.repos if self.workspace else {}
-        entries = {name: {"remotes": remotes} for name, remotes in self.remotes.items()} | held
-        hosted = {
-            name
-            for name, entry in entries.items()
-            if provider.provider(config.origin(entry))[0] is not None
-        }
-        return worktree_lines(root, trees, self.moves, self.defaults, several, hosted)
+        return worktree_lines(root, trees, self.moves, self.defaults, several)
 
     def hand_updates(self) -> list[str]:
         moving = [move for move in self.new if move.moves]

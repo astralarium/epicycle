@@ -141,6 +141,14 @@ class SyncTest(WorktreeTestCase):
         self.assertIn(switch, self.sync().stdout)
         self.assertEqual(self.head("HEAD", primary), head)
 
+    def test_the_steps_for_a_detached_primary_checkout_put_it_on_the_default_branch(self) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("switch", "-q", "--detach", cwd=primary)
+        self.follow(self.sync(ok=False).stderr)
+        self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
+        self.sync()
+
     def test_epc_sync_gives_steps_for_a_branch_under_main_and_none_for_main(self) -> None:
         ws = self.workspace("app")
         primary = ws / "main" / "app"
@@ -365,6 +373,9 @@ class SyncTest(WorktreeTestCase):
             out,
         )
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "app"), "feat/x")
+        (line,) = [t for t in out.splitlines() if f"kept {ws / 'feat/x'}: " in t]
+        self.follow(line, cwd=ws)
+        self.assertFalse((ws / "feat/x").exists())
 
     def test_epc_sync_keeps_a_fresh_feature_fast_forwarded_to_its_base(self) -> None:
         ws = self.workspace("app")
@@ -523,7 +534,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertIn(f"epc: added the peer {peer} at origin/main", out)
         self.assertIn(f"epc: added the peer {task_peer} at the HEAD of {peer}", out)
-        self.assertNotIn("worktree remove", out)
+        self.assertNotIn(f"git -C {ws / 'main' / 'lib'} ", out)
         for target in (peer, task_peer):
             with self.subTest(peer=target):
                 admin = self.admin_of(target)
@@ -584,14 +595,18 @@ class SyncTest(WorktreeTestCase):
         self.assertIn("task app#1.1 of app is unfinished", self.sync().stdout)
         self.assertIn("task/feat/x/app-1.1", self.branches(self.ws))
 
-    def test_epc_sync_keeps_a_merged_feature_whose_branch_has_no_start_commit(self) -> None:
+    def test_epc_sync_names_the_removal_of_a_merged_feature_whose_branch_has_no_start_commit(
+        self,
+    ) -> None:
         ws = self.workspace("app")
         feature = self.merged_feature()
         git("config", "--unset", "branch.feat/x.epicycleStart", cwd=ws / "main" / "app")
         out = self.sync().stdout
-        self.assertIn(f"epc: kept {ws / 'feat/x'}: feat/x of app holds no start commit", out)
-        self.assertIn("`epc feature start feat/x`", out)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+        (line,) = [t for t in out.splitlines() if f"kept {ws / 'feat/x'}: " in t]
+        self.follow(line, cwd=ws)
+        self.assertFalse((ws / "feat/x").exists())
+        self.assertEqual(self.branches(ws), ["main"])
 
     def moved_in(self, branch: str) -> Path:
         """A worktree of one commit on branch, made beside the workspace and moved to its place."""
@@ -614,7 +629,9 @@ class SyncTest(WorktreeTestCase):
                 at = self.moved_in(branch)
                 if action == "take":
                     self.push(at, branch)
-                self.epc("feature", action, branch, cwd=ws)
+                    self.epc("feature", "take", branch, cwd=ws)
+                else:
+                    self.follow(self.epc("convert", "--dry-run", cwd=ws).stdout)
                 self.assertEqual(self.branch_config(f"branch.{branch}.epicycleBase", at), "main")
                 self.assertEqual(self.branch_config(f"branch.{branch}.epicycleStart", at), fork)
                 if action == "start":

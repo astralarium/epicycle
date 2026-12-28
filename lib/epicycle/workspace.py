@@ -614,6 +614,54 @@ def start_command(primary: str | Path, branch: str, start: str) -> str:
     return f"git -C {shlex.quote(str(primary))} config {key} {start}"
 
 
+def hosted(checkout: str | Path) -> bool:
+    """Whether a provider serves the origin of checkout, where a feature takes an issue."""
+    from . import provider
+
+    return provider.provider(provider.origin_url(checkout))[0] is not None
+
+
+def feature_starts(
+    root: Path, branch: str, checkouts: Mapping[str, str | Path], named: str | None = None
+) -> list[str]:
+    """The `epc feature start` commands for branch in the workspace at root, for any folder:
+    the repos whose feature issue is still to open take --title, in a command of their own.
+    checkouts: what --repo names -> a checkout to read; "" in a workspace of one repo.
+    named: what the commands call branch, where a step before them renames it."""
+    from . import tracking
+
+    out = []
+    for title in (tracking.UNTITLED.flags(), []):
+        repos = [
+            repo
+            for repo, at in checkouts.items()
+            if bool(title) == (hosted(at) and branch_config(at, branch, config.START_KEY) is None)
+        ]
+        if repos:
+            flag = ["--repo", ",".join(repos)] if any(repos) else []
+            words = ["epc", "feature", "start", named or branch, *flag, *title]
+            out.append(f"cd {shlex.quote(str(root))} && {tracking.quoted(words)}")
+    return out
+
+
+def switch_steps(checkout: str | Path, primary: Path, default: str) -> list[str]:
+    """The commands that put the primary checkout at primary, read in checkout, on default,
+    origin's default branch; git switches to no branch that another worktree holds."""
+    from . import worktree  # worktree imports this module
+
+    at = f"git -C {shlex.quote(str(primary))} switch"
+    if not has_ref(checkout, f"refs/heads/{default}"):
+        return [f"{at} --track {shlex.quote(f'origin/{default}')}"]
+    steps = [f"{at} {shlex.quote(default)}"]
+    held = worktree.checked_out(checkout, default)
+    if held:
+        # A worktree inside checkout goes along to primary.
+        inside = Path(checkout) in Path(held).parents
+        held = primary / Path(held).relative_to(checkout) if inside else held
+        steps.insert(0, f"git -C {shlex.quote(str(held))} switch --detach")
+    return steps
+
+
 def work_branch_line(
     checkout: str | Path, primary: Path, repo: str | None, default: str | None
 ) -> str | None:
@@ -623,34 +671,28 @@ def work_branch_line(
     repo: what --repo names, in a workspace of several repos.
     default: origin's default branch."""
     from . import feature  # feature imports this module
-    from . import provider
+    from . import tracking
 
     held = work_branch(checkout, default)
     if default is None or held is None or held.lower() == layout.PRIMARY:
         return None
     at = f"git -C {shlex.quote(str(primary))}"
-    url = read_git("config", "--get", "remote.origin.url", cwd=checkout) or ""
-    hosted = provider.provider(url)[0] is not None
-    named, commands, title = held, [], ""
+    named, commands = held, []
     try:
-        feature.check_startable(held, hosted)
+        feature.check_startable(held, hosted(checkout))
     except (Failure, layout.LayoutError):
-        named = "<type>/<slug>"
+        named = tracking.Placeholder("<type>/<slug>")
         # Else the new name tracks origin's branch of the old one until its first push.
         if branch_config(checkout, held, "merge") is not None:
             commands.append(f"{at} branch --unset-upstream {shlex.quote(held)}")
         commands.append(f"{at} branch -m {shlex.quote(held)} {named}")
     if branch_config(checkout, held, config.START_KEY) is None:
-        title = " --title <title>" if hosted else ""
         head = f"refs/heads/{held}"
         start = start_commit(checkout, head, f"refs/remotes/origin/{default}")
         commands.append(start_command(primary, named, start))
     # Once the switch is made no command prints these steps again: what start needs comes before it.
-    commands.append(f"{at} switch {shlex.quote(default)}")
-    commands.append(
-        f"cd {shlex.quote(str(primary.parent.parent))} && epc feature start "
-        f"{named if named != held else shlex.quote(held)}{f' --repo {repo}' if repo else ''}{title}"
-    )
+    commands += switch_steps(checkout, primary, default)
+    commands += feature_starts(primary.parent.parent, held, {repo or "": checkout}, named)
     steps = ", then ".join(f"`{command}`" for command in commands)
     return f"{primary} is on {held}, not {default}; the user commits any changes, then runs {steps}"
 

@@ -175,18 +175,22 @@ def sync_fork(
 
 
 def unstarted(ws: layout.Workspace, repo: str, branch: str) -> str | None:
+    """Why the feature branch, whose commits its base holds, stays; None where it goes."""
     primary = layout.path(ws, repo)
     start = branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return (
-            f"{branch} of {repo} holds no start commit; run "
-            f"`{tracking.add_command(ws, repo, branch)}`"
+            f"{branch} of {repo} holds no start commit, and its base holds its commits; run "
+            f"`epc worktree remove {shlex.quote(branch)}`"
         )
     if (
         has_ref(primary, f"refs/heads/{branch}")
         and git("rev-parse", f"refs/heads/{branch}", cwd=primary) == start
     ):
-        return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
+        return (
+            f"{branch} of {repo} sits at its start commit: a fresh feature stays; to drop it, run "
+            f"`epc worktree remove {shlex.quote(branch)}`"
+        )
     if worktree.has_origin(primary) and branch_config(primary, branch, "remote") is None:
         return (
             f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; run `git push -u origin "
@@ -441,6 +445,9 @@ def forwarding(primary: Path, default: str | None) -> tuple[str | None, str | No
     held = workspace.work_branch(primary, default)
     if held and run.stdout.strip() != f"origin/{held}":
         return None, None
+    if default and worktree.is_detached(primary):
+        steps = worktree.run_steps(workspace.switch_steps(primary, primary, default))
+        return None, f"the primary checkout {primary} is on no branch; run {steps}"
     if run.returncode != 0:
         return None, (
             f"the primary checkout {primary} tracks no branch; run "

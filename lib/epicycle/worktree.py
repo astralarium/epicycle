@@ -300,7 +300,8 @@ def task_peers(ws: layout.Workspace, feature: str, task: str, repos: Iterable[st
 
 
 def check_folder(ws: layout.Workspace, branch: str) -> None:
-    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses."""
+    """Refuses a feature whose branch takes no folder, or one workspace.folder_clash refuses.
+    Where the branch's own worktree is what clashes, the refusal is check_moved's."""
     another = "name the feature another branch"
     try:
         layout.folder(ws, branch)
@@ -309,6 +310,11 @@ def check_folder(ws: layout.Workspace, branch: str) -> None:
     folders = [found.folder for found in layout.checkouts(ws) if found.folder is not None]
     found = workspace.folder_clash(ws.root, branch, folders)
     if found:
+        for repo in ws.repos:
+            at = layout.path(ws, repo, branch)
+            held = held_elsewhere(layout.path(ws, repo), branch, at)
+            if held and around(held, at):
+                check_moved(ws, repo, branch)
         raise Failure(f"the folder of {branch} clashes with {found}; {another}")
 
 
@@ -648,12 +654,38 @@ def switch_by_user(at: str | Path, branch: str) -> str:
 
 
 def move_commands(primary: Path, held: str | Path, at: Path) -> list[str]:
-    """The commands that move the linked worktree of primary at held to at, which is free."""
+    """The commands that move the linked worktree of primary at held to at, which is free
+    once held has moved: git moves no folder into itself, so one around at first makes way."""
+    move, steps = f"git -C {shlex.quote(str(primary))} worktree move", []
+    if around(held, at):
+        beside = (Path(f"{held}-{number}") for number in itertools.count(1))
+        parked = next(path for path in beside if not os.path.lexists(path))
+        steps.append(f"{move} {shlex.quote(str(held))} {shlex.quote(str(parked))}")
+        held = parked
     return [
+        *steps,
         f"mkdir -p {shlex.quote(str(at.parent))}",
-        f"git -C {shlex.quote(str(primary))} worktree move "
-        f"{shlex.quote(str(held))} {shlex.quote(str(at))}",
+        f"{move} {shlex.quote(str(held))} {shlex.quote(str(at))}",
     ]
+
+
+def around(folder: str | Path, at: Path) -> bool:
+    return any(workspace.same_path(folder, parent) for parent in at.parents)
+
+
+def immovable(admin: Path, held: str | Path, at: Path, trees: Iterable[Path]) -> str | None:
+    """Why the linked worktree at held, whose git dir is admin, cannot move to at, else None.
+    A lock is no reason here: git's own refusal names the way on.
+    trees: the linked worktrees of all repos. git moves one with another inside it,
+    or into another, and loses the inner one with the next move."""
+    if (admin / "modules").is_dir():
+        return "it holds submodules, and git moves no such worktree"
+    for tree in trees:
+        if around(held, tree):
+            return f"it holds the worktree {tree}"
+        if around(tree, at) and not workspace.same_path(tree, held):
+            return f"the worktree {tree} is in the way of {at}"
+    return None
 
 
 def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
@@ -672,9 +704,15 @@ def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
         raise Failure(
             f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
         )
-    moves = ", then ".join(f"`{c}`" for c in move_commands(layout.path(ws, repo), held, at))
-    free = "move what is there away, then " if os.path.lexists(at) else ""
-    raise Failure(f"{feature} of {repo} has its worktree at {held}, not {at}; {free}run {moves}")
+    has = f"{feature} of {repo} has its worktree at {held}, not {at}"
+    admin = layout.gitdir_of(real)
+    trees = [r.path for name in ws.repos for r in layout.records(ws, name) if not r.gone]
+    why = immovable(admin, held, at, trees) if admin else None
+    if why:
+        raise Failure(f"{has}, and it stays there: {why}")
+    moves = run_steps(move_commands(layout.path(ws, repo), held, at))
+    free = os.path.lexists(at) and not around(held, at)
+    raise Failure(f"{has}; {'move what is there away, then ' if free else ''}run {moves}")
 
 
 def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: str) -> None:
