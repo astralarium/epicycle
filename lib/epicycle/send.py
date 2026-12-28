@@ -265,7 +265,9 @@ def ready(
                 f"run `{tracking.issue_fix(issues, own, branch)}`"
             )
         tracking.check_owner(session, issue)
-        user = items.needed_user(session)
+        user = session.user
+        if user is None:
+            raise Failure(session.no_user())
         primary, unread, sent = layout.path(ws, repo), [], False
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
@@ -314,7 +316,7 @@ def ready(
             f"{branch} at {change.sha[:12]}",
             file=out,
         )
-        items.hand(session, issue, out)
+        items.hand(session, issue, user, out)
         # The status is best effort.
         session.advance(issue, "In review")
     except provider.HostError as error:

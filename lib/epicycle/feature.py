@@ -7,7 +7,9 @@ import functools
 import json
 import os
 import re
+import secrets
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -127,12 +129,8 @@ BASE_COMMIT_KEY = "epicycleBaseCommit"
 CHECKED_KEY = "epc-checked"
 # The file in git's record of a task worktree that its finish locks.
 FINISHING = "epicycle-finish.lock"
-PUSH_TOKEN = "EPICYCLE_PUSH_TOKEN"
-# git credential helper that gives the token in PUSH_TOKEN as the password.
-HELPER = (
-    f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "password=${PUSH_TOKEN}"; fi; }}; '
-    "f"
-)
+# The user name GitHub takes with an app's installation token.
+TOKEN_USER = "x-access-token"
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -718,6 +716,9 @@ def held_main(payload: str) -> int:
     except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
         report.note(error=str(error))
         return 1
+    except OSError as error:
+        report.note(error=layout.os_reason(error))
+        return 1
     return 0
 
 
@@ -859,6 +860,31 @@ def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> Non
         raise Failure(uncommitted(feature_at, "feature"))
 
 
+@contextlib.contextmanager
+def push_folder() -> Generator[Path]:
+    """A private folder for a push's token, gone once the context ends.
+    A signal that ends epc removes it first, then does what it did before the context."""
+    # Named ahead of its making, so that the handler knows it at any moment.
+    folder = Path(tempfile.gettempdir()) / f"epicycle-push.{secrets.token_hex(8)}"
+    saved = {signum: signal.getsignal(signum) for signum in ENDING}
+
+    def end(signum: int, frame: FrameType | None) -> None:
+        shutil.rmtree(folder, ignore_errors=True)
+        signal.signal(signum, saved[signum])
+        signal.raise_signal(signum)
+
+    try:
+        for signum, previous in saved.items():
+            if previous is not signal.SIG_IGN:
+                signal.signal(signum, end)
+        folder.mkdir(mode=0o700)
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        for signum, previous in saved.items():
+            signal.signal(signum, previous)
+
+
 class Writer:
     """How a task commit is written and pushed.
     All None: the user authors the commits and the push goes to origin as configured.
@@ -877,7 +903,7 @@ class Writer:
         self,
         author: list[str] | None = None,
         url: str | None = None,
-        token: Callable[[], str] | None = None,
+        token: Callable[[], environment.Secret] | None = None,
         waiting: str | None = None,
         outside: bool = False,
     ) -> None:
@@ -900,10 +926,16 @@ class Writer:
             else {}
         )
 
-    def push_env(self, cwd: str | Path) -> dict[str, str]:
-        """Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
+    @contextlib.contextmanager
+    def push_env(self, cwd: str | Path) -> Generator[dict[str, str]]:
+        """The variables of git's environment for one push, whose token is in a file
+        that lasts as long as the context.
+        Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
         the URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it;
-        the token, through the only credential helper left for the URL's host;
+        the token's file, through the only credential helper left for the URL's host;
+        the token's user name, over one the user's config sets;
+        no path in git's question, which the token's file would not answer,
+        over a user who sets useHttpPath to true;
         the URL's extra headers, emptied.
         Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first,
         then one whose token goes unread."""
@@ -920,17 +952,23 @@ class Writer:
                 f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL"
             )
         url = urllib.parse.urlsplit(self.url)
-        host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
-        entries += [
-            (f"credential.{host}.helper", ""),
-            (f"credential.{host}.helper", HELPER),
-            (f"http.{self.url}.extraHeader", ""),
-        ]
+        host = f"{url.scheme}://{url.netloc}"
         try:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
             raise Unpushed(f"the app's token for the push went unread: {error}") from None
-        return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
+        with push_folder() as folder:
+            path = folder / "credentials"
+            password = urllib.parse.quote(token.reveal(), safe="")
+            agent.write_private(path, f"{url.scheme}://{TOKEN_USER}:{password}@{url.netloc}\n")
+            entries += [
+                (f"credential.{host}.helper", ""),
+                (f"credential.{host}.helper", f"store --file {shlex.quote(str(path))}"),
+                (f"credential.{host}.username", TOKEN_USER),
+                (f"credential.{host}.useHttpPath", "false"),
+                (f"http.{self.url}.extraHeader", ""),
+            ]
+            yield dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0")
 
 
 class Unpushed(Failure):
@@ -1037,18 +1075,17 @@ def push_commit(
     found = privacy.refusals(primary, [commit], HELD_FIX, workspace=ws.root)
     if found:
         return Unpushed("\n".join(found))
-    try:
-        env = writer.push_env(cwd) if writer.url is not None else None
-    except Failure as error:
-        return error
     assert writer.at_work is not None
     check_owner(ws, repo, feature, writer)
     writer.at_work()
+    ref = f"{commit}:refs/heads/{feature}"
     try:
-        ref = f"{commit}:refs/heads/{feature}"
-        shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
+        with writer.push_env(cwd) if writer.url is not None else contextlib.nullcontext() as env:
+            shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
         if writer.url is not None:
             shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
+    except Unpushed as error:
+        return error
     except Failure as error:
         # The push may have passed and its answer not come.
         with contextlib.suppress(Failure):
@@ -1639,6 +1676,10 @@ def check_at_work(
     except provider.HostError as error:
         warn_unread(feature, one_line(error))
         return list(opened)
+    except (layout.LayoutError, config.ConfigError) as error:
+        raise Failure(
+            f"{one_line(error)}; {feature} stays as it is: fix the failure, then run `{rerun}` again"
+        ) from None
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
     for pull in [] if now else merged:

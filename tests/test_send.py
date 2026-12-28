@@ -507,7 +507,7 @@ class ReadyTest(ReadyCase):
         text = self.text()
         self.host.app(installed=[REPO])
         orchestrator(self.ws)
-        app = {**self.host.app_env(), "GH_TOKEN": "", "EPICYCLE_USER": "alice"}
+        app = {**self.host.app_env(), "GH_TOKEN": ""}
         for name, status, env in (("refused", 404, {}), ("no user token", None, app)):
             with self.subTest(name):
                 self.host.edit(REPO, 12, body=text)

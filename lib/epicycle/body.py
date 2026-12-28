@@ -252,9 +252,9 @@ def boxes(text: str) -> tuple[set[str], set[str]]:
 
 
 def pending(text: str) -> bool | None:
-    """Whether an item is unchecked; None for no list."""
+    """Whether an item is unchecked under Needs attention; None without the section."""
     found = needs(lines_of(text)[0])
-    return any(not checked for _, checked, _ in found) if found else None
+    return None if found is None else any(not checked for _, checked, _ in found)
 
 
 MARKER = re.compile(r"[-*+]\s+")

@@ -37,8 +37,7 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if k == "EPICYCLE_INDEX"
-    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -345,8 +344,8 @@ ALLOWED = [
     "git diff main -- .epicycle/hooks",
     "echo x > notes.md 2>&1",
     "echo git stash",
-    "cat .epicycle/v0.1.0/bin/epc .claude/settings.json .codex/hooks.json",
-    "cd build/scratch && git rm -q .epicycle/v0.1.0/bin/epc",
+    "cat .epicycle/kit/bin/epc .claude/settings.json .codex/hooks.json",
+    "cd build/scratch && git rm -q .epicycle/kit/bin/epc",
     # main: the remote's ruleset decides
     "git push origin main",
     "git push origin HEAD:refs/heads/main",
@@ -1129,8 +1128,7 @@ class RuleTest(unittest.TestCase):
                         result.stderr,
                     )
                     self.assertIn(
-                        "; the user runs `epc agent setup` in a terminal, or sets EPICYCLE_APP and "
-                        "EPICYCLE_APP_KEY",
+                        "; the user runs `epc agent setup` in a terminal",
                         result.stderr,
                     )
 
@@ -1204,8 +1202,6 @@ class RuleTest(unittest.TestCase):
                 )
             ]
         )
-        with mock.patch.dict(os.environ, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
-            self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
         config = TMP / "config"
         (config / "epicycle").mkdir(parents=True)
         self.addCleanup(shutil.rmtree, config)

@@ -71,6 +71,18 @@ class BodyTest(unittest.TestCase):
             with self.subTest(text=text, old=old):
                 self.assertEqual(body.replaced(text, old, ""), left)
 
+    def test_only_a_missing_section_has_no_answer_on_pending_items(self) -> None:
+        section = "## Needs attention\n\n"
+        for text, wanted in (
+            ("Text.", None),
+            (section, False),
+            (f"{section}Nothing open.", False),
+            (f"{section}- [x] A", False),
+            (f"{section}- [x] A\n- [ ] B", True),
+        ):
+            with self.subTest(text=text):
+                self.assertIs(body.pending(text), wanted)
+
     def test_put_marked_replaces_the_text_between_the_markers_alone(self) -> None:
         text = f"Top.\n{MARK}\nold\n{MARK}\nBottom."
         self.assertEqual(

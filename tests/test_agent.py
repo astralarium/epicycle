@@ -21,7 +21,9 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -41,6 +43,7 @@ from epicycle import layout  # noqa: E402
 from epicycle import lock  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import style  # noqa: E402
 
 REPO = "owner/repo"
 MINT = "/app/installations/{}/access_tokens"
@@ -134,7 +137,7 @@ class AgentCase(unittest.TestCase):
         """agent.token of repo in cwd, else in a workspace of repo."""
         cwd = cwd or self.workspace(repo, folder="listing")
         with mock.patch.dict(os.environ, dict(self.env, **(env or {})), clear=True):
-            return agent.token(repo, cwd)
+            return agent.token(repo, cwd).reveal()
 
     def default_repo(self, cwd: Path) -> str:
         with mock.patch.dict(os.environ, self.env, clear=True):
@@ -219,13 +222,31 @@ class TokenTest(AgentCase):
         self.assertEqual(self.token(REPO), "ghs_minted1")
         self.assertEqual(self.token(REPO), "ghs_minted2")
 
+    def test_agent_token_mints_a_new_token_over_a_malformed_cache(self) -> None:
+        self.configure()
+        self.host.app(installed=[REPO])
+        self.token(REPO)
+        path = next(self.cache.iterdir())
+        held = json.loads(path.read_text())
+        cases = (
+            {"token": "two words"},
+            {"token": ""},
+            {"token": 7},
+            {"expires_at": "never"},
+            {"repos": None},
+        )
+        for count, fields in enumerate(cases, 2):
+            with self.subTest(fields=fields):
+                path.write_text(json.dumps({**held, **fields}))
+                self.assertEqual(self.token(REPO), f"ghs_minted{count}")
+
     def test_agent_token_keeps_its_cache_in_a_folder_of_mode_700_each_file_of_mode_600(
         self,
     ) -> None:
         self.configure()
-        self.host.app(installed=[REPO, "owner/other"])
+        self.host.app(installed=[REPO, "another/thing"])
         self.token(REPO)
-        self.token("owner/other")
+        self.token("another/thing")
         self.assertEqual(self.cache.stat().st_mode & 0o777, 0o700)
         files = sorted(self.cache.iterdir())
         self.assertEqual(len(files), 2)
@@ -282,16 +303,228 @@ class TokenTest(AgentCase):
         self.token("owner/one", cwd=ws)
         self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"2"})
 
-    def test_agent_token_takes_epicycle_app_and_epicycle_app_key_over_the_workspace_and_the_users_config(
+
+class OpenedTest(AgentCase):
+    """The repos that a token of the app opens."""
+
+    ONE, TWO = "owner/one", "owner/two"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.configure()
+
+    def asked(self) -> list[list[str]]:
+        """The sorted repositories of each request for a token."""
+        return [
+            sorted(data["repositories"], key=str.lower)
+            for path, data in self.host.writes
+            if "/app/" in path
+        ]
+
+    def test_a_token_is_asked_for_with_the_workspaces_repos_of_that_owner_alone(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO, "owner/unlisted", "other/thing"])
+        ws = self.workspace("one", "other/thing", "Owner/Two")
+        held = self.token(self.ONE, ws)
+        self.assertEqual(self.asked(), [["one", "Two"]])
+        self.assertEqual(self.host.minted_repos[held], {self.ONE, self.TWO})
+
+    def test_a_token_opens_the_other_repos_where_the_app_is_left_out_of_one(self) -> None:
+        self.host.app(installed=[self.ONE, "owner/three"])
+        ws = self.workspace("one", "two", "three")
+        self.assertEqual(self.token(self.ONE, ws), "ghs_minted1")
+        self.assertEqual(self.asked(), [["one", "three", "two"], ["one", "three"]])
+        self.assertIn(agent.install_page("agents"), self.refused(self.TWO, ws))
+        self.host.requests.clear()
+        for repo in (self.ONE, "owner/three"):
+            self.assertEqual(self.token(repo, ws), "ghs_minted1")
+        self.assertEqual(self.host.requests, [])
+        self.host.install(self.TWO)
+        self.assertEqual(self.token(self.TWO, ws), "ghs_minted2")
+        self.assertEqual(self.token(self.ONE, ws), "ghs_minted2")
+
+    def move(self, old: str, new: str) -> None:
+        to = f"{self.host.url}/repos/{new}/installation"
+        self.host.deny(f"/repos/{old}/installation", 301, headers={"Location": to})
+
+    def test_a_moved_repo_is_left_out_and_its_refusal_names_the_remote_to_correct(self) -> None:
+        old = "owner/old"
+        for moved in ("owner/new", "other/old"):
+            with self.subTest(moved=moved):
+                self.host.app(installed=[self.ONE, moved])
+                self.host.writes.clear()
+                self.move(old, moved)
+                ws = self.workspace("one", "old")
+                said = self.refused(old, ws)
+                self.assertIn(f"{old} moved", said)
+                self.assertIn("epicycle.json and in its checkout", said)
+                self.assertEqual(self.asked(), [])
+                held = self.token(self.ONE, ws)
+                self.assertEqual(self.host.minted_repos[held], {self.ONE})
+                self.assertEqual(self.asked(), [["old", "one"], ["one"]])
+                shutil.rmtree(self.cache)
+
+    def test_a_token_opens_the_other_repos_where_the_host_refuses_to_tell_of_one(self) -> None:
+        self.host.app(installed=[self.ONE])
+        self.host.deny(f"/repos/{self.TWO}/installation", 403)
+        ws = self.workspace("one", "two")
+        held = self.token(self.ONE, ws)
+        self.assertEqual(self.host.minted_repos[held], {self.ONE})
+        self.assertIn(self.TWO, self.refused(self.TWO, ws))
+
+    def test_doctor_and_the_note_on_new_forks_give_a_moved_repo_its_tokens_refusal(self) -> None:
+        old = "owner/old"
+        self.host.app(installed=[self.ONE, "owner/new"])
+        self.move(old, "owner/new")
+        ws = self.workspace("one", "old")
+        said = self.refused(old, ws)
+        self.user_config.chmod(0o700)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            problems, notices, installed = agent.doctor(
+                ws, [("main/one", self.ONE), ("main/old", old)]
+            )
+            with self.assertRaises(provider.HostError) as caught:
+                agent.uninstalled(ws, [self.ONE, old])
+        self.assertEqual((problems, notices), ([], [(style.NEEDS, f"main/old: {said}")]))
+        assert installed is not None
+        self.assertEqual(installed.repos, {self.ONE})
+        self.assertEqual(str(caught.exception), said)
+
+    def test_outside_a_workspace_the_refusal_of_a_moved_repo_names_the_clones_origin(self) -> None:
+        old = "owner/old"
+        self.host.app(installed=["owner/new"])
+        self.move(old, "owner/new")
+        clone = self.scratch / "clone"
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        url = f"https://github.com/{old}.git"
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=clone, check=True)
+        said = self.refused(old, clone)
+        self.assertIn(f"{old} moved", said)
+        self.assertIn("the clone's origin", said)
+        self.assertNotIn(config.CONFIG, said)
+
+    def test_threads_whose_shared_token_the_host_refused_make_one_new_token(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO])
+        ws = self.workspace("one", "two")
+        blocked = self.scratch / "blocked"
+        blocked.write_text("a file where the cache folder goes\n")
+        repos = [self.ONE, self.TWO] * 3
+        start = threading.Barrier(len(repos), timeout=30)
+        with mock.patch.dict(os.environ, {**self.env, "XDG_CACHE_HOME": str(blocked)}, clear=True):
+            tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+            refused = tokens.token(self.ONE, True)
+
+            def renewed(repo: str) -> str:
+                start.wait()
+                self.assertTrue(tokens.renew(repo, refused))
+                return tokens.token(repo, True).reveal()
+
+            with ThreadPoolExecutor(len(repos)) as pool:
+                found = set(pool.map(renewed, repos))
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
+        self.assertEqual(found, {"ghs_minted2"})
+
+    def test_a_refused_token_is_replaced_by_the_one_another_process_cached(self) -> None:
+        self.host.app(installed=[self.ONE])
+        ws = self.workspace("one")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            here, there = (agent.Tokens(provider.PROVIDERS[0], ws) for _ in range(2))
+            refused = here.token(self.ONE, True)
+            self.assertEqual(there.token(self.ONE, True), refused)
+            for tokens in (here, there):
+                self.assertTrue(tokens.renew(self.ONE, refused))
+                self.assertEqual(tokens.token(self.ONE, True).reveal(), "ghs_minted2")
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
+
+    def test_an_installation_counts_for_the_repos_of_its_own_account(self) -> None:
+        self.host.app(installed=[self.ONE, "other/thing"])
+        path = f"/repos/{self.TWO}/installation"
+        self.host.answers[path] = self.host.installations["other"]
+        self.assertIn(self.TWO, self.refused(self.TWO, self.workspace("one", "two")))
+        self.assertEqual(self.asked(), [])
+
+    def test_a_second_refusal_of_a_token_ends_with_the_hosts_reason_and_caches_none(self) -> None:
+        self.host.app(installed=[self.ONE])
+        self.host.refuse(MINT.format(100), agent.LEFT_OUT)
+        said = self.refused(self.ONE, self.workspace("one", "two"))
+        self.assertIn(f"minted no token for {self.ONE}: {agent.LEFT_OUT} refused", said)
+        self.assertEqual(self.asked(), [["one", "two"], ["one"]])
+        self.assertFalse(self.cache.exists())
+
+    def test_workspaces_share_a_token_where_they_list_the_same_repos_of_its_owner(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO, "other/thing"])
+        ws = self.workspace("one")
+        for repos, folder, token in (
+            (("one",), "ws", "ghs_minted1"),
+            (("one", "two"), "ws", "ghs_minted2"),
+            (("one",), "apart", "ghs_minted1"),
+            (("two", "one", "other/thing"), "apart", "ghs_minted2"),
+        ):
+            with self.subTest(repos=repos, folder=folder):
+                ws = self.workspace(*repos, folder=folder)
+                self.assertEqual(self.token(self.ONE, ws), token)
+
+    def test_lookups_at_once_without_a_cache_make_one_token_for_each_owner(self) -> None:
+        self.host.app(installed=[self.ONE, self.TWO, "other/thing"])
+        ws = self.workspace("one", "two", "other/thing")
+        blocked = self.scratch / "blocked"
+        blocked.write_text("a file where the cache folder goes\n")
+        repos = [self.ONE, self.TWO, "other/thing"] * 4
+        start = threading.Barrier(len(repos), timeout=30)
+        with mock.patch.dict(os.environ, {**self.env, "XDG_CACHE_HOME": str(blocked)}, clear=True):
+            tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+
+            def lookup(repo: str) -> str:
+                start.wait()
+                return tokens.token(repo, True).reveal()
+
+            with ThreadPoolExecutor(len(repos)) as pool:
+                found = list(pool.map(lookup, repos))
+        self.assertEqual(sorted(self.asked()), [["one", "two"], ["thing"]])
+        self.assertEqual(
+            [self.host.minted_for[token] for token in found],
+            [repo.split("/")[0] for repo in repos],
+        )
+        self.assertEqual(len(self.host.requests), 2)
+
+    def test_lookups_waiting_on_a_failed_one_take_its_failure_and_a_later_one_asks_again(
         self,
     ) -> None:
-        self.configure(app=1, key=self.scratch / "missing.pem")
-        self.host.app(3, installed=["owner/one"])
-        ws = self.workspace("one", agent={"app": 2, "key": "missing.pem"})
-        self.token(
-            "owner/one", cwd=ws, env={"EPICYCLE_APP": "3", "EPICYCLE_APP_KEY": self.key.read_text()}
-        )
-        self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"3"})
+        self.host.app(installed=[self.ONE, self.TWO])
+        ws = self.workspace("one", "two")
+        waiting = 4
+        begun, turn = threading.Semaphore(0), threading.Lock()
+        entry = mock.MagicMock()
+        entry.__enter__.side_effect = lambda: (begun.release(), turn.acquire())
+        entry.__exit__.side_effect = lambda *_: turn.release()
+        mint, calls = agent.mint, []
+
+        def failing(*args: object) -> agent.Grant:
+            """Fails the first call once every other lookup waits."""
+            calls.append(args)
+            for _ in range(waiting + 1 if len(calls) == 1 else 0):
+                self.assertTrue(begun.acquire(timeout=30))
+            raise agent.Failure("the host is away", 503)
+
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            tokens = agent.Tokens(provider.PROVIDERS[0], ws)
+
+            def lookup(repo: str) -> str:
+                with self.assertRaises(provider.HostError) as caught:
+                    tokens.token(repo, True)
+                return str(caught.exception)
+
+            tokens.turn = entry
+            with (
+                mock.patch.object(agent, "mint", failing),
+                ThreadPoolExecutor(waiting + 1) as pool,
+            ):
+                first = pool.submit(lookup, self.ONE)
+                rest = [pool.submit(lookup, self.TWO) for _ in range(waiting)]
+                said = {found.result() for found in (first, *rest)}
+            self.assertEqual(said, {"the host is away"})
+            self.assertEqual(len(calls), 1)
+            with mock.patch.object(agent, "mint", mint):
+                self.assertEqual(tokens.token(self.ONE, True).reveal(), "ghs_minted1")
 
 
 class CacheFolderTest(AgentCase):
@@ -346,13 +579,33 @@ class CacheFolderTest(AgentCase):
 
 
 class RefusalTest(AgentCase):
-    def test_agent_token_refuses_without_an_app_naming_epc_agent_setup_and_the_variables_in_one_line(
+    def test_without_an_app_a_claude_code_session_refuses_a_write_and_writes_nothing(
         self,
     ) -> None:
-        message = self.refused(REPO)
-        for named in ("epc agent setup", "EPICYCLE_APP ", "EPICYCLE_APP_KEY"):
-            with self.subTest(named=named):
-                self.assertIn(named, message)
+        ws = self.workspace(REPO)
+        path = ws / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "user": "alice"}))
+        self.host.issue(REPO, 7, "alice")
+        self.host.stored = "token"
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        self.host.cli(tools)
+        found = f"{tools}{os.pathsep}{self.env['PATH']}"
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "needs", f"{REPO}#7"]
+            + ["--ask", "name", "Choose the name"],
+            cwd=ws,
+            env=dict(self.env, CLAUDECODE="1", PATH=found),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("epc agent setup", run.stderr)
+        self.assertEqual({path for path, _ in self.host.writes}, {"/stub/gh"})  # `gh auth token`
+
+    def test_agent_token_refuses_without_an_app_naming_epc_agent_setup_in_one_line(self) -> None:
+        self.assertIn("epc agent setup", self.refused(REPO))
         self.assertEqual(self.host.requests, [])
 
     def test_agent_token_refuses_an_unreadable_key_naming_its_path(self) -> None:
@@ -410,16 +663,12 @@ class RefusalTest(AgentCase):
             "fix its JSON, or the user deletes the file and runs `epc agent setup`", message
         )
 
-    def test_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(
-        self,
-    ) -> None:
+    def test_agent_token_names_the_keys_path_where_openssl_cannot_sign(self) -> None:
         self.host.app(installed=[REPO])
         self.key.write_text("no key\n")
         self.configure()
         message = self.refused(REPO)
         self.assertIn(f"openssl cannot sign with the app's key {self.key}: ", message)
-        message = self.refused(REPO, env={"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "no key\n"})
-        self.assertIn("openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", message)
         self.assertEqual(self.host.requests, [])
 
     def test_agent_token_names_a_refused_jwt_for_a_401_and_the_hosts_answer_for_any_other_failed_installation_read(
@@ -443,7 +692,7 @@ class RefusalTest(AgentCase):
     def test_agent_token_refuses_a_mint_answer_holding_no_token_and_caches_none(self) -> None:
         self.configure()
         self.host.app(installed=[REPO])
-        for minted in (None, "", 7):
+        for minted in (None, "", 7, "two words"):
             with self.subTest(token=minted):
                 self.host.server.posts[MINT.format(100)] = lambda data, minted=minted: (
                     201,
@@ -473,25 +722,23 @@ class AccountTest(AgentCase):
 
     def assert_names_the_account_and_no_app(self, line: str) -> None:
         self.assertIn(self.ACCOUNT, line)
-        for asked in ("epc agent setup", "EPICYCLE_APP", "agents' app"):
+        for asked in ("epc agent setup", "agents' app"):
             self.assertNotIn(asked, line)
 
     def test_a_workspace_with_an_account_takes_no_app_whatever_the_machine_holds(self) -> None:
         ws = self.account_workspace()
         self.host.app(installed=["owner/one"])
-        key = {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()}
 
         def unreadable() -> None:
             (self.user_config / "agent.json").write_text("{nope")
 
-        for held, make, env in (
-            ("nothing", lambda: None, {}),
-            ("a sound agent.json", self.configure, {}),
-            ("an unreadable agent.json", unreadable, {}),
-            ("the variables", lambda: None, key),
+        for held, make in (
+            ("nothing", lambda: None),
+            ("a sound agent.json", self.configure),
+            ("an unreadable agent.json", unreadable),
         ):
             make()
-            with self.subTest(held=held), mock.patch.dict(os.environ, dict(self.env, **env)):
+            with self.subTest(held=held), mock.patch.dict(os.environ, self.env):
                 with self.assertRaises(agent.NamesAccount) as caught:
                     agent.token("owner/one", ws)
                 self.assert_names_the_account_and_no_app(str(caught.exception))
@@ -546,29 +793,20 @@ class MissingAppTest(AgentCase):
             (
                 "the user's config",
                 plain,
-                {},
                 f"the app in {config_file}; correct its app and key, "
                 "or the user deletes the file and runs `epc agent setup`",
             ),
             (
                 "the workspace's agent field",
                 ws,
-                {},
                 f"the app in the agent field of {field}; correct that "
                 "field, or the user runs `epc agent setup` and sets the field to the new app",
             ),
-            (
-                "the environment",
-                plain,
-                {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()},
-                "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or the "
-                "user runs `epc agent setup` and sets both to the new app's",
-            ),
         )
         self.configure()
-        for label, cwd, env, said in sources:
+        for label, cwd, said in sources:
             with self.subTest(source=label):
-                message = self.refused(REPO, cwd=cwd, env=env)
+                message = self.refused(REPO, cwd=cwd)
                 self.assertIn(f"the host has no agents' app 1, {said}", message)
         self.host.issue(REPO, 7, "alice", title="The title")
         run = subprocess.run(
@@ -634,6 +872,10 @@ class ListedTest(AgentCase):
         }
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": data}))
 
+    def name_user(self, login: object) -> None:
+        path = self.ws / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "user": login}))
+
     def checkout(self, repo: str) -> Path:
         folder = self.scratch / "checkout"
         subprocess.run(["git", "init", "-q", str(folder)], check=True)
@@ -695,19 +937,25 @@ class ListedTest(AgentCase):
         tokens = self.session()[1]
         for repo in (self.OTHER, self.UPSTREAM):
             with self.subTest(repo=repo):
-                self.assertEqual(tokens.token(repo, False), self.env["GH_TOKEN"])
+                self.assertEqual(tokens.token(repo, False).reveal(), self.env["GH_TOKEN"])
                 added = repo == self.OTHER
                 refusals = [self.refusal(tokens, repo)]
-                self.assertFalse(tokens.renew(repo))
+                self.assertFalse(tokens.renew(repo, tokens.token(repo, False)))
                 refusals.append(self.refused(repo, cwd=self.ws))
                 for refusal in refusals:
                     self.assertIn(repo, refusal)
                     self.assertEqual("run `epc repo add " in refusal, added, refusal)
         self.assertEqual(self.host.minted, [])
 
+    def test_an_unlisted_repo_is_refused_as_one_after_the_host_refused_the_apps_jwt(self) -> None:
+        tokens = self.session()[1]
+        tokens.refusals = {agent.JWT: provider.HostError("the host refused the JWT", 401)}
+        self.assertIn("the JWT", self.refusal(tokens, self.LISTED))
+        self.assertIn(f"{self.OTHER}; run `epc repo add ", self.refusal(tokens, self.OTHER))
+
     def test_outside_a_workspace_the_checkouts_origin_alone_takes_the_apps_token(self) -> None:
         tokens = self.session(self.checkout(self.OTHER))[1]
-        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True)), "other")
+        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True).reveal()), "other")
         refusal = self.refusal(tokens, self.LISTED)
         self.assertIn(f"{self.LISTED}'s workspace or checkout", refusal)
         self.assertNotIn("epc repo add", refusal)
@@ -717,7 +965,7 @@ class ListedTest(AgentCase):
         tokens = self.session()[1]
         self.refusal(tokens, self.OTHER)
         self.list_repos({"repo": self.LISTED, "tools": self.OTHER})
-        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True)), "other")
+        self.assertEqual(self.host.minted_for.get(tokens.token(self.OTHER, True).reveal()), "other")
 
     def test_only_the_user_and_the_apps_bot_are_core_in_an_unlisted_repo(self) -> None:
         self.host.bot_app("helper", "carol")
@@ -745,14 +993,29 @@ class ListedTest(AgentCase):
         self.assertTrue(session.trusted(self.OTHER, "dana"))
         self.assertFalse(session.trusted(self.OTHER, "carol"))
 
+    def test_the_workspaces_user_field_gives_and_takes_no_trust(self) -> None:
+        self.host.permission(self.LISTED, "erin", "read")
+        for app, own in ((True, "alice"), (False, "dana")):
+            if not app:
+                (self.user_config / "agent.json").unlink()
+                self.host.login = own
+            self.list_repos({"repo": self.LISTED})
+            for user in (None, "erin", ["erin"]):
+                if user:
+                    self.name_user(user)
+                session = self.session()[0]
+                if not isinstance(user, list):
+                    self.assertEqual(session.user, user)
+                for repo in (self.LISTED, self.OTHER):
+                    with self.subTest(app=app, user=user, repo=repo):
+                        self.assertTrue(session.trusted(repo, own))
+                        self.assertFalse(session.trusted(repo, "erin"))
+
 
 class AppTest(AgentCase):
-    def test_the_agents_bot_is_the_apps_slug_with_bot_and_the_apps_owner_is_the_user(self) -> None:
+    def test_the_agents_bot_is_the_apps_slug_with_bot_beside_its_owners_login(self) -> None:
         self.host.app(7, slug="team-agents", owner="carol")
-        with mock.patch.dict(
-            os.environ,
-            dict(self.host.env(), EPICYCLE_APP="7", EPICYCLE_APP_KEY=self.key.read_text()),
-        ):
+        with mock.patch.dict(os.environ, {**self.host.env(), **self.host.app_env(7)}):
             self.assertEqual(
                 agent.identity(agent.find_app(None, {})), ("team-agents[bot]", "carol")
             )
@@ -777,6 +1040,24 @@ class AppTest(AgentCase):
         self.assertEqual(
             config.workspace_problems({"repos": {}, "agent": {"app": 2, "key": "app.pem"}}), []
         )
+
+    def test_the_workspaces_user_is_one_github_login_and_not_the_agents_account(self) -> None:
+        account = {"account": "Octo-Agent"}
+        for data, words in (
+            ({"user": "alice"}, ()),
+            ({"user": "alice", "agent": account}, ()),
+            ({"user": "octo-agent", "agent": account}, ("user", "agent.account")),
+            ({"user": ""}, ("user",)),
+            ({"user": "agents[bot]"}, ("user",)),
+            ({"user": "alice, bob"}, ("user",)),
+            ({"user": ["alice"]}, ("user",)),
+        ):
+            with self.subTest(data=data):
+                found = config.workspace_problems({"repos": {}, **data})
+                self.assertEqual(len(found), 1 if words else 0, found)
+                for word in words:
+                    self.assertIn(word, found[0])
+        self.assertIn("'user'", "; ".join(config.problems({"user": "alice"})))
 
     def test_the_tests_run_epc_with_no_app_of_the_developers_config_and_no_token_of_its_cache(
         self,
@@ -952,7 +1233,7 @@ class EnvTest(AgentCase):
 
     def test_the_workspace_config_names_models_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, agent, models", found)
+        self.assertIn("repos, version, user, agent, models", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,
@@ -983,6 +1264,22 @@ class EnvTest(AgentCase):
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
         )
         self.assertEqual(self.agent_env(self.scratch), ["export EPICYCLE_AGENT=1"])
+
+    def test_epc_agent_env_keeps_the_workspaces_shim_on_path_where_its_config_cannot_be_read(
+        self,
+    ) -> None:
+        ws = self.workspace("one").resolve()
+        checkout = ws / "main" / "one"
+        for folder in (ws, checkout):
+            (folder / ".claude" / "shims").mkdir(parents=True)
+            (folder / ".claude" / "shims" / "gh").touch()
+        (checkout / ".git").mkdir()
+        (ws / "epicycle.json").write_text("{")
+        for cwd in (ws, checkout):
+            with self.subTest(cwd.name):
+                self.assertIn(
+                    f'export PATH={ws / ".claude" / "shims"}:"$PATH"', self.agent_env(cwd)
+                )
 
 
 class LocalTest(unittest.TestCase):
@@ -1280,6 +1577,39 @@ class ShimTest(AgentCase):
         unlisted = self.checkout("source/tool")
         self.assertEqual(self.gh(*read, cwd=unlisted)[1], "owner")
         self.assertEqual(self.gh("pr", "view", "1", cwd=unlisted)[1], "owner")
+
+    def test_the_gh_shim_runs_a_read_with_the_token_of_the_first_listed_repo_that_gives_one(
+        self,
+    ) -> None:
+        self.host.app(installed=["owner/new", "other/thing"])
+        to = f"{self.host.url}/repos/owner/new/installation"
+        self.host.deny("/repos/owner/one/installation", 301, headers={"Location": to})
+        for repo in ("source/tool", "owner/one"):
+            with self.subTest(repo=repo):
+                self.assertEqual(self.gh("pr", "view", "1", "-R", repo)[1], "other")
+        self.host.deny("/repos/owner/one/installation", 403)
+        self.assertEqual(self.gh("pr", "view", "1", "-R", "source/tool")[1], "other")
+
+    def test_the_gh_shim_names_why_no_listed_repo_gives_a_read_its_token_and_asks_once_for_each(
+        self,
+    ) -> None:
+        self.host.app(installed=[])
+        checkout = self.checkout("owner/one")
+        for args in (["-R", "source/tool"], []):
+            with self.subTest(args=args):
+                self.host.requests.clear()
+                run = subprocess.run(
+                    ["gh", "pr", "view", "1", *args],
+                    cwd=checkout,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertIn("not installed on owner/one", run.stderr)
+                self.assertNotIn("epc repo add", run.stderr)
+                asked = [path for path in map(str, self.host.requests) if "installation" in path]
+                self.assertEqual(len(asked), 3, asked)
 
     def test_the_gh_shim_runs_a_read_of_an_unlisted_repo_beside_an_entry_on_another_host(
         self,
@@ -1787,9 +2117,11 @@ class SetupTest(AgentCase):
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         sent = Handler.answer
 
-        def answer(handler: Handler, status: int, data: object) -> None:
+        def answer(
+            handler: Handler, status: int, data: object, headers: dict[str, str] | None = None
+        ) -> None:
             if handler.path.partition("?")[0] != CONVERSION:
-                return sent(handler, status, data)
+                return sent(handler, status, data, headers)
             handler.send_response(201)
             handler.send_header("Content-Length", "6")
             handler.end_headers()
@@ -1797,13 +2129,62 @@ class SetupTest(AgentCase):
 
         with mock.patch.object(Handler, "answer", answer):
             _, err, _, _ = self.setup(ok=False)
-        self.assertIn("the host's answer to the conversion went unread: ", err)
+        self.assertIn("the host's answer to the conversion went unread", err)
         self.assertIn(
             "; delete the app GitHub created, if any, at https://github.com/settings/apps, then run `epc "
             "agent setup` again",
             err,
         )
         self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setup_names_the_failed_conversion_without_its_url(self) -> None:
+        sent = Handler.answer
+
+        def refuse(handler: Handler) -> None:
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+
+        def end(handler: Handler) -> None:
+            handler.close_connection = True
+
+        for case, reply, said in (
+            ("refused", refuse, "the host converted no app: 404; run"),
+            ("ended", end, "the host's answer to the conversion went unread; delete"),
+        ):
+
+            def answer(
+                handler: Handler,
+                status: int,
+                data: object,
+                headers: dict[str, str] | None = None,
+                reply: Callable[[Handler], None] = reply,
+            ) -> None:
+                if handler.path.partition("?")[0] == CONVERSION:
+                    reply(handler)
+                else:
+                    sent(handler, status, data, headers)
+
+            self.host.conversion("code1", 9, "carol-epicycle", PEM)
+            with self.subTest(case), mock.patch.object(Handler, "answer", answer):
+                _, err, _, _ = self.setup(ok=False)
+                self.assertIn(said, err)
+                for part in (self.host.url, "app-manifests", "code1", "conversions"):
+                    self.assertNotIn(part, err)
+
+    def test_epc_agent_setup_refuses_a_malformed_gh_token_naming_it(self) -> None:
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup"],
+            cwd=self.scratch,
+            env={**self.env, "GH_TOKEN": "two words"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stderr, r"\Aepc agent setup: .*GH_TOKEN.*\n\Z")
+        self.assertNotIn("two words", run.stderr)
+        self.assertEqual(self.host.authorizations, [])
 
     def test_epc_agent_setup_opens_the_apps_install_page_and_prints_its_url(self) -> None:
         self.host.conversion("code1", 9, "carol-epicycle", PEM)

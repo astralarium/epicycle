@@ -316,6 +316,38 @@ class Reading:
             opened = self.issues(session, repo).opened(repo)
         return [issue for issue in opened if issue.milestone == milestone.title]
 
+    def misassigned(self) -> list[tuple[str, str]]:
+        """(issue, why) of each open issue of the workspace's repos
+        whose assignment epc sync corrects; none for a repo the host cannot find."""
+        out = []
+        for host in provider.PROVIDERS:
+            for repo in dict.fromkeys(epic.workspace_repos(self.ws.root, host)):
+                session = self.session(host)
+                with unread(host, self.command):
+                    if session.user is None:
+                        continue
+                    try:
+                        opened = self.issues(session, repo).opened(repo)
+                    except provider.HostError as error:
+                        if error.status not in epic.GONE:
+                            raise
+                        continue
+                    for issue in opened:
+                        change = items.wrong_assignee(session, issue)
+                        # The reason names the issue: the autopilot runs a command again
+                        # only for another reason.
+                        if change == "assign":
+                            why = f"nobody is assigned to {issue.reference}, which has an unchecked item"
+                        elif change == "unassign":
+                            why = (
+                                f"{session.user} is assigned to {issue.reference}, "
+                                "which has no unchecked item"
+                            )
+                        else:
+                            continue
+                        out.append((issue.reference, why))
+        return out
+
     def epics(self) -> list[Epic]:
         """Each epic of an open milestone of the workspace's repos, as epc sync reads them."""
         found = []
@@ -922,6 +954,7 @@ def plan(
         for feature in features
         if feature.base_stale()
     ]
+    held += reading.misassigned()
     if held:
         held.sort(key=lambda entry: entry[0])
         steps.append(

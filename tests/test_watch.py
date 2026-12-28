@@ -31,9 +31,12 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import watch  # noqa: E402
+
+TOKEN = environment.Secret("token", "the test")
 
 REPO, LIB = "owner/repo", "owner/lib"
 # A body whose Needs attention leaves the user nothing to do.
@@ -76,6 +79,9 @@ class WatchCase(unittest.TestCase):
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
         self.workspace(repo=REPO)
+        env = mock.patch.dict(os.environ, self.host.env())
+        env.start()
+        self.addCleanup(env.stop)
         orchestrator(self.ws)
         for repo in (REPO, LIB):
             self.host.repo(repo)
@@ -96,7 +102,8 @@ class WatchCase(unittest.TestCase):
                             }
                         }
                         for name, repo in origins.items()
-                    }
+                    },
+                    "user": "alice",
                 }
             )
         )
@@ -128,15 +135,14 @@ class WatchCase(unittest.TestCase):
         held = os.getcwd()
         os.chdir(ws or self.ws)
         try:
-            with mock.patch.dict(os.environ, self.host.env()):
-                status = watch.main(
-                    repo,
-                    since and watch.stamp(since),
-                    str(ws or self.ws),
-                    out=out,
-                    err=err,
-                    sleep=sleep,
-                )
+            status = watch.main(
+                repo,
+                since and watch.stamp(since),
+                str(ws or self.ws),
+                out=out,
+                err=err,
+                sleep=sleep,
+            )
         except Quiet:
             return None, None, err.getvalue()
         finally:
@@ -1227,8 +1233,6 @@ class WatchTest(WatchCase):
                     contextlib.redirect_stdout(out),
                 ):
                     failed = sync.host_steps(config.load_workspace(self.ws), {}, set())
-                # A refused user read names no missing login.
-                self.assertNotIn("EPICYCLE_USER", out.getvalue())
                 self.assertEqual(len(failed), 1, failed)
                 self.assertEqual(failed[0].count(said), 1, failed)
                 self.assertEqual(failed[0].count("run `epc sync` again"), 1, failed)
@@ -1285,7 +1289,7 @@ class WatchTest(WatchCase):
         self.assertEqual(failed[0].count("gh auth login"), 1, failed)
         self.assertIn(f"set the base main of {REPO}#3 again", out)
         self.assertIn(f"{REPO}#1 is open and its PR merged", out)
-        self.assertIn(f"{REPO}#1 lists no unchecked item", out)
+        self.assertIn(f"unassigned alice from {REPO}#1", out)
 
     def test_epc_syncs_host_steps_name_a_refused_app_key_in_one_failure(self) -> None:
         self.workspace(repo=REPO, lib=LIB)
@@ -2651,7 +2655,7 @@ class WatchTest(WatchCase):
         self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
         self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
         with mock.patch.dict(os.environ, self.host.env()):
-            body, edits = provider.Session(provider.GitHub(), "token").body_edits(REPO, 3)
+            body, edits = provider.Session(provider.GitHub(), TOKEN).body_edits(REPO, 3)
         self.assertEqual(
             [(edit.time, edit.editor, edit.body) for edit in edits],
             [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")],
@@ -2699,9 +2703,7 @@ class WatchTest(WatchCase):
 
     def test_epc_watch_exits_1_without_a_token(self) -> None:
         env = {
-            k: v
-            for k, v in os.environ.items()
-            if k == "EPICYCLE_INDEX" or not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
+            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
         }
         env.update(self.host.env(token=""), PATH="/nonexistent")
         run = subprocess.run(

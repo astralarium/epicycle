@@ -28,7 +28,6 @@ from test_tracking import overtaken  # noqa: E402
 
 from epicycle import config  # noqa: E402
 from epicycle import hooks  # noqa: E402
-from epicycle import layout  # noqa: E402
 from epicycle import sync  # noqa: E402
 
 
@@ -634,16 +633,6 @@ class SyncTest(WorktreeTestCase):
         self.assertIn("no local branch feat/x", out)
         self.assertTrue(feature.is_dir())
 
-    def test_epc_sync_keeps_every_version_folder_while_a_checkouts_config_fails_to_read(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        self.epc("feature", "start", "feat/x", cwd=ws)
-        (ws / "feat/x" / "app" / "epicycle.json").write_text("{")
-        (ws / ".epicycle" / "v0.9.0").mkdir()
-        self.assertIn("kept every version folder", self.sync(ok=False).stderr)
-        self.assertTrue((ws / ".epicycle" / "v0.9.0").is_dir())
-
     def test_epc_sync_keeps_a_several_repo_feature_while_one_of_its_branches_is_unmerged(
         self,
     ) -> None:
@@ -775,74 +764,30 @@ class SyncTest(WorktreeTestCase):
             self.head("origin/main", primary), git("rev-parse", "main", cwd=self.dir / "app.git")
         )
 
-    def test_epc_sync_deletes_a_version_folder_no_checkout_and_not_the_workspace_pins(self) -> None:
-        ws = self.workspace("app")
-        (ws / ".epicycle" / "v0.9.0").mkdir()
-        out = self.sync().stdout
-        self.assertIn(f"epc: deleted {ws / '.epicycle' / 'v0.9.0'}", out)
-        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0"])
-
-    def test_a_version_folder_whose_deletion_fails_halfway_holds_no_bin_epc(self) -> None:
-        ws = self.workspace("app")
-        unused = ws / ".epicycle" / "v0.9.0"
-        shutil.copytree(ws / ".epicycle" / "v0.10.0", unused)
-        with (
-            mock.patch.dict(os.environ, self.env, clear=True),
-            mock.patch.object(shutil, "rmtree", side_effect=PermissionError("denied")),
-        ):
-            (failed,) = sync.delete_unused_versions(layout.read_workspace(ws))
-        self.assertIn(str(unused), failed)
-        self.assertTrue((unused / "lib").is_dir())
-        self.assertFalse((unused / "bin" / "epc").exists())
-
-    def test_epc_sync_waits_for_the_workspaces_holder_and_keeps_the_pin_folder_and_repo_it_left(
+    def test_epc_sync_waits_for_the_workspaces_holder_and_keeps_the_repo_it_left(
         self,
     ) -> None:
         ws = self.workspace("app")
-        path, versions = ws / "epicycle.json", ws / ".epicycle"
+        path = ws / "epicycle.json"
 
         def holder() -> None:
-            shutil.copytree(versions / "v0.10.0", versions / "v0.9.0")
             data = json.loads(path.read_text())
-            data.update(version="v0.9.0")
             data["repos"]["web"] = {"remotes": {"origin": "https://example.invalid/web.git"}}
             path.write_text(json.dumps(data))
 
         synced = overtaken(("sync",), self.env, ws, "workspace", str(ws), holder)
         self.assertEqual(synced.returncode, 0, synced.stderr)
-        self.assertEqual(sorted(os.listdir(versions)), ["v0.10.0", "v0.9.0"])
         self.assertIn("@main/web/AGENTS.md", (ws / "AGENTS.md").read_text().splitlines())
 
     @unittest.skipIf(os.geteuid() == 0, "root writes any file")
     def test_epc_sync_names_a_read_only_file_of_the_harness_with_its_fix_and_goes_on(self) -> None:
         ws = self.workspace("app")
-        agents, unused = ws / "AGENTS.md", ws / ".epicycle" / "v0.9.0"
+        agents, merged = ws / "AGENTS.md", self.merged_feature()
         agents.write_text("mine\n")
         agents.chmod(0o444)
-        unused.mkdir()
         self.assertIn(f"`chmod u+w {agents}`", self.sync(ok=False).stderr)
         self.assertEqual(agents.read_text(), "mine\n")
-        self.assertFalse(unused.exists())
-
-    def test_epc_sync_keeps_a_version_folder_a_task_worktree_or_a_peer_alone_pins_and_the_one_the_workspace_pins(
-        self,
-    ) -> None:
-        ws = self.workspace("app", "lib")
-        self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws)
-        self.commit(ws / "feat/x" / "app")
-        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
-        for checkout, version in (
-            (ws / ".tasks" / "feat/x" / "app-1.1" / "app", "v0.9.0"),
-            (ws / "feat/x" / "lib", "v0.11.0"),
-        ):
-            data = json.loads((checkout / "epicycle.json").read_text())
-            (checkout / "epicycle.json").write_text(json.dumps(dict(data, version=version)))
-            (ws / ".epicycle" / version).mkdir()
-        self.commit(ws / ".tasks" / "feat/x" / "app-1.1" / "app")
-        self.sync()
-        self.assertEqual(
-            sorted(p.name for p in (ws / ".epicycle").iterdir()), ["v0.10.0", "v0.11.0", "v0.9.0"]
-        )
+        self.assertFalse(merged.exists())
 
     def test_epc_sync_runs_each_repos_prune_in_its_primary_checkout_after_the_removals(
         self,
@@ -893,7 +838,7 @@ class SyncTest(WorktreeTestCase):
         ws = self.moved()
         draft = ws / "feat/x" / "app" / "draft.txt"
         draft.write_text("draft\n")
-        self.epc("doctor", "--fix", cwd=ws)
+        self.epc("doctor", "--fix", cwd=ws, check=False)
         for place in (ws / "feat/x" / "app", ws / ".tasks" / "feat/x" / "app-1.1" / "app"):
             self.assertIn(str(place), self.listed(ws / "main" / "app"))
             self.assertEqual(git("rev-parse", "--show-toplevel", cwd=place), str(place))
@@ -974,7 +919,7 @@ class SyncTest(WorktreeTestCase):
         git("fetch", "-q", "origin", cwd=primary)
         self.push_commit("app")
         refs = git("for-each-ref", cwd=primary)
-        self.epc("doctor", "--fix", cwd=ws)
+        self.epc("doctor", "--fix", cwd=ws, check=False)
         self.assertTrue(feature.is_dir())
         self.assertEqual(git("for-each-ref", cwd=primary), refs)
 

@@ -352,8 +352,6 @@ def main(args: list[str]) -> int:
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["PYTHONPYCACHEPREFIX"] = os.path.join(root, "pycache")
         env["PATH"] = logged_out_gh(os.path.join(root, "bin")) + os.pathsep + env.get("PATH", "")
-        # No test reads the real index: one that needs releases names its own.
-        env["EPICYCLE_INDEX"] = (Path(root) / "no-index").as_uri()
         compile_bytecode(env, [module for module, _ in modules])
         for _, jobs in modules:
             for job in jobs:
