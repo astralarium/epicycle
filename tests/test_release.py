@@ -25,8 +25,11 @@ from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import commit_message  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import release  # noqa: E402
+
+TOKEN = environment.Secret("token", "the test")
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 REPO = "owner/kit"
@@ -286,19 +289,6 @@ class ReleaseTest(unittest.TestCase):
         result = self.assert_refused("lacks v0.1.0", ["v0.1.0"])
         self.assertIn("release a main that holds the previous release", result.stderr)
 
-    def test_notes_holds_each_release_newest_first_with_its_tags_message(self) -> None:
-        self.tag("v0.9.0")
-        self.commit("feat!: a break\n\nBREAKING CHANGE: rename a field")
-        self.released("v0.10.0")
-        with contextlib.chdir(self.repo):
-            self.assertEqual(
-                release.notes(),
-                [
-                    {"version": "v0.10.0", "notes": "- rename a field"},
-                    {"version": "v0.9.0", "notes": "Release v0.9.0"},
-                ],
-            )
-
     def test_the_summary_shows_the_tags_message_as_it_stands_and_both_versions(self) -> None:
         for text in ("- plain", "- rename `a`", "- a\n```\n@user <b> ::error::\n````\n# b"):
             with self.subTest(text=text):
@@ -396,7 +386,7 @@ class ReleaseTest(unittest.TestCase):
         )
         host = provider.GitHub()
         with mock.patch.dict(os.environ, self.host.env()):
-            pull = provider.Session(host, "token").pull(REPO, 7)
+            pull = provider.Session(host, TOKEN).pull(REPO, 7)
         self.assertEqual(pull.message, ["feat: a[1m b (#7)", "", "c\td", "é\u200f!"])
 
     def test_a_commit_that_no_pr_of_the_repo_merged_as_gives_its_own_footer(self) -> None:
@@ -479,7 +469,7 @@ class ReleaseTest(unittest.TestCase):
         self.released("v0.2.0")
         self.assert_released("v0.2.0", head, text)
         with contextlib.chdir(self.repo):
-            self.assertEqual(release.notes()[0], {"version": "v0.2.0", "notes": text})
+            self.assertEqual(release.tagged_message("v0.2.0"), text)
         tagged = self.message("v0.2.0")
         self.repo = build
         with self.subTest("the tag job makes the same message"):

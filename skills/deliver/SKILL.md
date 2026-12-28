@@ -42,8 +42,12 @@ Each session:
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
    What to work on covers a failed check and a task that can start.
 3. Start `epc autopilot` in the background, if the harness can.
-4. Read the epic's Decisions and open items,
+4. Read the epic's Decisions and open items, the open questions of your features,
+   the open issues that say `After #<n> merges:`,
    and each issue and open PR of the features `epc worktree list` names.
+   Read a PR upstream with `epc pr view <owner>/<repo>#<n>`,
+   and again when a line of the autopilot names it.
+   Raise each step for the user whose wait is over, as The user says.
 
 Then take up the features `epc next` lists under `Under way:`.
 First see which agents still run, above all after a compaction:
@@ -60,20 +64,28 @@ Take the rest to its next step, the first in this list that fits:
 - A finding `ruled fixed`: the fix review, or `confirmed` if a test or a command shows the fix.
 - A merge whose conflict you or an agent resolved: a resolution review,
   a round of its own after the fix review; its defects take a fix review too.
-- Commits `since` a round that no ruling names:
-  a ruling `fixed`, `confirmed` or `documented` that names them, or another round.
+- Commits `since` a round: read them, then rule again on a finding of the last round that holds one.
+  A task whose rounds hold no finding takes another round.
   For a feature review, `epc pr ready` names the commits that need a round.
 - A task whose round `left no defect`: fix the suggestions you take,
   then run `epc task finish <task> -m <message>`.
 - `records of rounds`: `epc review view` names their comments; ask the user to delete all but one.
 - `planned`: What to work on says when to start it.
+- `ready to send`: run `epc feature ready <branch>` before you work on its feature,
+  which takes the item `Send` away.
+- `sent as` an open PR, with no task in progress, blocked or planned:
+  wait for the watch to report a review or the merge.
+- `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
   unless the feature's issue says `Ready once #<n> merges`: the autopilot marks that PR ready.
+  For a feature that `goes upstream` or has `rework to send to` an upstream PR,
+  follow A repo with an upstream.
 
 While you wait for an answer, an agent or a check, work on what does not depend on it.
 
 The autopilot exits when it needs you:
-act on its lines, do the steps `epc next` prints, then start it again.
+act on its lines, and where one says that a PR merged, raise the user's steps that waited for it.
+Do the steps `epc next` prints, then start it again.
 The last line of `epc next` says if none runs.
 If another session of the workspace runs it, run `epc watch` instead.
 If the harness has no background commands, run `epc next` after each change.
@@ -173,27 +185,55 @@ One fix review of the feature then covers every fix that needs one.
    with `BREAKING CHANGE: <the edit users make>` for a breaking change,
    in one paragraph of its own; keep the Closes and Epic lines.
    Name no other issue after a word such as "fixes": the merge would close that issue.
-5. Run `epc pr ready <pr>` at once.
+5. If the user has steps after the merge, make their issue, as The user says.
+6. Run `epc pr ready <pr>` at once.
 
 Once each feature of an epic is merged or dropped, its lead runs the epic review, before any release.
 Its defects become patches or features.
 Once the epic is closed too, the lead closes its milestones.
 
+## A repo with an upstream
+
+A feature of a repo whose workspace entry lists an `upstream` remote has no PR in the fork:
+the user sends it upstream as one commit.
+A feature's end differs in steps 4 and 6:
+
+- Write the commit's message in the first fenced block of a section `## Upstream`,
+  above `## Tasks` of the feature issue, with `epc issue edit`.
+- Run `epc feature ready <branch>` in place of `epc pr ready`.
+
+The message under `## Upstream` names upstream's issues as they read there, such as `Closes #7`,
+and no issue, PR or task of the fork: upstream, that number is another issue.
+A task's commit message names no issue or PR of upstream.
+Elsewhere in the fork, write a reference to one in code marks:
+GitHub posts a plain reference to that issue or PR.
+Draft each reply to a maintainer as an item for the user, who posts it.
+Rework that a maintainer asks for is new tasks, then a new message and `epc feature ready` again.
+If a maintainer commits to the send branch, `epc feature ready` names the merge to run first.
+Once upstream merges the PR, `epc sync` names the issue to close.
+
 ## The user
 
 Every question for the user is an item, even while the user is in the session.
-Raise it with `epc issue needs`:
+Raise it with `epc issue needs`, which assigns the user to the issue:
 
 - before a feature's issue exists: as the plan skill's User decisions says;
 - before the merge: on the feature issue;
-- after the merge, such as a release or a repository setting: on the epic, if you lead it,
-  else on a new question issue, in the epic's milestone where an epic holds the work.
+- after the merge, such as a release or a repository setting:
+  on an issue of its own, in the epic's milestone where an epic holds the work.
+  Make the issue before you mark the PR ready,
+  with the steps as plain text below `After #<n> merges:`, `<n>` the feature's issue;
+  after the merge, raise the steps as items.
+
+The issues assigned to the user are the list of what needs them:
+raise an item once the user can do it, and never earlier.
+Until then it stands as plain text on its issue.
+Close a question's issue once its answer is recorded.
 
 Take a sensible default where one exists, and ask the user to confirm.
 `epc next` names no task of a feature with an open item:
 start those that do not depend on the answer all the same.
-Once nothing else can move, ask your questions in chat together,
-and assign the user everywhere you hold an open item: `epc issue needs --assign`.
+Once nothing else can move, ask your questions in chat together.
 
 - Write an item as one short line, with details as sub-bullets.
 - To ask for a decision, give a short table of options with your recommendation first,

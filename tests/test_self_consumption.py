@@ -18,16 +18,17 @@ from test_epicycle import ROOT
 from test_epicycle import commit
 from test_epicycle import git
 from test_epicycle import merge_update
+from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import serve
-from test_epicycle import served
 from test_epicycle import update_worktree
+from test_epicycle import with_block
 from test_epicycle import workspace
+from test_epicycle import write_harness
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
-LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
@@ -63,18 +64,20 @@ def line_of(path: Path, block: str) -> str:
     return str(lines.index(f"<!-- epicycle:{block} -->") + 1)
 
 
-# setUpModule's folder, and the folder in it holding the epc on PATH.
+# setUpModule's folder, the folder in it holding the epc on PATH, and the epc of a release.
 TMP: Path
 BIN: Path
+RELEASE: Path
 
 
 def setUpModule() -> None:
-    global TMP, BIN
+    global TMP, BIN, RELEASE
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-self.")).resolve()
     BIN = TMP / "bin"
     BIN.mkdir()
     (BIN / "epc").write_text(f'#!/bin/sh\nexec {sys.executable} -B -c "{LAUNCHER}" "$@"\n')
     (BIN / "epc").chmod(0o755)
+    RELEASE = release_epc(TMP, "v0.1.0", ROOT)
 
 
 def tearDownModule() -> None:
@@ -90,10 +93,14 @@ class KitCheckoutTest(unittest.TestCase):
 class SelfConsumptionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.kit = workspace(self.dir / "ws", "kit", "main")
+        self.kit = workspace(self.dir / "ws", "kit")
+        config = self.dir / "ws" / "epicycle.json"
+        config.write_text(
+            json.dumps({**json.loads(config.read_text()), "version": "main", "user": "alice"})
+        )
         copy_kit(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
-        self.assert_ok(self.epc("install", cwd=self.kit.parent.parent))
+        write_harness(self.dir / "ws", self.kit / "bin" / "epc", self.env)
 
     def epc(self, *args: object, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return run(self.kit / "bin" / "epc", *args, cwd=cwd or self.kit, env=self.env, check=False)
@@ -118,7 +125,7 @@ class SelfConsumptionTest(unittest.TestCase):
     def assert_ok(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self) -> None:
+    def test_epc_doctor_passes_in_a_workspace_that_runs_main(self) -> None:
         git(
             "worktree",
             "add",
@@ -132,18 +139,22 @@ class SelfConsumptionTest(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 result = self.epc("doctor", cwd=cwd)
                 self.assert_ok(result)
-                self.assertEqual(result.stdout, "epc doctor: ok: the kit's working tree\n")
+                self.assertEqual(
+                    result.stdout,
+                    f"epc doctor: ok: the kit's working tree at {self.kit.resolve()}\n",
+                )
 
-    def test_a_workspace_pinned_to_main_takes_a_repo_that_pins_a_newer_release_than_the_installed(
+    def test_a_workspace_that_runs_main_takes_a_repo_of_any_minimum_version(
         self,
     ) -> None:
         ws = self.kit.parent.parent
-        self.env["EPICYCLE_INSTALLED"] = "v0.10.0"
         for name, command in (("added", ("repo", "add")), ("converted", ("convert", "--dir", ws))):
             with self.subTest(name):
                 source = self.dir / name
                 run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-                (source / "epicycle.json").write_text('{"version": "v0.11.0", "check": "true"}')
+                (source / "epicycle.json").write_text(
+                    '{"minimum_version": "v99.0.0", "check": "true"}'
+                )
                 commit(source, "chore: start")
                 git("remote", "add", "origin", f"https://example.invalid/{name}.git", cwd=source)
                 self.assert_ok(self.epc(*command, source, cwd=ws if name == "added" else self.dir))
@@ -231,20 +242,10 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("needs the build tools in this Python", result.stdout)
         self.assertIn("build, setuptools>=77, setuptools-scm>=8", result.stdout)
 
-    def test_epc_doctor_refuses_a_pinned_version_in_the_kits_config(self) -> None:
-        config = json.loads((self.kit / "epicycle.json").read_text())
-        config.update(version="v0.1.0")
-        (self.kit / "epicycle.json").write_text(json.dumps(config))
-        result = self.epc("doctor")
+    def test_epc_install_refuses_in_the_kit_and_changes_nothing(self) -> None:
+        result = self.epc("install")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("version stays unset in the kit", result.stderr)
-
-    def test_epc_install_and_update_refuse_in_the_kit_and_change_nothing(self) -> None:
-        for args in (("install", "v0.1.0"), ("update",)):
-            with self.subTest(command=args[0]):
-                result = self.epc(*args)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("this checkout is the kit", result.stderr)
+        self.assertIn("this checkout is the kit", result.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=self.kit), "")
 
     def test_epc_doctor_reports_a_broken_verify_skill_link_in_the_kit(self) -> None:
@@ -360,9 +361,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("Blocked by epc guard", result.stderr)
 
     def consumer(self, verify: bool = True) -> Path:
-        git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
-        self.serve("v0.1.0")
-        consumer = workspace(self.dir / "consumer-ws", "consumer", "v0.1.0")
+        consumer = workspace(self.dir / "consumer-ws", "consumer")
         shutil.copytree(FIXTURES / "core-block" / "titled", consumer, dirs_exist_ok=True)
         if verify:
             skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
@@ -372,149 +371,20 @@ class SelfConsumptionTest(unittest.TestCase):
             )
             (consumer / ".claude" / "skills").mkdir(parents=True)
             os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
-        config = {"version": "", "check": "true"}
-        (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        (consumer / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(consumer, "chore: start")
-        self.assert_ok(self.epc("install", "v0.1.0", cwd=consumer))
-        commit(consumer, "chore: take epicycle")
-        self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
+        self.assert_ok(self.released_epc(update_worktree(consumer), "install"))
+        merge_update(consumer)
+        write_harness(consumer.parent.parent, RELEASE, self.env)
         return consumer
 
-    def serve(self, version: str) -> None:
-        folder = self.dir / f"served-{version}"
-        folder.mkdir()
-        self.env = dict(served(serve(self.kit, folder), self.dir / "cache"), PATH=self.env["PATH"])
-
-    def release(self, version: str, old: str, new: str) -> None:
-        run("git", "switch", "-q", "-c", f"feat/{version}", cwd=self.kit, env=self.env)
-        installer = self.kit / "lib" / "epicycle" / "install.py"
-        text = installer.read_text()
-        self.assertEqual(text.count(old), 1, old)
-        installer.write_text(text.replace(old, new))
-        commit(self.kit, f"feat(epicycle): the installer of {version}")
-        git("tag", "-a", version, "-m", f"- the installer of {version}", cwd=self.kit)
-        self.serve(version)
+    def released_epc(self, consumer: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return run(RELEASE, *args, cwd=consumer, env=self.env, check=False)
 
     def installed_epc(self, consumer: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return run("epc", *args, cwd=consumer, env=self.env, check=False)
 
-    def test_update_hands_the_checkout_to_the_new_versions_installer(self) -> None:
-        consumer = self.consumer()
-        self.release(
-            "v0.2.0",
-            'f"epc: updated {before}',
-            'f"epc: updated by the v0.2.0 installer {before}',
-        )
-        updated = update_worktree(consumer)
-        result = self.installed_epc(updated, "update", "v0.2.0")
-        self.assert_ok(result)
-        self.assertIn("epc: updated by the v0.2.0 installer v0.1.0", result.stdout)
-        self.assertEqual(result.stdout.count("- the installer of v0.2.0\n"), 1)
-        self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.2.0")
-        self.assertTrue((consumer.parent.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
-
-    def test_a_repo_that_pins_a_release_nobody_has_takes_a_worktree_and_an_update(self) -> None:
-        consumer = self.consumer()
-        config = consumer / "epicycle.json"
-        config.write_text(json.dumps({**json.loads(config.read_text()), "version": "v7.7.7"}))
-        commit(consumer, "chore: pin a release")
-        origin = self.dir / "consumer.git"
-        run("git", "clone", "-q", "--bare", consumer, origin, cwd=self.dir)
-        git("remote", "add", "origin", origin, cwd=consumer)
-        git("fetch", "-q", "origin", cwd=consumer)
-        ws = consumer.parent.parent
-        self.assert_ok(self.installed_epc(ws, "feature", "start", "chore/update"))
-        self.assert_ok(self.installed_epc(ws, "task", "start", "consumer#1.1", "chore/update"))
-        updated = ws / ".tasks" / "chore/update" / "consumer-1.1" / "consumer"
-        self.assert_ok(self.installed_epc(updated, "update", "v0.1.0"))
-        self.assertEqual(json.loads((updated / "epicycle.json").read_text())["version"], "v0.1.0")
-        run("git", "commit", "-qam", "chore: update epicycle", cwd=updated, env=self.env)
-
-    def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(
-        self,
-    ) -> None:
-        consumer = self.consumer()
-        self.release(
-            "v0.2.0",
-            "return workspace.write_harness(place.workspace.root)",
-            'return print("epc: the harness by the v0.2.0 installer") or '
-            "workspace.write_harness(place.workspace.root)",
-        )
-        result = self.installed_epc(consumer.parent.parent, "update", "v0.2.0")
-        self.assert_ok(result)
-        self.assertIn("epc: the harness by the v0.2.0 installer\n", result.stdout)
-        self.assertLess(
-            result.stdout.index("epc: the workspace moved from v0.1.0 to v0.2.0"),
-            result.stdout.index("epc: the harness by the v0.2.0 installer"),
-        )
-        self.assertTrue(result.stdout.endswith("- the installer of v0.2.0\n"), result.stdout)
-        self.assertEqual(
-            json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.2.0"
-        )
-        self.assertEqual(
-            os.readlink(consumer.parent.parent / ".claude" / "agents" / "reviewer.md"),
-            "../../.epicycle/v0.2.0/agents/reviewer.md",
-        )
-
-    def test_update_to_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(
-        self,
-    ) -> None:
-        consumer = self.consumer()
-        self.release(
-            "v0.2.0",
-            "    return problems + kit_config.problems(config)\n",
-            '    problems += [] if "extra" in config else ["extra is required"]\n'
-            '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n',
-        )
-        consumer = update_worktree(consumer)
-        refused = self.installed_epc(consumer, "update", "v0.2.0")
-        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn("epicycle.json: extra is required", refused.stderr)
-        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.1.0")
-        config = json.loads((consumer / "epicycle.json").read_text())
-        (consumer / "epicycle.json").write_text(
-            json.dumps(dict(config, extra=True), indent=2) + "\n"
-        )
-        self.assert_ok(self.installed_epc(consumer, "update", "v0.2.0"))
-        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
-
-    def test_epc_doctor_examines_a_repo_pinned_at_another_release_than_the_workspace_by_that_releases_doctor(
-        self,
-    ) -> None:
-        consumer = self.consumer()
-        self.release(
-            "v0.2.0",
-            "    return problems + kit_config.problems(config)\n",
-            '    problems += [] if "extra" in config else ["extra is required"]\n'
-            '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n',
-        )
-        updated = update_worktree(consumer)
-        config = json.loads((updated / "epicycle.json").read_text())
-        (updated / "epicycle.json").write_text(
-            json.dumps(dict(config, extra=True), indent=2) + "\n"
-        )
-        self.assert_ok(self.installed_epc(updated, "update", "v0.2.0"))
-        merge_update(consumer)
-        self.assertEqual(
-            json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.1.0"
-        )
-        doctor = self.installed_epc(consumer, "doctor")
-        self.assert_ok(doctor)
-        self.assertIn(
-            "epc doctor: note: main/consumer: pins v0.2.0, and the workspace v0.1.0",
-            doctor.stdout,
-        )
-        config = json.loads((consumer / "epicycle.json").read_text())
-        del config["extra"]
-        (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-        doctor = self.installed_epc(consumer, "doctor")
-        self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
-        self.assertEqual(
-            doctor.stderr,
-            "epc doctor: failed: main/consumer: epicycle.json: extra is required\n",
-        )
-
-    def test_a_repo_in_a_workspace_pinned_to_main_takes_the_kit_primarys_blocks_commits_and_passes_doctor(
+    def test_a_repo_in_a_workspace_that_runs_main_is_compared_with_the_kit_primarys_blocks_and_refused_an_install(
         self,
     ) -> None:
         ws = self.dir / "both"
@@ -533,33 +403,28 @@ class SelfConsumptionTest(unittest.TestCase):
         copy_kit(kit)
         shutil.copytree(FIXTURES / "core-block" / "titled", app, dirs_exist_ok=True)
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
-        commit(app, "chore: start")
         for rel in ("blocks/core.md", "AGENTS.md"):
             (kit / rel).write_text(changed((kit / rel).read_text(), "Notes"))
-
-        result = self.installed_epc(app, "install")
-        self.assert_ok(result)
-        self.assertIn("filled the blocks from the kit's working tree", result.stdout)
-        self.assertEqual(json.loads((app / "epicycle.json").read_text()), {"check": "true"})
-        self.assertIn("## Changed ", (app / "AGENTS.md").read_text())
+        agents = app / "AGENTS.md"
+        core = f"\n{(kit / 'blocks/core.md').read_text()}\n"
+        agents.write_text(with_block(agents.read_text(), "core", core))
+        (app / "CLAUDE.md").write_text("@AGENTS.md\n")
         run("git", "add", "-A", cwd=app)
         self.assert_ok(
             run("git", "commit", "-qm", "chore: take epicycle", cwd=app, env=self.env, check=False)
         )
-        self.assert_ok(self.installed_epc(ws, "install"))
+        write_harness(ws, kit / "bin" / "epc", self.env)
         doctor = self.installed_epc(app, "doctor")
         self.assert_ok(doctor)
         self.assertIn("epc doctor: ok: the kit's working tree", doctor.stdout)
-        refused = self.installed_epc(app, "install", "v0.1.0")
+        refused = self.installed_epc(update_worktree(app), "install")
         self.assertEqual(refused.returncode, 1)
-        self.assertIn(
-            "pins main, which runs the kit's primary checkout for every command", refused.stderr
-        )
+        self.assertIn("run `epc install` with a release", refused.stderr)
 
     def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self) -> None:
         consumer = self.consumer(verify=False)
         self.assertFalse((consumer / ".claude" / "skills" / "verify").exists())
-        self.assert_ok(self.epc("doctor", cwd=consumer))
+        self.assert_ok(self.released_epc(consumer, "doctor"))
 
     def test_a_consumer_of_the_kits_release_passes_doctor_until_its_verify_skill_breaks(
         self,
@@ -568,7 +433,7 @@ class SelfConsumptionTest(unittest.TestCase):
         skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
         written = skill.read_text()
         with self.subTest("the installed release passes doctor"):
-            self.assert_ok(self.epc("doctor", cwd=consumer))
+            self.assert_ok(self.released_epc(consumer, "doctor"))
             self.assertEqual(
                 sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"]
             )
@@ -580,20 +445,20 @@ class SelfConsumptionTest(unittest.TestCase):
                     "<!-- epicycle:verify -->\n", "<!-- epicycle:verify -->\nA stale line.\n", 1
                 )
             )
-            stale = self.epc("doctor", cwd=consumer)
+            stale = self.released_epc(consumer, "doctor")
             self.assertEqual(stale.returncode, 1)
             self.assertIn("block verify differs from kit v0.1.0", stale.stderr)
 
         with self.subTest("a skill without the block is named"):
             skill.write_text("# Verify\n\n## Ladder\n")
-            unmarked = self.epc("doctor", cwd=consumer)
+            unmarked = self.released_epc(consumer, "doctor")
             self.assertEqual(unmarked.returncode, 1)
             self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
 
         skill.write_text(written)
         os.rename(consumer / "docs" / "skills" / "verify", consumer / "docs" / "skills" / "checks")
         with self.subTest("a link to a missing folder is named"):
-            folder = self.epc("doctor", cwd=consumer)
+            folder = self.released_epc(consumer, "doctor")
             self.assertEqual(folder.returncode, 1)
             self.assertIn(
                 "link .claude/skills/verify is broken; it points at ../../docs/skills/verify",
@@ -605,7 +470,7 @@ class SelfConsumptionTest(unittest.TestCase):
             link.unlink()
             link.mkdir()
             os.symlink("../../../docs/skills/verify/SKILL.md", link / "SKILL.md")
-            file = self.epc("doctor", cwd=consumer)
+            file = self.released_epc(consumer, "doctor")
             self.assertEqual(file.returncode, 1)
             self.assertIn("link .claude/skills/verify/SKILL.md is broken", file.stderr)
 
@@ -618,13 +483,13 @@ class SelfConsumptionTest(unittest.TestCase):
         skill.write_text(
             f"# Verify\n\n<!-- epicycle:verify -->\n{verify}<!-- epicycle:verify -->\n"
         )
-        self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
-        self.assert_ok(self.epc("doctor", cwd=consumer))
+        write_harness(consumer.parent.parent, RELEASE, self.env)
+        self.assert_ok(self.released_epc(consumer, "doctor"))
 
         skill.write_text(
             f"# Verify\n\n<!-- epicycle:verify -->\n{verify}A stale line.\n<!-- epicycle:verify -->\n"
         )
-        stale = self.epc("doctor", cwd=consumer)
+        stale = self.released_epc(consumer, "doctor")
         self.assertEqual(stale.returncode, 1)
         self.assertIn(
             ".claude/skills/verify/SKILL.md:3: block verify differs from kit v0.1.0", stale.stderr

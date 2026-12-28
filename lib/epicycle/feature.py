@@ -7,7 +7,9 @@ import functools
 import json
 import os
 import re
+import secrets
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,6 +19,7 @@ from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import FrameType
 from types import FunctionType
@@ -32,6 +35,7 @@ from . import items
 from . import launcher
 from . import layout
 from . import lock
+from . import membership
 from . import privacy
 from . import provider
 from . import tracking
@@ -47,6 +51,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import plain_commit
+from .git import read_git
 from .git import same_files
 from .git import task_branch
 from .git import uncommitted_lines
@@ -80,12 +85,12 @@ from .worktree import check_peer
 from .worktree import check_places
 from .worktree import checked_out
 from .worktree import chosen_repos
-from .worktree import counted_squashes
 from .worktree import discard
 from .worktree import discarding
 from .worktree import existing
 from .worktree import feature_peers
 from .worktree import finished
+from .worktree import grafts
 from .worktree import has_origin
 from .worktree import held_config
 from .worktree import is_detached
@@ -94,6 +99,7 @@ from .worktree import is_peer
 from .worktree import item_of
 from .worktree import item_repo
 from .worktree import lasting_base
+from .worktree import listed_base
 from .worktree import live_record
 from .worktree import load
 from .worktree import merged_task
@@ -128,12 +134,8 @@ FINISHING = "epicycle-finish.lock"
 # The descriptors of the FINISHING files this process has locked, which run_held passes on:
 # a lock lasts as long as any process of its finish.
 FINISHING_FDS: list[int] = []
-PUSH_TOKEN = "EPICYCLE_PUSH_TOKEN"
-# git credential helper that gives the token in PUSH_TOKEN as the password.
-HELPER = (
-    f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "password=${PUSH_TOKEN}"; fi; }}; '
-    "f"
-)
+# The user name GitHub takes with an app's installation token.
+TOKEN_USER = "x-access-token"
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -151,31 +153,6 @@ HELD = (
 )
 # The argv that runs HELD under MAP. No shell, which warns of a current directory that went.
 HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
-
-
-def upstream_start(ws: layout.Workspace, repo: str) -> str:
-    """Refuses a primary lacking the remote the workspace lists."""
-    primary = layout.path(ws, repo)
-    if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
-        raise Failure(
-            f"{primary} lacks the remote {config.UPSTREAM} the workspace's {layout.CONFIG} lists for "
-            f"{repo}; run `epc sync`"
-        )
-    git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    found = default_branch(config.UPSTREAM, cwd=primary)
-    if not found:
-        raise Failure(
-            f"cannot read the default branch of the upstream of {primary}; run "
-            f"`git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`"
-        )
-    ref = f"refs/remotes/{config.UPSTREAM}/{found}"
-    if not has_ref(primary, ref):
-        raise Failure(
-            f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
-            f"run `git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`, or start "
-            "from another base with --base <branch>"
-        )
-    return ref
 
 
 def check_feature_name(branch: str) -> None:
@@ -283,15 +260,8 @@ def feature_plan(
             },
         )
     check_feature_name(branch)
-    start_ref, source = found[1], None
-    if (
-        config.upstream(ws.repos[repo]) is not None
-        and found[1] == f"refs/remotes/origin/{found[0]}"
-        and found[0] == default_branch("origin", cwd=primary)
-    ):
-        start_ref = upstream_start(ws, repo)
-        source = start_ref[len("refs/remotes/") :]
-    start = git("rev-parse", start_ref, cwd=primary)
+    listed = listed_base(ws, repo, *found, fetch=True)
+    start = git("rev-parse", listed[1], cwd=primary)
     return Plan(
         repo,
         primary,
@@ -299,7 +269,7 @@ def feature_plan(
         branch,
         start=start,
         config={BASE_KEY: found[0], START_KEY: start},
-        source=source,
+        source=listed[0] if listed != found else None,
     )
 
 
@@ -370,17 +340,10 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
 
 
 def branch_pulls(ws: layout.Workspace, repo: str, branch: str) -> list[provider.Details]:
-    """The PRs of branch of ws's repo, in a repo listing upstream those into upstream too.
-    Raises provider.HostError."""
+    """tracking.branch_pulls of ws's repo. Raises provider.HostError."""
     host, own = tracking.served(ws, repo)
     assert host is not None
-    session = provider.session_of(host, ws.root)
-    pulls = session.head_pulls(own, branch)
-    listed = config.upstream(ws.repos[repo])
-    upstream = provider.provider(listed)[1] if listed is not None else None
-    if upstream is not None:
-        pulls += session.head_pulls(upstream, branch, fork=own)
-    return pulls
+    return tracking.branch_pulls(provider.session_of(host, ws.root), own, branch)
 
 
 def forward_of(ws: layout.Workspace, repo: str, branch: str) -> tuple[Path | None, str] | None:
@@ -555,16 +518,33 @@ def check_owners(
     raise Failure(f"origin holds no {branch} in {', '.join(chosen)}; run `{plain}`")
 
 
-def patch_id(cwd: str | Path, diff: bytes) -> bytes:
-    """Empty for an empty diff."""
-    run = subprocess.run(
-        ["git", "patch-id", "--stable"],
-        cwd=cwd,
-        input=diff,
-        capture_output=True,
-        env=config.project_env(),
-    )
-    return run.stdout.split(b" ", 1)[0]
+# What a user's config changes in the diff of git diff-tree, set to git's defaults.
+DIFF_CONFIG = (
+    *("-c", "core.quotePath=true"),
+    *("-c", "core.attributesFile=/dev/null"),
+    *("-c", "diff.suppressBlankEmpty=false"),
+)
+DIFF_OPTIONS = ("-p", "--binary", "--indent-heuristic", "--diff-algorithm=default")
+
+
+def change_id(primary: Path, old: str, new: str, around: int = 3) -> str:
+    """The patch id of the change from old to new, whitespace and the lines around it included;
+    the same in each clone, and on another base that holds those lines. Empty for no change.
+    around: how many lines on each side count; with 0, the place of a change does not."""
+    # The options below decide alone, in each environment.
+    env = environment.copy(without=(*config.HOOK_GIT_VARIABLES, "GIT_DIFF_OPTS"))
+
+    def read(*args: str, given: bytes = b"") -> bytes:
+        run = subprocess.run(["git", *args], cwd=primary, input=given, capture_output=True, env=env)
+        if run.returncode != 0:
+            raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+        return run.stdout
+
+    # The .gitattributes files of the empty tree: none, whatever files the primary holds.
+    empty = read("hash-object", "-t", "tree", "--stdin").decode().strip()
+    options = (f"--attr-source={empty}", *DIFF_CONFIG, "diff-tree", f"-U{around}", *DIFF_OPTIONS)
+    diff = read(*options, old, new)
+    return read("patch-id", "--verbatim", given=diff).split(b" ", 1)[0].decode()
 
 
 def in_progress(checkout: str | Path, name: str) -> bool:
@@ -744,6 +724,9 @@ def held_main(payload: str) -> int:
     except (Failure, launcher.Failure, layout.LayoutError, config.ConfigError) as error:
         report.note(error=str(error))
         return 1
+    except OSError as error:
+        report.note(error=layout.os_reason(error))
+        return 1
     return 0
 
 
@@ -815,7 +798,8 @@ def build(
 ) -> tuple[str, str]:
     """Commits the net change of branch onto head, the feature's, in the task worktree at checkout.
     The merged files become a commit before the worktree changes, noted in report as built,
-    with the tip of branch it holds: git then refuses a switch to it that would overwrite a file.
+    with the start and the tip of the change it holds:
+    git then refuses a switch to it that would overwrite a file.
     The check sees the change staged on head.
     Refuses a conflict, a result whose change differs from the task's, and a failing check;
     raises Disturbed for files that changed meanwhile or that block the switch.
@@ -825,17 +809,14 @@ def build(
     start, tip, tree, conflicts = merged_task(checkout, feature, branch, head)
     if conflicts:
         raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}")
-    wanted, made = (
-        patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", old, new, cwd=primary))
-        for old, new in ((start, tip), (head, tree))
-    )
-    if made != wanted:
+    # The feature may have changed the lines around the task's.
+    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
         raise Failure(
             f"the change {branch} makes on {feature} differs from the task's own, "
             f"{start[:12]}..{branch}"
         )
     built = plain_commit(checkout, tree, head)
-    report.note(built=built, tip=tip)
+    report.note(built=built, start=start, tip=tip)
     try:
         shown(*SWITCH, "--detach", built, cwd=checkout, echo=True)
     except Failure as error:
@@ -887,6 +868,31 @@ def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> Non
         raise uncommitted(feature_at, "feature")
 
 
+@contextlib.contextmanager
+def push_folder() -> Generator[Path]:
+    """A private folder for a push's token, gone once the context ends.
+    A signal that ends epc removes it first, then does what it did before the context."""
+    # Named ahead of its making, so that the handler knows it at any moment.
+    folder = Path(tempfile.gettempdir()) / f"epicycle-push.{secrets.token_hex(8)}"
+    saved = {signum: signal.getsignal(signum) for signum in ENDING}
+
+    def end(signum: int, frame: FrameType | None) -> None:
+        shutil.rmtree(folder, ignore_errors=True)
+        signal.signal(signum, saved[signum])
+        signal.raise_signal(signum)
+
+    try:
+        for signum, previous in saved.items():
+            if previous is not signal.SIG_IGN:
+                signal.signal(signum, end)
+        folder.mkdir(mode=0o700)
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        for signum, previous in saved.items():
+            signal.signal(signum, previous)
+
+
 class Writer:
     """How a task commit is written and pushed.
     All None: the user authors the commits and the push goes to origin as configured.
@@ -905,7 +911,7 @@ class Writer:
         self,
         author: list[str] | None = None,
         url: str | None = None,
-        token: Callable[[], str] | None = None,
+        token: Callable[[], environment.Secret] | None = None,
         waiting: str | None = None,
         outside: bool = False,
     ) -> None:
@@ -928,10 +934,16 @@ class Writer:
             else {}
         )
 
-    def push_env(self, cwd: str | Path) -> dict[str, str]:
-        """Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
+    @contextlib.contextmanager
+    def push_env(self, cwd: str | Path) -> Generator[dict[str, str]]:
+        """The variables of git's environment for one push, whose token is in a file
+        that lasts as long as the context.
+        Adds, through GIT_CONFIG_COUNT past the entries the project environment holds:
         the URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it;
-        the token, through the only credential helper left for the URL's host;
+        the token's file, through the only credential helper left for the URL's host;
+        the token's user name, over one the user's config sets;
+        no path in git's question, which the token's file would not answer,
+        over a user who sets useHttpPath to true;
         the URL's extra headers, emptied.
         Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first,
         then one whose token goes unread."""
@@ -948,17 +960,23 @@ class Writer:
                 f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL"
             )
         url = urllib.parse.urlsplit(self.url)
-        host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
-        entries += [
-            (f"credential.{host}.helper", ""),
-            (f"credential.{host}.helper", HELPER),
-            (f"http.{self.url}.extraHeader", ""),
-        ]
+        host = f"{url.scheme}://{url.netloc}"
         try:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
             raise Unpushed(f"the app's token for the push went unread: {error}") from None
-        return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
+        with push_folder() as folder:
+            path = folder / "credentials"
+            password = urllib.parse.quote(token.reveal(), safe="")
+            agent.write_private(path, f"{url.scheme}://{TOKEN_USER}:{password}@{url.netloc}\n")
+            entries += [
+                (f"credential.{host}.helper", ""),
+                (f"credential.{host}.helper", f"store --file {shlex.quote(str(path))}"),
+                (f"credential.{host}.username", TOKEN_USER),
+                (f"credential.{host}.useHttpPath", "false"),
+                (f"http.{self.url}.extraHeader", ""),
+            ]
+            yield dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0")
 
 
 class Unpushed(Failure):
@@ -1065,18 +1083,17 @@ def push_commit(
     found = privacy.refusals(primary, [commit], HELD_FIX, workspace=ws.root)
     if found:
         return Unpushed("\n".join(found))
-    try:
-        env = writer.push_env(cwd) if writer.url is not None else None
-    except Failure as error:
-        return error
     assert writer.at_work is not None
     check_owner(ws, repo, feature, writer)
     writer.at_work()
+    ref = f"{commit}:refs/heads/{feature}"
     try:
-        ref = f"{commit}:refs/heads/{feature}"
-        shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
+        with writer.push_env(cwd) if writer.url is not None else contextlib.nullcontext() as env:
+            shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
         if writer.url is not None:
             shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
+    except Unpushed as error:
+        return error
     except Failure as error:
         # The push may have passed and its answer not come.
         with contextlib.suppress(Failure):
@@ -1285,7 +1302,8 @@ def squash_task(
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check.feature, one check turn spans finish_steps.
-    Refuses a feature another orchestrator owns (check_owner).
+    Refuses a feature another orchestrator owns (check_owner),
+    and a task whose review stands against it (review.check_finish).
     Opens the feature's PR where it has none.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)
@@ -1320,6 +1338,10 @@ def squash_task(
         raise Failure(f"{branch} holds no changes to commit onto {feature}")
     pulls = open_pulls(ws, repo, feature, warn=False)
     check_draft(pulls, rerun)
+    # review imports this module.
+    from . import review
+
+    passed = review.check_finish(ws, task, feature, rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
@@ -1358,6 +1380,9 @@ def squash_task(
         if left:
             print(f"epc: {left}", file=sys.stderr, flush=True)
         raise
+    if passed and not author.waiting:
+        start, tip, built = (report.values[name] for name in ("start", "tip", "built"))
+        review.keep_change(passed, primary, start, tip, built)
     return after_squash(
         ws,
         repo,
@@ -1672,22 +1697,37 @@ def check_at_work(
     a push would make its deleted branch again.
     opened: the numbers of the PRs open as the command began; refuses where none is open now.
     A new branch may reuse a merged one's name: a merged PR is the feature's where it was open then.
+    A merged upstream PR refuses where it belongs to the branch's issue and none is open there;
+    an open one takes the push, whose commits a later send brings.
     Unread PRs warn. Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return []
     try:
         session = pulls_session(host, ws.root)
-        found = session.head_pulls(own, feature)
-        pulls = [pull for pull in found if session.trusted(own, pull.author)]
+        found = tracking.branch_pulls(session, own, feature)
+        found = [pull for pull in found if session.trusted(own, pull.author)]
+        pulls = [pull for pull in found if pull.repo == own]
+        sent = [pull for pull in found if pull.repo != own]
+        gone = [pull for pull in sent if pull.state == "merged"]
+        if gone and not {pull.state for pull in sent} & tracking.OPEN:
+            held = tracking.read_feature(tracking.Issues(session, [own]), feature, own)
+            gone = [pull for pull in gone if held and membership.belongs(session, pull, held)]
+        else:
+            gone = []
     except provider.HostError as error:
         warn_unread(feature, one_line(error))
         return list(opened)
+    except (layout.LayoutError, config.ConfigError) as error:
+        raise Failure(
+            f"{one_line(error)}; {feature} stays as it is: fix the failure, then run `{rerun}` again"
+        ) from None
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
-    for pull in [] if now else pulls:
-        if pull.state == "merged" and pull.number in opened:
-            raise Failure(merged_text(ws, repo, pull, task, f"`{rerun}`"))
+    if not now:
+        gone = [pull for pull in pulls if pull.state == "merged" and pull.number in opened] + gone
+    if gone:
+        raise Failure(merged_text(ws, repo, gone[-1], task, f"`{rerun}`"))
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, closed meanwhile; "
@@ -1711,8 +1751,9 @@ def merge_base_of(
     feature: str,
     base: str | None,
     pulls: list[provider.Details],
+    fetch: bool = False,
 ) -> tuple[str, str]:
-    """(the base's branch name, its ref) to merge into feature: base,
+    """(the base's branch name, its ref), as listed_base gives it, to merge into feature: base,
     else the branch the feature's PR targets, else the base the branch holds,
     else origin's default branch.
     A held base whose PR merged gives way to that PR's base (tracking.feature_base);
@@ -1732,7 +1773,29 @@ def merge_base_of(
                 one_line(error),
                 error,
             ) from None
-    return base_of(primary, repo, base) if base else default_base(primary, repo)
+    found = base_of(primary, repo, base) if base else default_base(primary, repo)
+    return listed_base(ws, repo, *found, fetch)
+
+
+def change(
+    ws: layout.Workspace, repo: str, issue: provider.Details, base: str | None = None
+) -> provider.Details:
+    """The feature of issue in a repo with an upstream, to read as its draft PR:
+    issue with the feature's branch as head, origin's commit of it as sha, empty for none,
+    and as base the one that merge takes.
+    base: a branch to take in place of the base the issue names,
+    whose fault raises one of tracking.BASE_FAULTS."""
+    branch = tracking.title_branch(issue.title)
+    assert branch is not None
+    host, own = tracking.served(ws, repo)
+    assert host is not None
+    primary = layout.path(ws, repo)
+    issues = tracking.Issues(provider.session_of(host, ws.root), [own])
+    named = base_of(primary, repo, base or tracking.base_branch(issues, issue, ws, repo))
+    base, _ = lasting_base(ws, repo, *named)
+    ref = f"refs/remotes/origin/{branch}^{{commit}}"
+    sha = read_git("rev-parse", "--verify", "--quiet", ref, cwd=primary) or ""
+    return replace(issue, state="draft", head=branch, base=base, sha=sha)
 
 
 def merge_message(base: str, feature: str) -> str:
@@ -1913,19 +1976,20 @@ def merge_base_steps(
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, named = merge_base_of(ws, repo, primary, feature, base, pulls)
+    name, named = merge_base_of(ws, repo, primary, feature, base, pulls, fetch=True)
     head = f"refs/heads/{feature}"
     try:
         if not base:
-            name, named = lasting_base(ws, repo, name, named)
+            name, named = lasting_base(ws, repo, name, named, fetch=True)
         # One commit from here on: another epc's fetch may move the ref.
         ref = git("rev-parse", "--verify", f"{named}^{{commit}}", cwd=primary)
         default = default_branch("origin", cwd=primary)
         way_on = f"run `{shlex.join(['epc', 'feature', 'merge', feature, str(default), '--repo', repo])}`"
-        if is_ancestor(primary, f"refs/remotes/origin/{default}", head):
+        _, last = listed_base(ws, repo, str(default), f"refs/remotes/origin/{default}")
+        if is_ancestor(primary, last, head):
             way_on = f"{feature} holds {default} already, so it needs no merge"
         refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
-        squashes = counted_squashes(ws, repo, head, ref)
+        known = grafts(ws, repo, head, ref)
     except (provider.HostError, Failure) as error:
         raise Failure(
             f"the merged PRs of {repo} went unread: {one_line(error)}; run `{rerun}` again"
@@ -1946,7 +2010,7 @@ def merge_base_steps(
         if failed:
             raise Failure("; ".join(failed))
         return None
-    with replacing(primary, squashes) as env:
+    with replacing(primary, known) as env:
         if not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env):
             raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
         paths = merge_tree(primary, head, ref, env=env)[1] if clean_only else []
@@ -1968,7 +2032,7 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        with replacing(primary, squashes) as env:
+        with replacing(primary, known) as env:
             shown(
                 *CONFLICT_STYLE,
                 "merge",
@@ -2032,7 +2096,7 @@ def continue_command(feature: str) -> str:
 
 
 def merge_redo(ws: layout.Workspace, repo: str, feature: str, base: str) -> str:
-    """The fix that drops the merge and makes it again; a merge made by hand knows no squash."""
+    """The fix that drops the merge and makes it again; a merge made by hand knows no graft."""
     named = ["--repo", repo] if len(ws.repos) > 1 else []
     abort = shlex.join(["epc", "feature", "merge", "--abort", feature])
     redo = shlex.join(["epc", "feature", "merge", feature, base, *named])

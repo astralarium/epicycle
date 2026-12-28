@@ -40,19 +40,19 @@ Use `epc setup` to set up this folder
 The agent takes the steps and tells you each one that is yours.
 
 The folder becomes a workspace.
+Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
+`epc` assigns you what needs you and requests your review.
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
-It asks before it changes a GitHub setting, such as squash merging or the approval a merge needs.
-From then on, the pull request titles and the commits of finished tasks follow Conventional Commits,
-and pull requests merge by squash.
+It asks before it changes a GitHub setting, such as the approval a merge needs.
+From then on, the pull request titles and the commits of finished tasks follow Conventional Commits.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
 It makes a workspace and runs the setup command the repo names.
-Where a repo pins an older release than your `epc`, that release makes the workspace.
 
 ## Usage
 
@@ -66,17 +66,30 @@ Fix the typo on the login page
 
 - A plan becomes issues, each a feature with its decisions and tasks.
 - Agents implement, check and review one task at a time, on a draft pull request.
+- The issues assigned to you are what needs you,
+  and the ready pull requests are what you can merge.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
+- In a repo that you added with `epc repo add --fork`, a finished feature has no pull request.
+  Its issue has an item `Send`, which links the change to read;
+  edit the message of its commit under Upstream there.
+  Run `epc feature send <branch>` in a terminal: it shows the feature as one commit
+  with your sign-off, pushes it once you agree
+  and opens the form for the pull request upstream.
+  GitHub's checks run on that pull request.
+  After a review there, the item comes back with the rework:
+  the same command adds it to the pull request as one more commit.
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-To take a new release, run `pipx upgrade epicycle`, then `epc update` in the workspace's folder;
-then ask an agent to update the repos.
-`epc` refuses to run a release newer than itself.
-A new workspace takes the release of `epc`; each workspace keeps the release it pins.
+To take a new release, run `pipx install --force epicycle`,
+then `epc sync` in each workspace.
+Where a repo should have the release's new blocks,
+ask an agent to run `epc install` there, through a pull request.
+A repo's `epicycle.json` may name a `minimum_version`:
+an older `epc` refuses to work in the repo and names the upgrade.
 `epc repo add <url>` adds a repo, with `--fork` your fork of it.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 To bring in the branches of another clone of a repo, run in `main/<repo>` for each branch,

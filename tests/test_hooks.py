@@ -37,8 +37,7 @@ atexit.register(shutil.rmtree, CACHE, True)
 ENV = {
     k: v
     for k, v in os.environ.items()
-    if k == "EPICYCLE_INDEX"
-    or not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
+    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
     and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
 }
 ENV.update(
@@ -63,19 +62,13 @@ CHECK = (
 # Runs the installed epc, whose own kit is this checkout.
 EPC = f"""#!/bin/sh
 PYTHONPATH="{ROOT / "lib"}" exec "{sys.executable}" -B -P -c \\
-    'import sys; from epicycle.launcher import main; sys.exit(main())' "$@"
-"""
-# A release's bin/epc, which logs its version and arguments and passes.
-RELEASE = """#!/bin/sh
-echo "{version} $*" >>"$KIT_TEST_LOG"
+    'import sys; from epicycle import launch; sys.exit(launch())' "$@"
 """
 
 
 def config(**changes: object) -> dict[str, object]:
     """A change to None leaves its field out."""
-    data = {"version": "", "check": {"commit": CHECK}}
-    for key, value in changes.items():
-        data[key] = value
+    data = {"check": {"commit": CHECK}, **changes}
     return {k: v for k, v in data.items() if v is not None}
 
 
@@ -481,7 +474,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self) -> None:
         self.assertIn(
-            "unknown field 'gates'; epicycle.json holds version, check, checkout",
+            "unknown field 'gates'; epicycle.json holds minimum_version, check, checkout",
             self.refusal(gates="true"),
         )
         kit_config.Config(config(checkout={"setup": "true"}))
@@ -569,30 +562,19 @@ class HookTest(unittest.TestCase):
                 self.assertNotEqual(pushed.returncode, 0)
                 self.assertIn(DEFAULT_MAIN, pushed.stderr)
 
-    def test_two_checkouts_of_a_clone_each_run_the_hooks_of_the_release_they_pin(self) -> None:
-        primary, linked = app(self.dir, config(version="v1.0.0")), self.dir / "ws/feat/x/app"
-        for version in ("v1.0.0", "v2.0.0"):
-            epc = self.dir / "ws" / ".epicycle" / version / "bin" / "epc"
-            epc.parent.mkdir(parents=True)
-            epc.write_text(RELEASE.format(version=version))
-            epc.chmod(0o755)
-        self.remote(primary)
-        git("worktree", "add", "-q", "-b", "feat/x", linked, cwd=primary)
-        (linked / "epicycle.json").write_text(json.dumps(config(version="v2.0.0")))
-        log = self.dir / "log"
-        env = dict(ENV, KIT_TEST_LOG=str(log))
-        for checkout, version in ((primary, "v1.0.0"), (linked, "v2.0.0")):
-            with self.subTest(version):
-                self.commit(checkout, env=env)
-                git("push", "-q", "origin", "HEAD", cwd=checkout, env=env)
-                self.assertEqual(
-                    log.read_text().splitlines(),
-                    [
-                        f"{version} hook pre-commit",
-                        f"{version} hook pre-push origin {self.dir / 'remote.git'}",
-                    ],
-                )
-                log.unlink()
+    def test_a_commit_is_refused_naming_an_unknown_field_with_the_upgrade_and_a_minimum_versions_form(
+        self,
+    ) -> None:
+        checkout = app(self.dir, config())
+        for field, value, named in (
+            ("gates", "true", ("'gates'", "`pipx install --force epicycle`")),
+            ("minimum_version", "0.3.0", ("'0.3.0'", "vMAJOR.MINOR.PATCH")),
+        ):
+            with self.subTest(field):
+                (checkout / "epicycle.json").write_text(json.dumps(config(**{field: value})))
+                refused = self.commit(checkout, ok=False).stderr
+                for text in (field, *named):
+                    self.assertIn(text, refused)
 
     def test_epc_hook_passes_a_name_that_the_kit_lacks(self) -> None:
         checkout = app(self.dir, config())
@@ -688,6 +670,15 @@ class HookTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn(DEFAULT_MAIN, refused.stderr)
         git("push", "-q", "origin", "main:feat/x", cwd=checkout)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any file")
+    def test_a_hook_that_cannot_read_a_file_refuses_in_one_line_with_its_path(self) -> None:
+        checkout = app(self.dir, {"check": "true"})
+        (checkout / "epicycle.json").chmod(0)
+        refused = git(*COMMIT, cwd=checkout, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        path = checkout / "epicycle.json"
+        self.assertEqual(refused.stderr, f"epc hook: Permission denied: {path}\n")
 
     def test_a_clone_outside_a_workspace_commits_once_the_commands_named_have_run(self) -> None:
         checkout = app(self.dir, config()).rename(self.dir / "moved")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import builtins
+import contextlib
 import json
 import os
 import re
@@ -15,21 +16,21 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
+from collections.abc import Generator
 from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
 from test_clone import SETUP
-from test_clone import release_kit
 from test_clone import snapshot
 from test_epicycle import ENV
+from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import contents
 from test_epicycle import copy_tree
 from test_epicycle import epc_branch
 from test_epicycle import git
 from test_epicycle import git_reporting
-from test_epicycle import release_epc
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -46,6 +47,7 @@ from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
 
 from epicycle import agent  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import feature  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
@@ -63,21 +65,17 @@ STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
-# setUpModule's folder, the index page that has the fixture kit's releases, and release_epc's epc.
+# setUpModule's folder.
 TMP: Path
-INDEX: Path
-EPC: Path
 # For each set of repo names built: the folder each workspace of those repos copies,
 # and the files under that folder that name the folder.
 TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC, TEMPLATES
+    global TMP, TEMPLATES
     TEMPLATES = {}
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
-    INDEX = release_kit(TMP)
-    EPC = release_epc(TMP / "kit")
 
 
 def tearDownModule() -> None:
@@ -87,6 +85,7 @@ def tearDownModule() -> None:
 def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
     """TEMPLATES' entry for names, built at the first call:
     a test folder holding the sources, the remotes, the workspace, the cache and the setup log.
+    copy_tree leaves its bytecode out.
     """
     if names not in TEMPLATES:
         builder = WorktreeTestCase()
@@ -96,7 +95,7 @@ def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
         naming = [
             item.relative_to(builder.dir)
             for item, content in contents(builder.dir)
-            if path in content
+            if path in content and item.suffix != ".pyc"
         ]
         TEMPLATES[names] = builder.dir, naming
     return TEMPLATES[names]
@@ -114,7 +113,6 @@ class WorktreeTestCase(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
             KIT_TEST_LOG=str(self.log),
         )
         self.set_up_env = dict(self.env)
@@ -137,7 +135,6 @@ class WorktreeTestCase(unittest.TestCase):
             (source / "epicycle.json").write_text(
                 json.dumps(
                     {
-                        "version": "v0.10.0",
                         "check": "true",
                         "checkout": checkout,
                     }
@@ -579,7 +576,7 @@ while [ "$p" -gt 1 ]; do
     p=$(ps -o ppid= -p "$p" | tr -d ' '); ran=$(ps -o command= -p "$p")
   fi
   all="$p $all"
-  case "$ran" in *"bin/epc "*) kill -9 $all; break;; esac
+  case "$ran" in *"bin/epc lock "*) ;; *"bin/epc "*) kill -9 $all; break;; esac
 done; exit 1"""
         stopped = self.stop(command, ws, then=(first or ":") + kill, at=at)
         assert stopped is not None
@@ -780,7 +777,7 @@ class FeatureStartTest(WorktreeTestCase):
         run("git", "clone", "-q", "--bare", self.dir / "app.git", self.dir / "up.git", cwd=self.dir)
         tip = self.push_commit("up")
         data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["app"]["remotes"]["upstream"] = str(self.dir / "up.git")
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
         (ws / "epicycle.json").write_text(json.dumps(data))
         git("remote", "add", "upstream", str(self.dir / "up.git"), cwd=primary)
         out = self.epc("feature", "start", "feat/x", cwd=ws).stdout
@@ -791,29 +788,19 @@ class FeatureStartTest(WorktreeTestCase):
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", feature), "main")
         self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", feature), tip)
 
-    def test_epc_feature_start_after_upstream_renames_its_default_branch_names_git_remote_set_head_upstream_auto(
-        self,
-    ) -> None:
+    def test_epc_feature_start_follows_upstreams_renamed_default_branch(self) -> None:
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         upstream = self.dir / "up.git"
         run("git", "clone", "-q", "--bare", self.dir / "app.git", upstream, cwd=self.dir)
         data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["app"]["remotes"]["upstream"] = str(upstream)
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
         (ws / "epicycle.json").write_text(json.dumps(data))
         git("remote", "add", "upstream", str(upstream), cwd=primary)
         git("fetch", "-q", "upstream", cwd=primary)
         git("remote", "set-head", "upstream", "main", cwd=primary)
         git("branch", "-m", "main", "trunk", cwd=upstream)
         git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=upstream)
-        result = self.epc("feature", "start", "feat/x", cwd=ws, check=False)
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn(
-            f"the upstream of app holds no branch main, the default branch its HEAD names; run "
-            f"`git -C {primary} remote set-head upstream --auto`",
-            result.stderr,
-        )
-        git("remote", "set-head", "upstream", "--auto", cwd=primary)
         out = self.epc("feature", "start", "feat/x", cwd=ws).stdout
         self.assertIn(
             f"epc: added {ws / 'feat/x' / 'app'} on the new branch feat/x from upstream/trunk", out
@@ -998,7 +985,8 @@ class FeatureStartTest(WorktreeTestCase):
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         host.repo("up/app")
         tip = self.push_commit("app", "feat/x")
-        host.pull("up/app", 9, "alice", head="feat/x", head_repo="example/app", sha=tip)
+        sent = "send/feat/x"
+        host.pull("up/app", 9, "alice", head=sent, head_repo="example/app", sha=tip)
         stderr = self.refused("feat/x", cwd=self.ws)
         self.assertIn("up/app#9", stderr)
         self.assertNotIn("https://", stderr)
@@ -3193,6 +3181,49 @@ class WorktreeListTest(WorktreeTestCase):
                 self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
             )
 
+    def test_epc_worktree_list_counts_a_feature_against_upstream_and_shows_its_open_pr_there(
+        self,
+    ) -> None:
+        host, env = self.hosted("feat/y")
+        ws, fork = self.ws, "example/app"
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = "https://github.com/up/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        host.repo("up/app")
+        host.feature(fork, 1, "feat/x")
+        host.feature(fork, 2, "feat/y")
+        host.pull("up/app", 7, "alice", head="send/feat/x", head_repo=fork, draft=True)
+        host.pull("up/app", 8, "bob", head="send/feat/y", head_repo="bob/app")
+        primary = ws / "main" / "app"
+        git("remote", "add", "-f", "-m", "main", "upstream", str(primary), cwd=primary)
+        bare = "no task finished, 0 ahead of upstream/main"
+        out = self.list(env=env)
+        self.assertEqual(self.row(out, "feat/x/app"), f"{bare}, PR up/app#7 draft into main")
+        self.assertEqual(self.row(out, "feat/y/app"), bare)
+        host.deny("/repos/up/app/pulls", 403)
+        self.assertEqual(self.row(self.list(env=env), "feat/x/app"), bare)
+
+    def test_epc_worktree_list_looks_up_the_prs_of_all_features_with_one_token(self) -> None:
+        host, env = self.hosted("feat/y", "feat/z", "feat/w")
+        host.app(installed=["example/app"])
+        prs = dict(enumerate(("feat/x", "feat/y", "feat/z", "feat/w"), 7))
+        for number, branch in prs.items():
+            host.pull("example/app", number, "alice", head=branch)
+        cache = self.dir / "cache" / "agent"
+        # The command opens two sessions: for the other orchestrators' issues, and for the PRs.
+        for written, count in ((True, 1), (False, 2)):
+            with self.subTest(written=written):
+                if not written:
+                    shutil.rmtree(cache)
+                    cache.write_text("a file where the cache folder goes\n")
+                host.minted.clear()
+                host.requests.clear()
+                out = self.list(env={**env, **host.app_env()})
+                for number, branch in prs.items():
+                    self.assertIn(f"PR #{number} ready", self.row(out, f"{branch}/app"))
+                self.assertEqual(len(host.minted), count)
+                self.assertEqual(host.requests.count("/repos/example/app/installation"), count)
+
     def test_epc_worktree_list_reads_each_author_once_across_features(self) -> None:
         host, env = self.hosted("feat/y", "feat/z")
         bare = "no task finished, 0 ahead of main"
@@ -3700,10 +3731,10 @@ class AgentCommitTest(HostCase):
         return run.stdout.strip() or None
 
     def git_log(self) -> tuple[str, Path]:
-        """Returns (its PATH, the file)."""
+        """Returns (its PATH, the file of its arguments and its variables with an app's token)."""
         folder, log = Path(tempfile.mkdtemp(dir=self.ws)), self.ws / "git-arguments.log"
         (folder / "git").write_text(
-            f'#!/bin/sh\nfor arg in "$@"; do printf \'%s\\n\' "$arg"; done >>"{log}"\n'
+            f'#!/bin/sh\n{{ for arg in "$@"; do printf \'%s\\n\' "$arg"; done; env | grep ghs_; }} >>"{log}"\n'
             f'exec {shutil.which("git")} "$@"\n'
         )
         (folder / "git").chmod(0o755)
@@ -3820,7 +3851,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.requests[-1], pulls)
 
     def checked(self, step: str) -> Path:
-        cache = agent_cache({**HOST_ENV, **self.host.env()}) / "1.owner.repo.json"
+        name = agent.cache_file(agent.App(1, Path()), [REPO]).name
+        cache = agent_cache({**HOST_ENV, **self.host.env()}) / name
         held = self.ws / ".scratch" / "held.json"
         check = self.script(
             "check", step.format(cache=shlex.quote(str(cache)), held=shlex.quote(str(held)))
@@ -3912,7 +3944,7 @@ class AgentCommitTest(HostCase):
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn(str(self.ws / "epicycle.json"), run.stderr)
+        self.assertIn("epicycle.json is not valid JSON", run.stderr)
         self.assertIn(
             "run `epc task finish repo#18.1 feat/x -m <message>` again\n",
             run.stderr,
@@ -4009,6 +4041,53 @@ class AgentCommitTest(HostCase):
         self,
     ) -> None:
         self.pushed_past(f'[url "http://127.0.0.1:9/o/r.git"]\n\tinsteadOf = {self.pushes_to}\n')
+
+    def test_epcs_push_carries_the_apps_token_past_a_users_credential_settings(
+        self,
+    ) -> None:
+        settings = 'username = another\n\tuseHttpPath = true\n\thelper = "!echo password=other;"\n'
+        self.pushed_past(
+            "[credential]\n\tusername = other\n\tuseHttpPath = true\n"
+            f'[credential "{self.pushes_to}"]\n\t{settings}'
+        )
+
+    def scratch_folder(self) -> Path:
+        """A new TMPDIR whose path holds a space."""
+        folder = self.ws / ".scratch" / "temporary files"
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_epcs_push_removes_its_tokens_file_whether_origin_refused_or_took_it(self) -> None:
+        self.app()
+        self.task()
+        scratch = self.scratch_folder()
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("pre-receive", self.finish(ok=False, env={"TMPDIR": str(scratch)}).stderr)
+        self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
+        hook.unlink()
+        self.finish(env={"TMPDIR": str(scratch)})
+        self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
+        self,
+    ) -> None:
+        self.app()
+        self.task()
+        scratch, held = self.scratch_folder(), self.ws / ".scratch" / "held.log"
+        folder = self.script(
+            "git",
+            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\nkill -TERM "$PPID"\n'
+            'for _ in 1 2 3 4 5 6 7 8 9 10; do\nsleep 0.3\nls "$TMPDIR" | grep -q epicycle-push || break\n'
+            f'done\nls "$TMPDIR" >"{held}.after"\nexit 1\n;;\nesac\nexec {shutil.which("git")} "$@"\n',
+        ).parent
+        path = f"{folder}{os.pathsep}{HOST_ENV['PATH']}"
+        run = self.finish(ok=False, env={"PATH": path, "TMPDIR": str(scratch)})
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("epicycle-push.", held.read_text())
+        self.assertNotIn("epicycle-push.", Path(f"{held}.after").read_text())
 
     def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(
         self,
@@ -4468,6 +4547,62 @@ class TaskNameTest(unittest.TestCase):
         ):
             with self.subTest(typed=typed), self.assertRaisesRegex(Failure, said):
                 worktree.task_named(self.workspace, typed, self.ws)
+
+
+class PushTokenTest(unittest.TestCase):
+    URL = "http://h.invalid:81/o/r.git"
+    TOKEN = "ghs_made/up%2B+@:"
+
+    @contextlib.contextmanager
+    def pushing(self) -> Generator[tuple[Path, dict[str, str]]]:
+        """(the token's file, git's environment) during a push."""
+        token = environment.Secret(self.TOKEN, "a test")
+        with (
+            tempfile.TemporaryDirectory(prefix="a folder.") as folder,
+            mock.patch.dict(os.environ, HOST_ENV, clear=True),
+            mock.patch.object(tempfile, "tempdir", folder),
+            feature.Writer(url=self.URL, token=lambda: token).push_env(folder) as added,
+        ):
+            (path,) = Path(folder).glob("epicycle-push.*/*")
+            yield path, {**HOST_ENV, **added}
+
+    def test_a_pushs_git_reads_the_token_from_a_private_file(self) -> None:
+        with self.pushing() as (path, env):
+            modes = [found.stat().st_mode & 0o777 for found in (path, path.parent)]
+            self.assertEqual(modes, [0o600, 0o700])
+            self.assertNotIn(self.TOKEN, " ".join(env.values()))
+            said = subprocess.run(
+                ["git", "credential", "fill"],
+                input="protocol=http\nhost=h.invalid:81\n\n",
+                capture_output=True,
+                text=True,
+                cwd=path.parent,
+                env=env,
+            ).stdout.splitlines()
+        self.assertIn("username=x-access-token", said)
+        self.assertIn(f"password={self.TOKEN}", said)
+
+    def test_the_tokens_file_goes_before_the_handler_of_a_signal_that_stops_the_push_runs(
+        self,
+    ) -> None:
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signum=signum):
+                held = []
+
+                def handler(number: int, frame: object) -> None:
+                    held.append((number, path.parent.exists()))
+
+                self.addCleanup(signal.signal, signum, signal.signal(signum, handler))
+                with self.pushing() as (path, _):
+                    signal.raise_signal(signum)
+                    self.assertEqual(held, [(signum, False)])
+                self.assertIs(signal.getsignal(signum), handler)
+
+    def test_a_signal_ignored_before_the_push_leaves_the_tokens_file(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        with self.pushing() as (path, _):
+            signal.raise_signal(signal.SIGHUP)
+            self.assertTrue(path.exists())
 
 
 class PushRuleTest(unittest.TestCase):

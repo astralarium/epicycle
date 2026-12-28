@@ -11,13 +11,12 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
-from test_clone import STUB
 from test_clone import snapshot
 from test_epicycle import ENV
 from test_epicycle import FIXTURES
@@ -25,58 +24,33 @@ from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import release_epc
 from test_epicycle import run
-from test_epicycle import serve
-from test_epicycle import update_worktree
-from test_tracking import overtaken
+from test_epicycle import tree
+from test_epicycle import write_harness
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
-from epicycle import install  # noqa: E402
-from epicycle import launcher  # noqa: E402
 from epicycle import layout  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
 
-LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 
 
 TMP: Path
-INDEX: Path
 EPC: Path
 
 
 def setUpModule() -> None:
-    global TMP, INDEX, EPC
+    global TMP, EPC
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
-    kit = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
-    shutil.copytree(FIXTURES / "kit", kit, dirs_exist_ok=True, symlinks=True)
-    (kit / "bin").mkdir()
-    shutil.copy2(ROOT / "bin" / "epc", kit / "bin" / "epc")
-    shutil.copytree(
-        ROOT / "lib" / "epicycle",
-        kit / "lib" / "epicycle",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    for block in ("core.md", "workspace.md"):
-        shutil.copy2(ROOT / "blocks" / block, kit / "blocks" / block)
-    (kit / "lib" / "release").write_text("v0.9.0\n")
-    for version in ("v0.9.0", "v0.10.0"):
-        if version == "v0.10.0":
-            git("rm", "-rq", "skills/skill-three", cwd=kit)
-            (kit / "lib" / "release").write_text("v0.10.0\n")
-        git("add", "-A", cwd=kit)
-        git("commit", "-qm", f"feat: kit {version}", cwd=kit)
-        git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
-    INDEX = serve(kit, TMP)
-    EPC = release_epc(kit)
+    EPC = release_epc(TMP, "v0.9.0")
+    shutil.copy2(ROOT / "blocks" / "core.md", EPC.parent.parent / "blocks")
 
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-CORE_IMPORT = "@.epicycle/v0.9.0/blocks/core.md"
+CORE_IMPORT = "@.epicycle/kit/blocks/core.md"
 HOLDS_CORE = (
     "# app\n\n<!-- epicycle:core -->\n"
     + (ROOT / "blocks" / "core.md").read_text(encoding="utf-8")
@@ -93,8 +67,11 @@ class HarnessTest(unittest.TestCase):
         self.env = dict(
             ENV,
             EPICYCLE_CACHE=str(self.dir / "cache"),
-            EPICYCLE_INDEX=INDEX.as_uri(),
         )
+        # A harness made in this process is the release's too.
+        kit = mock.patch.object(harness, "KIT", EPC.parent.parent)
+        kit.start()
+        self.addCleanup(kit.stop)
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
@@ -107,7 +84,7 @@ class HarnessTest(unittest.TestCase):
         """files map path -> text, None leaving the path out."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        config = config or {"version": "v0.9.0", "check": "true"}
+        config = config or {"check": "true"}
         files = dict(
             {"epicycle.json": json.dumps(config), "AGENTS.md": f"# {name}\n"}, **(files or {})
         )
@@ -238,66 +215,56 @@ class HarnessTest(unittest.TestCase):
             "",
         )
 
-    def assert_warned_once(self, result: subprocess.CompletedProcess[str], error: str) -> None:
-        self.assertEqual(result.returncode, 0, result.stderr)
-        (line,) = result.stderr.splitlines()
-        self.assertRegex(
-            line, rf"^epc guard: .*{error}.*; the guard passes until the error is fixed$"
-        )
-
-    def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspace_pins_a_version_whose_folder_is_missing(
+    def test_the_guards_rules_hold_where_the_workspaces_config_cannot_be_read_or_names_no_kit(
         self,
     ) -> None:
         ws = self.workspace()
         config = json.loads((ws / "epicycle.json").read_text())
-        config["version"] = "v9.9.9"
-        (ws / "epicycle.json").write_text(json.dumps(config))
-        self.assert_warned_once(self.launched_guard(ws, "git stash"), "v9.9.9 is missing")
+        for text, warns in (
+            ("{", True),
+            ("", True),
+            (json.dumps(dict(config, version="v9.9.9")), False),
+            (json.dumps(dict(config, version="main")), False),
+        ):
+            with self.subTest(text if warns else json.loads(text)["version"]):
+                (ws / "epicycle.json").unlink()
+                if text:
+                    (ws / "epicycle.json").write_text(text)
+                else:
+                    (ws / "epicycle.json").symlink_to("absent.json")
+                for command in ("git stash", "git commit -m x", "git switch -c y"):
+                    blocked = self.launched_guard(ws, command)
+                    self.assertEqual(blocked.returncode, 2, blocked.stderr)
+                passed = self.launched_guard(ws, "git status")
+                self.assertEqual(passed.returncode, 0, passed.stderr)
+                self.assertEqual(str(ws / "epicycle.json") in passed.stderr, warns)
+                self.assertEqual(len(passed.stderr.splitlines()), int(warns))
 
-    def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspace_pins_main_and_no_primary_checkout_holds_the_kit(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        config = json.loads((ws / "epicycle.json").read_text())
-        config["version"] = "main"
-        (ws / "epicycle.json").write_text(json.dumps(config))
-        self.assert_warned_once(
-            self.launched_guard(ws, "git stash"), "no primary checkout holds bin/epc"
-        )
-
-    def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspaces_epicycle_json_is_not_valid_json(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        (ws / "epicycle.json").write_text("{")
-        self.assert_warned_once(self.launched_guard(ws, "git stash"), "is not valid JSON")
-
-    def test_epc_guard_passes_a_command_whose_cd_target_lies_in_another_workspace_with_an_invalid_epicycle_json_warning_once(
+    def test_the_guard_judges_a_target_in_another_workspace_whose_config_cannot_be_read(
         self,
     ) -> None:
         ws = self.workspace()
         other = self.outside / "other"
         (other / "main" / "app").mkdir(parents=True)
         (other / "epicycle.json").write_text("{")
-        target = other / "main" / "app"
-        command = (
-            f"cd {target} && git stash && cd {other} && git rebase main && cd {target} && git stash"
-        )
-        self.assert_warned_once(self.launched_guard(ws, command), "is not valid JSON")
-        self.assertEqual(self.launched_guard(ws, "git stash").returncode, 2)
+        command = f"cd {other} && {{}} && cd {other / 'main' / 'app'} && {{}}"
+        passed = self.launched_guard(ws, command.replace("{}", "git status"))
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertEqual(len(passed.stderr.splitlines()), 1)
+        blocked = self.launched_guard(ws, command.format("git status", "git stash"))
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
 
     def test_epc_guard_blocks_a_command_when_its_kits_guard_module_raises_at_import(self) -> None:
         ws = self.workspace()
-        folder = ws / ".epicycle" / "v0.9.0"
-        (folder / "lib" / "epicycle" / "guard.py").write_text(
-            'raise RuntimeError("a broken guard")\n'
-        )
+        kit = release_epc(self.dir).parent.parent
+        (kit / "lib" / "epicycle" / "guard.py").write_text('raise RuntimeError("a broken guard")\n')
+        code = LAUNCHER.replace(str(ROOT / "lib"), str(kit / "lib"))
         result = self.piped(
-            [sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", ws, "--", "git status"], ws, ""
+            [sys.executable, "-B", "-c", code, "guard", "--cwd", ws, "--", "git status"], ws, ""
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("RuntimeError: a broken guard", result.stderr)
-        self.assertIn("the guard exited 1 and fails closed", result.stderr)
+        self.assertIn("fails closed", result.stderr)
 
     def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
         ws = self.workspace(files={**OWN_SKILL, **OWN_AGENT})
@@ -308,7 +275,7 @@ class HarnessTest(unittest.TestCase):
                     own + ["skill-one", "skill-three", "skill-two"],
                 )
                 self.assertEqual(
-                    self.link(ws / rel / "skill-one"), "../../.epicycle/v0.9.0/skills/skill-one"
+                    self.link(ws / rel / "skill-one"), "../../.epicycle/kit/skills/skill-one"
                 )
         with self.subTest("the repo's own skill"):
             self.assertEqual(
@@ -321,7 +288,7 @@ class HarnessTest(unittest.TestCase):
         with self.subTest("the kit's Claude agents"):
             self.assertEqual(
                 self.link(ws / ".claude/agents/agent-one.md"),
-                "../../.epicycle/v0.9.0/agents/agent-one.md",
+                "../../.epicycle/kit/agents/agent-one.md",
             )
         folder = ws / ".codex/agents"
         with self.subTest("the Codex agents' names"):
@@ -331,17 +298,238 @@ class HarnessTest(unittest.TestCase):
             )
         for name in ("agent-one", "agent-two"):
             with self.subTest(f"the Codex agent {name}"):
-                kit = ws / ".epicycle/v0.9.0/agents" / f"{name}.md"
+                kit = ws / ".epicycle/kit/agents" / f"{name}.md"
                 self.assertEqual(
                     (folder / f"{name}.toml").read_text(),
                     harness.codex_agent(
-                        f"agents/{name}.md", kit.read_text(), f".epicycle/v0.9.0/agents/{name}.md"
+                        f"agents/{name}.md", kit.read_text(), f".epicycle/kit/agents/{name}.md"
                     ),
                 )
         with self.subTest("the repo's own Codex agent"):
             self.assertEqual(
                 self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml"
             )
+
+    def test_epc_sync_fills_the_kits_copy_leads_every_link_there_and_writes_nothing_again(
+        self,
+    ) -> None:
+        ws = self.workspace()
+        copy = ws / ".epicycle/kit"
+        shutil.rmtree(copy)
+        self.epc("sync", cwd=ws)
+        kit = tree(EPC.parent.parent)
+        wanted = {
+            path: held
+            for path, held in kit.items()
+            if path.startswith(("skills/", "agents/", "lib/")) or path == "blocks/core.md"
+        }
+        wanted["release"] = (False, False, b"v0.9.0\n")
+        self.assertEqual(tree(copy), wanted)
+        self.assertEqual(
+            {path.stem for path in (copy / "lib/epicycle").glob("*.py")},
+            {path.name.split(".")[0] for path in (copy / "lib/epicycle/__pycache__").iterdir()},
+        )
+        for rel in harness.LINKS:
+            for entry in (ws / rel).iterdir():
+                with self.subTest(entry=f"{rel}/{entry.name}"):
+                    self.assertTrue(self.link(entry).startswith("../../.epicycle/kit/"))
+        before = snapshot(ws / ".epicycle")
+        self.assertNotIn("wrote the harness", self.epc("sync", cwd=ws).stdout)
+        self.assertEqual(snapshot(ws / ".epicycle"), before)
+
+    def test_the_harness_removes_a_link_to_an_entry_its_copy_lacks_and_keeps_a_link_elsewhere(
+        self,
+    ) -> None:
+        ws = self.workspace()
+        skills = ws / ".claude/skills"
+        (skills / "gone").symlink_to("../../.epicycle/kit/skills/gone")
+        (skills / "mine").symlink_to("../../.epicycle/mine/skills/mine")
+        self.write(ws)
+        self.assertFalse((skills / "gone").is_symlink())
+        self.assertTrue((skills / "mine").is_symlink())
+
+    def write(self, ws: Path) -> str:
+        """Writes the harness of ws; returns the output."""
+        return write_harness(ws, EPC, self.env)
+
+    def written(self, ws: Path, dry: bool = False) -> harness.Harness:
+        """The harness of ws, written in this process."""
+        workspace = config.load_workspace(ws)
+        with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
+            return harness.Harness(workspace, harness.kit_tree(workspace), dry=dry).write()
+
+    def test_the_kits_copy_needs_the_kits_executable_bits_and_may_have_others(self) -> None:
+        ws = self.workspace()
+        copy, rel = ws / ".epicycle/kit", "skills/skill-one/SKILL.md"
+        for path in copy.rglob("*"):
+            if path.is_file():
+                path.chmod(0o755)
+        before = snapshot(copy)
+        self.assertEqual(self.written(ws, dry=True).stale, [])
+        self.assertEqual(self.written(ws).changed, [])
+        self.assertEqual(snapshot(copy), before)
+        source = EPC.parent.parent / rel
+        self.addCleanup(source.chmod, source.stat().st_mode)
+        source.chmod(0o755)
+        (copy / rel).chmod(0o644)
+        (line,) = self.written(ws, dry=True).stale
+        self.assertIn(rel, line)
+        self.written(ws)
+        self.assertTrue(os.access(copy / rel, os.X_OK))
+        self.assertEqual(self.written(ws, dry=True).stale, [])
+
+    def test_a_kits_copy_that_another_sync_puts_in_place_meanwhile_stays(self) -> None:
+        ws = self.workspace()
+        copy, theirs = ws / ".epicycle/kit", self.dir / "theirs"
+        shutil.copytree(copy, theirs)
+        before = snapshot(theirs)
+        (copy / "release").write_text("v0.1.0\n")
+        link = ws / ".claude/skills/skill-one"
+        link.unlink()
+        rename = os.rename
+
+        def renamed(source: Path, target: Path) -> None:
+            rename(source, target)
+            if source == copy:
+                rename(theirs, copy)
+
+        with mock.patch.object(os, "rename", renamed):
+            self.written(ws)
+        self.assertEqual(snapshot(copy), before)
+        self.link(link)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_an_unreadable_file_of_the_kits_copy_is_one_line_and_is_replaced(self) -> None:
+        ws = self.workspace()
+        copy, rel = ws / ".epicycle/kit", "skills/skill-one/SKILL.md"
+        before = tree(copy)
+        (copy / rel).chmod(0)
+        (line,) = self.written(ws, dry=True).stale
+        self.assertIn(rel, line)
+        self.written(ws)
+        self.assertEqual(tree(copy), before)
+
+    def test_each_change_of_the_kits_copy_is_one_line_and_is_undone(self) -> None:
+        ws = self.workspace()
+        copy = ws / ".epicycle/kit"
+        skill, own = copy / "skills/skill-one/SKILL.md", self.dir / "own"
+        own.mkdir()
+        (own / "own.md").write_text("# Own\n")
+        before = tree(copy)
+
+        def linked(path: Path) -> None:
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+            path.symlink_to(own if path.suffix != ".md" else own / "own.md")
+
+        def filed() -> None:
+            shutil.rmtree(copy)
+            copy.write_text("")
+
+        cases: dict[str, tuple[str, Callable[[], object]]] = {
+            "an edited file": ("skills/skill-one/SKILL.md", lambda: skill.write_text("# Edited\n")),
+            "a missing file": ("skills/skill-one/SKILL.md", skill.unlink),
+            "a file the kit lacks": (
+                "lib/epicycle/gone.py",
+                lambda: (copy / "lib/epicycle/gone.py").write_text(""),
+            ),
+            "an empty folder": ("skills/gone", (copy / "skills/gone").mkdir),
+            "another release": ("release", lambda: (copy / "release").write_text("v0.1.0\n")),
+            "a linked file": ("skills/skill-one/SKILL.md", lambda: linked(skill)),
+            "a linked folder": ("lib", lambda: linked(copy / "lib")),
+            "a linked copy": (".epicycle/kit", lambda: linked(copy)),
+            "a file in its place": (".epicycle/kit", filed),
+            "no copy": (".epicycle/kit", lambda: shutil.rmtree(copy)),
+        }
+        for name, (named, change) in cases.items():
+            with self.subTest(name):
+                change()
+                (line,) = self.written(ws, dry=True).stale
+                self.assertTrue(line.startswith(".epicycle/kit "), line)
+                self.assertIn(named, line)
+                self.written(ws)
+                self.assertFalse(copy.is_symlink())
+                self.assertEqual(tree(copy), before)
+                self.assertEqual(self.written(ws, dry=True).stale, [])
+        self.assertEqual(tree(own), {"own.md": (False, False, b"# Own\n")})
+        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["kit"])
+
+    def test_epc_doctor_names_a_changed_copy_in_one_line_and_epc_sync_restores_it(self) -> None:
+        ws = self.workspace()
+        copy = ws / ".epicycle/kit"
+        before = tree(copy)
+        (copy / "skills/skill-one/SKILL.md").write_text("# Edited\n")
+        (copy / "agents/gone.md").write_text("# Gone\n")
+        doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        self.assertEqual(doctor.returncode, 1)
+        (line,) = [
+            line for line in (doctor.stdout + doctor.stderr).splitlines() if ".epicycle/kit" in line
+        ]
+        self.assertIn("agents/gone.md", line)
+        self.assertIn("skills/skill-one/SKILL.md", line)
+        self.epc("sync", cwd=ws)
+        self.assertEqual(tree(copy), before)
+
+    def test_epc_sync_writes_the_kits_copy_through_a_linked_epicycle_folder(self) -> None:
+        ws = self.workspace()
+        (ws / ".epicycle").rename(self.dir / "elsewhere")
+        (ws / ".epicycle").symlink_to(self.dir / "elsewhere")
+        shutil.rmtree(self.dir / "elsewhere/kit")
+        self.epc("sync", cwd=ws)
+        self.assertTrue((ws / ".epicycle").is_symlink())
+        self.link(ws / ".claude/skills/skill-one")
+        self.assertTrue((self.dir / "elsewhere/kit/release").is_file())
+
+    def shim(self, ws: Path) -> subprocess.CompletedProcess[str]:
+        """Runs the gh shim of ws ahead of a gh that prints its arguments and exits 7,
+        with another package epicycle on Python's path."""
+        tools, other = self.dir / "tools", self.dir / "other"
+        tools.mkdir(exist_ok=True)
+        (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
+        (tools / "gh").chmod(0o755)
+        (other / "epicycle").mkdir(parents=True, exist_ok=True)
+        (other / "epicycle/__init__.py").write_text("def python_refusal(): return None\n")
+        (other / "epicycle/agent.py").write_text("def gh(args, shim): print('other')\n")
+        path = f"{tools}{os.pathsep}{self.env['PATH']}"
+        env = dict(self.env, PATH=path, PYTHONPATH=str(other))
+        args = (ws / harness.GH_SHIM, "pr", "list", "--search", "two words")
+        return run(*args, cwd=ws, env=env, check=False)
+
+    def assert_no_gh(self, ws: Path) -> None:
+        result = self.shim(ws)
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        (line,) = result.stderr.splitlines()
+        self.assertTrue(line.startswith("epc: "), line)
+        self.assertIn("run `epc sync`", line)
+
+    def test_the_gh_shim_runs_from_the_kits_copy_and_without_its_code_runs_no_gh(self) -> None:
+        ws = self.workspace()
+        copy = ws / ".epicycle/kit"
+
+        def assert_passed() -> None:
+            result = self.shim(ws)
+            self.assertEqual(
+                (result.returncode, result.stdout), (7, "pr\nlist\n--search\ntwo words\n")
+            )
+
+        assert_passed()
+        with self.subTest("a sync cut short leaves the former copy whole"):
+            (copy / "release").write_text("v0.1.0\n")
+            before = tree(copy)
+            workspace = config.load_workspace(ws)
+            with (
+                mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
+                mock.patch.object(harness, "compile_library", side_effect=KeyboardInterrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                harness.Harness(workspace, harness.kit_tree(workspace)).write()
+            self.assertEqual(tree(copy), before)
+            assert_passed()
+        (copy / "lib/epicycle/__init__.py").unlink()
+        self.assert_no_gh(ws)
+        shutil.rmtree(copy)
+        self.assert_no_gh(ws)
+        self.epc("sync", cwd=ws)
+        assert_passed()
 
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"
@@ -360,33 +548,25 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertIn("skill-one", os.listdir(folder / ".claude/skills"))
 
-    def test_epc_update_at_the_workspace_root_moves_the_workspaces_pin_repoints_the_links_and_leaves_each_repos_pin(
+    def test_epc_sync_of_a_newer_epc_replaces_the_kits_copy_updates_the_links_and_leaves_each_repos_config(
         self,
     ) -> None:
         ws = self.workspace(files=OWN_SKILL)
         repo_config = (ws / "main" / "app" / "epicycle.json").read_bytes()
-        out = self.epc("update", cwd=ws).stdout
-        self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
-        self.assertRegex(out, r"since v0\.9\.0;.*\nv0\.10\.0:\n  Release v0\.10\.0\n\Z")
-        config = json.loads((ws / "epicycle.json").read_text())
-        self.assertEqual(config["version"], "v0.10.0")
-        self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
-        self.assertEqual(
-            self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/v0.10.0/skills/skill-one"
-        )
-        self.assertEqual(
-            self.link(ws / ".claude/agents/agent-two.md"),
-            "../../.epicycle/v0.10.0/agents/agent-two.md",
-        )
+        newer = release_epc(self.dir)
+        shutil.copy2(ROOT / "blocks" / "core.md", newer.parent.parent / "blocks")
+        shutil.rmtree(newer.parent.parent / "skills" / "skill-three")
+        run(newer, "sync", cwd=ws, env=self.env)
+        self.assertEqual((ws / ".epicycle/kit/release").read_text(), "v0.10.0\n")
         self.assertEqual(
             sorted(p.name for p in (ws / ".claude/skills").iterdir()),
             ["own-skill", "skill-one", "skill-two"],
         )
         self.assertEqual((ws / "main" / "app" / "epicycle.json").read_bytes(), repo_config)
 
-    def test_the_links_of_a_workspace_pinned_to_main_point_into_its_primary_checkout(self) -> None:
+    def test_the_links_of_a_workspace_that_runs_main_point_into_its_primary_checkout(self) -> None:
         files = {
-            "bin/epc": STUB.read_text(),
+            "bin/epc": "#!/bin/sh\n",
             "skills/kit-skill/SKILL.md": "# Kit skill\n",
             "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
             "docs/verify/SKILL.md": "# Verify\n",
@@ -395,8 +575,8 @@ class HarnessTest(unittest.TestCase):
         remote = self.remote("kit", files, config={"check": "true"})
         self.epc("clone", remote, "--dir", "ws", cwd=self.outside)
         ws = self.outside / "ws"
-        pinned = json.loads((ws / "epicycle.json").read_text())
-        (ws / "epicycle.json").write_text(json.dumps({"repos": pinned["repos"], "version": "main"}))
+        data = json.loads((ws / "epicycle.json").read_text())
+        (ws / "epicycle.json").write_text(json.dumps({**data, "version": "main"}))
         workspace = config.load_workspace(ws)
         harness.Harness(workspace, harness.kit_tree(workspace)).write()
         self.assertEqual(
@@ -409,6 +589,12 @@ class HarnessTest(unittest.TestCase):
             self.link(ws / ".claude/agents/kit-agent.md"), "../../main/kit/agents/kit-agent.md"
         )
         self.assertTrue((ws / ".codex/agents/kit-agent.toml").is_file())
+        self.assertEqual(
+            (ws / harness.GH_SHIM).read_text(), harness.GH_SHIM_TEXT.format(lib="main/kit/lib")
+        )
+        self.assertFalse((ws / ".epicycle/kit").exists())
+        with self.subTest("the gh shim where the checkout holds no code"):
+            self.assert_no_gh(ws)
 
     def test_the_workspace_agents_md_imports_each_repos_agents_md_whether_its_primary_holds_one_or_not(
         self,
@@ -417,7 +603,7 @@ class HarnessTest(unittest.TestCase):
         main = ws / "main" / "app"
         git("rm", "-q", "AGENTS.md", cwd=main)
         git("commit", "-qm", "chore: drop AGENTS.md", cwd=main)
-        self.epc("install", cwd=ws)
+        self.write(ws)
         self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
         git("revert", "--no-edit", "HEAD", cwd=main)
         workspace = config.load_workspace(ws)
@@ -472,7 +658,7 @@ class HarnessTest(unittest.TestCase):
         self.epc("repo", "add", self.remote("lib"), cwd=ws)
         added = (ws / "AGENTS.md").read_text()
         shutil.rmtree(ws / "main" / "lib")
-        self.epc("install", cwd=ws)
+        self.write(ws)
         installed = (ws / "AGENTS.md").read_text()
         for state, agents in (("added", added), ("its primary checkout missing", installed)):
             with self.subTest(state):
@@ -491,7 +677,7 @@ class HarnessTest(unittest.TestCase):
             "\n@main/lib/AGENTS.md\n@.notes/conventions/lib.md\n", (ws / "AGENTS.md").read_text()
         )
         source = self.dir / "lib-source"
-        (source / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "true"}))
+        (source / "epicycle.json").write_text(json.dumps({"check": "true"}))
         git("add", "epicycle.json", cwd=source)
         git("commit", "-qm", "chore: take epicycle", cwd=source)
         git("push", "-q", self.dir / "lib.git", "main", cwd=source)
@@ -516,7 +702,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CORE)
         self.assertNotIn("core.md", (ws / "AGENTS.md").read_text())
 
-    def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
+    def test_a_second_write_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
         self,
     ) -> None:
         ws = self.workspace()
@@ -543,9 +729,9 @@ class HarnessTest(unittest.TestCase):
         editor = ws / ".vscode/settings.json"
         deeper = dict(json.loads(editor.read_text()), **{"git.repositoryScanMaxDepth": 5})
         editor.write_text(json.dumps(deeper))
-        self.epc("install", cwd=ws)
+        self.write(ws)
         state = snapshot(ws)
-        out = self.epc("install", cwd=ws).stdout
+        out = self.write(ws)
         self.assertEqual(snapshot(ws), state)
         self.assertNotIn("settings.json", out)
         self.assertNotIn("config.toml", out)
@@ -580,7 +766,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual((folder / "own.toml").read_text(), header)
         self.assertFalse((folder / "agent-one.toml").is_symlink())
         self.assertNotEqual((folder / "agent-one.toml").read_text(), header)
-        out = self.epc("install", cwd=ws).stdout
+        out = self.write(ws)
         self.assertIn(
             "epc: .codex/agents/agent-one.toml of the repo app is left out: the kit's takes the name\n",
             out,
@@ -598,7 +784,7 @@ class HarnessTest(unittest.TestCase):
         own = ws / "main/app/.codex/agents/gone.toml"
         own.parent.mkdir(parents=True)
         own.write_text('name = "gone"\n')
-        out = self.epc("install", cwd=ws).stdout
+        out = self.write(ws)
         self.assertNotIn("gone.toml", out)
         self.assertEqual(self.link(folder / "gone.toml"), "../../main/app/.codex/agents/gone.toml")
 
@@ -627,7 +813,7 @@ class HarnessTest(unittest.TestCase):
         mine = ws / ".claude/agents/agent-one.md"
         mine.unlink()
         mine.write_text(harness.CODEX_HEADER.format(source="x"))
-        out = self.epc("install", cwd=ws).stdout
+        out = self.write(ws)
         self.assertIn("epc: .claude/agents/agent-one.md ", out)
         self.assertFalse(mine.is_symlink())
         self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
@@ -671,7 +857,7 @@ class HarnessTest(unittest.TestCase):
         (ws / "AGENTS.md").symlink_to("main/app/AGENTS.md")
         (ws / ".gitignore").unlink()
         (ws / ".gitignore").symlink_to("main/app/.gitignore")
-        out = self.epc("install", cwd=ws).stdout
+        out = self.write(ws)
         with self.subTest("a link of the user's among the skills"):
             self.assertEqual(os.readlink(tool), "../../main/app/tools/skills/tool")
         with self.subTest("a harness folder that is a link"):
@@ -684,7 +870,7 @@ class HarnessTest(unittest.TestCase):
         shutil.rmtree(ws / ".claude")
         (ws / ".claude").symlink_to("main/app/.claude")
         before = snapshot(main)
-        out = self.epc("install", cwd=ws).stdout
+        out = self.write(ws)
         with self.subTest("nothing written through a link"):
             self.assertEqual(snapshot(main), before)
             self.assertEqual(git("status", "--porcelain", cwd=main), "")
@@ -750,7 +936,7 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         agents = (ws / "AGENTS.md").read_text()
         (ws / "AGENTS.md").write_text("# Mine\n\n@main/app/AGENTS.md\n\n" + agents)
-        self.epc("install", cwd=ws)
+        self.write(ws)
         text = (ws / "AGENTS.md").read_text()
         self.assertEqual(text.count("@main/app/AGENTS.md"), 1)
         self.assertTrue(
@@ -789,7 +975,7 @@ class HarnessTest(unittest.TestCase):
             self.assertIn(f"\n{CORE_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
             self.assertTrue((ws / CORE_IMPORT[1:]).is_file())
 
-    def test_epc_doctor_names_a_removed_ask_entry_and_a_stale_exclude_which_epc_install_repairs(
+    def test_epc_doctor_names_a_removed_ask_entry_and_a_stale_exclude_which_epc_sync_repairs(
         self,
     ) -> None:
         ws = self.workspace()
@@ -805,14 +991,13 @@ class HarnessTest(unittest.TestCase):
         path.write_text(json.dumps(settings))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(
-            f".claude/settings.json lacks the permissions.ask entry {entry}; "
-            "run `epc install` at the workspace root",
+            f".claude/settings.json lacks the permissions.ask entry {entry}; run `epc sync`",
             doctor.stderr,
         )
         self.assertIn(f"claudeMdExcludes entry {stale}; ", doctor.stderr)
         for path_kept in mine:
             self.assertNotIn(f"{path_kept}; ", doctor.stderr)
-        self.epc("install", cwd=ws)
+        self.write(ws)
         settings = json.loads(path.read_text())
         self.assertIn(entry, settings["permissions"]["ask"])
         self.assertEqual(settings["claudeMdExcludes"], [*mine, *excludes])
@@ -822,7 +1007,7 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws = self.workspace()
         shim = ws / harness.GH_SHIM
-        self.assertEqual(shim.read_text(), harness.GH_SHIM_TEXT.format(lib=".epicycle/v0.9.0/lib"))
+        self.assertEqual(shim.read_text(), harness.GH_SHIM_TEXT.format(lib=".epicycle/kit/lib"))
         self.assertTrue(os.access(shim, os.X_OK))
         settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
         hooks = [
@@ -844,7 +1029,10 @@ class HarnessTest(unittest.TestCase):
             harness.instruction_excludes(layout.read_workspace(ws))[0],
         )
         exports = self.dir / "session.env"
-        for app in ({}, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
+        config = self.dir / "app-config"
+        (config / "epicycle").mkdir(parents=True)
+        (config / "epicycle" / "agent.json").write_text('{"app": 1, "key": "app.pem"}')
+        for app in ({}, {"XDG_CONFIG_HOME": str(config)}):
             with self.subTest(app=bool(app)):
                 exports.write_text("")
                 env = dict(self.env, CLAUDE_ENV_FILE=str(exports), **app)
@@ -890,133 +1078,25 @@ class HarnessTest(unittest.TestCase):
         self.assertLessEqual(len(lines[0].split()), 60)
         self.assertEqual(snapshot(self.outside), state)
 
-    def test_epc_install_downloads_while_another_command_holds_the_workspace_then_waits_to_pin(
-        self,
-    ) -> None:
-        ws = self.workspace()
-        folder = ws / ".epicycle" / "v0.10.0"
-        for where in (ws, update_worktree(ws / "main" / "app")):
-
-            def pin(where: Path = where) -> str:
-                return json.loads((where / "epicycle.json").read_text())["version"]
-
-            def holder() -> None:
-                self.assertTrue((folder / "bin" / "epc").is_file())
-                self.assertEqual(pin(), "v0.9.0")
-                # As a sync deletes a version folder that nothing pins yet.
-                shutil.rmtree(folder)
-
-            with self.subTest(where=where.name):
-                installed = overtaken(
-                    ("install", "v0.10.0"), self.env, where, "workspace", str(ws), holder
-                )
-                self.assertEqual(installed.returncode, 0, installed.stderr)
-                self.assertEqual(pin(), "v0.10.0")
-                self.assertTrue((folder / "bin" / "epc").is_file())
-            shutil.rmtree(folder)
-
-    def test_epc_update_refuses_where_another_command_moved_the_pin_meanwhile(self) -> None:
-        ws = self.workspace()
-        for where in (ws, update_worktree(ws / "main" / "app")):
-            path = where / "epicycle.json"
-            moved = dict(json.loads(path.read_text()), version="v0.11.0")
-            with self.subTest(where=where.name):
-                refused = overtaken(
-                    ("update",),
-                    self.env,
-                    where,
-                    "workspace",
-                    str(ws),
-                    lambda path=path, moved=moved: path.write_text(json.dumps(moved)),
-                )
-                self.assertEqual(refused.returncode, 1, refused.stdout)
-                self.assertIn("from v0.9.0 to v0.11.0; run `epc update` again", refused.stderr)
-                self.assertTrue(refused.stdout.endswith("  Release v0.10.0\n"), refused.stdout)
-                self.assertEqual(json.loads(path.read_text()), moved)
-            path.write_text(json.dumps(dict(moved, version="v0.9.0")))
-
-    def test_epc_install_at_the_pin_refuses_where_another_command_moved_it_meanwhile(self) -> None:
-        app = self.workspace() / "main" / "app"
-        ws, path = app.parent.parent, app / "epicycle.json"
-        pinned = path.read_text()
-        moved = dict(json.loads(pinned), version="v0.10.0")
-
-        def move() -> None:
-            path.write_text(json.dumps(moved))
-
-        with self.subTest("a version given equal to the pin"):
-            refused = overtaken(("install", "v0.9.0"), self.env, app, "workspace", str(ws), move)
-            self.assertEqual(refused.returncode, 1, refused.stdout)
-            self.assertIn("from v0.9.0 to v0.10.0", refused.stderr)
-            self.assertEqual(json.loads(path.read_text()), moved)
-        path.write_text(pinned)
-        with self.subTest("ahead of the hand-over to the other version's epc"):
-            (ws / ".epicycle" / "v0.9.0" / "lib" / "epicycle" / "other.py").write_text("")
-            placed = launcher.workspace_release
-
-            def moving(*args: Any) -> Path:
-                move()
-                return placed(*args)
-
-            with (
-                mock.patch.dict(os.environ, self.env, clear=True),
-                mock.patch.object(launcher, "workspace_release", moving),
-                self.assertRaisesRegex(Failure, "from v0.9.0 to v0.10.0"),
-            ):
-                install.install(app)
-            self.assertEqual(json.loads(path.read_text()), moved)
-
-    def test_epc_install_in_a_checkout_pins_beside_a_change_made_while_it_waited(self) -> None:
-        ws = self.workspace()
-        app = update_worktree(ws / "main" / "app")
-        path = app / "epicycle.json"
-        changed = dict(json.loads(path.read_text()), check="make check")
-        installed = overtaken(
-            ("install", "v0.10.0"),
-            self.env,
-            app,
-            "workspace",
-            str(ws),
-            lambda: path.write_text(json.dumps(changed)),
-        )
-        self.assertEqual(installed.returncode, 0, installed.stderr)
-        self.assertEqual(
-            json.loads(path.read_text()),
-            dict(changed, version="v0.10.0"),
-        )
-
-    def test_with_a_cache_that_takes_no_lock_a_new_workspace_and_the_harness_are_written_and_a_listed_repo_or_pin_is_refused(
+    def test_with_a_cache_that_takes_no_lock_a_new_workspace_and_the_harness_are_written_and_a_listed_repo_is_refused(
         self,
     ) -> None:
         blocked = self.dir / "cache-file"
         blocked.write_text("a file where the cache folder would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
-        pinned = json.dumps({"version": "v0.10.0", "check": "true"})
-        ws = self.workspace({"epicycle.json": pinned})
+        ws = self.workspace()
         (ws / "AGENTS.md").unlink()
-        self.assertIn(str(blocked), self.epc("install", cwd=ws).stderr)
+        self.assertIn(str(blocked), self.epc("sync", cwd=ws).stderr)
         self.assertTrue((ws / "AGENTS.md").is_file())
-        # Nothing to delete needs no lock.
-        self.epc("sync", cwd=ws)
-        unused = ws / ".epicycle" / "v0.8.0"
-        unused.mkdir()
         lib = self.remote("lib")
-        for where, *args in (
-            (ws, "repo", "add", lib),
-            (ws, "install", "v0.9.0"),
-            (update_worktree(ws / "main" / "app"), "install", "v0.9.0"),
-            (ws, "sync"),
-        ):
-            before = (where / "epicycle.json").read_text()
-            with self.subTest(args=args, where=where.name):
-                refused = run(
-                    sys.executable, "-B", EPC, *args, cwd=where, env=self.env, check=False
-                )
-                self.assertEqual(refused.returncode, 1, refused.stdout)
-                self.assertIn(f"allow writes to {blocked}", refused.stderr)
-                self.assertEqual((where / "epicycle.json").read_text(), before)
+        before = (ws / "epicycle.json").read_text()
+        refused = run(
+            sys.executable, "-B", EPC, "repo", "add", lib, cwd=ws, env=self.env, check=False
+        )
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn(f"allow writes to {blocked}", refused.stderr)
+        self.assertEqual((ws / "epicycle.json").read_text(), before)
         self.assertFalse((ws / "main" / "lib").exists())
-        self.assertTrue(unused.is_dir())
 
 
 def agent_parts(text: str) -> tuple[str, str, str]:
@@ -1111,16 +1191,15 @@ class CodexAgentTest(unittest.TestCase):
         for agent in (
             FIXTURES / "kit/agents/agent-one.md",
             FIXTURES / "kit/agents/agent-two.md",
-            FIXTURES / "kit-update/agents/agent-one.md",
         ):
             with self.subTest(agent=agent.relative_to(FIXTURES)):
                 text = harness.codex_agent(
                     f"agents/{agent.name}",
                     agent.read_text(),
-                    f".epicycle/v0.9.0/agents/{agent.name}",
+                    f".epicycle/kit/agents/{agent.name}",
                 )
                 self.assertTrue(
-                    text.startswith(f"# Written by epc from .epicycle/v0.9.0/agents/{agent.name};"),
+                    text.startswith(f"# Written by epc from .epicycle/kit/agents/{agent.name};"),
                     text,
                 )
                 name, description, body = agent_parts(agent.read_text())
@@ -1151,6 +1230,70 @@ class CodexAgentTest(unittest.TestCase):
                 self.assertIn(
                     f"agents/agent-two.md: its front matter's {named} must be a plain value",
                     str(raised.exception),
+                )
+
+
+class LibraryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
+        self.env = {k: v for k, v in ENV.items() if k != "PYTHONPYCACHEPREFIX"}
+
+    def library(self) -> Path:
+        (self.dir / "lib").mkdir()
+        module = self.dir / "lib" / "module.py"
+        module.write_text("NAME = 'compiled'\n")
+        return module
+
+    def test_a_compiled_library_is_read_under_new_modification_times_and_an_edit_wins_over_it(
+        self,
+    ) -> None:
+        module = self.library()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            harness.compile_library(self.dir)
+        os.utime(module, (2_000_000_000, 2_000_000_000))
+        command = ("python3", "-B", "-v", "-c", "import module; print(module.NAME)")
+        env = dict(self.env, PYTHONPATH=str(module.parent))
+        first = run(*command, cwd=self.dir, env=env)
+        self.assertEqual(first.stdout, "compiled\n")
+        self.assertRegex(first.stderr, rf"code object from '{module.parent}/__pycache__/module\.")
+        module.write_text("NAME = 'edited'\n")
+        self.assertEqual(run(*command, cwd=self.dir, env=env).stdout, "edited\n")
+
+    def test_a_compile_that_fails_or_finds_no_python3_leaves_the_library_as_it_is(self) -> None:
+        module = self.library()
+        tools = self.dir / "tools"
+        tools.mkdir()
+        for name in ("no python3", "a failing one"):
+            with self.subTest(name), mock.patch.dict(os.environ, PATH=str(tools)):
+                harness.compile_library(self.dir)
+                self.assertEqual(list(module.parent.iterdir()), [module])
+            (tools / "python3").write_text("#!/bin/sh\nexit 1\n")
+            (tools / "python3").chmod(0o755)
+
+
+class ReplaceTest(unittest.TestCase):
+    def test_replace_keeps_what_was_placed_meanwhile_and_clears_only_the_folders_of_dead_runs(
+        self,
+    ) -> None:
+        for name in ("absent", "damaged"):
+            with self.subTest(name):
+                place = Path(tempfile.mkdtemp(dir=TMP)) / "kit"
+                for left in ("dead", "alive"):
+                    (place.parent / f"{harness.PLACING}{left}").mkdir()
+                os.utime(place.parent / f"{harness.PLACING}dead", (0, 0))
+                if name == "damaged":
+                    place.mkdir()
+
+                def write(made: Path) -> None:
+                    for folder, text in ((made, "ours"), (place, "theirs")):
+                        folder.mkdir(exist_ok=True)
+                        (folder / "release").write_text(text)
+
+                harness.replace(place, write, (place / "release").is_file)
+                self.assertEqual((place / "release").read_text(), "theirs")
+                self.assertEqual(
+                    sorted(p.name for p in place.parent.iterdir()),
+                    [f"{harness.PLACING}alive", "kit"],
                 )
 
 

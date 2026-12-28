@@ -20,7 +20,9 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
+from hoststub import land  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
+from test_send import add_upstream  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -31,6 +33,7 @@ from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import fields  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
@@ -745,7 +748,7 @@ class EpicStepTest(StepsCase):
         self.epc("epic", "refresh", "owner/repo#33")
         self.assertEqual(self.next(), [])
         body = self.host.answers["/repos/owner/repo/issues/33"]["body"]
-        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "))
+        self.host.edit("owner/repo", 33, body=body.replace("- [ ] ", "- [x] "), assignees=[])
         self.assertEqual(self.commands(), ["epc epic refresh 33"])
 
     def test_epc_next_names_the_refresh_that_reopens_an_epic(self) -> None:
@@ -920,6 +923,22 @@ class DraftStepTest(StepsCase):
         listed = [path for path in self.host.requests if "/repo/issues?state=open" in path]
         self.assertEqual(len(listed), 1, listed)
 
+    def test_epc_next_names_epc_sync_for_each_wrong_assignment_and_none_without_a_user(
+        self,
+    ) -> None:
+        needs = "## Needs attention\n\n"
+        self.host.issue("owner/repo", 5, "alice", body=f"{needs}- [ ] A")
+        self.host.issue("owner/repo", 6, "alice", assignees=["alice"], body=f"{needs}- [x] A")
+        self.host.issue("owner/repo", 7, "alice", assignees=["bob"], body=f"{needs}- [ ] A")
+        (line,) = self.next()
+        self.assertTrue(line.startswith("owner/repo#5, owner/repo#6: "), line)
+        self.assertTrue(line.endswith("run `epc sync`"), line)
+        path = self.ws / "epicycle.json"
+        config = json.loads(path.read_text())
+        del config["user"]
+        path.write_text(json.dumps(config))
+        self.assertEqual(self.next(), [])
+
     def test_epc_next_lists_the_open_issues_of_a_repo_once_whatever_its_prs(self) -> None:
         def lists() -> int:
             del self.host.requests[:]
@@ -986,7 +1005,7 @@ class DraftStepTest(StepsCase):
     def test_epc_next_drafts_a_ready_pr_whose_issue_gains_an_unchecked_item(self) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         asked = "## Needs attention\n\n- [ ] **q.** Which?"
-        self.host.edit("owner/repo", 12, body=asked)
+        self.host.edit("owner/repo", 12, body=asked, assignees=["alice"])
         lines = self.next()
         self.assertEqual(self.commands(lines), ["epc pr draft 13"])
         self.assertIn("**q.** Which?", lines[0])
@@ -1190,9 +1209,7 @@ class SquashedParentStepTest(StepsCase):
         self.host.commit("owner/repo", head, "2026-01-01T00:00:00Z")
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
         git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
-        git("merge", "-q", "--squash", parent, cwd=scratch)
-        git("commit", "-qm", "feat: parent (#11)", cwd=scratch)
-        squash = git("rev-parse", "HEAD", cwd=scratch)
+        squash = land(git, scratch, parent, "squash", "feat: parent (#11)")
         (scratch / "lines.txt").write_text("later\n")
         git("commit", "-qam", "chore: move", cwd=scratch)
         git("push", "-q", "origin", "main", cwd=scratch)
@@ -1231,7 +1248,7 @@ class SquashedParentStepTest(StepsCase):
                 steps.due(config.load_workspace(self.ws))
             # Each caller of the read gets the same failure, in one line.
             with self.assertRaisesRegex(worktree.Unread, r"\Aorigin of repo went unread.*\Z"):
-                worktree.counted_squashes(
+                worktree.grafts(
                     config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
                 )
 
@@ -1369,6 +1386,200 @@ class UnderWayTest(StepsCase):
         self.assertEqual(self.commands(), ["epc pr draft 13"])
 
 
+class UpstreamStepTest(StepsCase):
+    """feat/x of a repo with an upstream, its item Send in place once ready() ran."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.upstream = add_upstream(self)
+        self.checkout, self.sha = self.make("feat/x", 12)
+
+    def past_upstream(self, name: str) -> None:
+        """Pushes a commit of the file name to upstream's default branch;
+        the sync that epc next names fetches it."""
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.upstream), str(scratch), cwd=self.ws)
+        self.commit(scratch, f"feat: add {name}", name=name)
+        git("push", "-q", "origin", "main", cwd=scratch)
+        self.assertEqual(self.commands(), ["epc sync"])
+        self.epc("sync")
+
+    def text(self) -> str:
+        return self.host.issues["owner/repo"][12]["body"]
+
+    def ready(self) -> None:
+        git("config", f"branch.feat/x.{CHECKED}", self.sha, cwd=self.primary)
+        self.host.review_record("owner/repo", 12, self.sha)
+        self.host.end_tasks("owner/repo", 12)
+        message = "## Upstream\n\n```\nAdd a feature.\n```\n\n## Tasks"
+        self.host.edit("owner/repo", 12, body=self.text().replace("## Tasks", message))
+        self.epc("feature", "ready", "feat/x", "--repo", "repo")
+
+    def test_epc_next_names_the_merge_of_upstreams_default_branch_only_where_it_conflicts(
+        self,
+    ) -> None:
+        self.advance()
+        self.past_upstream("clean.txt")
+        self.assertEqual(self.commands(), [])
+        self.past_upstream("feat-x.txt")
+        (line,) = self.next()
+        self.assertIn("feat-x.txt", line)
+        self.assertEqual(self.commands([line]), ["epc feature merge feat/x"])
+
+    def test_epc_next_names_epc_feature_ready_once_a_gate_fails_for_a_feature_to_send(
+        self,
+    ) -> None:
+        self.ready()
+        self.assertEqual(self.commands(), [])
+        self.host.edit("owner/repo", 12, body=self.text().replace("Add a feature.", ""))
+        self.assertEqual(self.commands(), [])
+        self.past_upstream("feat-x.txt")
+        (line,) = self.next()
+        self.assertIn("feat-x.txt", line)
+        self.assertEqual(self.commands([line]), ["epc feature ready feat/x"])
+
+    def test_epc_next_names_epc_feature_ready_once_the_upstream_pr_has_the_features_files(
+        self,
+    ) -> None:
+        self.ready()
+        clone = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.origin()), str(clone), cwd=self.ws)
+        sent = git("commit-tree", f"{self.sha}^{{tree}}", "-m", "feat: x", cwd=clone)
+        refs = (f"{sent}:refs/heads/send/feat/x", f"{self.sha}:refs/epicycle/sent/{sent}")
+        git("push", "-q", "origin", *refs, cwd=clone)
+        with self.subTest("another workspace sent it"):
+            self.assertEqual(self.commands(), ["epc sync"])
+            self.epc("sync")
+            self.assertEqual(self.commands(), [])
+        fork = "owner/repo"
+        self.host.pull("up/repo", 5, "alice", head="send/feat/x", head_repo=fork, sha=sent)
+        (line,) = self.next()
+        self.assertIn("up/repo#5", line)
+        self.assertEqual(self.commands([line]), ["epc feature ready feat/x"])
+        with self.subTest("the host refuses the read"):
+            self.host.deny("/repos/up/repo/pulls", 404)
+            (line,) = self.next()
+            self.assertTrue(line.startswith("repo: the upstream PR of feat/x went unread"), line)
+
+    def test_epc_next_leaves_a_feature_whose_upstream_pr_goes_unread_and_names_each_other_step(
+        self,
+    ) -> None:
+        self.ready()
+        self.make("feat/y", 14, name="feat-x.txt")
+        self.past_upstream("feat-x.txt")
+        self.assertEqual(self.commands(), ["epc feature ready feat/x", "epc feature merge feat/y"])
+        limited = {"Retry-After": "3000"}
+        for name, status, headers in (
+            ("limited", 403, limited),
+            ("failed", 502, {}),
+            ("refused", 403, {}),
+        ):
+            with self.subTest(name), mock.patch("time.sleep"):
+                self.host.deny("/repos/up/repo/pulls", status, headers=headers)
+                self.host.requests.clear()
+                first, *others = self.next()
+                self.assertTrue(first.startswith("repo: the upstream PR of feat/x went unread"))
+                if status == 403:
+                    reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
+                    self.assertEqual(len(reads), 2, "one for each feature")
+                others = [line for line in others if " went unread: " not in line]
+                self.assertEqual(self.commands(others), ["epc feature merge feat/y"])
+
+    def test_epc_next_names_epc_sync_where_the_primarys_copy_of_upstreams_branch_is_behind(
+        self,
+    ) -> None:
+        with self.subTest("origin holds the commit and the primary has it from there"):
+            self.advance()
+            git("fetch", "-q", str(self.origin()), "main:main", cwd=self.upstream)
+            self.assertEqual(self.commands(), ["epc sync"])
+        with self.subTest("the primary lacks the remote"):
+            git("remote", "remove", "upstream", cwd=self.primary)
+            self.assertEqual(self.commands(), ["epc sync"])
+
+    def test_epc_next_judges_by_the_branch_upstreams_head_names_now(self) -> None:
+        self.ready()
+        git("branch", "-m", "main", "trunk", cwd=self.upstream)
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
+        git("clone", "-q", str(self.upstream), str(scratch), cwd=self.ws)
+        self.commit(scratch, "feat: conflict", name="feat-x.txt")
+        # A branch of the earlier name stays, so no fetch prunes the primary's copy.
+        git("push", "-q", "origin", "trunk", "trunk~1:refs/heads/main", cwd=scratch)
+        self.assertEqual(self.commands(), ["epc sync"])
+        self.epc("sync")
+        (line,) = self.next()
+        self.assertIn("upstream/trunk in feat-x.txt", line)
+        self.assertEqual(self.commands([line]), ["epc feature ready feat/x"])
+
+    def test_an_upstream_whose_head_names_no_branch_is_unread_and_epc_next_names_no_step(
+        self,
+    ) -> None:
+        self.ready()
+        git("tag", "v1", "main", cwd=self.upstream)
+        git("branch", "-m", "main", "trunk", cwd=self.upstream)
+        git("symbolic-ref", "HEAD", "refs/heads/gone", cwd=self.upstream)
+        for copy in ("kept", "pruned by epc sync"):
+            with self.subTest(copy):
+                (line,) = self.next()
+                self.assertTrue(line.startswith("repo: upstream went unread: "), line)
+            self.epc("sync", ok=None)
+
+    def test_epc_next_names_epc_feature_ready_for_an_outdated_item_send_while_a_pr_is_open(
+        self,
+    ) -> None:
+        self.ready()
+        self.commit(self.checkout, "feat: more", name="more.txt")
+        git("push", "-q", "origin", "feat/x", cwd=self.checkout)
+        sha = git("rev-parse", "HEAD", cwd=self.checkout)
+        self.host.pull("owner/repo", 13, "alice", head="feat/x", draft=True, sha=sha)
+        self.assertEqual(self.commands(), ["epc feature ready feat/x"])
+
+    def test_epc_next_says_where_a_feature_stands_upstream(self) -> None:
+        def said() -> str:
+            (line,) = [line for line in self.printed_next() if "feat/x" in line]
+            return line.rpartition("; ")[2]
+
+        self.assertEqual(said(), "goes upstream")
+        earlier = git("rev-parse", "feat/x~1", cwd=self.primary)
+        for state, sha, words in (
+            ("open", self.sha, "sent as up/repo#5, open"),
+            ("open", earlier, "rework to send to up/repo#5"),
+            ("closed", self.sha, "sent as up/repo#5, closed unmerged"),
+        ):
+            with self.subTest(words):
+                fork = "owner/repo"
+                self.host.pull(
+                    *("up/repo", 5, "alice", "main", "send/feat/x", fork), state=state, sha=sha
+                )
+                self.host.requests.clear()
+                self.assertEqual(said(), words)
+                reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
+                self.assertEqual(len(reads), 1, reads)
+        self.host.pulls["up/repo"] = {}
+        self.ready()
+        self.assertEqual([line for line in self.printed_next() if "feat/x" in line], [])
+        self.host.edit("owner/repo", 12, body=self.text() + "\n- [ ] `#12.9` Rework: Planned")
+        line = next(line for line in self.printed_next() if line.startswith("feat/x "))
+        self.assertIn("1 planned; ", line)
+        self.assertTrue(line.endswith("; ready to send"), line)
+
+
+class UnreadUpstreamTest(StepsCase):
+    repos = ("repo", "lib")
+
+    def test_epc_next_says_that_upstream_went_unread_and_names_each_other_step(self) -> None:
+        add_upstream(self)
+        self.make("feat/x", 12)
+        self.make("feat/y", 14, repo="lib")
+        self.advance(repo="lib")
+        git("remote", "set-url", "upstream", str(self.ws / "gone.git"), cwd=self.primary)
+        first, *others = self.next()
+        self.assertTrue(first.startswith("repo: upstream went unread: "), first)
+        self.assertIn("gone.git", first)
+        self.assertEqual(
+            self.commands(others), ["epc feature merge --clean-only feat/y --repo lib"]
+        )
+
+
 class OwnerTest(StepsCase):
     def ready_with_task(self, owner: str) -> list[str]:
         self.host.app(installed=True)
@@ -1391,6 +1602,16 @@ class OwnerTest(StepsCase):
         self,
     ) -> None:
         self.assertEqual(self.ready_with_task("agents[bot]/00000000"), [])
+
+    def test_epc_next_names_epc_sync_for_no_unassigned_item_of_another_orchestrator(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        for number, owner in ((5, "other[bot]/00000000"), (6, NAME)):
+            text = f"- Owner: `{owner}`\n\n## Needs attention\n\n- [ ] A"
+            self.host.issue("owner/repo", number, "alice", body=text)
+        (line,) = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
+        self.assertTrue(line.startswith("owner/repo#6: "), line)
+        self.assertTrue(line.endswith("run `epc sync`"), line)
 
     def test_epc_next_names_no_draft_for_a_feature_without_a_worktree_in_the_workspace(
         self,
@@ -1733,6 +1954,20 @@ class FeatureLineTest(StepsCase):
             with self.subTest(name):
                 self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
         ended = {1: finished, 2: "Cancelled: covered"}
+        made = review.commit_change(self.primary, done)
+        for name, change, state in (
+            ("its reviewed change", made, "no feature review"),
+            (
+                "another change",
+                "another",
+                "#12.6, changed since round 1 of its task review: read the change, then rule on a "
+                "finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
+            ),
+        ):
+            with self.subTest("the only task finished with " + name):
+                held = record_of("#12.6", round_of(done, "refuted") | {"change": change})
+                line = self.line({6: done[:12]}, held)
+                self.assertEqual(line, f"1 finished; {state}; no PR")
         for name, statuses, pull, line in (
             (
                 "a draft PR without an open task",
@@ -1873,13 +2108,13 @@ class RefusalTest(StepsCase):
         ):
             with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())
-        self.assertIn("origin of repo went unread", str(raised.exception))
+        self.assertIn("repo went unread: git ls-remote origin", str(raised.exception))
 
     def test_epc_next_names_an_origin_left_unread_in_one_line_and_exits_1(self) -> None:
         git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=self.primary)
         run = self.epc("next", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("origin of repo went unread", run.stderr)
+        self.assertIn("repo went unread: git ls-remote origin", run.stderr)
 
 
 class TwoReposTest(StepsCase):

@@ -33,7 +33,8 @@ TYPED_TASK = re.compile(
     rf"(?:(?:(?P<own>{OWNER_REPO})|(?P<repo>{REPO_PATTERN}))?#)?(?P<digits>{NUMBERS})"
 )
 TASK_FORM = "<repo>#<n>.<k>"
-VERSIONS = ".epicycle"
+# The folder of epc's own files in the workspace.
+LOCAL = ".epicycle"
 # The lock reason of a peer.
 PEER_LOCK = "epicycle peer"
 # The lock reason of a worktree epc has yet to finish, its setup included, before epc's pid.
@@ -64,6 +65,12 @@ def cache_folder() -> Path:
 
 class LayoutError(Exception):
     """A layout refusal; the message says why."""
+
+
+def os_reason(error: OSError) -> str:
+    """The error on one line, with its path where it has one."""
+    reason = error.strerror or " ".join(str(error).split())
+    return f"{reason}: {error.filename}" if error.filename else reason
 
 
 class Task(str):
@@ -110,7 +117,7 @@ class Workspace:
 
     root     the workspace folder
     repos    repo name -> its entry
-    version  the pin's version, as written; None where unpinned
+    version  main where the workspace runs its checkout of the kit, else None
     """
 
     def __init__(self, root: str | Path, repos: dict[str, Any], version: str | None = None) -> None:
@@ -152,12 +159,18 @@ def write_whole(path: str | Path, text: str, mode: int | None = None) -> None:
 
 
 def read_config(folder: str | Path) -> dict[str, Any] | None:
-    """None where folder holds none."""
+    """None where nothing is at the config's path; refuses anything there but a readable file."""
     path = Path(folder) / CONFIG
-    if not path.is_file():
-        return None
     try:
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        if not path.is_file():
+            raise LayoutError(f"cannot read {path}: it is a folder, a broken link or no plain file")
         data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise LayoutError(f"cannot read {path}: {error.strerror}") from None
     except ValueError as error:
         raise LayoutError(f"{path} is not valid JSON: {error}")
     if not isinstance(data, dict):
@@ -256,12 +269,26 @@ def holds_primary(folder: Path, repo: str) -> bool:
     return Path(repo).name == repo and (primary / ".git").is_dir() and primary.resolve() == primary
 
 
+def is_primary(checkout: Path) -> bool:
+    """Whether checkout is a primary by its place, main/<name> beside a config of any content."""
+    root = checkout.parent.parent
+    return os.path.lexists(root / CONFIG) and holds_primary(root, checkout.name)
+
+
 def is_workspace(folder: Path) -> bool:
     """A folder inside a checkout, as a fixture sits,
-    must also hold a listed repo's primary checkout."""
+    must also hold a listed repo's primary checkout,
+    or where its config cannot be read, which is refused, any primary checkout:
+    commits can hold the config, but no checkout."""
     if (folder / ".git").exists():
         return False
-    repos = workspace_repos(folder)
+    try:
+        repos = workspace_repos(folder)
+    except LayoutError:
+        primaries = subfolders(folder / PRIMARY)
+        if checkout_root(folder) is None or any(holds_primary(folder, p.name) for p in primaries):
+            raise
+        return False
     if repos is None:
         return False
     return checkout_root(folder) is None or any(holds_primary(folder, repo) for repo in repos)

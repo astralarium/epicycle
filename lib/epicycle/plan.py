@@ -879,15 +879,21 @@ def base_key(session: provider.Session, issue: provider.Details) -> tuple[str, i
 
 def check_open_pull(session: provider.Session, issue: provider.Details, branch: str) -> None:
     """A move calls it where the Base changes, and into the backlog; a cancel always calls it."""
+    pulls = tracking.branch_pulls(session, issue.repo, branch, needed=True)
     pull = next(
         (
             pull
-            for pull in session.head_pulls(issue.repo, branch, "open")
-            if session.trusted_open(pull)
+            for pull in pulls
+            if pull.state in tracking.OPEN and session.trusted(issue.repo, pull.author)
         ),
         None,
     )
     if pull is not None:
+        if pull.repo != issue.repo:
+            raise items.Failure(
+                f"{pull.reference}, the PR of {branch}, is open: ask the user to close it on "
+                f"{session.host.pull_page(pull.repo, pull.number)} first"
+            )
         raise items.Failure(
             f"{pull.reference}, the PR of {branch}, is open; run "
             f"`gh pr close {pull.number} -R {pull.repo}` first"
@@ -1289,11 +1295,11 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
             check_open_pull(session, issue, branch)
         dependents = dependents_of(issues, issue, None if twin else branch)
         check_dependents(session, issue, dependents, names, None, cancelling=True)
-        pulls = epic.feature_pulls(session, issue) if twin is None else []
+        pulls = tracking.feature_pulls(session, issue, needed=True) if twin is None else []
         merged = next((pull for pull in pulls if pull.state == "merged"), None)
         if merged is not None:
             fix = f"`gh issue close {issue.number} -R {issue.repo}`"
-            if body.pending(issue.body):
+            if body.pending(body.drop_need(issue.body, items.SEND)):
                 fix = (
                     f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
                     f"then {fix}"

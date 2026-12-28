@@ -295,10 +295,16 @@ def quiet_features(
     from epicycle import tracking
     from epicycle import watch
 
+    def sent(sub: provider.Details) -> Callable[[], tuple[bool, provider.Details | None]] | None:
+        held = tracking.repo_of(session, sub.repo)
+        if held is None or tracking.upstream_of(*held) is None:
+            return None
+        return lambda: tracking.read_sent(session, *held, sub)
+
     if not session.app() or session.now is None:
         return [], None
     features = [
-        quiet.Feature(sub, [pull for pull in found[sub.key] if pull.state in OPEN])
+        quiet.Feature(sub, [pull for pull in found[sub.key] if pull.state in OPEN], sent(sub))
         for sub in subs
         if sub.state == "open" and feature_head(session, sub) is not None
     ]

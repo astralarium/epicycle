@@ -22,6 +22,7 @@ from . import layout
 from . import provider
 from . import steps
 from . import style
+from . import tracking
 from . import watch
 from . import worktree
 from .git import Failure
@@ -29,6 +30,7 @@ from .git import Failure
 if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
+    from collections.abc import Mapping
     from collections.abc import Sequence
     from types import FrameType
 
@@ -36,7 +38,8 @@ if TYPE_CHECKING:
     from .watch import Watch
 
 LOCK = "autopilot.lock"
-# The end of the window whose lines were printed, which the next run reads on from.
+# The end of the window whose lines were printed, which the next run reads on from,
+# then a line `<owner>/<repo> <time>` for each upstream, whose own end can be earlier.
 SINCE = "autopilot.since"
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
@@ -53,7 +56,7 @@ class Stop(Exception):
 @contextlib.contextmanager
 def alone(root: str | Path) -> Generator[None]:
     """Holds the workspace's autopilot lock; refuses where another autopilot holds it."""
-    folder = Path(root) / layout.VERSIONS
+    folder = Path(root) / layout.LOCAL
     folder.mkdir(exist_ok=True)
     with open(folder / LOCK, "a") as handle:
         while not try_flock(handle, fcntl.LOCK_EX):
@@ -85,25 +88,34 @@ def try_flock(handle: TextIO, kind: int) -> bool:
 def running(root: str | Path) -> bool:
     """Whether an autopilot runs in the workspace at root. Creates no file."""
     try:
-        with open(Path(root) / layout.VERSIONS / LOCK) as handle:
+        with open(Path(root) / layout.LOCAL / LOCK) as handle:
             return not try_flock(handle, fcntl.LOCK_SH)
     except FileNotFoundError:
         return False
 
 
-def kept_since(root: str | Path) -> str | None:
-    """The time the last run read to; None without one."""
+def kept_since(root: str | Path) -> tuple[str | None, dict[str, str]]:
+    """(the time the last run read to, that of each upstream by owner/repo); None without one."""
     try:
-        return watch.stamp((Path(root) / layout.VERSIONS / SINCE).read_text(encoding="utf-8"))
+        text = (Path(root) / layout.LOCAL / SINCE).read_text(encoding="utf-8")
+        first, *upstreams = text.strip().splitlines()
+        since = watch.stamp(first)
     except (FileNotFoundError, ValueError):
-        return None
+        return None, {}
+    bounds = {}
+    for line in upstreams:
+        with contextlib.suppress(ValueError):
+            repo, moment = line.split()
+            bounds[repo] = watch.stamp(moment)
+    return since, bounds
 
 
-def keep_since(root: str | Path, moment: str) -> None:
+def keep_since(root: str | Path, moment: str, upstreams: Mapping[str, str]) -> None:
     """Only the holder of the autopilot's lock calls it."""
-    path = Path(root) / layout.VERSIONS / SINCE
+    path = Path(root) / layout.LOCAL / SINCE
     new = path.with_name(f"{SINCE}.new")
-    new.write_text(f"{moment}\n", encoding="utf-8")
+    lines = [moment, *(f"{repo} {bound}" for repo, bound in upstreams.items())]
+    new.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     os.replace(new, path)
 
 
@@ -126,6 +138,7 @@ class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
     standing           line -> its item or branch, for each line printed whose item is still due
+    failures           command -> the `failed` line printed for it, for each command still due
     relayed            the lines of steps' output printed in this run
     last_reason        command -> the reason of its last run, for each command still due
     held_lines         the lines a step printed, held until the plan after it drops those
@@ -135,8 +148,7 @@ class Autopilot:
     branch_tips        what read_branch_tips gave at the last plan; None where it went unread
     unpassed_branches  the default branches whose checks the last plan read as pending or failed
                        (steps.broken)
-    quiet_times        the host's times at which the last plan expects a feature to fall quiet
-                       (steps.refreshes)
+    plan_times         the host's times at which to plan again though nothing changed (steps.due)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
     process            the step's process while it runs, else None
     early_signal       a signal that came before the step's process stood, else None
@@ -157,7 +169,8 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.standing, self.last_reason, self.held_lines, self.relayed = {}, {}, [], set()
-        self.unpassed_branches, self.quiet_times = [], []
+        self.failures: dict[str, str] = {}
+        self.unpassed_branches, self.plan_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
         self.retry_wait = 0.0
         self.branch_tips = self.process = self.early_signal = None
@@ -186,21 +199,24 @@ class Autopilot:
         for line in lines:
             self.say(line)
         assert self.watch.window is not None
-        keep_since(self.ws.root, self.watch.window)
+        bounds = {upstream.repo: upstream.bound for upstream in self.watch.upstreams}
+        keep_since(self.ws.root, self.watch.window, bounds)
         self.has_news = self.has_news or bool(lines)
 
     def read_branch_tips(self) -> str:
-        """The branch tips of each primary and of its origin,
+        """The branch tips of each primary and of its origin, and the head of an upstream,
         as one text; a read that fails counts as its error."""
         found = []
         for repo in sorted(self.ws.repos):
             primary = layout.path(self.ws, repo)
             if not (primary / ".git").is_dir():
                 continue
+            upstream = tracking.upstream_of(self.ws, repo) is not None
             for command in (
                 ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
                 ["worktree", "list", "--porcelain"],
                 ["ls-remote", "--heads", "origin"],
+                *([["ls-remote", "--symref", config.UPSTREAM, "HEAD"]] if upstream else []),
             ):
                 try:
                     run = subprocess.run(
@@ -221,9 +237,10 @@ class Autopilot:
         or where a refused token, a 403 without a limit or a refusal of the workspace
         went out as a line that ends the run."""
         self.branch_tips = self.read_branch_tips()
-        self.unpassed_branches, self.quiet_times = [], []
+        self.unpassed_branches, self.plan_times = [], []
+        reading = steps.Reading(self.ws)
         try:
-            found = steps.due(self.ws, self.unpassed_branches, self.quiet_times)
+            found = steps.due(self.ws, self.unpassed_branches, self.plan_times, reading)
         except Failure as error:
             host = error.error if isinstance(error, worktree.Unread) else None
             ends = host is not None and host.status in (401, 403) and not host.limited
@@ -235,6 +252,8 @@ class Autopilot:
             # The autopilot reads again by itself.
             self.waiter.retrying(str(error).removesuffix("; run `epc next` again"), host)
             return None
+        for line in reading.behind:
+            self.waiter.retrying(line, None)
         self.retry_wait = 0.0
         return found
 
@@ -244,6 +263,9 @@ class Autopilot:
         self.standing = {line: item for line, item in self.standing.items() if item in items_of}
         self.last_reason = {
             command: reason for command, reason in self.last_reason.items() if command in commands
+        }
+        self.failures = {
+            command: line for command, line in self.failures.items() if command in commands
         }
 
     def print_due(self, found: list[steps.Step]) -> None:
@@ -277,13 +299,18 @@ class Autopilot:
                 self.relayed.add(line)
         if self.held_failure is not None:
             failed, line = self.held_failure
-            self.notice(failed.item, line)
+            command = failed.command()
+            if self.failures.get(command) != line:
+                self.say(line)
+                self.failures[command] = line
+                self.has_news = self.has_news or self.caught_up
         self.held_lines, self.held_failure = [], None
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while a printed line stands,
-        that of a failed default branch, of an epic's order or of a task that can start aside."""
+        A clean merge waits while a printed line stands, except that of a failed default branch,
+        of an epic's order, of a task that can start or of a failed step:
+        a failure holds back only its own command."""
         aside = {
             step.item for step in found if step.kind in (steps.BROKEN, steps.ORDER, steps.START)
         }
@@ -380,12 +407,13 @@ class Autopilot:
                 return True
         return False
 
-    def feature_went_quiet(self) -> bool:
-        """Whether the host's time passed the next of quiet_times."""
-        return bool(self.quiet_times) and (self.watch.session.now or "") >= min(self.quiet_times)
+    def plan_due(self) -> bool:
+        """Whether the host's time passed the next of plan_times."""
+        return bool(self.plan_times) and (self.watch.session.now or "") >= min(self.plan_times)
 
     def run(self) -> None:
-        lines = self.waiter.open(None, kept_since(self.ws.root), str(self.ws.root))
+        since, bounds = kept_since(self.ws.root)
+        lines = self.waiter.open(None, since, str(self.ws.root), bounds)
         self.report(lines)
         self.run_due_steps()
         self.caught_up = True
@@ -396,7 +424,7 @@ class Autopilot:
             if (
                 lines
                 or self.watch.changed
-                or self.feature_went_quiet()
+                or self.plan_due()
                 or self.branches_moved()
                 or self.checks_changed()
             ):
