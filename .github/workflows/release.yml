@@ -1,6 +1,7 @@
 # Cuts the next release from main: runs the check workflow, builds and tries the wheel
-# of the next vMAJOR.MINOR.PATCH (lib/epicycle/release.py), waits for the user's approval,
-# pushes the tag, and publishes that wheel to PyPI through trusted publishing.
+# of the next vMAJOR.MINOR.PATCH (.github/release.py), waits for the user's approval,
+# pushes the tag, publishes that wheel to PyPI through trusted publishing,
+# and makes the GitHub release with GitHub's generated notes.
 # The environments and ruleset it needs: DEVELOPMENT.md, Releases.
 name: release
 
@@ -43,10 +44,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read # the notes come from the merged PRs
     outputs:
       tag: ${{ steps.build.outputs.tag }}
-      message: ${{ steps.build.outputs.message }}
+      last: ${{ steps.build.outputs.last }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,18 +57,14 @@ jobs:
         with:
           python-version: "3.x"
       - run: python -m pip install build==1.6.1 setuptools==84.2.1 setuptools-scm==10.3.4
-      # The tag stays in this job's clone.
       - id: build
         env:
-          GH_TOKEN: ${{ github.token }}
           MAJOR: ${{ inputs.major }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           args=(--build "$GITHUB_RUN_NUMBER")
           if [ "$MAJOR" = true ]; then args+=(--major); fi
-          PYTHONPATH=lib python -B -m epicycle.release "${args[@]}" >> "$GITHUB_OUTPUT"
-      - run: PYTHONPATH=lib python -B -m epicycle.release --try dist/*.whl
+          PYTHONPATH=lib python -B .github/release.py "${args[@]}" >> "$GITHUB_OUTPUT"
+      - run: PYTHONPATH=lib python -B .github/release.py --try dist/*.whl
       # overwrite: a run holds one artifact of a name, which a re-run of this job replaces.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -90,30 +86,26 @@ jobs:
     environment: release # waits for the user's approval; holds the key that may push a release tag
     permissions:
       contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }} # the commit the check ran on
           fetch-depth: 0 # the history and every release tag
           persist-credentials: false
-      - id: tag
-        env:
-          BUILT: ${{ needs.build.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
-          MESSAGE: ${{ needs.build.outputs.message }}
-          MAJOR: ${{ inputs.major }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          args=(--built "$BUILT" "$MESSAGE")
-          if [ "$MAJOR" = true ]; then args+=(--major); fi
-          PYTHONPATH=lib python3 -B -m epicycle.release "${args[@]}" >> "$GITHUB_OUTPUT"
-      # Only this step holds the key; the code run before it is reviewed main.
+      # This job holds the key, so it runs none of the repo's code.
+      # It refuses once another run released since the build: PyPI takes no upload back.
+      # The push refuses a tag that stands on another commit, and passes one that stands on this.
       - env:
+          BUILT: ${{ needs.build.outputs.tag }}
+          LAST: ${{ needs.build.outputs.last }}
           RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
-          TAG: ${{ steps.tag.outputs.tag }}
         run: |
+          highest=$(git tag --list 'v*' --sort=-version:refname | grep -vxF "$BUILT" | head -n 1)
+          if [ "$highest" != "$LAST" ]; then
+            echo "release: $BUILT was built to follow $LAST, and the last release is $highest;" \
+              "start another run on main" >&2
+            exit 1
+          fi
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
           (umask 077 && printf '%s\n' "$RELEASE_KEY" > "$dir/key")
@@ -121,7 +113,7 @@ jobs:
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$dir/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=$dir/known_hosts -o GlobalKnownHostsFile=/dev/null"
-          git push "git@github.com:$GITHUB_REPOSITORY.git" "refs/tags/$TAG"
+          git push "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/tags/$BUILT"
 
   publish:
     needs: tag
@@ -135,3 +127,24 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  notes:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # makes the release
+    steps:
+      - env:
+          BUILT: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          LAST: ${{ needs.build.outputs.last }}
+        run: |
+          export GH_REPO="$GITHUB_REPOSITORY"
+          releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          # A re-run leaves a release that exists as it is.
+          if grep -qxF "$BUILT" <<< "$releases"; then exit 0; fi
+          # A tag whose wheel never reached PyPI has no release: its changes belong in these notes.
+          below=$(printf '%s\n' "$releases" "$BUILT" | sort -V |
+            awk -v built="$BUILT" '$0 == built { print below } { below = $0 }')
+          gh release create "$BUILT" --verify-tag --generate-notes --notes-start-tag "${below:-$LAST}"

@@ -17,6 +17,7 @@ import tempfile
 import unittest
 import urllib.parse
 from collections.abc import Generator
+from collections.abc import Iterable
 from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
@@ -101,6 +102,27 @@ def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
     return TEMPLATES[names]
 
 
+def follow(
+    epc: Iterable[object],
+    text: str,
+    cwd: Path,
+    env: Mapping[str, str],
+    until: str = "",
+    **values: str,
+) -> None:
+    """Runs each command text prints as a shell in cwd does, up to the one that holds until,
+    with values for the placeholders and epc the words that run `epc`."""
+    shell = f'epc() {{ {shlex.join(map(str, epc))} "$@"; }}'
+    commands = re.findall("`([^`]+)`", text)
+    assert commands, text
+    for command in commands:
+        for name, value in values.items():
+            command = command.replace(f"<{name}>", shlex.quote(value))
+        run("sh", "-c", f"{shell}; {command}", cwd=cwd, env=env)
+        if until and until in command:
+            return
+
+
 def unannounced(stderr: str) -> list[str]:
     """The lines of stderr but those naming a checkout command."""
     return [line for line in stderr.splitlines() if not line.startswith("epc: running checkout.")]
@@ -160,6 +182,11 @@ class WorktreeTestCase(unittest.TestCase):
         if check:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
+
+    def follow(self, line: str, until: str = "", cwd: Path | None = None) -> None:
+        """follow, by default from outside the workspace."""
+        epc = (sys.executable, "-B", EPC)
+        follow(epc, line, cwd or self.outside, self.env, until, type="feat", slug="x")
 
     def workspace(self, *names: str) -> Path:
         """A copy of the template for names.
@@ -1082,14 +1109,62 @@ class FeatureStartTest(WorktreeTestCase):
         refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False)
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn(str(elsewhere), refused.stderr)
-        self.assertIn("`epc convert --worktrees`", refused.stderr)
         self.assertFalse((ws / ".tasks").exists())
-        self.epc("convert", "--worktrees", cwd=ws)
+        self.follow(refused.stderr)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
         self.assertTrue((ws / ".tasks" / "feat/x" / "app-1.1" / "app").is_dir())
 
-    def test_epc_feature_start_and_remove_name_the_move_of_a_feature_worktree_that_convert_then_makes(
+    def test_the_steps_for_a_feature_worktree_in_the_folder_of_its_branch_move_it_to_its_place(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        primary, beside = ws / "main" / "app", self.outside / "beside"
+        git("worktree", "move", feature, beside, cwd=primary)
+        feature.parent.rmdir()
+        git("worktree", "move", beside, feature.parent, cwd=primary)
+        feature.mkdir()
+        (feature / "work.txt").write_text("work\n")
+        refused = self.epc("task", "start", "app#1.1", "feat/x", cwd=ws, check=False).stderr
+        self.assertIn(f"not {feature}; run `", refused, "the place is free once the worktree moves")
+        self.follow(refused)
+        self.assertEqual((feature / "app" / "work.txt").read_text(), "work\n")
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+
+    def test_epc_feature_start_names_the_move_of_a_worktree_in_the_folder_of_its_branch(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        for branch, repo in (("feat/x", "app"), ("feat/y", "lib")):
+            with self.subTest(repo=repo):
+                folder = ws / branch
+                git("worktree", "add", "-q", "-b", branch, folder, cwd=ws / "main" / "app")
+                (folder / "work.txt").write_text("work\n")
+                self.follow(self.refused(branch, "--repo", repo, cwd=ws))
+                self.assertEqual((folder / "app" / "work.txt").read_text(), "work\n")
+                self.epc("feature", "start", branch, "--repo", repo, cwd=ws)
+                self.assertEqual(git("branch", "--show-current", cwd=folder / repo), branch)
+
+    def test_no_command_prints_the_move_of_a_worktree_into_or_around_another(self) -> None:
+        ws = self.workspace("app", "lib")
+        for case, branch, held, other in (
+            ("a detached one in the folder of the branch", "feat/x", "odd", "feat/x"),
+            ("one inside", "feat/y", "outer", "outer/inner"),
+            ("one inside, in the folder of the branch", "feat/z", "feat/z", "feat/z/inner"),
+        ):
+            git("worktree", "add", "-q", "-b", branch, ws / held, cwd=ws / "main" / "app")
+            git("worktree", "add", "-q", "--detach", ws / other, cwd=ws / "main" / "lib")
+            for command in (
+                ("feature", "start", branch, "--repo", "app"),
+                ("task", "start", "app#1.1", branch),
+            ):
+                with self.subTest(case=case, command=command[0]):
+                    refused = self.epc(*command, cwd=ws, check=False)
+                    self.assertEqual(refused.returncode, 1, refused.stderr)
+                    self.assertIn(str(ws / other), refused.stderr)
+                    self.assertNotIn("worktree move", refused.stderr)
+
+    def test_epc_feature_start_and_remove_name_the_move_of_a_feature_worktree(
         self,
     ) -> None:
         ws = self.workspace("app", "lib")
@@ -1102,10 +1177,11 @@ class FeatureStartTest(WorktreeTestCase):
         for action, args in (("start", ("--repo", "app")), ("remove", ())):
             with self.subTest(action=action):
                 stderr = self.refused("feat/x", *args, cwd=ws, action=action)
-                self.assertIn(str(elsewhere), stderr)
-                self.assertIn("`epc convert --worktrees`", stderr)
+                self.assertIn(f"worktree move {elsewhere} {feature}`", stderr)
         self.assertTrue((ws / "feat/x" / "lib").is_dir())
-        self.epc("convert", "--worktrees", cwd=ws)
+        out = self.epc("convert", "--dry-run", cwd=ws).stdout
+        (line,) = [t for t in out.splitlines() if "by hand: to bring in " in t]
+        self.follow(line)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
     def test_epc_task_start_names_the_switch_of_a_task_worktree_holding_the_feature(
@@ -1234,7 +1310,7 @@ class FeatureStartTest(WorktreeTestCase):
         )
         stderr = self.refused("feat/x", "--repo", "app", "--repo", "lib", cwd=ws)
         self.assertIn(f"feat/x of lib has its worktree at {ws / 'feat/y' / 'lib'}", stderr)
-        self.assertIn("`epc convert --worktrees`", stderr)
+        self.assertIn(f"worktree move {ws / 'feat/y' / 'lib'} {ws / 'feat/x' / 'lib'}`", stderr)
         self.assertFalse((ws / "feat/x").exists())
 
     def test_epc_feature_start_of_an_existing_branch_writes_a_base_it_lacks_and_refuses_another_base(
@@ -3369,7 +3445,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
         self.assertEqual(
             self.row(out, "feat/y"),
-            "feat/y/app holds feat/other, of another folder; run `epc convert --worktrees`",
+            "feat/y/app holds feat/other, of another folder; run `epc convert --dry-run`",
         )
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
