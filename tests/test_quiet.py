@@ -227,7 +227,7 @@ class QuietStepTest(PilotCase):
         self.host.now = at(DAY)
         (line,) = self.next()
         self.assertTrue(line.startswith(f"{REPO}#12: "), line)
-        for held in (OTHER, "2026-03-01", "`epc feature take feat/x`"):
+        for held in (OTHER, "2026-03-01", "if the user asks, run `epc feature take feat/x`"):
             self.assertIn(held, line)
 
     def test_epc_next_names_a_finished_fork_feature_until_its_upstream_pr_opens(self) -> None:

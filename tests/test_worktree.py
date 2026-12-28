@@ -876,8 +876,8 @@ class FeatureStartTest(WorktreeTestCase):
                 stderr = self.refused("feat/x", *args, cwd=ws)
                 self.assertEqual(
                     stderr,
-                    "epc feature start: feat/x exists on origin; name another branch, or at the "
-                    "user's word run `epc feature take feat/x`\n",
+                    "epc feature start: feat/x exists on origin; name another branch, or if the "
+                    "user asks, run `epc feature take feat/x`\n",
                 )
                 self.assertFalse((ws / "feat/x").exists())
                 self.assertEqual(git("branch", "--list", "feat/x", cwd=ws / "main" / "app"), "")
@@ -1834,7 +1834,7 @@ class FeatureStartItemTest(WorktreeTestCase):
                 "a PR under --repo that closes an issue",
                 ("13", "--repo", "lib"),
                 ws,
-                "example/lib#13 is a PR; run `epc feature start example/lib#12`",
+                "example/lib#13 is a PR; run `epc feature start 'example/lib#12'`",
             ),
             (
                 "a PR under --repo that names no issue",
@@ -1846,7 +1846,7 @@ class FeatureStartItemTest(WorktreeTestCase):
                 "a qualified PR that closes an issue",
                 ("example/lib#13",),
                 app,
-                "example/lib#13 is a PR; run `epc feature start example/lib#12`",
+                "example/lib#13 is a PR; run `epc feature start 'example/lib#12'`",
             ),
             (
                 "a PR's URL that names no issue",
@@ -1871,7 +1871,7 @@ class FeatureStartItemTest(WorktreeTestCase):
                 fixes,
                 [
                     "epc feature start 11",
-                    "epc feature start example/lib#12",
+                    "epc feature start 'example/lib#12'",
                     "epc feature start 12",
                     "epc feature start example/lib#12",
                 ],
@@ -1879,7 +1879,7 @@ class FeatureStartItemTest(WorktreeTestCase):
             for fix in fixes:
                 with self.subTest(fix=fix):
                     self.assertEqual(
-                        run("sh", "-c", fix, cwd=ws, env=env).stdout.split(), fix.split()[1:]
+                        run("sh", "-c", fix, cwd=ws, env=env).stdout.split(), shlex.split(fix)[1:]
                     )
             self.assertEqual(self.folders(ws), before)
 
@@ -1893,6 +1893,40 @@ class FeatureStartItemTest(WorktreeTestCase):
         self.assertEqual(
             git("rev-parse", "--abbrev-ref", "HEAD", cwd=ws / "feat/x" / "app"), "HEAD"
         )
+
+    def test_each_command_named_for_an_item_keeps_the_callers_flags_and_start_or_take(
+        self,
+    ) -> None:
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/lib", 12, "alice", title="`feat/x`: a feature")
+        self.host.pull("example/lib", 13, "alice", head="feat/x")
+        self.host.pull("example/lib", 14, "alice", head="feat/z", state="closed")
+        flags = "--base main --peers none"
+        for args, said in (
+            (
+                ("take", "13", "--repo", "lib"),
+                f"epc feature take 'example/lib#12' {flags}",
+            ),
+            (("start", "example/lib#13"), f"epc feature start 'example/lib#12' {flags}"),
+            (("take", "99", "--repo", "lib"), f"epc feature take <owner>/<repo>#99 {flags}"),
+            (("start", "14", "--repo", "lib"), f"epc feature start <issue> --repo lib {flags}"),
+        ):
+            with self.subTest(args=args):
+                run = self.epc("feature", *args, *flags.split(), cwd=ws, check=False)
+                self.assertIn(f"run `{said}`", run.stderr)
+        with self.subTest("a bare number"):
+            run = self.epc(
+                "feature", "take", "13", *flags.split(), cwd=ws / "main" / "lib", check=False
+            )
+            self.assertIn(f"run `epc feature take 12 --repo lib {flags}`", run.stderr)
+        with self.subTest("an origin without a provider"):
+            data = json.loads((ws / "epicycle.json").read_text())
+            data["repos"]["lib"]["remotes"]["origin"] = (
+                "https://git.example.invalid/example/lib.git"
+            )
+            (ws / "epicycle.json").write_text(json.dumps(data))
+            run = self.epc("feature", "take", "12", "--repo", "lib", cwd=ws, check=False)
+            self.assertIn("run `epc feature take <branch> --repo lib`", run.stderr)
 
     def test_epc_feature_take_gives_a_taken_branch_the_base_its_feature_issues_base_line_names_the_merge_base_with_that_base_as_its_start_commit_and_origins_branch_as_its_upstream(
         self,

@@ -63,7 +63,7 @@ UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
 # Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
 REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
-NO_PROVIDER = "epc task works only with a repo whose origin is on GitHub"
+NO_PROVIDER = "`epc task` works only with a repo whose origin is on GitHub"
 
 
 def summary(message: str) -> str:
@@ -416,7 +416,7 @@ def feature_issue(
         reason = f"the origin of {repo} is on a host epc has no provider for"
         raise Unread(
             f"{reason}; "
-            + ("run `epc feature start <branch>`" if command == "feature start" else NO_PROVIDER),
+            + (f"run `{naming(BRANCH)}`" if command == "feature start" else NO_PROVIDER),
             f"{repo}#{number}",
             reason,
             host=False,
@@ -761,10 +761,12 @@ def add_command(
     peers: str | None = None,
     titled: Titled | None = None,
 ) -> str:
-    """repo may be several, comma-separated; branch may be an item.
+    """repo may be several, comma-separated.
+    branch may be an item; `<owner>/<repo>#<n>` names its repo, so it takes no --repo.
     titled: for a branch without a feature issue, what its issue opens with."""
+    placed = re.fullmatch(r"[^/]+/[^/]+#\d+", branch)
     flags = [
-        *(["--repo", repo] if len(ws.repos) > 1 else []),
+        *(["--repo", repo] if len(ws.repos) > 1 and not placed else []),
         *(["--base", base] if base is not None else []),
         *(["--peers", peers] if peers is not None else []),
         *(titled.flags() if titled is not None else []),

@@ -360,7 +360,7 @@ class UpstreamTest(PilotCase):
         git("remote", "set-url", "upstream", str(self.ws / "gone.git"), cwd=self.primary)
         run = self.pilot(self.advance, lambda: self.advance(fetch=False), self.advance)
         self.assertEqual((run.status, self.said(run)), (None, []))
-        self.assertEqual(run.err.count("repo: upstream went unread: "), 1, run.err)
+        self.assertEqual(run.err.count("repo: cannot read upstream: "), 1, run.err)
         self.assertIn("failed `epc sync`", run.err)
 
     def test_epc_autopilot_reports_after_a_restart_what_upstream_held_while_it_went_unread(
@@ -1001,7 +1001,7 @@ class StateTest(PilotCase):
         subs = f"/repos/{REPO}/issues/33/sub_issues"
         self.host.deny(subs, 500)
         run = self.pilot(lambda: None, lambda: self.host.deny(subs, None), polls=2)
-        self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
+        self.assertEqual(run.err.count("epc autopilot: retrying:"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
     def test_epc_autopilot_waits_out_a_limit_its_plan_meets_and_ends_on_a_403_without_one(
@@ -1042,7 +1042,7 @@ class StateTest(PilotCase):
         run = self.pilot(planned, polled, lambda: self.host.deny(paths[1], None))
         self.assertGreater(run.waits[1], 30, run.err)
         self.assertGreater(run.waits[2], 30, run.err)
-        self.assertEqual(run.err.count("retrying after"), 1, run.err)
+        self.assertEqual(run.err.count("retrying:"), 1, run.err)
         self.assertNotIn("epc next", run.err)
 
     def test_epc_autopilot_prints_its_steps_lines_where_its_plan_meets_a_refused_token(
@@ -1317,7 +1317,7 @@ class TwoRepoTest(PilotCase):
         run = self.pilot(lambda: None, assign)
         self.assertEqual(run.status, 0, run.err)
         self.assertIn("owner/repo#13 pr draft: assignees alice", run.lines)
-        self.assertEqual(run.err.count("retrying after"), 1, run.err)
+        self.assertEqual(run.err.count("retrying:"), 1, run.err)
 
 
 class WaitingCase(PilotCase):
@@ -1721,7 +1721,7 @@ class MergedParentTest(WaitingCase):
         squash = self.host.pulls[REPO][13]["merge_commit_sha"]
         refused = self.epc("pr", "ready", "15", ok=False)
         self.assertEqual(refused.returncode, 1)
-        self.assertIn(f"lacks {squash[:12]}", refused.stderr)
+        self.assertIn(squash[:12], refused.stderr)
         self.assertIn("`epc feature merge feat/b`", refused.stderr)
         self.epc("feature", "merge", "feat/b")
         self.epc("feature", "check", "feat/b")
@@ -1912,7 +1912,7 @@ class MergedParentTest(WaitingCase):
                 self.epc("sync")
                 head = git("rev-parse", "HEAD", cwd=checkout)
                 refused = self.epc("pr", "ready", "15", ok=False)
-                self.assertIn(f"{head[:12]} (a merge of main unlike", refused.stderr)
+                self.assertIn(f"{head[:12]} (a merge of main ", refused.stderr)
 
 
 if __name__ == "__main__":

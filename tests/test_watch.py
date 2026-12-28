@@ -213,6 +213,11 @@ class WatchTest(WatchCase):
         status, lines, err = self.watch()
         self.assertEqual(status, 1)
         self.assertIn("epc watch: no repo left to watch", err)
+        self.assertIn("pass -R <owner>/<repo>", err)
+        waiter = watch.Waiter("epc autopilot", io.StringIO(), self.waits.append)
+        with self.assertRaisesRegex(watch.Failure, "no repo left to watch") as raised:
+            waiter.open(None, None, self.ws)
+        self.assertNotIn("-R", str(raised.exception))
 
     def test_epc_watch_reports_a_pr_merged_one_marked_ready_and_one_returned_to_draft(self) -> None:
         for number, draft in ((3, False), (4, True), (5, False)):
@@ -1231,7 +1236,7 @@ class WatchTest(WatchCase):
         assert lines is not None
         self.assertEqual((status, lines[0]), (0, "owner/repo#1 issue closed: closed"))
         self.assertEqual(self.waits, [30, 120])
-        self.assertEqual(err.count("retrying after"), 1, err)
+        self.assertEqual(err.count("retrying:"), 1, err)
         self.assertIn(f"rate limit reached until {at(3)}", err)
 
     def test_epc_watch_says_a_lasting_failure_once_and_a_later_limit_again(self) -> None:
@@ -1251,7 +1256,7 @@ class WatchTest(WatchCase):
         limits = [partial(limit, minutes) for minutes in (10, 10, 20)]
         status, _, err = self.watch(down, down, *limits, back)
         self.assertEqual((status, self.waits[1:3]), (0, [30, 30]), err)
-        said = [line for line in err.splitlines() if "retrying after" in line]
+        said = [line for line in err.splitlines() if "retrying:" in line]
         self.assertEqual(len(said), 3, err)
         self.assertIn(at(10), said[1])
         self.assertIn(at(20), said[2])
@@ -1501,7 +1506,7 @@ class WatchTest(WatchCase):
         self.assertEqual(
             lines, ["owner/repo#3 issue open: checked Try the login page", f"since {at(0.75)}"]
         )
-        self.assertEqual(err.count("epc watch: retrying after"), 1)
+        self.assertEqual(err.count("epc watch: retrying:"), 1)
         self.assertIn("rate limit reached until", err)
         self.assertIn(600, self.waits)
 
@@ -2756,7 +2761,7 @@ class WatchTest(WatchCase):
         status, lines, err = self.watch()
         self.assertEqual(status, 1)
         self.assertEqual(
-            err, "epc watch: the host's answer holds no Date header; check EPICYCLE_GITHUB_API\n"
+            err, "epc watch: the host's answer has no Date header; check EPICYCLE_GITHUB_API\n"
         )
 
     def test_epc_watch_exits_1_on_a_malformed_permission_answer(self) -> None:
@@ -2777,7 +2782,7 @@ class WatchTest(WatchCase):
         status, lines, err = self.watch(lambda: self.host.down(), back)
         assert lines is not None
         self.assertEqual((status, lines[0]), (0, "owner/repo#1 issue closed: closed"))
-        self.assertEqual(err.count("epc watch: retrying after 503"), 1)
+        self.assertEqual(err.count("epc watch: retrying: 503"), 1)
 
     def test_epc_watch_refuses_a_since_that_is_no_iso_8601_time(self) -> None:
         run = subprocess.run(
@@ -2918,7 +2923,7 @@ class UpstreamTest(WatchCase):
         self.assertEqual(
             (lines or [])[:-1], ["owner/repo#12 issue open: comment by alice (core)"], err
         )
-        self.assertEqual(err.count("up/repo unread since"), 1, err)
+        self.assertEqual(err.count("epc watch: retrying: cannot read up/repo since"), 1, err)
 
     def test_a_read_that_upstream_refuses_once_loses_no_change(self) -> None:
         sha = f"{5:040x}"

@@ -42,6 +42,7 @@ Each session:
 1. Run `epc sync`, then the fix each line names.
    If a line offers a choice, ask the user.
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
+   The line on the autopilot is not such a step; step 3 starts it.
    For a failed check or a task that can start, follow What to work on;
    for an epic that is over, A feature's end; for a quiet feature, Owners.
 3. Start `epc autopilot` in the background, if the harness can.
@@ -59,7 +60,7 @@ Take the rest to its next step, the first in this list that fits:
 
 - `blocked`: run `epc task unblock <task>` once what blocks it is over.
 - `no worktree here`: run `epc task start <task>`.
-- `worktree unread`, `its line unwritten`, or finished tasks and `no PR`:
+- `cannot read the worktree`, `its line not written`, or finished tasks and `no PR`:
   run `epc sync`, which names the cause or the fix.
 - `no review` with `0 commits`, or `uncommitted changes`: brief an implementer.
 - `no review`, with every change committed: have the task reviewed.

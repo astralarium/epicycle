@@ -311,7 +311,7 @@ def taken_locally(ws: layout.Workspace, repo: str, branch: str, based: tracking.
     held = f"{branch} of {repo} is a local branch epc did not start"
     if origin_holds(primary, branch):
         return (
-            f"{held}, with all its commits on origin; name another branch, or at the user's word run "
+            f"{held}, with all its commits on origin; name another branch, or if the user asks, run "
             f"{based.taking(repo)}"
         )
     own = git(
@@ -321,8 +321,8 @@ def taken_locally(ws: layout.Workspace, repo: str, branch: str, based: tracking.
     )
     delete = f"git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}"
     return (
-        f"{held}, with {own} of its commits on no other branch or remote; name another branch, or at "
-        f"the user's word run `{delete}`, then `{based.rerun}`"
+        f"{held}, with {own} of its commits on no other branch or remote; name another branch, or if "
+        f"the user asks, run `{delete}`, then `{based.rerun}`"
     )
 
 
@@ -333,7 +333,7 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
     if refusal := default_taken(primary, repo, branch):
         return refusal
     take = f"run {based.taking(repo)}"
-    plain = f"{branch} exists on origin; name another branch, or at the user's word {take}"
+    plain = f"{branch} exists on origin; name another branch, or if the user asks, {take}"
     host, own = tracking.served(ws, repo)
     if host is None:
         return plain
@@ -359,7 +359,7 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
         state, ways = f"{newest.reference} closed unmerged", f"{take}, or {remove}"
     else:
         state, ways = f"no PR for its last commit {short} of {date}", f"{take}, or {remove}"
-    return f"{branch} exists on origin, {state}; name another branch, or at the user's word {ways}"
+    return f"{branch} exists on origin, {state}; name another branch, or if the user asks, {ways}"
 
 
 def branch_pulls(ws: layout.Workspace, repo: str, branch: str) -> list[provider.Details]:
@@ -424,8 +424,12 @@ def start(
     if item is not None:
         if titled is not None:
             raise Failure(f"{typed} names an issue, which already has a title; drop --title")
+
+        def fix(named: str) -> str:
+            return tracking.add_command(ws, chosen[0], named, take, base, peers)
+
         held = tracking.feature_issue(
-            ws, chosen[0], item[2], bare=item[1] is None and not repos, rerun=rerun
+            ws, chosen[0], item[2], bare=item[1] is None and not repos, rerun=rerun, naming=fix
         )
         check_going_on(ws, chosen[0], held, "a feature worktree", rerun)
         found, branch = held[:2], held[2]

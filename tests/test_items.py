@@ -3110,7 +3110,7 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         for part in (
-            "round 1 of the feature review holds unpassed defects (finding 1 unruled)",
+            "round 1 of the feature review has unpassed defects (finding 1 unruled)",
             "`epc review record 12 --round 1 --file <rulings>`",
             *review.RULINGS,
         ):
@@ -3129,7 +3129,7 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         with self.subTest("the round and the commands that settle it"):
             for part in (
-                "round 1 of the feature review holds unpassed defects (finding 1 ruled fixed)",
+                "round 1 of the feature review has unpassed defects (finding 1 ruled fixed)",
                 "`epc review record 12 --commit <sha> --lg <file>`",
                 "`epc review record 12 --round 1 --file <rulings>`",
             ):
@@ -3193,8 +3193,8 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         for part in (
-            f"{second[:12]} (repo#12.2, its task review unrecorded)",
-            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 ruled fixed",
+            f"{second[:12]} (repo#12.2, no task review recorded)",
+            f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: finding 1 ruled fixed",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
             "`epc review record 12 --commit <sha> --md <file>`",
         ):
@@ -3265,8 +3265,8 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("feature", "merge", "--continue", "feat/x")
         head = self.checked()
         self.assertIn(
-            f"commits past round 1 of the feature review: {head[:12]} (a merge of main unlike git "
-            "merge-tree's): run `epc review record 12 --commit <sha> --md <file>`;",
+            f"commits past round 1 of the feature review: {head[:12]} (a merge of main that differs from "
+            "git merge-tree's): run `epc review record 12 --commit <sha> --md <file>`;",
             self.ready_refused(),
         )
 

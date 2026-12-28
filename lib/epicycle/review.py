@@ -162,7 +162,7 @@ def fenced(flag: str, lines: list[str], index: int) -> Failure:
         if body.FENCE.match(lines[at]) and at in body.unfenced(lines[:at] + [""])
     )
     return Failure(
-        f"{flag} holds `{lines[index].strip()}` inside the fence {lines[opening].strip()} on line "
+        f"{flag} has `{lines[index].strip()}` inside the fence {lines[opening].strip()} on line "
         f"{opening + 1}; pass the reviewer's output unfenced"
     )
 
@@ -188,7 +188,7 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
         if inside:
             raise fenced(flag, lines, inside[-1])
         raise Failure(
-            f"{flag} holds no closing line `Defects: n, suggestions: m`; pass the reviewer's whole output"
+            f"{flag} has no closing line `Defects: n, suggestions: m`; pass the reviewer's whole output"
         )
     end = ends[-1]
     openers = [(index, OPENER.fullmatch(lines[index].rstrip())) for index in outside if index < end]
@@ -207,14 +207,14 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
             stray = not line[:1].isspace() and NEAR.match(line)
         if stray:
             raise Failure(
-                f"{flag}: {named_line(lines, index)} opens no finding; write it {FORM}, unindented"
+                f"{flag}: {named_line(lines, index)} does not open a finding; write it {FORM}, unindented"
             )
     out = []
     for at, (start, match) in enumerate(openers):
         number = int(match.group(1))
         if number != len(out) + 1:
             raise Failure(
-                f"{flag}: {named_line(lines, start)} is numbered {number} where {len(out) + 1} goes; "
+                f"{flag}: {named_line(lines, start)} is numbered {number}, not {len(out) + 1}; "
                 "number the findings 1, 2, … in order"
             )
         stop = openers[at + 1][0] if at + 1 < len(openers) else end
@@ -255,9 +255,9 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
         if other is None and not openers:
             other = next((index for index in others if NUMBERED.match(lines[index])), None)
         raise Failure(
-            f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and holds {held[0]} and "
+            f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and has {held[0]} and "
             f"{held[1]}; "
-            + ("" if other is None else f"{named_line(lines, other)} opens no finding; ")
+            + ("" if other is None else f"{named_line(lines, other)} does not open a finding; ")
             + f"write each finding {FORM}, unindented"
         )
     return out
@@ -275,7 +275,7 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
             where = f"--file {path}: line {at}"
             match = RULING.fullmatch(line.strip().replace("\u2019", "'"))
             if not match:
-                raise Failure(f"{where} `{line.strip()}` is no ruling; write {RULING_FORM}")
+                raise Failure(f"{where} `{line.strip()}` is not a ruling; write {RULING_FORM}")
             number, ruling = int(match.group(1)), match.group(2)
             if ruling not in RULINGS:
                 raise Failure(
@@ -343,7 +343,7 @@ def held_record(review: Review) -> Record:
     found = held_records(review)
     if len(found) > 1:
         raise Failure(
-            f"{review.holder.reference} holds {len(found)} records of the {review.label}, comments "
+            f"{review.holder.reference} has {len(found)} records of the {review.label}, comments "
             f"{', '.join(str(record.comment) for record in found)}; "
             "ask the user to delete all but one"
         )
@@ -488,7 +488,7 @@ def rendered(
         if len(text) <= LIMIT:
             return text
     raise Failure(
-        f"the record of the {review.label} would run to {len(text)} characters, past the host's {LIMIT}; "
+        f"the record of the {review.label} would have {len(text)} characters, over the host's {LIMIT}; "
         f"shorten {', '.join(map(str, paths))}, then run `{rerun}` again"
     )
 
@@ -530,9 +530,7 @@ def write(review: Review, comment: int | None, text: str) -> None:
 def repo_of(ws: layout.Workspace, own: str) -> str:
     held = [name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()]
     if not held:
-        raise Failure(
-            f"the workspace holds no repo whose origin is {own}; run `epc repo add <url>`"
-        )
+        raise Failure(f"the workspace has no repo with the origin {own}; run `epc repo add <url>`")
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
@@ -591,7 +589,7 @@ def task_review(
         raise Failure(str(error)) from None
     primary, named = layout.path(ws, task.repo), task_branch(titled, task)
     if not has_ref(primary, f"refs/heads/{named}"):
-        raise Failure(f"{task.repo} holds no task branch {named}; run `epc task start {task}`")
+        raise Failure(f"{task.repo} has no task branch {named}; run `epc task start {task}`")
     review.spans = [
         Span(
             issue.repo,
@@ -625,7 +623,7 @@ def feature_review(
             if epic.feature_pulls(session, issue)
             else f"epc feature start {item}"
         )
-        raise Failure(f"{primary} holds no branch {branch}; run `{fix}`")
+        raise Failure(f"{primary} has no branch {branch}; run `{fix}`")
     base = tracking.base_branch(tracking.Issues(session, [issue.repo]), issue, ws, repo)
     ref = worktree.listed_base(ws, repo, *worktree.base_of(primary, repo, base))[1]
     start = git("merge-base", head, ref, cwd=primary)
@@ -657,7 +655,7 @@ def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
         return last
     if not has_commit(primary, pull.sha):
         raise worktree.Unread(
-            f"origin gave no head {short(pull.sha)} of {pull.reference}, a merged PR"
+            f"origin did not send the head {short(pull.sha)} of {pull.reference}, a merged PR"
         )
 
     def commits(*args: str) -> list[tuple[str, str]]:
@@ -725,23 +723,23 @@ def epic_spans(
                 continue
             if pull.base != name and pull.sha and has_commit(primary, pull.sha):
                 raise Failure(
-                    f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, "
+                    f"{primary} has no merge of {pull.reference}, its head {short(pull.sha)}, "
                     f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
-                    f"{name} through its PR, reopened where closed, or a new one: run `gh pr "
+                    f"{name} through its PR, reopened if it is closed, or a new one: run `gh pr "
                     f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
                     f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
                     f"origin/{name}, run `epc sync`"
                 )
             raise Failure(
-                f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
+                f"{primary} has no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
                 f"origin/{name}; run `epc sync`"
             )
         if merges:
             out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
     if not out:
         raise Failure(
-            f"{held.reference} has no PR merged into a default branch the workspace holds; once its "
-            "features merge, run `epc sync`"
+            f"{held.reference} has no PR merged into a default branch of the workspace's repos; once "
+            "its features merge, run `epc sync`"
         )
     return out
 
@@ -753,7 +751,7 @@ def merged_refusal(
     issue: provider.Details,
     cwd: str | Path,
 ) -> str:
-    closed = f"{pull.reference} is merged, its feature review closed"
+    closed = f"{pull.reference} is merged, so its feature review is closed"
     epic_issue = tracking.epic_of(session, issue)
     if epic_issue and session.trusted(epic_issue.repo, epic_issue.author):
         rounds = held_record(Review(session, epic_issue, "epic", "")).rounds
@@ -790,7 +788,7 @@ def item_review(
         shown = "pr (fork)" if held.fork else held.kind
         raise Failure(
             f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
-            f"core trust level; epc reads no review there: run `epc review {command} (<issue> | <epic>)`, "
+            f"core trust level; epc does not read a review there: run `epc review {command} (<issue> | <epic>)`, "
             f"naming a feature issue or an epic you or a writer opened"
         )
     if held.kind == "pr":
@@ -917,7 +915,7 @@ def record(
                 raise Failure(refusal)
             return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except (provider.HostError, worktree.Unread) as error:
-        raise Failure(f"{error}; run `{again}` again once the host answers") from None
+        raise Failure(f"{error}; run `{again}` again") from None
 
 
 def ending(review: Review, commits: Sequence[str]) -> list[Span]:
@@ -945,7 +943,7 @@ def ending(review: Review, commits: Sequence[str]) -> list[Span]:
             f"{span.repo} {short(span.start)}..{short(span.head)}" for span in review.spans
         )
         raise Failure(
-            f"the {review.label} takes one --commit in each of {held}, past the start, not "
+            f"the {review.label} takes one --commit in each of {held}, after the start, not "
             f"{', '.join(commits)}; name a commit of that range"
         )
     return out
@@ -982,9 +980,9 @@ def recorded(
         number, item = missing[0] if missing else (len(rounds), left[0])
         named = f"`{item}. **{rounds[number - 1]['findings'][item - 1]['kind']}**"
         what, form = (
-            ("holds no line for", f"write it {named} <place>` under `Round {number}, `")
+            ("has no line for", f"write it {named} <place>` under `Round {number}, `")
             if missing
-            else ("does not read back the text of", f"put it in a fence indented under {named}`")
+            else ("has text epc cannot read back for", f"put it in a fence indented under {named}`")
         )
         raise Failure(
             f"comment {comment} of {review.holder.reference} {what} finding {item} of round "
@@ -1016,7 +1014,7 @@ def recorded(
         return 0
     if rounds and (left := [held for held in defects_left(rounds) if held[1] is None]):
         raise Failure(
-            f"round {len(rounds)} of the {review.label} holds {left_words(left)}; rule on it first: "
+            f"round {len(rounds)} of the {review.label} has {left_words(left)}; rule on it first: "
             f"run `{ruling_command(review.item, len(rounds))}`"
         )
     held = {
@@ -1144,12 +1142,12 @@ def rule(
             raise Failure(finished_refusal(review))
         if not rounds:
             raise Failure(
-                f"--round {number} names no round of the {review.label}, which records none; run "
+                f"--round {number} does not name a round of the {review.label}, which has none; run "
                 f"`epc review record {review.item} {flags('task' if review.task else review.key)}`"
             )
         held = f"rounds 1 to {len(rounds)}" if len(rounds) > 1 else "round 1"
         raise Failure(
-            f"--round {number} names no round of the {review.label}, which records {held}; run "
+            f"--round {number} does not name a round of the {review.label}, which has {held}; run "
             f"`epc review record {review.item} --round {len(rounds)} --file <rulings>`"
         )
     held = rounds[number - 1]["findings"]
@@ -1157,12 +1155,12 @@ def rule(
         if not 1 <= finding <= len(held):
             if not held:
                 raise Failure(
-                    f"round {number} of the {review.label} holds no findings; nothing to rule on"
+                    f"round {number} of the {review.label} has no findings; nothing to rule on"
                 )
             listed = ", ".join(str(at) for at in range(1, len(held) + 1))
             noun = "findings" if len(held) > 1 else "finding"
             raise Failure(
-                f"round {number} of the {review.label} holds {noun} {listed}, no finding {finding}; run "
+                f"round {number} of the {review.label} has {noun} {listed}, not finding {finding}; run "
                 f"`epc review record {review.item} --round {number} --file <rulings>`"
             )
         held[finding - 1].update(ruling=ruling, reason=reason)
@@ -1300,7 +1298,7 @@ def view(
         else:
             lines = item_view(ws, named[0], cwd)
     except (provider.HostError, worktree.Unread) as error:
-        raise Failure(f"{error}; run `{again}` again once the host answers") from None
+        raise Failure(f"{error}; run `{again}` again") from None
     print("\n".join(lines), file=out)
     return 0
 
@@ -1421,7 +1419,7 @@ def task_gap(task: str, rounds: list[dict[str, Any]], made: str, again: str = ""
         if again and all(ruling for _, ruling in left):
             fix = f"review the fixes in a round: run `{again}`, or {fix}"
         words = left_words(left)
-        return Gap(f"its task review's round {number} holding unpassed defects: {words}", fix)
+        return Gap(f"round {number} of its task review has unpassed defects: {words}", fix)
     if rounds[-1].get("change") == made:
         return None
     fixes = [f"have the change reviewed in a round: run `{again}`"] if again else []
@@ -1461,7 +1459,7 @@ def ruled_change(
     if line.rank == fields.DONE:
         if not has_commit(primary, line.status):
             raise Failure(
-                f"{primary} lacks {line.status}, the commit of {review.task}: run "
+                f"{primary} does not have {line.status}, the commit of {review.task}: run "
                 f"`git -C {shlex.quote(str(primary))} fetch origin`, then `{again}` again"
             )
         start, tip = rev(primary, f"{line.status}^"), rev(primary, line.status)
@@ -1489,7 +1487,7 @@ def check_finish(
     except tracking.Unread:
         return None  # tasks.finish has said so.
     except provider.HostError as error:
-        print(f"epc: the review of {task} went unread: {error}; its finish goes on", flush=True)
+        print(f"epc: cannot read the review of {task}: {error}; its finish goes on", flush=True)
         return None
     if not rounds:
         return None
@@ -1521,7 +1519,7 @@ def keep_change(
             write(review, record.comment, with_change(record.text, made))
     except (provider.HostError, WorkspaceRefusal, lock.Refusal, OSError) as error:
         print(
-            f"epc: the {review.label} holds the change on its former base: "
+            f"epc: cannot update the {review.label} to the new base: "
             f"{worktree.one_line(error)}; epc pr ready names the ruling or the round it asks for",
             flush=True,
         )
@@ -1568,16 +1566,16 @@ def finished_task(
         except WorkspaceRefusal as error:
             # The text of Unread names a rerun of epc review record.
             reason = error.reason if isinstance(error, tracking.Unread) else error
-            return Gap(f"{task}, its task review unread: {reason}")
+            return Gap(f"{task}, cannot read its task review: {reason}")
         return Gap(f"{task}, a task of {other.branch}")
     try:
         if held_line(review).status != short(commit):
             return Gap(f"{task}, not the finish its line on the issue names")
         rounds = held_record(review).rounds
     except Failure as error:
-        return Gap(f"{task}, unread: {error}")
+        return Gap(f"{task}, cannot read its record: {error}")
     if not rounds:
-        return Gap(f"{task}, its task review unrecorded")
+        return Gap(f"{task}, no task review recorded")
     gap = task_gap(task, rounds, commit_change(primary, commit))
     return gap and gap._replace(reason=f"{task}, {gap.reason}")
 
@@ -1605,7 +1603,11 @@ def unreviewed(
             if parents[1] in outside:
                 out.append(Gap(f"{short(commit)} (a merge of a branch other than {pull.base})"))
             elif not replayed(ws, pull, primary, commit, parents):
-                out.append(Gap(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)"))
+                out.append(
+                    Gap(
+                        f"{short(commit)} (a merge of {pull.base} that differs from git merge-tree's)"
+                    )
+                )
         elif len(named) == 1:
             gap = finished_task(ws, gated, named[0], primary, commit)
             if gap:
@@ -1705,7 +1707,7 @@ def message_gates(
         if words := closing_words(text):
             named = ", ".join(f'"{word}"' for word in words)
             out.append(
-                f"the {place} holds {named}, which closes an issue at the merge; reword it: {fix}"
+                f"the {place} has {named}, which closes an issue at the merge; reword it: {fix}"
             )
     return out
 
@@ -1729,7 +1731,7 @@ def ready_gates(
     root = layout.find_workspace(Path(cwd))
     if root is None:
         raise Failure(
-            f"epc pr ready reads the records of the workspace holding {pull.repo}; run `epc pr ready` there"
+            f"epc pr ready needs the records of the workspace that has {pull.repo}; run it there"
         )
     ws = config.load_workspace(root)
     repo = repo_of(ws, pull.repo)
@@ -1792,8 +1794,8 @@ def ready_gates(
         held.append(f"check.pr passed {passed}: run `epc feature check {shlex.quote(pull.head)}`")
     if lacked := worktree.lacked_grafts(ws, repo, pull):
         held.append(
-            f"the head {short(pull.sha)} lacks {', '.join(map(short, lacked))}, which merged "
-            f"a PR whose commits it holds: run {items.merge_command(pull, cwd)}"
+            f"the head {short(pull.sha)} does not have {', '.join(map(short, lacked))}, which "
+            f"merged a PR whose commits it has: run {items.merge_command(pull, cwd)}"
         )
     if issue is None:
         return held
@@ -1814,7 +1816,7 @@ def ready_gates(
     if left:
         unruled = any(ruling is None for _, ruling in left)
         held.append(
-            f"{last} holds unpassed defects ({left_words(left)}): "
+            f"{last} has unpassed defects ({left_words(left)}): "
             + (
                 "rule on each, fixed ahead of a fix review, confirmed by a test or command, "
                 "refuted by evidence, documented in the docs or answered by the user: "
@@ -1830,16 +1832,16 @@ def ready_gates(
     reviewed = last_heads(rounds).get(pull.repo.lower()) if rounds else start
     if not pull.sha or not has_commit(primary, pull.sha):
         held.append(
-            f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: run "
+            f"{primary} has no head of {pull.head}, {short(pull.sha or '')}: run "
             f"`git -C {shlex.quote(str(primary))} fetch origin`"
         )
     elif not rounds and not has_ref(primary, start):
         held.append(
-            f"{primary} holds no {start.removeprefix('refs/remotes/')}: run "
+            f"{primary} has no {start.removeprefix('refs/remotes/')}: run "
             f"`git -C {shlex.quote(str(primary))} fetch origin`"
         )
     elif reviewed is None or rounds and not is_ancestor(primary, reviewed, pull.sha):
-        held.append(f"the head {short(pull.sha)} holds none of {last}'s range: run `{record}`")
+        held.append(f"the head {short(pull.sha)} has none of {last}'s range: run `{record}`")
     else:
         found = unreviewed(ws, gated, pull, primary, reviewed)
         held += [f"commits past {last}: {gap.reason}: {gap.fix}" for gap in found if gap.fix]
