@@ -56,7 +56,7 @@ GUARD = f'{GUARD_START}install it: {hooks.INSTALL}" >&2; exit 2; }}; epc guard |
 def user_only(command: str) -> None:
     """Refuses command in an agent's session."""
     if environment.agent_session():
-        raise Failure(f"the user runs `{command}`, in a terminal outside the agent's session")
+        raise Failure(f"ask the user to run `{command}` in a terminal outside the agent's session")
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
@@ -72,7 +72,7 @@ COMPACTED = (
 # `|| true`: exit 2 blocks the compaction, and a release without the command exits 2.
 COMPACTING_HOOK = "epc agent compacting || true"
 COMPACTING = (
-    "Leave out rules that AGENTS.md, a skill or an issue holds: the session reads them again. "
+    "Leave out rules that are in AGENTS.md, a skill or an issue: the session reads them again. "
     "Keep the user's decisions that are recorded nowhere else, what is in progress, "
     "and the next step."
 )
@@ -96,7 +96,7 @@ sys.dont_write_bytecode = True
 lib = Path(__file__).resolve().parent.parent.parent / {lib!r}
 # Else Python would take another package of this name.
 if not (lib / "epicycle" / "__init__.py").is_file():
-    print("epc: the gh shim finds no code in %s; run `epc sync`" % lib, file=sys.stderr)
+    print("epc: the gh shim cannot find the kit's code in %s; run `epc sync`" % lib, file=sys.stderr)
     sys.exit(1)
 sys.path.insert(0, str(lib))
 from epicycle import python_refusal  # noqa: E402
@@ -180,7 +180,7 @@ def read_lines(path: Path) -> list[str]:
         return []
     except UnicodeDecodeError as error:
         raise Failure(
-            f"{path.name}: is not valid UTF-8 ({error.reason} at byte {error.start})"
+            f"{path.name} is not valid UTF-8 ({error.reason} at byte {error.start})"
         ) from None
 
 
@@ -302,19 +302,19 @@ def settings_gaps(data: dict[str, Any], excludes: list[str]) -> list[str]:
     """Each thing with_guard would add to the settings data or change in them."""
     gaps = []
     if other_guards(data):
-        gaps.append("holds the guard hook `epc guard` in another form")
+        gaps.append("has another version of the guard hook `epc guard`")
     elif not has_hook(data, "PreToolUse", GUARD, "Bash"):
-        gaps.append("lacks the guard hook `epc guard` of the Bash matcher")
+        gaps.append("has no guard hook `epc guard` for Bash")
     gaps += [
-        f"lacks the {event} hook `{command}`"
+        f"has no {event} hook `{command}`"
         for event, command, matcher in SESSION_HOOKS
         if not has_hook(data, event, command, matcher)
     ]
     allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
     present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
-    gaps += [f"lacks the permissions.ask entry {entry}" for entry in ASK if entry not in present]
+    gaps += [f"has no permissions.ask entry {entry}" for entry in ASK if entry not in present]
     held = data["claudeMdExcludes"] if isinstance(data.get("claudeMdExcludes"), list) else []
-    gaps += [f"lacks the claudeMdExcludes entry {entry}" for entry in excludes if entry not in held]
+    gaps += [f"has no claudeMdExcludes entry {entry}" for entry in excludes if entry not in held]
     return gaps
 
 
@@ -340,10 +340,12 @@ def read_json(path: Path, rel: str) -> tuple[str, dict[str, Any]]:
     try:
         text = path.read_text(encoding="utf-8")
         data = json.loads(text)
-    except (OSError, ValueError) as error:
-        raise Failure(f"{rel} is no JSON file epc can read: {error}")
+    except OSError as error:
+        raise Failure(f"cannot read {rel}: {error.strerror or error}")
+    except ValueError as error:
+        raise Failure(f"{rel} is not valid JSON: {error}")
     if not isinstance(data, dict):
-        raise Failure(f"{rel} must hold a JSON object")
+        raise Failure(f"{rel} must be a JSON object")
     return text, data
 
 
@@ -448,7 +450,7 @@ class Harness:
     def remove(self, path: Path) -> None:
         rel = self.rel(path)
         if self.dry:
-            self.stale.append(f"{rel} is stale")
+            self.stale.append(f"{rel} is no longer needed")
         else:
             path.unlink()
         self.changed.append(rel)
@@ -457,11 +459,9 @@ class Harness:
         rel = self.rel(path)
         if self.dry:
             if path.is_symlink():
-                self.stale.append(
-                    f"{rel} points at {os.readlink(path)}; the harness links it to {value}"
-                )
+                self.stale.append(f"{rel} links to {os.readlink(path)}, not to {value}")
             else:
-                self.stale.append(f"{rel} is missing; the harness links it to {value}")
+                self.stale.append(f"{rel} is missing")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(value, path)
@@ -487,7 +487,7 @@ class Harness:
             if at == self.root:
                 return True
             if at.is_symlink():
-                self.note(f"{self.rel(at)} is a link; the harness leaves it as it is")
+                self.note(f"{self.rel(at)} is a link; epc leaves it as it is")
                 return False
         return True
 
@@ -499,9 +499,9 @@ class Harness:
             return
         if self.dry:
             state = (
-                "lacks its executable mode"
+                "is not executable"
                 if same
-                else "differs from what the harness writes"
+                else "differs from what epc writes"
                 if path.is_file()
                 else "is missing"
             )
@@ -545,8 +545,7 @@ class Harness:
                 continue
             if at.is_symlink() or (at.exists() and not at.is_dir()):
                 self.note(
-                    f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness writes nothing "
-                    f"under {self.rel(at)}"
+                    f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; epc writes nothing there"
                 )
                 return None
         return folder
@@ -571,12 +570,12 @@ class Harness:
         for name, holders in sorted(found.items()):
             if len(holders) > 1:
                 self.notes.append(
-                    f"{rel}/{name} is left out: the repos {', '.join(r for r, _ in holders)} each "
-                    "hold one"
+                    f"left out {rel}/{name}, since more than one repo has it: "
+                    f"{', '.join(r for r, _ in holders)}"
                 )
             elif name in kit:
                 self.notes.append(
-                    f"{rel}/{name} of the repo {holders[0][0]} is left out: the kit's takes the name"
+                    f"left out {rel}/{name} of the repo {holders[0][0]}: the kit has one of that name"
                 )
             else:
                 wanted[name] = self.rel(holders[0][1])
@@ -603,7 +602,7 @@ class Harness:
                 continue
             if (path.exists() or path.is_symlink()) and name not in replaced:
                 self.note(
-                    f"{rel}/{name} belongs to the workspace and stays; the harness leaves it out"
+                    f"{rel}/{name} is the workspace's own; epc keeps it and adds no link there"
                 )
                 continue
             self.link(path, value)
@@ -619,9 +618,9 @@ class Harness:
             return
         self.changed.append(KIT_COPY)
         if self.dry:
-            state = "is stale"
+            state = "is no longer needed"
             if self.copies:
-                state = "is no folder" if there else "is missing"
+                state = "is a link or a file, not a folder" if there else "is missing"
             if self.copies and paths:
                 more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
                 state = f"differs from the kit in {', '.join(paths[:3])}{more}"
@@ -685,10 +684,11 @@ class Harness:
         newline = newline_of(lines)
         found = [index for index, line in enumerate(lines) if line.rstrip() == MARKER]
         if len(found) not in (0, 2):
+            lines_found = f"{len(found)} line{'s' if len(found) > 1 else ''}"
             raise Failure(
-                f"the workspace's {AGENTS_MD} needs two lines `{MARKER}` or none and has {len(found)}; "
-                "put one at each end of the text that epc wrote and indent or delete any other, "
-                "or delete that text and all of them"
+                f"the workspace's {AGENTS_MD} has {lines_found} `{MARKER}`, but needs two or none; "
+                "put one before and one after the text that epc wrote and indent or delete any "
+                "other, or delete that text and every such line"
             )
         text = self.block_text().split("\n")
         content = [newline, *(line + newline for line in text), newline]
@@ -750,7 +750,7 @@ class Harness:
                 if self.dry:
                     if text:
                         self.stale.append(
-                            f"{CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite entry {folder}"
+                            f"{CLAUDE_SETTINGS} has no sandbox.filesystem.allowWrite entry {folder}"
                         )
                 else:
                     self.write_file(path, json_text(data, text))
@@ -777,8 +777,8 @@ class Harness:
         try:
             text, data = read_json(path, VSCODE_SETTINGS)
         except Failure as error:
-            by_hand = f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand"
-            self.notes.append(style.Marked(style.NEEDS, by_hand))
+            fix = f"{error}; add .tasks to git.repositoryScanIgnoredFolders there"
+            self.notes.append(style.Marked(style.NEEDS, fix))
             return
         data.setdefault("git.autoRepositoryDetection", "subFolders")
         if (
@@ -815,8 +815,8 @@ def kit_tree(workspace: layout.Workspace) -> Path:
     if primary is None:
         raise Failure(
             f"{workspace.root / layout.CONFIG} sets version to {layout.MAIN}, "
-            f"and no primary checkout holds {launcher.COMMAND} and {layout.CONFIG}; "
-            "list the kit's repo, then run `epc sync`, or delete the field"
+            f"but no primary checkout has {launcher.COMMAND} and {layout.CONFIG}; "
+            "add the kit's repo to repos there, or delete the field, then run `epc sync`"
         )
     return primary
 
@@ -835,7 +835,10 @@ def alone_where_possible(root: str | Path) -> Generator[None]:
         try:
             held.enter_context(alone(root))
         except lock.Refusal as refusal:
-            print(f"epc: goes on without the workspace's lock: {refusal}", file=sys.stderr)
+            print(
+                f"epc: cannot take the workspace's lock: {refusal}; going on without it",
+                file=sys.stderr,
+            )
         yield
 
 

@@ -1488,7 +1488,7 @@ class FeatureStartTest(WorktreeTestCase):
     def test_epc_feature_start_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside),
-            "epc feature start: runs inside a workspace; run `epc setup`\n",
+            "epc feature start: not in a workspace; run `epc setup`\n",
         )
 
     def test_epc_feature_start_on_a_feature_whose_epicycle_json_holds_a_check_gives_no_warning(
@@ -2566,7 +2566,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
     def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside, action="remove"),
-            "epc worktree remove: runs inside a workspace; run `epc setup`\n",
+            "epc worktree remove: not in a workspace; run `epc setup`\n",
         )
 
 

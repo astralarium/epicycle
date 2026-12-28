@@ -2464,7 +2464,7 @@ class SetupTest(AgentCase):
                     timeout=60,
                 )
                 self.assertEqual(run.returncode, 1, run.stdout)
-                self.assertIn("the user runs `epc agent setup second`", run.stderr)
+                self.assertIn("ask the user to run `epc agent setup second`", run.stderr)
                 self.assertEqual(self.host.authorizations, [])
                 self.assertEqual(self.opened_urls(), [])
                 self.assertFalse(self.pem.exists())

@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import HELP
 from . import environment
 from . import layout
 
@@ -22,7 +23,7 @@ GUARD = "guard"
 # vMAJOR.MINOR.PATCH, or with rc<run number> the trial wheel of a release run, on no index.
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:rc([1-9][0-9]*))?")
 
-OUTSIDE = "runs inside a workspace; run `epc setup`"
+OUTSIDE = "not in a workspace; run `epc setup`"
 HOOK_OUTSIDE = (
     f"{OUTSIDE}, or remove the kit's hooks from this clone: "
     "run `git config --remove-section hook.epc-pre-commit`, "
@@ -147,8 +148,13 @@ def run_checkout(argv: list[str]) -> int | None:
     try:
         directory = Path.cwd()
     except FileNotFoundError:
+        if name == GUARD and argv[1:] not in HELP:
+            return None  # It blocks every command there, and its reason names the folder.
+        from . import style
+
         gone = environment.copy().get("PWD", "")
-        raise Failure(f"the current folder is gone: {gone}; cd into another") from None
+        named = f" {style.escaped(gone)}" if gone else ""
+        raise Failure(f"the current folder{named} is gone; cd to another folder") from None
     tree = kit_tree(directory, name)
     if tree == KIT:
         return None
@@ -168,7 +174,7 @@ def run_hook(arguments: list[str]) -> int:
     from . import config
 
     if not arguments:
-        raise Failure("takes a hook's name")
+        raise Failure("give the name of a hook")
     if hook_place(Path.cwd()) is None:
         raise Failure(HOOK_OUTSIDE)
     name, args = arguments[0], arguments[1:]
@@ -206,8 +212,8 @@ def ask_sync() -> None:
     except (OSError, UnicodeDecodeError, layout.LayoutError):
         return
     if held != own:
+        source = "no release" if held == NO_RELEASE else held
         print(
-            f"epc: the release of the workspace's skills is {held}, and that of epc is {own}; "
-            "run `epc sync`",
+            f"epc: the workspace's skills are from {source}, but epc is {own}; run `epc sync`",
             file=sys.stderr,
         )

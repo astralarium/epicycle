@@ -792,7 +792,7 @@ class SendTest(SendCase):
             with self.subTest(name):
                 run = self.epc("feature", "send", "feat/x", ok=False, env={name: "1"})
                 self.assertEqual(run.returncode, 1)
-                self.assertIn("the user runs `epc feature send feat/x`", run.stderr)
+                self.assertIn("ask the user to run `epc feature send feat/x`", run.stderr)
                 self.assertEqual(self.pushed(), "")
 
     def test_a_private_term_in_the_message_the_second_block_or_a_file_pushes_nothing(self) -> None:

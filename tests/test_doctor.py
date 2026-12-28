@@ -160,7 +160,7 @@ class DoctorTest(KitTest):
             "epc doctor: failed: the harness's .claude/skills/skill-one is missing", result.stderr
         )
         self.assertIn(
-            "epc doctor: failed: the harness's .claude/settings.json lacks the guard hook `epc guard`",
+            "epc doctor: failed: the harness's .claude/settings.json has no guard hook `epc guard`",
             result.stderr,
         )
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
@@ -173,7 +173,7 @@ class DoctorTest(KitTest):
         lines = self.epc(ws, "doctor", ok=False).stderr.splitlines()
         self.assertEqual(len(lines), 1, lines)
         self.assertIn(
-            f"{harness.CLAUDE_SETTINGS} holds the guard hook `epc guard` in another form", lines[0]
+            f"{harness.CLAUDE_SETTINGS} has another version of the guard hook `epc guard`", lines[0]
         )
 
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
@@ -410,7 +410,7 @@ class DoctorTest(KitTest):
                 result = self.epc(cwd, "doctor", ok=False)
                 self.assertEqual(
                     (result.stdout, result.stderr),
-                    ("", "epc doctor: failed: runs inside a workspace; run `epc setup`\n"),
+                    ("", "epc doctor: failed: not in a workspace; run `epc setup`\n"),
                 )
 
 

@@ -125,7 +125,7 @@ class SandboxSettingsTest(KitTest):
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
         result = self.doctor(ok=False)
         self.assertIn(
-            f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
+            f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} has no sandbox.filesystem.allowWrite "
             f"entry {self.lock}; run `epc sync`\n",
             result.stderr,
         )

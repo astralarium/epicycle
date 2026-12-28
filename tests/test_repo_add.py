@@ -564,7 +564,7 @@ class ForkTest(RepoAddCase):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
-                self.assertIn(f"the user runs `epc repo add --fork {UPSTREAM}`", refusal)
+                self.assertIn(f"ask the user to run `epc repo add --fork {UPSTREAM}`", refusal)
                 self.assertEqual(self.host.authorizations, [])
                 self.assertEqual(self.contents(), before)
         self.assertIn(

@@ -531,7 +531,7 @@ class ForkCloneTest(CloneCase):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(
-                    f"the user runs `epc clone --fork {upstream} --dir ws`",
+                    f"ask the user to run `epc clone --fork {upstream} --dir ws`",
                     self.refused("--fork", upstream, "--dir", "ws"),
                 )
                 self.assertEqual(self.host.authorizations, [])
