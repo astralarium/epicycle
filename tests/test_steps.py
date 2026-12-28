@@ -375,7 +375,7 @@ class OverTest(unittest.TestCase):
     def test_the_step_of_an_epic_that_is_over_names_what_is_left_up_to_its_close(self) -> None:
         def item(number: int, title: str = "", **fields: Any) -> provider.Details:
             entry = provider.Details(
-                "owner/repo", number, "issue", "open", "alice", title, "", (), "", "", "", False
+                "owner/repo", number, "issue", "open", "alice", title, "", (), "", "", False
             )
             return replace(entry, **fields)
 
@@ -1212,7 +1212,7 @@ class FeatureLineTest(StepsCase):
 
         def item(number: int, kind: str, state: str, text: str = "") -> provider.Details:
             return provider.Details(
-                "owner/repo", number, kind, state, "alice", "", text, (), "", "", "", False
+                "owner/repo", number, kind, state, "alice", "", text, (), "", "", False
             )
 
         lines = [
@@ -1526,6 +1526,30 @@ class TwoReposTest(StepsCase):
                 "epc feature merge --clean-only feat/y --repo lib",
             ],
         )
+
+    def test_epc_next_names_a_task_of_an_epic_of_two_repos_in_the_epics_order_past_a_question(
+        self,
+    ) -> None:
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.feature("owner/lib", 14, "feat/y")
+        self.host.issue("owner/repo", 20, "alice", title="A question")
+        for subs, named in (((14, 12), "lib#14.1"), ((12, 14), "repo#12.1")):
+            with self.subTest(subs):
+                self.host.epic(
+                    "owner/repo",
+                    33,
+                    ("owner/repo", 20),
+                    *(("owner/lib" if n == 14 else "owner/repo", n) for n in subs),
+                )
+                self.assertEqual(self.next(), [f"{named}: can start"])
+
+    def test_epc_next_takes_the_epics_by_the_workspaces_repos_then_by_number(self) -> None:
+        for number, repo in ((12, "lib"), (14, "repo"), (16, "repo")):
+            self.host.feature(f"owner/{repo}", number, "feat/x" if number < 16 else "feat/y")
+        self.host.epic("owner/lib", 33, ("owner/lib", 12))
+        self.host.epic("owner/repo", 35, ("owner/repo", 14))
+        self.host.epic("owner/repo", 34, ("owner/repo", 16))
+        self.assertEqual(self.next(), ["repo#16.1: can start"])
 
     def test_epc_next_names_no_merge_of_the_head_of_a_ready_pr_of_another_repo(self) -> None:
         self.make("feat/x", 12, pull=13, draft=False)

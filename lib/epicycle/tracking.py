@@ -1182,12 +1182,17 @@ class Based:
             print(f"{issue.reference} Owner: {held}", flush=True)
 
 
-def epic_of(session: provider.Session, item: provider.Details) -> tuple[str, int] | None:
-    """The epic of an issue: its parent, where an open milestone names that as an epic."""
-    if item.parent is None:
+def epic_of(session: provider.Session, item: provider.Details) -> provider.Details | None:
+    """The epic of an issue: its parent, whoever wrote it.
+    None for a parent that is a feature or that the host does not show."""
+    try:
+        found = session.item(*item.parent) if item.parent else None
+    except provider.HostError as error:
+        # 200: a repo without a token. A rerun clears each other failure.
+        if error.limited or error.status not in (200, 401, 403):
+            raise
         return None
-    named = epic.milestone_epics(session, [item.repo, item.parent[0]])
-    return item.parent if membership.key(item.parent) in named else None
+    return None if found is None or title_branch(found.title) else found
 
 
 def short(repo: str, number: int, where: str) -> str:
@@ -1227,7 +1232,7 @@ def open_pull(
     text = fields.closes_line(issue.number)
     held = epic_of(session, issue)
     if held:
-        text += "\n" + fields.epic_line(short(*held, issue.repo))
+        text += "\n" + fields.epic_line(short(held.repo, held.number, issue.repo))
     pull = session.create_pull(own, branch, base, title, text)
     print(
         f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}"

@@ -6,18 +6,13 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from epicycle import body
 from epicycle import config
-from epicycle import fields
 from epicycle import items
 from epicycle import provider
 from epicycle.membership import belongs
-from epicycle.membership import key
-from epicycle.membership import reference
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from collections.abc import Iterator
 
 # A code span without a `/` names no branch.
 FEATURE_TITLE = re.compile(r"`([^`]*/[^`]*)`:")
@@ -25,25 +20,17 @@ FEATURE_TITLE = re.compile(r"`([^`]*/[^`]*)`:")
 GONE = (404, 410)
 
 
-def epics_named(description: str) -> list[tuple[str, int]]:
-    """Returns (owner/repo, number) of each epic the description names."""
-    found = map(fields.milestone_epic_in, body.lines_of(description)[0])
-    refs = (reference(named, None) for named in found if named)
-    return [(repo, number) for repo, number in filter(None, refs) if repo]
-
-
-def milestone_epics(session: provider.Session, repos: Iterable[str]) -> Iterator[tuple[str, int]]:
-    """Yields lazily, repo by repo, so a lookup stops at the first repo naming the key.
-    A repo the host cannot find names no epic."""
-    for repo in {repo.lower(): repo for repo in repos}.values():
-        try:
-            milestones = session.milestones(repo, "open")
-        except provider.HostError as error:
-            if error.status not in GONE:
-                raise
-            continue
-        for milestone in milestones:
-            yield from map(key, epics_named(milestone.description))
+def subs_of(session: provider.Session, issue: provider.Details) -> list[provider.Details]:
+    """The sub-issues of the epic issue, in their order; none for an issue that is no epic.
+    An epic is an issue by a core author, itself no feature, with a feature among its sub-issues."""
+    if (
+        not issue.subs
+        or FEATURE_TITLE.match(issue.title)
+        or not session.trusted(issue.repo, issue.author)
+    ):
+        return []
+    subs = session.sub_issues(issue.repo, issue.number)
+    return subs if any(FEATURE_TITLE.match(sub.title) for sub in subs) else []
 
 
 def feature_head(session: provider.Session, issue: provider.Details) -> str | None:
@@ -75,21 +62,22 @@ def feature_pulls(session: provider.Session, issue: provider.Details) -> list[pr
     return [] if head is None else claims(session, issue, session.head_pulls(issue.repo, head))
 
 
-class Misdirected(items.Failure):
-    """Refuses an item that is no epic; the message ends in the fix."""
-
-
 def epic_issue(session: provider.Session, repo: str, number: int) -> provider.Details:
-    """Refuses a PR, and an issue opened by an author outside the core trust level."""
+    """The issue a feature can join, with or without sub-issues.
+    Refuses a PR, an issue opened by an author outside the core trust level and a feature."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
-        raise Misdirected(
+        raise items.Failure(
             f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic"
         )
     if not session.trusted(repo, epic.author):
-        raise Misdirected(
+        raise items.Failure(
             f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
             "outside the core trust level; name an issue you or a writer opened as the epic"
+        )
+    if FEATURE_TITLE.match(epic.title):
+        raise items.Failure(
+            f"{epic.reference} is a feature; name an issue whose title names no branch as the epic"
         )
     return epic
 

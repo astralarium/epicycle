@@ -42,9 +42,7 @@ class LifecycleTest(HostCase):
 
     def test_a_planned_feature_reaches_its_merge_and_sync_removes_its_worktree(self) -> None:
         self.workspace("repo")
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "alice", title="An epic", milestone="01 Kit")
-        self.host.sub_issues(REPO, 33)
+        self.host.issue(REPO, 33, "alice", title="An epic")
         stubs = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
         primary, feature = self.ws / "main" / "repo", self.ws / "feat/x" / "repo"

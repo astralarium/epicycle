@@ -64,15 +64,14 @@ to write the issue files to a folder in the session scratchpad.
 
 ## Posting
 
-1. Make a new epic's issue with `gh`, one issue in one repo, from `templates/epic.md.tmpl`.
-   Its type is Epic; where the host offers no types, its title opens with `Epic <nn>:`.
-2. Make a milestone for the epic in each repo it changes,
-   whose description holds `Epic: <owner>/<repo>#<n>`.
-3. Post the features in merge order with `epc plan add`.
-4. Post each question with `gh issue create`, from `templates/question.md.tmpl`,
-   as a sub-issue of its epic.
+1. Make a new epic's issue with `gh issue create`, one issue in one repo of the workspace,
+   from `templates/epic.md.tmpl`, of type Epic where the host offers types.
+2. Post the features in merge order with `epc plan add`.
+   They become the epic's sub-issues, from any repo of the workspace.
+3. Post each question with `gh issue create --parent <epic>`, which needs gh 2.94,
+   from `templates/question.md.tmpl`; leave out `--parent` where no epic holds it.
    Raise what the user can answer now with `epc issue needs`.
-5. Check the order of an epic's open features
+4. Check the order of an epic's open features
    when you add one, drop one or plan one again.
    What makes later work cheaper comes first.
    Give the reason for a new order in the epic's Decision on its order,
@@ -84,13 +83,13 @@ A host limits the features of an epic, the finished ones included.
 Once `epc` says that an epic has no room, new features go into the next epic,
 and the full one closes after its last feature.
 
-1. If the full epic names no next epic, open one by steps 1 and 2 of Posting,
+1. If the full epic names no next epic, open one by step 1 of Posting,
    and name each of the two in the other's text.
 2. Give the next epic each Decision that its features need:
    an agent reads only the Decisions of its feature's own epic.
-3. Move the open issues of the full epic's milestones that are no features,
-   such as a release or a question, to the next epic's milestone
-   with `gh issue edit <n> --milestone <title>`: they would keep the full epic open.
+3. Move the full epic's open sub-issues that are no features, such as a question,
+   to the next epic with `gh issue edit <n> --parent <next epic>`:
+   they would keep the full epic open.
 4. Leave the open features where they are.
    Move one with `epc plan move` only if it belongs in the order of the next epic,
    and correct the Epic line of its open PR with `epc pr edit`.

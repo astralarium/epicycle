@@ -322,8 +322,7 @@ an epic's open sub-issues in order and their epic's Decisions;
 with --code, the rules of a code review alone, without the host."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task sections name, ## <owner>/<repo>#N.<k> <title>,
-else of the repo a bare issue number would name,
-in that repo's milestone of the epic, typed Feature where offered,
+else of the repo a bare issue number would name, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before.
 A closed epic, and one with no room for the new features, refuses before any write.
 A body holds its Base line, its Decisions and a section ## #N.<k> <title> for each task;
@@ -335,7 +334,7 @@ in that repo.
 In a later file, `<branch>` task <k> becomes that task's id.
 Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
---backlog posts with no milestone, Epic line or sub-issue, status Backlog.
+--backlog posts with no Epic line and no parent, status Backlog.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo,
 its Base the repo's base branch outside its own epic.

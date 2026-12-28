@@ -1184,28 +1184,39 @@ class TrackingTest(HostCase):
 
 
 class EpicOfTest(unittest.TestCase):
-    def test_an_issue_belongs_to_its_parent_where_a_milestone_names_that_as_an_epic(self) -> None:
-        class Session:
-            def milestones(self, repo: str, state: str) -> list[provider.Milestone]:
-                return [provider.Milestone(1, "01", "Epic: owner/repo#33")]
-
-            def trusted(self, repo: str, author: str) -> bool:
-                return True
-
-        named, other = ("owner/repo", 33), ("owner/repo", 30)
-        cases: list[tuple[tuple[str, int] | None, tuple[str, int] | None]] = [
-            (named, named),
-            (other, None),
-            (None, None),
-        ]
-        for parent, found in cases:
-            item = provider.Details(
-                *("owner/repo", 18, "issue", "open", "alice", "title", ""),
-                *((), "01", "", "", False),
-                parent=parent,
+    def test_an_issues_epic_is_its_parent_unless_that_is_a_feature_or_gone(self) -> None:
+        def issue(number: int, title: str, parent: int | None = None) -> provider.Details:
+            return provider.Details(
+                *("owner/repo", number, "issue", "open", "alice", title, ""),
+                *((), "", "", False),
+                parent=("owner/repo", parent) if parent else None,
             )
+
+        epic, feature = issue(33, "An epic"), issue(30, "`feat/w`: a feature")
+
+        class Session:
+            def item(self, repo: str, number: int) -> provider.Details | None:
+                return {33: epic, 30: feature}.get(number)
+
+        session = cast(provider.Session, Session())
+        for parent, found in ((33, epic), (30, None), (31, None), (None, None)):
             with self.subTest(parent=parent):
-                self.assertEqual(tracking.epic_of(cast(provider.Session, Session()), item), found)
+                self.assertEqual(tracking.epic_of(session, issue(18, "title", parent)), found)
+
+    def test_a_parent_refused_for_good_is_no_epic_and_another_failure_is_raised(self) -> None:
+        child = provider.Details(
+            *("owner/repo", 18, "issue", "open", "alice", "title", ""),
+            *((), "", "", False),
+            parent=("owner/plans", 33),
+        )
+        for status, passes in ((403, True), (200, True), (429, False), (500, False)):
+            with self.subTest(status=status):
+                error = provider.HostError("refused", status)
+                session = cast(provider.Session, mock.Mock(item=mock.Mock(side_effect=error)))
+                if passes:
+                    self.assertIsNone(tracking.epic_of(session, child))
+                else:
+                    self.assertRaises(provider.HostError, tracking.epic_of, session, child)
 
 
 class BaseLineTest(unittest.TestCase):
@@ -1261,20 +1272,6 @@ class FeaturePullTest(HostCase):
             ok=ok,
         )
 
-    def epic(self, *repos: str) -> None:
-        self.host.issue(REPO, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        for number, repo in enumerate(repos, 1):
-            self.host.milestone(repo, number, f"{repo} 01", "Epic: owner/repo#33")
-        self.host.issue(
-            REPO,
-            18,
-            "alice",
-            title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] `#18.1` First: Planned",
-            milestone="owner/repo 01",
-        )
-
     def test_a_feature_whose_issues_title_holds_a_private_term_gets_its_pr(self) -> None:
         self.workspace("repo")
         (self.ws / privacy.LIST).parent.mkdir(exist_ok=True)
@@ -1327,31 +1324,7 @@ class FeaturePullTest(HostCase):
         self.finish_task()
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
-    def test_a_feature_follows_its_parent_where_its_milestone_names_two_epics(self) -> None:
-        self.workspace("repo")
-        self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {REPO}#30\nEpic: {REPO}#33")
-        for number, rule in ((30, "The first."), (33, "The parent.")):
-            self.host.issue(
-                REPO, number, "alice", title="An epic", body=f"## Decisions\n\n- {rule}"
-            )
-            self.host.set_status(REPO, number)
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.issue(
-            REPO,
-            18,
-            "alice",
-            title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] `#18.1` First: Planned",
-            milestone="owner/repo 01",
-        )
-        self.host.set_status(REPO, 18, "Todo")
-        self.finish_task()
-        brief = self.epc("review", "view", "18").stdout
-        self.assertIn(f"Decisions of {REPO}#33:\n- The parent.", brief)
-        self.assertNotIn("The first.", brief)
-
     def epic_of_12(self, epic_repo: str = REPO) -> None:
-        self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {epic_repo}#33")
         self.host.issue(epic_repo, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.host.sub_issues(epic_repo, 33, (REPO, 12))
         self.host.issue(
@@ -1360,10 +1333,9 @@ class FeaturePullTest(HostCase):
             "alice",
             title="`feat/x`: a feature",
             body="## Tasks\n\n- [ ] `#12.1` First: Planned",
-            milestone="owner/repo 01",
         )
 
-    def test_the_first_finish_opens_a_draft_titled_by_its_issue_naming_its_epic_without_a_milestone(
+    def test_the_first_finish_opens_a_draft_titled_by_its_issue_naming_its_epic(
         self,
     ) -> None:
         self.workspace("repo")
@@ -1372,11 +1344,10 @@ class FeaturePullTest(HostCase):
         pull = self.made()
         self.assertTrue(pull["draft"])
         self.assertEqual(
-            (pull["title"], pull["body"], pull.get("milestone")),
+            (pull["title"], pull["body"]),
             (
                 "feat: a feature",
                 "- Closes #12\n- Epic: #33",
-                None,
             ),
         )
 
@@ -1386,7 +1357,6 @@ class FeaturePullTest(HostCase):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] `#4.1` First: Planned", number=4, repo=LIB)
-        self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.host.sub_issues(REPO, 33, (LIB, 4))
         self.epc("feature", "start", "feat/x", "--repo", "repo,lib")
@@ -2527,7 +2497,6 @@ class BranchPullTest(HostCase):
             title="`feat/x`: a feature",
             body="",
             assignees=(),
-            milestone="",
             base="main" if kind == "pr" else "",
             head=head,
             fork=False,
@@ -2616,13 +2585,12 @@ class TitledStartTest(HostCase):
         self.epc("task", "start", f"repo#{number}.1", env=self.host.app_env())
         self.assertIn(f"- [ ] `#{number}.1` A parser: In progress", issue["body"].split("\n"))
 
-    def test_epc_feature_start_with_an_epic_places_the_issue_last_with_its_milestone(self) -> None:
+    def test_epc_feature_start_with_an_epic_places_the_issue_last(self) -> None:
         self.feature_issue(number=18, branch="feat/w")
         self.host.epic(REPO, 33, (REPO, 18))
         self.start(*self.TITLE, "--epic", "33")
         issue = self.made()
         self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 18), (REPO, issue["number"])])
-        self.assertEqual(issue["milestone"]["title"], "01 Kit")
 
     def test_a_rerun_with_an_epic_places_the_issue_a_start_without_one_opened(self) -> None:
         self.host.epic(REPO, 33)
@@ -2630,26 +2598,17 @@ class TitledStartTest(HostCase):
         self.start(*self.TITLE, "--epic", "33")
         issue = self.made()
         self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, issue["number"])])
-        self.assertEqual(issue["milestone"]["title"], "01 Kit")
 
     def test_epc_feature_start_with_an_epic_leaves_an_issue_of_another_place_to_epc_plan_move(
         self,
     ) -> None:
         self.host.epic(REPO, 33)
-        self.host.issue(REPO, 40, "alice", title="Another epic")
-        self.host.milestone(REPO, 2, "02 Other", f"Epic: {REPO}#40")
-        for name, milestone, subs in (
-            ("milestone", "02 Other", ()),
-            ("parent", "", ((REPO, 41),)),
-        ):
-            with self.subTest(another=name):
-                title = "`feat/x`: A parser"
-                self.host.issue(REPO, 41, "alice", title=title, milestone=milestone)
-                self.host.sub_issues(REPO, 40, *subs)
-                run = self.start(*self.TITLE, "--epic", "33", ok=False)
-                self.assertEqual(run.returncode, 1, run.stdout)
-                self.assertIn(f"`epc plan move {REPO}#41 --epic {REPO}#33`", run.stderr)
-                self.assertEqual(self.host.writes, [])
+        self.host.issue(REPO, 41, "alice", title="`feat/x`: A parser")
+        self.host.epic(REPO, 40, (REPO, 41))
+        run = self.start(*self.TITLE, "--epic", "33", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"`epc plan move {REPO}#41 --epic {REPO}#33`", run.stderr)
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_feature_start_and_take_refuse_a_branch_without_an_issue_naming_the_title_flag(
         self,
@@ -2872,7 +2831,7 @@ class TitledStartTest(HostCase):
         for epic, denied, rerun in (
             ("99", None, "epc feature start feat/x --title 'A parser' --epic 99"),
             ("33", "issues/33", "epc feature start feat/x --title 'A parser' --epic 33"),
-            ("33", "milestones", "epc feature start feat/x --title 'A parser' --epic 33"),
+            ("33", "issues/33/sub_issues", "epc feature start feat/x --title 'A parser' --epic 33"),
         ):
             with self.subTest(epic=epic, denied=denied):
                 if denied:
@@ -2881,11 +2840,6 @@ class TitledStartTest(HostCase):
                 self.host.deny(f"/repos/{REPO}/{denied}", None)
                 self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
                 self.assertIn(f"`{rerun}`", run.stderr)
-        self.host.issue(REPO, 40, "alice", title="No epic")
-        run = self.start(*self.TITLE, "--epic", "40", ok=False)
-        self.assertIn(f"Epic: {REPO}#40", run.stderr)
-        self.assertNotIn("file", run.stderr)
-        self.assertEqual(self.host.writes, [])
 
     def test_a_branch_only_origin_has_gets_its_issue_from_take(self) -> None:
         git("push", "-q", "origin", "main:feat/x", cwd=self.primary)

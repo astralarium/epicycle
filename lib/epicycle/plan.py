@@ -414,25 +414,9 @@ def item_ref(text: str, repo: str) -> tuple[str, int]:
     return named or repo, number
 
 
-def milestone_of(
-    session: provider.Session,
-    repo: str,
-    ref: tuple[str, int],
-    path: str,
-    other: str = "",
-) -> provider.Milestone:
-    """path: the item posting there; other: the refusal's fix besides opening the milestone."""
-    found = [
-        milestone
-        for milestone in session.milestones(repo, "open")
-        if key(ref) in map(key, epic.epics_named(milestone.description))
-    ]
-    if not found:
-        raise items.Failure(
-            f"{path}: {repo} has no open milestone naming {named(ref)}; open one whose "
-            f"description holds Epic: {named(ref)}{other}"
-        )
-    return found[0]
+def is_at(issue: provider.Details, place: tuple[str, int] | None) -> bool:
+    """Whether place is the issue's parent."""
+    return bool(place and issue.parent and key(issue.parent) == key(place))
 
 
 def named(ref: tuple[str, int]) -> str:
@@ -450,9 +434,6 @@ def fix_ref(names: dict[str, str | None] | None, ref: tuple[str, int]) -> str:
 
 @dataclass
 class Checked:
-    milestones: dict[
-        str, provider.Milestone | None
-    ]  # owner/repo -> Milestone naming the epic; None in the backlog
     ahead: provider.Details | None  # Details of the --before sub-issue; None without --before
     placed: set[tuple[str, int]]  # keys of the epic's sub-issues
     earlier: dict[
@@ -504,18 +485,10 @@ def checked(
 ) -> Checked:
     """Refuses a post the host or the plans rule out; place None: the backlog.
     made: the keys of the open feature issues that this run finishes, whatever they hold."""
-    milestones, subs = {}, []
+    subs = []
     if place is not None:
         open_epic(session, place)
-        for plan in plans:
-            if plan.repo not in milestones:
-                moving = ", or move the file's tasks to a repo of the epic"
-                milestones[plan.repo] = milestone_of(
-                    session, plan.repo, place, plan.path, moving if plan.from_file else ""
-                )
         subs = session.sub_issues(*place)
-    else:
-        milestones = dict.fromkeys(plan.repo for plan in plans)
     placed = {sub.key for sub in subs}
     ahead = before and next((sub for sub in subs if sub.key == key(before)), None)
     for plan in plans:
@@ -540,17 +513,14 @@ def checked(
                 f"of {plan.repo} by its issue, #<n>, or {plan.repo}'s base branch"
             )
     held = {}
-    for plan_repo in milestones:
+    for plan_repo in dict.fromkeys(plan.repo for plan in plans):
         for issue in session.open_issues(plan_repo):
             if session.trusted(issue.repo, issue.author):
                 held.setdefault((plan_repo, title_branch(issue.title)), []).append(issue)
     earlier, branches = {}, {}
     for plan in plans:
-        epic_ref = place and short(*place, plan.repo)
         for issue in held.get((plan.repo, plan.branch), ()):
-            if issue.key in made or posted_before(
-                issue, plan, milestones[plan.repo], epic_ref, branches
-            ):
+            if issue.key in made or posted_before(issue, plan, place, branches):
                 earlier[(plan.repo, plan.branch)] = issue
                 branches[(plan.repo, plan.branch)] = issue.number
             else:
@@ -578,7 +548,7 @@ def checked(
             f"--before {named(before)} names no sub-issue of {named(place)}; "
             "name one of its sub-issues"
         )
-    return Checked(milestones, ahead, placed, earlier)
+    return Checked(ahead, placed, earlier)
 
 
 def same_repo(branches: dict[tuple[str, str], int], repo: str) -> dict[str, int]:
@@ -589,13 +559,13 @@ def same_repo(branches: dict[tuple[str, str], int], repo: str) -> dict[str, int]
 def posted_before(
     issue: provider.Details,
     plan: Plan,
-    milestone: provider.Milestone | None,
-    epic_ref: str | None,
+    place: tuple[str, int] | None,
     branches: dict[tuple[str, str], int],
 ) -> bool:
-    if issue.title != plan.title or issue.milestone != (milestone.title if milestone else ""):
+    """Whether an earlier run posted plan as issue: it may lack its place, and has no other."""
+    if issue.title != plan.title or (issue.parent and not is_at(issue, place)):
         return False
-    expected = issue_text(plan, epic_ref, branches)
+    expected = issue_text(plan, place and short(*place, plan.repo), branches)
     return (
         filled(issue.body.replace("\r\n", "\n"), issue.number).rstrip()
         == filled(expected, issue.number).rstrip()
@@ -639,18 +609,11 @@ def post(
     failing = ""
     try:
         for plan in plans:
-            milestone = found.milestones[plan.repo]
             issue = found.earlier.get((plan.repo, plan.branch))
             if issue is None:
                 failing = f"posting {plan.path}"
                 text = issue_text(plan, place and short(*place, plan.repo), branches)
-                issue = session.create_issue(
-                    plan.repo,
-                    plan.title,
-                    text,
-                    ISSUE_TYPE,
-                    milestone.number if milestone else None,
-                )
+                issue = session.create_issue(plan.repo, plan.title, text, ISSUE_TYPE)
             posted.append(issue)
             branches[(plan.repo, plan.branch)] = issue.number
             steps = todo[issue.reference] = [
@@ -678,9 +641,6 @@ def post(
                 else:
                     session.add_sub_issue(*place, issue, found.ahead)
                 steps.pop(0)
-            if milestone and not issue.milestone:
-                failing = f"{issue.reference}: its milestone"
-                session.set_milestone(plan.repo, issue.number, milestone.number)
             if place is None and not (issue.key in made and issue.status):
                 put_status(session, issue, BACKLOG, rerun, out)
             print(f"{issue.reference} posted: {plan.title}", file=out)
@@ -739,10 +699,7 @@ def opening_features(
         plans.append(Plan(branch, f"`{branch}`: {title}", opening, branch, own))
     made = [issue for _, issue, _ in based.found.values()]
     for issue in made:
-        if place is None:
-            break
-        milestone = milestone_of(session, issue.repo, place, branch).title
-        if issue.milestone not in ("", milestone) or key(issue.parent or place) != key(place):
+        if place and issue.parent and not is_at(issue, place):
             raise items.Failure(
                 f"{issue.reference} has another place than {named(place)}; run "
                 f"`epc plan move {issue.reference} --epic {named(place)}`, then `{based.rerun}` again"
@@ -817,7 +774,6 @@ def main(
 
 @dataclass
 class Moving:
-    milestone: provider.Milestone | None  # the Milestone to join; None in the backlog
     subs: list[provider.Details]  # Details of the epic's sub-issues; empty in the backlog
     ahead: provider.Details | None  # Details of the --before sub-issue; None for last
     base: Optional[str]  # the branch the Base line takes; None keeps it
@@ -916,7 +872,7 @@ def dependents_of(
             found.append(other)
     if found:
         held = tracking.epic_of(session, issue)
-        order = [sub.key for sub in session.sub_issues(*held)] if held else []
+        order = [sub.key for sub in session.sub_issues(held.repo, held.number)] if held else []
         found.sort(key=lambda other: order.index(other.key) if other.key in order else len(order))
     return found
 
@@ -961,8 +917,7 @@ def moving(
 ) -> Moving:
     """Refuses another orchestrator's feature, unless only its place in its epic changes.
     dependents: the open features whose Base line names the issue."""
-    held = tracking.epic_of(session, issue)
-    within = place is not None and held is not None and key(held) == key(place)
+    within = is_at(issue, place)
     others = tracking.owned_body(session, issue)
     if others and not within:
         raise tracking.Owned(others)
@@ -971,11 +926,8 @@ def moving(
         base = None
     if place is None:
         check_dependents(session, issue, dependents, names, None)
-        return Moving(None, [], None, base, BACKLOG)
-    if key(place) == issue.key:
-        raise items.Failure(f"--epic {named(place)} names the feature it moves; name its epic")
+        return Moving([], None, base, BACKLOG)
     open_epic(session, place)
-    milestone = milestone_of(session, issue.repo, place, issue.reference)
     subs = session.sub_issues(*place)
     listed = {sub.key for sub in subs}
     check_room(place, session.host.epic_room(subs), listed, [issue.key])
@@ -1024,7 +976,7 @@ def moving(
             f"--epic {fix_ref(names, place)} --before {first_ref}`"
         )
     status = issue.status if base is None and issue.status in KEPT else TODO
-    return Moving(milestone, subs, ahead, base, status, others is not None)
+    return Moving(subs, ahead, base, status, others is not None)
 
 
 def in_place(
@@ -1085,7 +1037,7 @@ def write_move(
     out: TextIO,
 ) -> None:
     """A rerun finishes a failed write.
-    Into an epic the Epic line and the milestone follow the sub-issue write,
+    Into an epic the Epic line follows the sub-issue write,
     so a refused one leaves the feature in its old epic.
     A status that goes unwritten stops a move that changes the Base:
     the rerun would read the new Base as one that stayed, and keep the old status.
@@ -1100,9 +1052,6 @@ def write_move(
         if place is None:
             step = "its Epic and Base lines"
             write_body(lambda text: moved_body(text, None, found.base))
-            step = "its milestone"
-            if issue.milestone:
-                session.clear_milestone(issue.repo, issue.number)
             put_status(session, issue, found.status, rerun, out)
             step = "its sub-issue"
             if issue.parent:
@@ -1124,10 +1073,6 @@ def write_move(
             write_place(session, issue, place, found)
             step = "its Epic line"
             write_body(lambda text: moved_body(text, short(*place, issue.repo), None))
-            step = "its milestone"
-            assert found.milestone is not None  # the Milestone to join in an epic
-            if issue.milestone != found.milestone.title:
-                session.set_milestone(issue.repo, issue.number, found.milestone.number)
     except tracking.Owned:
         raise
     except (provider.HostError, items.Failure) as error:

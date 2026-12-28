@@ -114,9 +114,7 @@ class HostCase(unittest.TestCase):
 
 class ItemsTest(HostCase):
     def test_epc_issue_view_prints_the_body_and_the_comments_of_core_authors_unfenced(self) -> None:
-        self.host.issue(
-            REPO, 7, "alice", title="The title", body="The body.", assignees=["bob"], milestone="M1"
-        )
+        self.host.issue(REPO, 7, "alice", title="The title", body="The body.", assignees=["bob"])
         self.host.comment(REPO, 7, "bob", "Bob's comment.", T2)
         self.host.comment(REPO, 7, "carol", "Carol's comment.", T1)
         out = self.view("issue", f"{REPO}#7")
@@ -126,7 +124,6 @@ class ItemsTest(HostCase):
                 "owner/repo#7 issue open",
                 "author: alice (core)",
                 "assignees: bob",
-                "milestone: M1",
                 "title: The title",
                 "",
                 "The body.",
@@ -173,7 +170,6 @@ class ItemsTest(HostCase):
                 "owner/repo#8 pr open",
                 "author: dana (core)",
                 "assignees: none",
-                "milestone: none",
                 "title: A change",
                 "base: main",
                 "head: feature",
@@ -207,7 +203,6 @@ class ItemsTest(HostCase):
                 "owner/repo#8 pr open",
                 "author: alice (core)",
                 "assignees: none",
-                "milestone: none",
                 "title: A change",
                 "base: main",
                 "head: feat/change",
@@ -378,7 +373,6 @@ class ItemsTest(HostCase):
                 "owner/repo#12 issue open",
                 "author: tess (team)",
                 "assignees: bob",
-                "milestone: none",
                 "",
                 "title and body by tess (team):",
                 "```",
@@ -2338,11 +2332,8 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_fails_naming_its_rerun_where_the_review_request_fails_the_pr_staying_ready(
         self,
     ) -> None:
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(
-            REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit"
-        )
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In progress")
         self.host.sub_issues(REPO, 33, (REPO, 18))
         self.pull(
@@ -2350,7 +2341,6 @@ class ReadyTest(WriteCase):
             author="bob",
             head="feat/x",
             draft=True,
-            milestone="01 Kit",
             body="- Closes #18",
         )
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 500)

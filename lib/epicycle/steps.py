@@ -153,7 +153,7 @@ class Feature:
 
 
 class Epic:
-    """An open milestone's epic: its issue, its sub-issues in order
+    """An open epic: its issue, its sub-issues in order
     and pulls, the key of each -> its feature's open PRs."""
 
     def __init__(
@@ -277,47 +277,30 @@ class Reading:
                     tracking.owner_of(feature.issue.body), tracking.own_name(session)
                 )
 
-    def milestones(self, session: provider.Session, repo: str) -> list[provider.Milestone]:
-        """The milestones of repo, closed ones included; none for a repo the host cannot find."""
-        found = self.cache.get(("milestones", repo.lower()))
-        if found is None:
-            with unread(session.host, self.command):
-                try:
-                    found = session.milestones(repo)
-                except provider.HostError as error:
-                    if error.status not in epic.GONE:
-                        raise
-                    found = []
-            self.cache[("milestones", repo.lower())] = found
-        return found
-
-    def open_features(self, session: provider.Session, repo: str) -> list[provider.Details]:
-        """The open feature issues of repo; none for a repo the host cannot find."""
+    def opened(self, session: provider.Session, repo: str) -> list[provider.Details]:
+        """The open issues of repo; none for a repo the host cannot find."""
         with unread(session.host, self.command):
             try:
-                return self.issues(session, repo).features()
+                return self.issues(session, repo).opened(repo)
             except provider.HostError as error:
                 if error.status not in epic.GONE:
                     raise
                 return []
 
+    def open_features(self, session: provider.Session, repo: str) -> list[provider.Details]:
+        """The open feature issues of repo."""
+        return self.issues(session, repo).features() if self.opened(session, repo) else []
+
     def misassigned(self) -> list[tuple[str, str]]:
         """(issue, why) of each open issue of the workspace's repos
-        whose assignment epc sync corrects; none for a repo the host cannot find."""
+        whose assignment epc sync corrects."""
         out = []
         for host in provider.PROVIDERS:
             for repo in dict.fromkeys(epic.workspace_repos(self.ws.root, host)):
                 session = self.session(host)
+                opened = self.opened(session, repo)
                 with unread(host, self.command):
-                    if session.user is None:
-                        continue
-                    try:
-                        opened = self.issues(session, repo).opened(repo)
-                    except provider.HostError as error:
-                        if error.status not in epic.GONE:
-                            raise
-                        continue
-                    for issue in opened:
+                    for issue in opened if session.user is not None else []:
                         change = items.wrong_assignee(session, issue)
                         # The reason names the issue: the autopilot runs a command again
                         # only for another reason.
@@ -334,49 +317,23 @@ class Reading:
         return out
 
     def epics(self) -> list[Epic]:
-        """Each epic of an open milestone of the workspace's repos, in the order of the repos."""
+        """Each open epic of the workspace's repos, in the repos' order, then by number."""
         found = []
         for host in provider.PROVIDERS:
-            repos = epic.workspace_repos(self.ws.root, host)
-            if not repos:
-                continue
-            session, named = self.session(host), []
-            for repo in repos:
-                for milestone in self.milestones(session, repo):
-                    if not milestone.closed:
-                        named += [
-                            ref
-                            for ref in epic.epics_named(milestone.description)
-                            if epic.key(ref) not in map(epic.key, named)
-                        ]
-            for repo, number in named:
-                held = self.epic_of(session, repo, number)
-                if held is not None:
-                    found.append(held)
+            for repo in dict.fromkeys(epic.workspace_repos(self.ws.root, host)):
+                session = self.session(host)
+                for issue in sorted(self.opened(session, repo), key=lambda issue: issue.number):
+                    with unread(host, self.command):
+                        subs = epic.subs_of(session, issue)
+                    pulls = {
+                        sub.key: []
+                        if epic.feature_head(session, sub) is None
+                        else epic.claims(session, sub, self.pulls(session, sub.repo))
+                        for sub in subs
+                    }
+                    if subs:
+                        found.append(Epic(session, issue, subs, pulls))
         return found
-
-    def epic_of(self, session: provider.Session, repo: str, number: int) -> Epic | None:
-        """The epic's issue, sub-issues and open PRs; None for a PR,
-        an issue of an author outside the core trust level or one the host lacks.
-        Reads lists, none for an item:
-        the sub-issues, and the open PRs of each repo."""
-        try:
-            with unread(session.host):
-                issue = epic.epic_issue(session, repo, number)
-                subs = [sub for sub in session.sub_issues(repo, number) if sub.key != issue.key]
-        except items.Failure:
-            return None
-        except Failure as error:
-            if " 404" in str(error) or " 410" in str(error):
-                return None
-            raise
-        pulls = {
-            sub.key: []
-            if epic.feature_head(session, sub) is None
-            else epic.claims(session, sub, self.pulls(session, sub.repo))
-            for sub in subs
-        }
-        return Epic(session, issue, subs, pulls)
 
 
 def over(held: Epic) -> Step | None:

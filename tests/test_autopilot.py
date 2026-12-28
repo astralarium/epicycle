@@ -808,10 +808,12 @@ class StateTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.advance(fetch=False)
-        # The plan alone reads the milestones.
-        milestones = f"/repos/{REPO}/milestones"
-        self.host.deny(milestones, 500)
-        run = self.pilot(lambda: None, lambda: self.host.deny(milestones, None), polls=2)
+        self.host.end_tasks(REPO, 12)
+        self.epic(("repo", 12))
+        # The plan alone reads an epic's sub-issues.
+        subs = f"/repos/{REPO}/issues/33/sub_issues"
+        self.host.deny(subs, 500)
+        run = self.pilot(lambda: None, lambda: self.host.deny(subs, None), polls=2)
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
@@ -838,8 +840,9 @@ class StateTest(PilotCase):
         self.make("feat/x", 12, pull=13)
         reset = datetime.datetime.strptime(at(20), "%Y-%m-%dT%H:%M:%S%z").timestamp()
         headers = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(reset))}
-        # The plan alone reads the milestones; the poll reads the issues.
-        paths = [f"/repos/{REPO}/milestones", f"/repos/{REPO}/issues"]
+        self.epic(("repo", 12))
+        # The plan alone reads an epic's sub-issues; the poll reads the issues.
+        paths = [f"/repos/{REPO}/issues/33/sub_issues", f"/repos/{REPO}/issues"]
 
         def planned() -> None:
             self.advance(fetch=False)
@@ -1117,7 +1120,7 @@ class TwoRepoTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15, repo="lib")
-        for listed in ("issues", "pulls", "milestones"):
+        for listed in ("issues", "pulls"):
             self.host.deny(f"/repos/owner/lib/{listed}", 404)
 
         def assign() -> None:

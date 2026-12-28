@@ -165,7 +165,6 @@ def render(
         f"{details.reference} {kind} {details.state}",
         f"author: {labelled(details.author, opener)}",
         f"assignees: {', '.join(details.assignees) or 'none'}",
-        f"milestone: {details.milestone or 'none'}",
     ]
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
@@ -1234,7 +1233,6 @@ def draft(
     The feature issue loses its waiting lines; a draft PR changes nothing else.
     Removes the user's review request, printing one line where the host refuses;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
-    Leaves the epic's lists alone.
     Returns the PR to draft last, so a failed write leaves it ready and a rerun redoes the rest."""
     host, repo, number = resolve(item, repo_option, cwd)
     try:

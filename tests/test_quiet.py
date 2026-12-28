@@ -33,7 +33,7 @@ def item(
     number: int, body: str = "", state: str = "open", updated: str = OLD, kind: str = "issue"
 ) -> provider.Details:
     return provider.Details(
-        REPO, number, kind, state, "alice", "", body, (), "", "", "", False, updated=updated
+        REPO, number, kind, state, "alice", "", body, (), "", "", False, updated=updated
     )
 
 

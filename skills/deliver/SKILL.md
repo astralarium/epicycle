@@ -179,7 +179,7 @@ One fix review of the feature then covers every fix that needs one.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once.
 
-Once `epc next` tells you that an epic is over, have the epic reviewed, before any release.
+Once `epc next` tells you that an epic is over, have the epic reviewed.
 Its defects become patches or features of the epic.
 Raise an item on each question that is left, or close it.
 Close the epic once no sub-issue is open.
@@ -191,7 +191,7 @@ Raise it with `epc issue needs`, which assigns the user to the issue:
 
 - before a feature's issue exists: as the plan skill's User decisions says;
 - before the merge: on the feature issue;
-- after the merge, such as a release or a repository setting:
+- after the merge, such as a repository setting:
   on an issue of its own, a sub-issue of the epic where there is one.
   Make the issue before you mark the PR ready,
   with the steps as plain text below `After #<n> merges:`, `<n>` the feature's issue;
