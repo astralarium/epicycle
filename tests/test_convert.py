@@ -1898,8 +1898,8 @@ class ConvertTest(unittest.TestCase):
             added("numbered", "12"): "its branch 12 reads as an issue",
             on_default: "the default branch main",
             second: str(twin),
-            emptied: "it holds submodules",
-            outer: f"it holds the worktree {inner}",
+            emptied: "it has submodules",
+            outer: f"the worktree {inner} is inside it",
         }
         root, moves, refusals = convert.in_place(app, "epc convert")
         plan = convert.Plan(root, None, moves, refusals, "epc convert")

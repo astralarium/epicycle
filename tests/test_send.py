@@ -1269,7 +1269,7 @@ class LandedTest(ReworkCase):
         for command in (("start", "repo#12.3"), ("cancel", "repo#12.3", "--reason", "x")):
             with self.subTest(command[0]):
                 run = self.epc("task", *command, ok=False)
-                self.assertIn(f"epc task {command[0]} repo#12.3", run.stderr)
+                self.assertIn(f"run `epc task {command[0]} repo#12.3", run.stderr)
                 self.assertEqual(self.text(), before)
 
     def test_a_merge_of_the_send_branch_past_the_last_send_stays(self) -> None:

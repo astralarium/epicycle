@@ -193,7 +193,7 @@ class SyncTest(WorktreeTestCase):
         (ws / "feat/x" / "app" / "draft.txt").write_text("draft\n")
         out = self.sync().stdout
         self.assertIn(f"epc: kept {ws / 'feat/x'}: ", out)
-        self.assertIn(f"{ws / 'feat/x' / 'app'} holds uncommitted changes", out)
+        self.assertIn(f"{ws / 'feat/x' / 'app'} has uncommitted changes", out)
 
     def test_epc_sync_names_the_changes_of_a_task_worktree_whose_branch_is_gone(self) -> None:
         ws = self.workspace("app")
@@ -203,7 +203,7 @@ class SyncTest(WorktreeTestCase):
         git("switch", "-q", "--detach", cwd=checkout)
         git("branch", "-q", "-D", "task/feat/x/app-1.1", cwd=checkout)
         (checkout / "draft.txt").write_text("draft\n")
-        self.assertIn(f"{checkout} holds uncommitted changes", self.sync().stdout)
+        self.assertIn(f"{checkout} has uncommitted changes", self.sync().stdout)
 
     def test_reading_the_work_without_a_fetch_asks_origin_nothing(self) -> None:
         ws = self.workspace("app")
@@ -387,7 +387,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertFalse((ws / "feat/x").exists())
         self.assertIn(
-            f"epc: kept {ws / 'feat/y'}: feat/y of app holds commits outside origin/main", out
+            f"epc: kept {ws / 'feat/y'}: feat/y of app has commits that are not on origin/main", out
         )
         self.assertEqual(git("branch", "--show-current", cwd=child), "feat/y")
 
@@ -769,7 +769,7 @@ class SyncTest(WorktreeTestCase):
         self.merged_feature("feat/x", "app", "--repo", "lib")
         self.commit(ws / "feat/x" / "lib")
         out = self.sync().stdout
-        self.assertIn("feat/x of lib holds commits outside origin/main", out)
+        self.assertIn("feat/x of lib has commits that are not on origin/main", out)
         for repo in ("app", "lib"):
             with self.subTest(repo=repo):
                 self.assertEqual(
@@ -806,7 +806,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertFalse((ws / "feat/y").exists())
         self.assertIn(
-            f"epc: kept {ws / 'feat/x'}: feat/x of app holds commits outside origin/main", out
+            f"epc: kept {ws / 'feat/x'}: feat/x of app has commits that are not on origin/main", out
         )
 
     def test_epc_sync_keeps_a_worktree_outside_the_layout_merged_branch_included(self) -> None:
@@ -836,7 +836,7 @@ class SyncTest(WorktreeTestCase):
         feature = self.merged_feature()
         (feature / "draft.txt").write_text("draft\n")
         out = self.sync().stdout
-        self.assertIn(f"epc: kept {ws / 'feat/x'}: {feature} holds uncommitted changes", out)
+        self.assertIn(f"epc: kept {ws / 'feat/x'}: {feature} has uncommitted changes", out)
         self.assertTrue((feature / "draft.txt").is_file())
 
     def test_epc_sync_keeps_the_primary_checkouts_uncommitted_changes_and_reports_a_conflicting_fast_forward(

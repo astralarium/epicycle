@@ -993,7 +993,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         git("switch", "-q", "--detach", cwd=feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn(f"the user runs `git -C {feature} switch feat/x`", stderr)
+        self.assertIn(f"ask the user to run `git -C {feature} switch feat/x`", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
 
     def test_epc_task_finish_reapplies_a_task_onto_a_feature_branch_rebased_under_it(self) -> None:
@@ -1143,7 +1143,9 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         (checkout / "notes.log").write_text("mine\n")
         head, task = self.head("HEAD", feature), self.head("HEAD", checkout)
         args = ("app#1.1", "feat/x", "-m", "feat: land the work")
-        self.assertIn("notes.log", self.finish(*args, ok=False).stderr)
+        stderr = self.finish(*args, ok=False).stderr
+        self.assertIn("notes.log", stderr)
+        self.assertIn(f"move those files in {checkout}", stderr)
         self.assertEqual((checkout / "notes.log").read_text(), "mine\n")
         self.assertEqual(self.head("HEAD", checkout), task)
         self.kept(ws, feature, checkout, head)
@@ -1624,7 +1626,7 @@ class MergeTest(WorktreeTestCase):
             for value in ("into feat/x", "task/feat/x/merge"):
                 self.assertIn(value, stderr)
             kept()
-        refusal = "merge names no task; write <repo>#<n>.<k>\n"
+        refusal = "merge is not a task; write <repo>#<n>.<k>\n"
         for action, args in (("start", ()), ("finish", ("-m", "feat: land"))):
             with self.subTest(f"epc task {action} of a task named merge"):
                 self.assertEqual(
@@ -1644,10 +1646,22 @@ class MergeTest(WorktreeTestCase):
             "`epc feature merge --abort feat/x`",
         ):
             self.assertIn(value, stderr)
-        self.assertNotIn("epc worktree remove <task>", stderr)
+        self.assertNotIn("open tasks", stderr)
         self.assertTrue(checkout.is_dir())
         self.merge("--abort", "feat/x")
         self.assertNotIn("merge under way", self.refused("feat/x", cwd=self.ws, action="remove"))
+
+    def test_epc_feature_merge_abort_of_a_locked_merge_worktree_names_its_unlock_in_one_line(
+        self,
+    ) -> None:
+        *_, checkout, _ = self.conflicted()
+        primary = self.ws / "main" / "app"
+        git("worktree", "lock", "--reason", "on a usb disk\nof mine", checkout, cwd=primary)
+        stderr = self.merge("--abort", "feat/x", ok=False).stderr.splitlines()[-1]
+        self.assertIn(r"on a usb disk\nof mine", stderr)
+        self.assertIn(f"`git -C {primary} worktree unlock {checkout}`", stderr)
+        self.assertTrue(checkout.is_dir())
+        self.assertIn("task/feat/x/merge", self.branches(self.ws))
 
     def test_epc_feature_merge_abort_feat_x_removes_the_merges_folder_and_branch_feat_x_unchanged(
         self,
@@ -2039,7 +2053,7 @@ class MergeTest(WorktreeTestCase):
     ) -> None:
         feature, head, main = self.moved_main()
         (feature / "loose.txt").write_text("loose\n")
-        self.assertIn(f"{feature} holds uncommitted changes", self.merge("feat/x", ok=False).stderr)
+        self.assertIn(f"{feature} has uncommitted changes", self.merge("feat/x", ok=False).stderr)
         self.assertFalse((self.ws / ".tasks").exists())
         self.assertNotIn("task/feat/x/merge", self.branches(self.ws))
 
@@ -2957,7 +2971,7 @@ class MergedTest(WorktreeTestCase):
         self.host.deny("/repos/example/app/pulls", 503, "unavailable")
         self.epc("sync", cwd=self.ws, check=False)
         stderr = self.refused("feat/done", cwd=self.ws, action="remove")
-        self.assertIn("the merged PRs unread", stderr)
+        self.assertIn("cannot read the merged PRs", stderr)
         self.assertIn("run `epc worktree remove feat/done` again", stderr)
         self.assertIn("feat/done", self.branches(self.ws))
         self.assertTrue(done.is_dir())
@@ -3359,12 +3373,15 @@ class FeatureCheckTest(WorktreeTestCase):
         (feature / "loose.txt").unlink()
         with self.subTest("a detached HEAD"):
             git("switch", "-q", "--detach", cwd=feature)
-            self.assertIn(f"the feature worktree {feature} is detached; the user runs", refused())
+            self.assertIn(
+                f"the feature worktree {feature} is detached; ask the user to run", refused()
+            )
             kept()
         with self.subTest("another branch checked out"):
             git("switch", "-q", "-c", "other", cwd=feature)
             self.assertIn(
-                f"{feature} has other checked out in place of feat/x; the user runs", refused()
+                f"{feature} has other checked out in place of feat/x; ask the user to run",
+                refused(),
             )
             kept()
 

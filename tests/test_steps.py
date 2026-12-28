@@ -516,7 +516,7 @@ class SyncStepTest(StepsCase):
             with self.subTest(message):
                 remove = self.epc("worktree", "remove", "feat/x", ok=False).stderr
                 said = "\n".join([*self.next(), remove, self.epc("sync", ok=False).stdout])
-                self.assertIn("feat/x of repo holds commits", said)
+                self.assertIn("feat/x of repo has commits", said)
                 self.assertNotRegex(said, "`[^`]*(reset|cancel|branch -D|worktree remove)")
         self.assertIn("gh issue reopen 12", said)
         self.assertNotIn("owner/repo#10", said)
@@ -1401,10 +1401,10 @@ class SquashedParentStepTest(StepsCase):
         self.host.pulls["owner/repo"][11]["head"]["sha"] = "ab" * 20
         env = epc_env({**ENV, **self.host.env(), **self.next_env()})
         with mock.patch.dict(os.environ, env, clear=True):
-            with self.assertRaisesRegex(steps.Unread, "origin of repo went unread.*epc next"):
+            with self.assertRaisesRegex(steps.Unread, "cannot read origin of repo.*epc next"):
                 steps.due(config.load_workspace(self.ws))
             # Each caller of the read gets the same failure, in one line.
-            with self.assertRaisesRegex(worktree.Unread, r"\Aorigin of repo went unread.*\Z"):
+            with self.assertRaisesRegex(worktree.Unread, r"\Acannot read origin of repo.*\Z"):
                 worktree.grafts(
                     config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
                 )

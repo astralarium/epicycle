@@ -896,7 +896,7 @@ class PlanLocalTest(PlanMoveCase):
         (self.checkout / "draft.txt").write_text("draft\n")
         run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn(f"{self.checkout} holds uncommitted changes", run.stderr)
+        self.assertIn(f"{self.checkout} has uncommitted changes", run.stderr)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertTrue((self.checkout / "draft.txt").exists())
 

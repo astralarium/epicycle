@@ -62,8 +62,8 @@ def read_id(root: Path) -> str | None:
 
 def damaged(path: Path) -> items.Failure:
     return items.Failure(
-        f"{path} holds no ID of 8 hex digits; write into it the 8 digits that end the Owner line "
-        "of a feature of this workspace, or delete it and run `epc feature take <branch>` "
+        f"{path} does not have an ID of 8 hex digits; write into it the 8 digits that end the Owner "
+        "line of a feature of this workspace, or delete it and run `epc feature take <branch>` "
         "for each such feature"
     )
 
@@ -94,6 +94,6 @@ def refusing(path: Path) -> Generator[None]:
         yield
     except OSError as error:
         raise items.Failure(
-            f"the orchestrator's ID, {path}, is out of reach: {error.strerror or error}; "
+            f"cannot read or write the orchestrator's ID, {path}: {error.strerror or error}; "
             "make it readable and writable, then run the command again"
         ) from None

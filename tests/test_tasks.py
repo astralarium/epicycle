@@ -751,14 +751,14 @@ class TaskStartTest(TaskStartCase):
         self.refused(
             "start",
             "repo#12.2",
-            said=f"the feature worktree {feature} is detached; the user runs "
+            said=f"the feature worktree {feature} is detached; ask the user to run "
             f"`git -C {feature} switch feat/x`",
         )
         git("switch", "-q", "-c", "feat/other", cwd=feature)
         self.refused(
             "start",
             "repo#12.2",
-            said=f"{feature} has feat/other checked out in place of feat/x; the user runs "
+            said=f"{feature} has feat/other checked out in place of feat/x; ask the user to run "
             f"`git -C {feature} switch feat/x`",
         )
         self.no_task()
@@ -783,7 +783,7 @@ class TaskStartTest(TaskStartCase):
         self.epc("task", "start", "repo#12.2")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY)
         run = self.epc("task", "start", "repo#12.2")
-        self.assertIn(f"epc: {self.checkout()} is on task/feat/x/repo-12.2 already\n", run.stdout)
+        self.assertIn(f"epc: {self.checkout()} is already on task/feat/x/repo-12.2\n", run.stdout)
         self.assertEqual(self.body(ISSUE), STARTED)
         listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "repo")
         self.assertEqual(listed.count("branch refs/heads/task/feat/x/repo-12.2"), 1)
@@ -1262,7 +1262,7 @@ class TaskFinishTest(TaskStartCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc task finish: no task folder holds repo#12.2; run `epc task start repo#12.2`\n",
+                "epc task finish: repo#12.2 has no worktree; run `epc task start repo#12.2`\n",
             ),
         )
 
@@ -1365,7 +1365,7 @@ class TaskCancelTest(TaskStartCase):
             "repo#12.2",
             "--reason",
             "x",
-            said=f"the peer {peer} holds uncommitted changes; the user discards the changes: draft.txt",
+            said=f"the peer {peer} has uncommitted changes; ask the user to discard the changes: draft.txt",
         )
         self.kept()
         self.assertTrue((peer / "draft.txt").exists())

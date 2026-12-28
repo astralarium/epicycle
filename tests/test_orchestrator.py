@@ -155,7 +155,7 @@ class TwoWorkspacesTest(HostCase):
         body = self.body()
         run = self.run_in(self.second, "feature", "start", "18", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {name},", run.stderr)
+        self.assertIn(f"owned by {name}", run.stderr)
         self.assertIn("`epc feature take feat/x`", run.stderr)
         self.assertFalse((self.second / "feat/x").exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=self.second / "main/repo"), "")
@@ -174,7 +174,7 @@ class TwoWorkspacesTest(HostCase):
         body, self.ws = self.body(), self.second
         run = self.epc("feature", "start", "18", ok=False, env=env)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {name},", run.stderr)
+        self.assertIn(f"owned by {name}", run.stderr)
         self.assertFalse((self.second / "feat/x").exists())
         self.assertEqual(self.body(), body)
 
@@ -185,7 +185,7 @@ class TwoWorkspacesTest(HostCase):
         assert found is not None
         run = self.epc("feature", "start", "18", ok=False, env=self.host.cloud_env("cse_second"))
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {found[1]},", run.stderr)
+        self.assertIn(f"owned by {found[1]}", run.stderr)
         self.assertFalse((self.second / "feat/x").exists())
         self.assertEqual(self.body(), body)
 
@@ -247,7 +247,7 @@ class TwoWorkspacesTest(HostCase):
             with self.subTest(" ".join(args[:2])):
                 run = self.run_in(self.second, *args, ok=False)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertIn(f"owned by {name},", run.stderr)
+                self.assertIn(f"owned by {name}", run.stderr)
                 self.assertEqual(self.host.writes, [])
                 self.assertEqual(git("for-each-ref", cwd=primary), refs)
                 self.assertTrue(checkout.is_dir())
@@ -326,7 +326,7 @@ class TwoWorkspacesTest(HostCase):
         self.check(f"touch {shlex.quote(str(ran))}")
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {taker},", run.stderr)
+        self.assertIn(f"owned by {taker}", run.stderr)
         self.assertFalse(ran.exists())
         self.assertTrue(checkout.is_dir())
 
@@ -345,7 +345,7 @@ class TwoWorkspacesTest(HostCase):
         )
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {self.name(self.first)},", run.stderr)
+        self.assertIn(f"owned by {self.name(self.first)}", run.stderr)
         self.assertIn(f"- Owner: `{self.name(self.first)}`\n", self.body())
         self.assertEqual(git("for-each-ref", cwd=remote), refs)
         self.assertEqual(git("rev-parse", "feat/x", cwd=primary), feature)
@@ -375,7 +375,7 @@ class TwoWorkspacesTest(HostCase):
             with self.subTest(args):
                 run = self.run_in(self.second, *args, ok=False)
                 self.assertEqual(run.returncode, 1)
-                self.assertIn(f"owned by {taker},", run.stderr)
+                self.assertIn(f"owned by {taker}", run.stderr)
                 self.assertEqual(self.host.writes, [])
 
     def test_a_ruling_that_waited_out_a_take_refuses(self) -> None:
@@ -398,7 +398,7 @@ class TwoWorkspacesTest(HostCase):
             lambda: self.host.edit(REPO, 18, body=taken),
         )
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn(f"owned by {NAME},", run.stderr)
+        self.assertIn(f"owned by {NAME}", run.stderr)
         self.assertEqual(self.host.answers[comments], held)
 
     def test_epc_sync_names_a_commit_pushed_after_a_takes_fetch_and_its_commands_write_the_line(
@@ -495,7 +495,9 @@ class TwoWorkspacesTest(HostCase):
         out = self.run_in(self.second, "worktree", "list").stdout
         self.assertIn("  feat/x/repo ", out)
         self.assertIn("  .tasks/feat/x/repo-18.1/repo ", out)
-        self.assertRegex(out.partition("other orchestrators\n")[2], rf"^  {REPO} .*unread")
+        self.assertRegex(
+            out.partition("other orchestrators\n")[2], rf"^  {REPO} .*cannot read its open issues"
+        )
 
     def test_a_take_in_the_workspace_holding_the_folder_rewrites_the_line_and_keeps_the_work(
         self,
@@ -522,7 +524,7 @@ class TwoWorkspacesTest(HostCase):
         self.addCleanup(shutil.rmtree, outside)
         run = self.run_in(outside, "pr", "draft", f"{REPO}#40", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"in no workspace that lists {REPO};", run.stderr)
+        self.assertIn(f"lists {REPO}", run.stderr)
         self.assertNotIn("--take", run.stderr)
         self.assertEqual(self.host.writes, [])
 
@@ -533,7 +535,7 @@ class TwoWorkspacesTest(HostCase):
             return self.run_in(self.first, "worktree", "list").stdout.splitlines()[0]
 
         self.assertEqual(self.epc("worktree", "list").stdout.splitlines()[0], "main")
-        self.assertRegex(opening(), r"^orchestrator: none yet\b")
+        self.assertRegex(opening(), r"^orchestrator: none\b")
         self.assertFalse(id_file(self.first).exists())
         claimed(self.first)
         self.assertEqual(opening(), f"orchestrator: {NAME}")
@@ -541,7 +543,7 @@ class TwoWorkspacesTest(HostCase):
         self.assertIn(str(id_file(self.first)), opening())
         claimed(self.first)
         self.host.deny("/app", 503, "unavailable")
-        self.assertRegex(opening(), rf"^orchestrator: {ID}\b.*unread")
+        self.assertRegex(opening(), rf"^orchestrator: {ID}\b.*cannot read its login")
 
 
 class SetupTest(HostCase):

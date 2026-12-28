@@ -558,7 +558,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         (feature / "loose.txt").write_text("loose\n")
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
-        self.assertIn(f"{feature} holds uncommitted changes", err.read_text())
+        self.assertIn(f"{feature} has uncommitted changes", err.read_text())
         self.assertEqual(
             self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
         )
@@ -1072,7 +1072,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         (checkout / "work.txt").write_text("edited\n")
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
-        self.assertIn(f"{checkout} holds uncommitted changes", err.read_text())
+        self.assertIn(f"{checkout} has uncommitted changes", err.read_text())
         self.assertEqual((checkout / "work.txt").read_text(), "edited\n")
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(records(self.record), [])

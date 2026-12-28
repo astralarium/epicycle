@@ -845,9 +845,10 @@ def build(
     try:
         shown(*SWITCH, "--detach", built, cwd=checkout, echo=True)
     except Failure as error:
-        # git lists files on lines of their own; a merge under way it names with its fix.
-        fix = f"; commit or move those files in {checkout}" if "\n\t" in str(error) else ""
-        raise Disturbed(f"{one_line(error)}{fix}") from None
+        # git ends so where it lists files in its way; a merge under way it names with its fix.
+        listed = str(error).endswith("; Aborting")
+        fix = f"; commit or move those files in {checkout}" if listed else ""
+        raise Disturbed(f"{error}{fix}") from None
     held = uncommitted_paths(checkout)
     if held:
         raise Disturbed(

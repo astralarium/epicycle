@@ -204,7 +204,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.issue(LIB, 1, "alice", **other_issue(1, f"- [x] `#1.1` Other: {COMMIT}"))
         self.epc("feature", "start", "feat/x", "--repo", "repo")
         self.refuses(
-            "the Waits for of repo#12.3 names elsewhere/lib#1.1: the workspace holds no repo whose "
+            "the Waits for of repo#12.3 names elsewhere/lib#1.1: the workspace has no repo whose "
             "origin is elsewhere/lib; run `epc repo add <url>`"
         )
 

@@ -3236,7 +3236,7 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body="- Base: main, after #12\n\n## Tasks")
         run = self.add(app=False, ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("the base main, after #12 names no branch", run.stderr)
+        self.assertIn("the base main, after #12 is not a branch", run.stderr)
         self.assertFalse((self.ws / "feat/x").exists())
 
     def test_epc_feature_take_rewrites_the_owner_line_to_the_workspace(self) -> None:
