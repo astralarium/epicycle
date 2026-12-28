@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     import epicycle.review
     import epicycle.send
     import epicycle.setup
+    import epicycle.status
     import epicycle.steps
     import epicycle.sync
     import epicycle.tasks
@@ -187,6 +188,13 @@ Then list the checkouts that have problems.
 With the agents' login, print first the name that this workspace has in Owner lines,
 and last each open feature that another orchestrator owns,
 with its owner and the date of its last change."""
+STATUS = """Show what needs you, what comes next, what is under way and how far each open epic is.
+It covers the open features of all the workspace's repos, whichever orchestrator owns them.
+Needs you: the ready PRs to merge, and the issues with open items for the workspace's user.
+Up next: the finished features whose PR waits for another PR.
+Under way: the other features with work done or in progress.
+It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
+It writes nothing."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
 `<issue, PR, branch or repo>: <state>; run `<command>``.
 Fix a failed check of a default branch first; its line names no command.
@@ -949,6 +957,14 @@ def parser() -> Root:
         writes=False,
     )
     command.argument("task", metavar="<task>", help=task_help)
+    add_command(
+        top,
+        "status",
+        "Show what needs you and how far the work is",
+        STATUS,
+        run=lambda a: epicycle.status.main(),
+        writes=False,
+    )
     add_command(
         top,
         "next",

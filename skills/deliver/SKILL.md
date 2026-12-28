@@ -238,6 +238,8 @@ raise an item once the user can do it, and never earlier.
 Until then it stands as plain text on its issue.
 Close a question's issue once its answer is recorded.
 
+If the user asks for the status, run `epc status` and give them its output.
+
 Take a sensible default where one exists, and ask the user to confirm.
 `epc next` names no task of a feature with an open item:
 start those that do not depend on the answer all the same.
