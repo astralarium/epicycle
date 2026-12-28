@@ -408,7 +408,6 @@ class OverTest(unittest.TestCase):
                 set(),
             ),
             ("no feature", item(33), (question,), [], set()),
-            ("the epic is closed", item(33, state="closed"), (merged,), [], set()),
             ("another owns the last", item(33), (others, merged), [], set()),
             ("another owns an earlier", item(33), (others, feature(5, 5)), [], {look, close}),
             (
@@ -464,6 +463,30 @@ class EpicStepTest(StepsCase):
         ):
             self.assertIn(held, line)
         self.assertNotIn("#21", line)
+
+    def test_epc_next_reads_no_sub_issues_of_an_issue_whose_sub_issues_are_plain_and_open(
+        self,
+    ) -> None:
+        def requests() -> int:
+            del self.host.requests[:]
+            self.assertEqual(self.next(), ["repo#12.1: can start"])
+            return len(self.host.requests)
+
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.epic(("repo", 12))
+        before = requests()
+        self.host.issue("owner/repo", 20, "alice", title="A step")
+        self.host.epic("owner/repo", 34, ("owner/repo", 20))
+        self.assertEqual(requests(), before)
+
+    def test_epc_next_names_a_task_beside_a_feature_of_an_unlisted_repo_whose_prs_go_unread(
+        self,
+    ) -> None:
+        self.host.feature("owner/far", 5, "feat/far")
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.epic("owner/repo", 33, ("owner/far", 5), ("owner/repo", 12))
+        self.host.deny("/repos/owner/far/pulls")
+        self.assertEqual(self.next(), ["repo#12.1: can start"])
 
 
 class AppStepTest(StepsCase):
@@ -1095,7 +1118,8 @@ class OwnerTest(StepsCase):
         orchestrator(self.ws)
         for number, owner in ((5, "other[bot]/00000000"), (6, NAME)):
             text = f"- Owner: `{owner}`\n\n## Needs attention\n\n- [ ] A"
-            self.host.issue("owner/repo", number, "alice", body=text)
+            title = f"`feat/n{number}`: a feature"
+            self.host.issue("owner/repo", number, "alice", title=title, body=text)
         (line,) = step_lines(self.epc("next", env=self.host.app_env()).stdout.splitlines())
         self.assertTrue(line.startswith("owner/repo#6: "), line)
         self.assertTrue(line.endswith("run `epc sync`"), line)

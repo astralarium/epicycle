@@ -988,27 +988,6 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
 
-    def test_epc_review_record_33_refuses_where_another_orchestrator_owned_or_took_the_issue(
-        self,
-    ) -> None:
-        self.epic()
-        self.host.app(installed=True)
-        path = self.file("f", FINDINGS)
-        own, other = (f"- Owner: `{name}`\n\n{EPIC}" for name in ("agents[bot]/22222222", NAME))
-        orchestrator(self.ws, "22222222")
-        for when, text in (("before the command", other), ("after its first read", own)):
-            with self.subTest(when):
-                self.host.edit(REPO, 33, body=text)
-                if text == own:
-                    self.host.after_read(
-                        f"/repos/{REPO}/issues/33", lambda: self.host.edit(REPO, 33, body=other)
-                    )
-                env = self.host.app_env()
-                run = self.epc("review", "record", "33", "--md", path, ok=False, env=env)
-                self.assertEqual(run.returncode, 1)
-                self.assertIn(f"owned by {NAME},", run.stderr)
-                self.assertEqual(self.comments(33), [])
-
     def test_epc_review_record_refuses_an_epic_without_a_merged_pr_naming_epc_sync(self) -> None:
         self.host.epic(REPO, 33, (REPO, 12))
         self.feature_issue(body=FEATURE, number=12)
@@ -1679,6 +1658,24 @@ class ReviewRecordTest(ReviewCase):
             ),
         )
         self.assertEqual(self.body(f"/repos/{REPO}/issues/12"), owned)
+        self.assertEqual(self.comments(12), [])
+
+    def test_epc_review_record_refuses_where_another_orchestrator_took_the_feature_after_its_first_read(
+        self,
+    ) -> None:
+        self.task_review()
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        text = FEATURE.replace("Planned", "In progress")
+        own, other = (f"- Owner: `{name}`\n\n{text}" for name in (NAME, "agents[bot]/22222222"))
+        self.feature_issue(body=own, number=12)
+        self.host.after_read(
+            f"/repos/{REPO}/issues/12", lambda: self.host.edit(REPO, 12, body=other)
+        )
+        path, env = self.file("f", FINDINGS), self.host.app_env()
+        run = self.epc("review", "record", "repo#12.2", "--md", path, ok=False, env=env)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owned by agents[bot]/22222222,", run.stderr)
         self.assertEqual(self.comments(12), [])
 
 

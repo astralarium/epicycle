@@ -859,6 +859,8 @@ sys.exit(answer["status"])
         if "body" in fields:
             self.record(repo, number, fields["body"], time, editor or self.login)
         entry.update(fields, updated_at=time)
+        if "state" in fields:
+            self.link()
         if pull is not None:
             pull.update(
                 {name: value for name, value in fields.items() if name in pull}, updated_at=time
@@ -1499,7 +1501,11 @@ sys.exit(answer["status"])
         as the sub-issues are."""
         for repo, issues in self.issues.items():
             for number, entry in issues.items():
-                entry["sub_issues_summary"] = {"total": len(self.subs.get((repo, number), ()))}
+                subs = self.subs.get((repo, number), ())
+                closed = [
+                    self.issues.get(own, {}).get(n, {}).get("state") == "closed" for own, n in subs
+                ]
+                entry["sub_issues_summary"] = {"total": len(subs), "completed": sum(closed)}
                 entry.pop("parent_issue_url", None)
         for (repo, number), subs in self.subs.items():
             for other, sub in subs:

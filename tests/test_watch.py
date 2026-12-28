@@ -2018,17 +2018,15 @@ class WatchTest(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "chore: begin", cwd=primary)
         git("branch", branch, cwd=primary)
 
-    def test_epc_watch_reports_once_the_take_of_a_feature_or_an_epic_and_a_removed_owner_line(
+    def test_epc_watch_reports_once_the_take_of_a_feature_and_a_removed_owner_line(
         self,
     ) -> None:
         self.feature(1, NAME)
-        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(NAME), created=at(-60))
         self.feature(5, NAME)
         self.host.issue(REPO, 9, "alice", created=at(-60))
 
         def change() -> None:
             self.host.edit(REPO, 1, body=owned(SECOND), editor=BOT)
-            self.host.edit(REPO, 2, body=owned(SECOND), editor=BOT)
             self.host.comment(REPO, 9, "alice", "Go on.", self.host.now)
             # Dated in the last 15 seconds before the poll, whose window ends before it.
             self.host.edit(REPO, 5, at(50 / 60), body="## Tasks\n", editor=BOT)
@@ -2038,7 +2036,6 @@ class WatchTest(unittest.TestCase):
                 self.changes(change),
                 [
                     f"owner/repo#1 issue open: owner {SECOND}",
-                    f"owner/repo#2 issue open: owner {SECOND}",
                     "owner/repo#9 issue open: comment by alice (core)",
                 ],
             )
@@ -2248,20 +2245,17 @@ class WatchTest(unittest.TestCase):
         self,
     ) -> None:
         self.feature(1, NAME)
-        self.host.issue(REPO, 2, "alice", title="An epic", body=owned(NAME), created=at(-60))
 
         def comment_and_take() -> None:
-            for number in (1, 2):
-                self.host.comment(REPO, number, "alice", "A question.", at(0.1))
-                self.host.edit(REPO, number, at(0.3), body=owned(SECOND), editor=BOT)
+            self.host.comment(REPO, 1, "alice", "A question.", at(0.1))
+            self.host.edit(REPO, 1, at(0.3), body=owned(SECOND), editor=BOT)
 
         with self.app():
             self.assertEqual(
                 self.changes(comment_and_take),
                 [
-                    f"owner/repo#{number} issue open: {what}"
-                    for number in (1, 2)
-                    for what in (f"owner {SECOND}", "comment by alice (core)")
+                    f"owner/repo#1 issue open: owner {SECOND}",
+                    "owner/repo#1 issue open: comment by alice (core)",
                 ],
             )
 
@@ -2303,12 +2297,15 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(self.changes(end), lines)
             self.assertEqual(self.changes(since=T0, ws=third), lines)
 
-    def test_epc_watch_leaves_out_the_users_comment_on_an_issue_another_orchestrator_owns(
+    def test_epc_watch_reports_the_users_comment_on_an_epic_that_holds_anothers_owner_line(
         self,
     ) -> None:
         self.host.issue(REPO, 2, "alice", title="An epic", body=owned(SECOND), created=at(-60))
         with self.app():
-            self.assertWaits(lambda: self.host.comment(REPO, 2, "alice", "Go on.", self.host.now))
+            self.assertEqual(
+                self.changes(lambda: self.host.comment(REPO, 2, "alice", "Go on.", self.host.now)),
+                ["owner/repo#2 issue open: comment by alice (core)"],
+            )
 
     def test_epc_watch_reports_an_owned_feature_issues_owner_line_naming_another_bot_as_owner_login(
         self,

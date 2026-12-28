@@ -111,7 +111,8 @@ def error_of(stderr: str, code: int) -> str:
 class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
-    standing           line -> its item or branch, for each line printed whose item is still due
+    standing           line -> its item or branch, for each line printed whose item is still due;
+                       a note stands under its item, since its text changes with each step taken
     failures           command -> the `failed` line printed for it, for each command still due
     relayed            the lines of steps' output printed in this run
     last_reason        command -> the reason of its last run, for each command still due
@@ -159,13 +160,15 @@ class Autopilot:
     def say(self, text: str) -> None:
         print(text, file=self.out, flush=True)
 
-    def notice(self, item: str, line: str) -> None:
-        """Prints a line for the orchestrator once; one not due at the start ends the run."""
-        if line in self.standing:
+    def notice(self, item: str, line: str, known: str | None = None) -> None:
+        """Prints a line for the orchestrator once; one not due at the start ends the run.
+        known: what the line stands under, else the line itself."""
+        known = known or line
+        if known in self.standing:
             return
         # A signal between the two prints the line twice rather than never.
         self.say(line)
-        self.standing[line] = item
+        self.standing[known] = item
         self.has_news = self.has_news or self.caught_up
 
     def report(self, lines: Sequence[str]) -> None:
@@ -254,7 +257,8 @@ class Autopilot:
         self.print_held()
         for step in found:
             if step.for_orchestrator and (step.none_in_progress or step.kind != steps.START):
-                self.notice(step.item, step.line())
+                known = step.item if step.kind == steps.NOTE else None
+                self.notice(step.item, step.line(), known)
 
     def print_held(self) -> None:
         """Prints the lines and the failure held."""

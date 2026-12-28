@@ -18,6 +18,7 @@ from . import fields
 from . import items
 from . import launcher
 from . import layout
+from . import membership
 from . import orchestrator
 from . import provider
 from . import quiet
@@ -155,7 +156,8 @@ class Feature:
 
 class Epic:
     """An open epic: its issue, its sub-issues in order
-    and pulls, the key of each -> its feature's open PRs."""
+    and pulls, the key of each -> its feature's open PRs,
+    empty for a feature that is closed or in a repo that the workspace does not list."""
 
     def __init__(
         self,
@@ -318,18 +320,30 @@ class Reading:
         return out
 
     def epics(self) -> list[Epic]:
-        """Each open epic of the workspace's repos, in the repos' order, then by number."""
+        """Each open epic of the workspace's repos that has an open feature there
+        or a completed sub-issue, in the repos' order, then by number."""
         found = []
         for host in provider.PROVIDERS:
-            for repo in dict.fromkeys(epic.workspace_repos(self.ws.root, host)):
+            repos = list(dict.fromkeys(epic.workspace_repos(self.ws.root, host)))
+            parents = {
+                membership.key(feature.parent)
+                for repo in repos
+                for feature in self.open_features(self.session(host), repo)
+                if feature.parent
+            }
+            for repo in repos:
                 session = self.session(host)
                 for issue in sorted(self.opened(session, repo), key=lambda issue: issue.number):
+                    if issue.key not in parents and not issue.completed_subs:
+                        continue
                     with unread(host, self.command):
                         subs = epic.subs_of(session, issue)
                     pulls = {
-                        sub.key: []
-                        if epic.feature_head(session, sub) is None
-                        else epic.claims(session, sub, self.pulls(session, sub.repo))
+                        sub.key: epic.claims(session, sub, self.pulls(session, sub.repo))
+                        if sub.state == "open"
+                        and epic.feature_head(session, sub) is not None
+                        and worktree.origin_repo(self.ws, sub.repo) is not None
+                        else []
                         for sub in subs
                     }
                     if subs:
@@ -348,8 +362,7 @@ def over(held: Epic) -> Step | None:
         if sub.state != "open" and not sub.dropped and epic.feature_head(session, sub) is not None
     ]
     if (
-        issue.state != "open"
-        or any(sub.state == "open" and tracking.title_branch(sub.title) for sub in held.subs)
+        any(sub.state == "open" and tracking.title_branch(sub.title) for sub in held.subs)
         or not completed
         or tracking.other_owner(session, max(completed, key=lambda sub: sub.closed).body)
     ):

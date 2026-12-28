@@ -169,8 +169,7 @@ def ended(waits: list[tuple[tuple[str, int], str]], find: Find) -> str | None:
         try:
             item = find(membership.key(ref))
         except provider.HostError as error:
-            # A refused read, or a repo without a token (200), stays so; other failures pass.
-            if error.limited or error.status not in (200, 401, 403):
+            if not error.lasting:
                 raise
             return None
         if item is None or name and name not in tracking.named_lines(body.lines_of(item.body)[0]):

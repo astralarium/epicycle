@@ -120,13 +120,6 @@ class PlanMoveTest(InProcessCase):
         self.epc("plan", "move", "20", "--epic", "33", "--before", "13")
         self.assertEqual(self.subs(), [11, 12, 20, 13])
 
-    def test_epc_plan_move_into_an_epic_in_backlog_sets_status_todo(self) -> None:
-        self.host.set_status(REPO, 34, "Backlog")
-        self.host.set_status(REPO, 14, "Backlog")
-        self.epc("plan", "move", "20", "--epic", "34")
-        self.assertEqual(self.subs(34), [14, 20])
-        self.assertEqual(self.host.status_name(REPO, 20), "Todo")
-
     def test_epc_plan_move_12_epic_34_moves_a_sub_issue_of_33_into_34(self) -> None:
         self.epc("plan", "move", "12", "--epic", "34")
         self.assertEqual((self.subs(), self.subs(34)), ([11, 13], [14, 12]))

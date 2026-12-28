@@ -101,6 +101,7 @@ class Details:
     # (owner/repo, number) of the issue whose sub-issue it is
     parent: tuple[str, int] | None = None
     subs: int = 0  # how many sub-issues an issue has, closed ones included
+    completed_subs: int = 0  # how many of them the host counts as completed
 
     @property
     def reference(self) -> str:
@@ -317,6 +318,11 @@ class HostError(Exception):
         self.wait, self.until = waited(self.headers) or (UNNAMED if self.limited else 0, "")
         until = f" until {self.until}" if self.until else ""
         self.note = f"rate limit reached{until}" if self.limited else refused
+
+    @property
+    def lasting(self) -> bool:
+        """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
+        return not self.limited and self.status in (200, 403, 404, 410)
 
     def __str__(self) -> str:
         message = super().__str__()
@@ -1685,6 +1691,7 @@ class GitHub:
             updated=issue.get("updated_at") or "",
             parent=self.parent_issue(issue.get("parent_issue_url")),
             subs=(issue.get("sub_issues_summary") or {}).get("total", 0),
+            completed_subs=(issue.get("sub_issues_summary") or {}).get("completed", 0),
         )
 
     def parent_issue(self, url: str | None) -> tuple[str, int] | None:

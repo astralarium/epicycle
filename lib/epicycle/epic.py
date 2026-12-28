@@ -83,11 +83,7 @@ def epic_issue(session: provider.Session, repo: str, number: int) -> provider.De
 
 
 def workspace_repos(root: str | Path | None, host: provider.GitHub) -> list[str]:
-    return served_repos(workspace_names(root, host))
-
-
-def served_repos(names: dict[str, str | None] | None) -> list[str]:
-    return [repo for repo in (names or {}).values() if repo]
+    return [repo for repo in (workspace_names(root, host) or {}).values() if repo]
 
 
 def workspace_names(root: str | Path | None, host: provider.GitHub) -> dict[str, str | None] | None:

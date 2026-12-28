@@ -1452,28 +1452,26 @@ class BodyCheckTest(WriteCase):
 
 
 class DecideTest(WriteCase):
-    def test_epc_issue_decide_on_an_issue_that_is_no_feature_refuses_naming_its_other_owner(
+    def test_epc_issue_decide_and_needs_write_on_an_epic_that_holds_anothers_owner_line(
         self,
     ) -> None:
         self.host.app(installed=[REPO])
         self.workspace("repo")
         orchestrator(self.scratch, "22222222")
         owned = f"- Owner: `{NAME}`\n\n## Aim\n\nThe aim."
-        self.host.issue(REPO, 33, "alice", title="A question", body=owned)
+        self.host.issue(REPO, 33, "alice", title="An epic", body=owned)
         path = self.scratch / "decision.md"
         path.write_text("An outcome.")
-        run = self.epc(
-            "issue",
-            "decide",
-            f"{REPO}#33",
-            "one",
-            "--file",
-            str(path),
-            env={"PATH": self.path, **self.host.app_env()},
-        )
-        self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {NAME},", run.stderr)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), owned)
+        for command, *args in (
+            ("decide", "one", "--file", str(path)),
+            ("needs", "--ask", "two", "Which?"),
+        ):
+            env = {"PATH": self.path, **self.host.app_env()}
+            run = self.epc("issue", command, f"{REPO}#33", *args, env=env)
+            self.assertEqual(run.returncode, 0, run.stderr)
+        text = self.body(f"/repos/{REPO}/issues/33")
+        self.assertIn("**one.**", text)
+        self.assertIn("**two.**", text)
 
     def decide(
         self, item: str, name: str, text: str, *args: str, ok: bool = True
@@ -3446,7 +3444,8 @@ class AppTest(WriteCase):
             (9, NAME, " ", []),
         ):
             text = f"- Owner: `{owner}`\n\n{NEEDS}- [{box}] A"
-            self.host.issue(REPO, number, "alice", assignees=assignees, body=text)
+            title = f"`feat/n{number}`: a feature"
+            self.host.issue(REPO, number, "alice", title=title, assignees=assignees, body=text)
         self.run_epc("sync")
         self.assertEqual(self.held(7, 8, 9), [[], [], ["alice"]])
 

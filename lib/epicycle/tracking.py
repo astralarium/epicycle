@@ -384,11 +384,6 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
         unwritten(issue, task, error, f"epc task start {task}")
-    progress(session, issue)
-
-
-def progress(session: provider.Session, issue: provider.Details) -> None:
-    """Fails silently."""
     session.advance(issue, "In progress")
 
 
@@ -669,7 +664,7 @@ def owned_body(
     session: provider.Session, item: provider.Details, issues: Issues | None = None
 ) -> str | None:
     """Returns None unless, with the agents' app, another orchestrator owns the body of item:
-    an issue whose Owner line names it, or a PR of such a feature issue, open or closed.
+    a feature issue whose Owner line names it, or a PR of such an issue, open or closed.
     issues: as for pull_feature."""
     if not session.app():
         return None
@@ -680,16 +675,11 @@ def owned_body(
         return next(
             (owned_issue(session, held, pull.head, issue) for held, issue in found if held), None
         )
-    held = other_owner(session, item.body)
-    if held is None:
-        return None
     branch = title_branch(item.title)
-    if branch is not None:
-        return owned_issue(session, held, branch, item)
-    return (
-        f"{item.reference} is owned by {held}, its Owner line says; "
-        "leave its text to that orchestrator"
-    )
+    if branch is None:
+        return None
+    held = other_owner(session, item.body)
+    return owned_issue(session, held, branch, item) if held else None
 
 
 def check_owner(
@@ -1188,8 +1178,7 @@ def epic_of(session: provider.Session, item: provider.Details) -> provider.Detai
     try:
         found = session.item(*item.parent) if item.parent else None
     except provider.HostError as error:
-        # 200: a repo without a token. A rerun clears each other failure.
-        if error.limited or error.status not in (200, 401, 403):
+        if not error.lasting:
             raise
         return None
     return None if found is None or title_branch(found.title) else found

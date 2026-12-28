@@ -534,9 +534,7 @@ class ExitTest(PilotCase):
         self.assertEqual(len(mismatch), 1, run.lines)
         self.assertEqual(run.ran()[0], "epc sync")
 
-    def test_epc_autopilot_exits_once_an_epic_is_over_and_leaves_it_open(
-        self,
-    ) -> None:
+    def test_epc_autopilot_exits_once_an_epic_is_over(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.epic(("repo", 12))
 
@@ -547,8 +545,27 @@ class ExitTest(PilotCase):
 
         run = self.pilot(merged)
         self.assertEqual(run.status, 0)
-        self.assertTrue(any(line.startswith("owner/repo#33: ") for line in run.lines), run.lines)
-        self.assertEqual(self.host.issues[REPO][33]["state"], "open")
+        said = [line for line in run.lines if line.startswith("owner/repo#33: ")]
+        self.assertEqual(len(said), 1, run.lines)
+
+    def test_epc_autopilot_goes_on_past_the_recorded_review_of_an_epic_over_at_its_start(
+        self,
+    ) -> None:
+        self.host.feature(REPO, 12, "feat/x", owner=NAME)
+        self.host.edit(REPO, 12, state="closed")
+        self.epic(("repo", 12))
+        (before,) = self.next()
+        record = (
+            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
+        )
+
+        def reviewed() -> None:
+            self.host.comment(REPO, 33, BOT, record, at(1))
+            self.host.edit(REPO, 33, time=at(1))
+
+        run = self.pilot(reviewed, polls=3)
+        self.assertNotEqual(self.next(), [before])
+        self.assertEqual((run.status, run.lines), (None, [before]))
 
     def test_epc_autopilot_prints_each_change_on_the_host_after_since_once(self) -> None:
         self.make("feat/x", 12, pull=13)

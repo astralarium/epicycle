@@ -909,8 +909,7 @@ def feature_waits(
         try:
             found[key] = session.details(*ref)
         except provider.HostError as error:
-            # 200: a repo without a token. A rerun clears each other failure.
-            if error.limited or error.status not in (200, 403, 404, 410):
+            if not error.lasting:
                 raise
             found[key] = error
         else:
@@ -1304,7 +1303,7 @@ def wrong_assignee(
 ) -> Literal["assign", "unassign"] | None:
     """What epc sync does with the user's assignment to issue, by its Needs attention:
     assigns the user where an item is unchecked, nobody is assigned
-    and no Owner line names another orchestrator, whose own user the item is for;
+    and no other orchestrator owns the feature, whose own user the item is for;
     unassigns them where none is unchecked."""
     from epicycle import tracking
 
@@ -1312,7 +1311,7 @@ def wrong_assignee(
     if issue.state != "open" or user is None or pending is None:
         return None
     wrong = not issue.assignees if pending else assigned(issue, user)
-    if not wrong or (pending and tracking.other_owner(session, issue.body) is not None):
+    if not wrong or (pending and tracking.owned_body(session, issue)):
         return None
     # The author's trust comes last, since it can take a request.
     if not session.trusted(issue.repo, issue.author):

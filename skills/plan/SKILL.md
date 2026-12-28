@@ -79,7 +79,7 @@ to write the issue files to a folder in the session scratchpad.
 
 ## A full epic
 
-A host limits the features of an epic, the finished ones included.
+A host limits the sub-issues of an epic, the closed ones included.
 Once `epc` says that an epic has no room, new features go into the next epic,
 and the full one closes after its last feature.
 

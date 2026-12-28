@@ -73,7 +73,7 @@ in its branch's config and, for a feature, in its issue's Base line.
 An owned feature's PR with a stale recorded base gets its base set again.
 On each open issue by a core author that has a section Needs attention,
 it assigns the user where an item is unchecked, nobody is assigned
-and the Owner line names no other orchestrator,
+and no other orchestrator owns the feature,
 and unassigns them where none is unchecked.
 Sync writes nothing else on the host: it names each task line, PR, PR base
 or issue that differs, with its fix.
@@ -183,14 +183,14 @@ For a finished task, print its commit."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble.
 With the agents' app, the name this workspace takes in an Owner line comes first,
-and each open issue another orchestrator owns last, with its owner and the date of its last change."""
+and each open feature another orchestrator owns last, with its owner and the date of its last change."""
 NEXT = """Print the steps the workspace's state calls for, one line each:
 `<issue, PR, branch or repo>: <what holds>; run `<command>``, in the order of epc sync,
 a failed check of a default branch, which names no command and whose repair comes first,
 the notes, epc pr draft, the waiting PR's epc pr ready, view or draft,
 epc feature merge --continue, epc feature merge, epc feature merge --clean-only.
 A note names the review and the close of an epic whose features are all closed, one of them merged,
-to the orchestrator that owns the one closed last,
+to the orchestrator that owns the one completed last,
 or a quiet feature, with its owner and the date of its last change:
 another orchestrator owns it, wrote on none of its features for a day,
 and the feature has nothing to wait for.
