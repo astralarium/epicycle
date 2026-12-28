@@ -81,6 +81,9 @@ Fix the typo on the login page
   GitHub's checks run on that pull request.
   After a review there, the item comes back with the rework:
   the same command adds it to the pull request as one more commit.
+  If a maintainer rebased the pull request and edited your lines,
+  `epc sync` may keep the merged feature and a merge may conflict in those lines:
+  resolve the conflict with upstream's lines, and put work you still want on a new branch.
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.

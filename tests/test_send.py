@@ -81,11 +81,11 @@ class UpstreamCase(HostCase):
     def head(self, ref: str = "feat/x") -> str:
         return git("rev-parse", ref, cwd=self.primary)
 
-    def advance(self, remote: Path, name: str) -> str:
+    def advance(self, remote: Path, name: str, message: str = "") -> str:
         """Pushes a commit of the file name to the default branch of remote; returns it."""
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "scratch"
         git("clone", "-q", str(remote), str(scratch), cwd=self.ws)
-        sha = self.commit(scratch, f"feat: add {name}", name=name)
+        sha = self.commit(scratch, message or f"feat: add {name}", name=name)
         git("push", "-q", "origin", "main", cwd=scratch)
         return sha
 
@@ -1394,6 +1394,226 @@ class LandedTest(ReworkCase):
                 self.assertEqual((child / "work.txt").read_text(), "feat: child\n")
                 self.ready_child()
                 self.assertEqual(len(items.sends(self.host.issues[REPO][14]["body"])), 1)
+
+    def lacked(self, name: str = "feat/y") -> list[str]:
+        """The commits of upstream that `epc feature ready` finds the feature name to lack."""
+        env = epc_env({**ENV, **self.host.env()})
+        with mock.patch.dict(os.environ, env, clear=True):
+            provider.MERGED.clear()
+            tracking.SENT.clear()
+            git("fetch", "-q", "upstream", cwd=self.primary)
+            change = mock.Mock(sha=self.head(name), base="upstream/main")
+            return worktree.lacked_grafts(config.load_workspace(self.ws), "repo", change)
+
+    def test_a_child_lacks_the_upstream_merge_of_a_branch_that_maintainers_changed(self) -> None:
+        for name, method, command in (
+            ("rebased", "push", ("rebase", "-q", "upstream/main")),
+            ("amended", "merge", ("commit", "-q", "--amend", "-m", "feat: their title")),
+            ("a commit the feature took", "push", ()),
+        ):
+            with self.subTest(name):
+                if name != "rebased":
+                    self.setUp()
+                child = self.stacked()
+                if command:
+                    self.advance(self.upstream, "up.txt")
+                    self.rewrite(*command)
+                else:
+                    self.maintain()
+                    self.epc("feature", "merge", "feat/x", "send/feat/x")
+                self.assertEqual(self.lacked(), [])
+                merge = self.land(method)
+                self.assertEqual(self.lacked(), [merge])
+                self.epc("feature", "merge", "feat/y", "main")
+                self.assertEqual((child / "work.txt").read_text(), "feat: child\n")
+                self.assertEqual(self.lacked(), [])
+
+    def child_of_two_sends(self) -> Path:
+        """Sends more.txt as rework of feat/x; returns the worktree of feat/y,
+        stacked on it with a file of its own."""
+        self.again()
+        self.send()
+        self.sent_pull(self.pushed())
+        child = self.stacked()
+        self.commit(child, "feat: own", name="own.txt")
+        return child
+
+    def remove_upstream(self, name: str) -> None:
+        """Pushes the removal of the file name to upstream's default branch."""
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "removal"
+        git("clone", "-q", str(self.upstream), str(scratch), cwd=self.ws)
+        git("rm", "-q", name, cwd=scratch)
+        git("commit", "-qm", f"fix: remove {name}", cwd=scratch)
+        git("push", "-q", "origin", "main", cwd=scratch)
+
+    def test_a_child_keeps_the_work_of_a_send_that_a_maintainer_dropped(self) -> None:
+        for method in (*METHODS, "push"):
+            with self.subTest(method):
+                if method != METHODS[0]:
+                    self.setUp()
+                child = self.child_of_two_sends()
+                self.advance(self.upstream, "up.txt")
+                self.rewrite("reset", "-q", "--hard", "HEAD~1")
+                self.rewrite("rebase", "-q", "upstream/main")
+                self.land(method)
+                self.epc("feature", "merge", "feat/y", "main")
+                self.assertTrue((child / "more.txt").exists())
+                self.assertEqual((child / "work.txt").read_text(), "feat: child\n")
+
+    def test_a_child_keeps_a_removal_whose_send_a_maintainer_dropped(self) -> None:
+        self.again()
+        self.send()
+        self.sent_pull(self.pushed())
+        git("rm", "-q", "more.txt", cwd=self.feature)
+        git("commit", "-qm", "fix: less", cwd=self.feature)
+        git("push", "-q", cwd=self.feature)
+        self.hand("fix: less")
+        self.send()
+        child = self.stacked()
+        self.advance(self.upstream, "up.txt")
+        self.rewrite("reset", "-q", "--hard", "HEAD~1")
+        self.rewrite("rebase", "-q", "upstream/main")
+        self.land("squash")
+        self.epc("feature", "merge", "feat/y", "main")
+        self.assertFalse((child / "more.txt").exists())
+
+    def test_a_child_loses_a_file_of_a_reworded_send_that_upstream_removed(self) -> None:
+        for method in (*METHODS, "push"):
+            with self.subTest(method):
+                if method != METHODS[0]:
+                    self.setUp()
+                child = self.child_of_two_sends()
+                self.rewrite("commit", "-q", "--amend", "-m", "feat: their title")
+                self.land(method)
+                self.remove_upstream("more.txt")
+                self.epc("feature", "merge", "feat/y", "main")
+                self.assertFalse((child / "more.txt").exists())
+                self.assertTrue((child / "own.txt").exists())
+
+    def test_a_reworded_send_counts_where_the_feature_took_a_maintainers_commit_and_main(
+        self,
+    ) -> None:
+        self.advance(self.upstream, "up.txt")
+        self.maintain()
+        self.epc("feature", "merge", "feat/x", "send/feat/x")
+        self.epc("feature", "merge", "feat/x", "main")
+        child = self.child_of_two_sends()
+        self.advance(self.upstream, "up.txt", "fix: newer")
+        self.rewrite("commit", "-q", "--amend", "-m", "feat: their title")
+        self.rewrite("merge", "-q", "-m", "chore: take main", "upstream/main")
+        self.land("squash")
+        self.remove_upstream("more.txt")
+        self.epc("feature", "merge", "feat/y", "main")
+        self.assertFalse((child / "more.txt").exists())
+
+    def test_a_merged_pr_counts_beside_one_whose_head_went_unread(self) -> None:
+        for held in (True, False):
+            with self.subTest(primary_holds_the_merge_of_the_other=held):
+                if not held:
+                    self.setUp()
+                child = self.child_of_two_sends()
+                merge = self.head("upstream/main") if held else "5" * 40
+                closed = "2999-01-01T00:00:00Z"
+                self.sent_pull(
+                    "4" * 40, number=4, merged=True, merge_commit=merge, closed_at=closed
+                )
+                self.land("squash")
+                run = self.epc("feature", "merge", "feat/y", "main")
+                self.assertEqual("pull/4/head" in run.stderr, held, run.stderr)
+                self.assertEqual((child / "work.txt").read_text(), "feat: child\n")
+
+    def test_a_merged_pr_counts_beside_an_open_one_of_its_send_branch(self) -> None:
+        for method in METHODS:
+            with self.subTest(method):
+                if method != METHODS[0]:
+                    self.setUp()
+                child = self.child_of_two_sends()
+                merge = self.land(method)
+                self.sent_pull(self.pushed(), number=6)
+                self.assertEqual(self.lacked(), [merge])
+                self.remove_upstream("more.txt")
+                self.epc("feature", "merge", "feat/y", "main")
+                self.assertFalse((child / "more.txt").exists())
+                self.assertEqual((child / "work.txt").read_text(), "feat: child\n")
+
+    def test_a_feature_whose_send_a_maintainer_changed_stays_and_its_commits_are_named(
+        self,
+    ) -> None:
+        change = "!echo theirs > work.txt && git commit -qa --amend -m theirs"
+        self.rewrite("-c", f"alias.change={change}", "change")
+        self.land("squash")
+        said = self.epc("sync").stdout
+        self.assertTrue(self.feature.exists())
+        self.assertIn(self.head()[:12], said)
+        merge = self.epc("feature", "merge", "feat/x", ok=False)
+        for run, way in ((self.epc("next"), "reset --keep"), (merge, "`epc feature start ")):
+            said = run.stdout + run.stderr
+            self.assertIn("up/repo#5", said)
+            self.assertIn(way, said)
+            self.assertNotIn("run `epc feature merge", said)
+        kept = self.epc("worktree", "remove", "feat/x", ok=False).stderr
+        _, _, step = kept.partition("reset --keep ")
+        git("reset", "-q", "--keep", step.split("`")[0], cwd=self.feature)
+        self.epc("worktree", "remove", "feat/x")
+        self.assertFalse(self.feature.exists())
+
+    def squash_into(self, feature: Path, head: str) -> None:
+        """Squash-merges head of the branch feat/c, as PR 7 of the fork, into feature's branch."""
+        git("merge", "-q", "--squash", head, cwd=feature)
+        git("commit", "-qm", "feat: squashed (#7)", cwd=feature)
+        git("push", "-q", "-u", "origin", "HEAD", f"{head}:refs/pull/7/head", cwd=feature)
+        base = git("branch", "--show-current", cwd=feature)
+        commit = git("rev-parse", "HEAD", cwd=feature)
+        self.host.pull(
+            REPO, 7, "alice", base=base, head="feat/c", merged=True, sha=head, merge_commit=commit
+        )
+        self.host.stamp(REPO, 7, "2999-01-01T00:00:00Z")
+
+    def test_a_child_of_a_pr_squashed_into_a_feature_takes_main_past_its_upstream_merge(
+        self,
+    ) -> None:
+        for method in (*METHODS, "push"):
+            with self.subTest(method):
+                if method != METHODS[0]:
+                    self.setUp()
+                child = self.stacked()
+                self.commit(child, "feat: c", name="c.txt")
+                self.squash_into(self.feature, self.commit(child, "feat: gone", name="gone.txt"))
+                self.commit(child, "feat: own", name="own.txt")
+                self.hand("feat: rework")
+                self.send()
+                merge = self.land(method)
+                self.assertEqual(self.lacked(), [merge])
+                scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "later"
+                git("clone", "-q", str(self.upstream), str(scratch), cwd=self.ws)
+                git("rm", "-q", "gone.txt", cwd=scratch)
+                self.commit(scratch, "fix: later", name="c.txt")
+                git("push", "-q", "origin", "main", cwd=scratch)
+                self.epc("feature", "merge", "feat/y", "main")
+                self.assertEqual((child / "c.txt").read_text(), "fix: later\n")
+                changed = git("diff", "--name-only", "upstream/main", "feat/y", cwd=self.primary)
+                self.assertEqual(changed, "own.txt")
+
+    def test_a_feature_whose_squashed_pr_held_an_upstream_merge_takes_a_child_of_that_feature(
+        self,
+    ) -> None:
+        for method in METHODS:
+            with self.subTest(method):
+                if method != METHODS[0]:
+                    self.setUp()
+                self.stacked()
+                self.host.feature(REPO, 15, "feat/epic")
+                self.epc("feature", "start", "feat/epic")
+                epic = self.ws / "feat/epic" / "repo"
+                self.land(method)
+                scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "c"
+                git("clone", "-q", str(self.upstream), str(scratch), cwd=self.ws)
+                head = self.commit(scratch, "feat: c", name="c.txt")
+                git("fetch", "-q", "upstream", cwd=epic)
+                git("fetch", "-q", str(scratch), head, cwd=epic)
+                self.squash_into(epic, head)
+                self.epc("feature", "merge", "feat/epic", "feat/y")
+                self.assertEqual((epic / "work.txt").read_text(), "feat: child\n")
 
     def test_a_task_that_waits_for_one_upstream_merged_starts_past_that_merge(self) -> None:
         self.host.feature(REPO, 14, "feat/y")
