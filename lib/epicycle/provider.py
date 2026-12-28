@@ -20,7 +20,6 @@ from functools import partial
 from epicycle import environment
 from epicycle import lock
 from epicycle.body import normalised
-from epicycle.body import unfenced
 from epicycle.git import read_git
 
 TYPE_CHECKING = False
@@ -45,11 +44,6 @@ TIMEOUT = 30
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
 DRAFT_PREFIX = "Draft: "
-# The control characters but tab and line break, the separators and formats that show as nothing,
-# and those that turn the direction of the text after them.
-UNPRINTABLE = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u2028-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f]"
-)
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
@@ -110,16 +104,6 @@ class Details:
     @property
     def key(self) -> tuple[str, int]:
         return self.repo.lower(), self.number
-
-    @property
-    def message(self) -> list[str]:
-        """A PR's title and description as the lines of a commit message,
-        with a blank line for each line of a fenced block."""
-        lines = printable(normalised(self.body)).split("\n")
-        shown = set(unfenced(lines))
-        title = printable(self.title.removeprefix(DRAFT_PREFIX))
-        text = (line if index in shown else "" for index, line in enumerate(lines))
-        return [f"{title} (#{self.number})", "", *text]
 
 
 @dataclass(frozen=True)
@@ -257,10 +241,6 @@ def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
         return Checks(sha, runs, "pending", (), "")
     verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
     return Checks(sha, runs, verdict, (), max(run.time for run in runs))
-
-
-def printable(text: str) -> str:
-    return UNPRINTABLE.sub("", text)
 
 
 def quiet_until(began: str) -> str:
@@ -501,9 +481,6 @@ class GitHub:
 
     def commit_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}"
-
-    def commit_pulls_url(self, repo: str, sha: str) -> str:
-        return f"{self.api(repo)}/commits/{sha}/pulls?per_page=100"
 
     def workflows_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
@@ -3316,15 +3293,6 @@ class Session:
         recent = (entry for entry in entries if entry.get("updated_at", "") >= since)
         found = (self.host.pull_details(repo, entry) for entry in recent)
         return [pull for pull in found if pull.state == "merged"]
-
-    def merged_as(self, repo: str, sha: str) -> Details | None:
-        """The PR of repo itself that merged as the commit sha."""
-        for data in self.pages(self.host.commit_pulls_url(repo, sha)):
-            pull = self.host.pull_details(repo, data)
-            own = self.host.pull_repo(data).lower() == repo.lower()
-            if own and pull.merge_commit_sha == sha:
-                return pull
-        return None
 
     def open_pulls(self, repo: str) -> list[Details]:
         return [

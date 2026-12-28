@@ -172,9 +172,8 @@ One fix review of the feature then covers every fix that needs one.
    A patch's task review counts as its feature review.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, write the PR's title as a commit header, with `!` for a breaking change,
-   and its description as what the feature delivers,
-   with `BREAKING CHANGE: <the edit users make>` for a breaking change,
-   in one paragraph of its own; keep the Closes and Epic lines.
+   and its description as what the feature delivers and what users must edit;
+   keep the Closes and Epic lines.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once.

@@ -253,8 +253,7 @@ its issue's Needs attention gets `Ready once #<n> merges`,
 and epc autopilot marks the PR after the merge.
 Ready refuses
 for a draft in a repo holding epicycle.json, a title that with ` (#<n>)` is no commit header,
-there, a title without `!` where a commit of the feature or the description is breaking,
-there, a breaking change without `BREAKING CHANGE:` text in the description,
+there, a title without `!` where a commit of the feature is breaking,
 there, a title or description whose closing words stand ahead of an issue outside a Closes line,
 a head or base branch holding the commits of its own merged PR,
 a base besides the default without an open PR,

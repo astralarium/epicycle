@@ -212,9 +212,7 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
   Omit for kit-wide changes.
 - `!` marks a change after which a consumer edits something,
   such as a config field, a block's name or a hook's contract.
-  Its `BREAKING CHANGE:` footer names that edit.
-  Put that text in the PR's description too: the release notes are made from it
-  where the release has no `releases/<tag>.md`.
+  The PR's description names that edit.
   Text that `epc install` writes, such as a marked block, takes no `!`.
 - No attribution lines in commits or PRs.
 

@@ -1737,10 +1737,8 @@ def breaking_commits(
             named.append(commit)
     found = []
     for commit in dict.fromkeys(named):
-        message = git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
-        lines = commit_message.message_lines(message)
-        header = lines[0] if lines else ""
-        if commit_message.breaking(lines)[0]:
+        header = git("log", "-1", "--no-show-signature", "--format=%s", commit, cwd=primary).strip()
+        if commit_message.marks_breaking(header):
             found.append(f"{short(commit)} `{header}`")
     return found
 
@@ -1771,20 +1769,17 @@ def message_gates(
 ) -> list[str]:
     """Why pull's title, with ` (#<n>)`, is no commit header,
     its title or description closes an issue by words outside a Closes line,
-    or a breaking pull lacks its `!` or its `BREAKING CHANGE:` text; each names the edit.
-    A commit, the title or the description makes pull breaking.
+    or its title lacks the `!` of a breaking commit; each names the edit.
     None for a head without epicycle.json, whose repo's titles are its own."""
     if not head_uses_kit(primary, pull):
         return []
-    header = pull.message[0]
-    breaking, texts = commit_message.breaking(pull.message)
-    errors = [e for e in commit_message.check(header) if e != commit_message.NEEDS_FOOTER]
+    header = f"{pull.title.removeprefix(provider.DRAFT_PREFIX)} (#{pull.number})"
     edit = f"run `epc pr edit {item} --title"
     title = f"{edit} <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
     out = []
-    if errors:
-        out.append(f"the squash commit's title `{header}`: {', '.join(errors)}: {title}")
+    if errors := commit_message.check(header):
+        out.append(style.escaped(f"the title `{header}`: {', '.join(errors)}: {title}"))
     held_lines = body.lines_of(pull.body)[0]
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
@@ -1801,10 +1796,6 @@ def message_gates(
     held = commit_message.LOOSE_HEADER.fullmatch(header)
     titled = bool(held and held["breaking"])
     found = breaking_commits(issue, ws, pull, primary) if issue else []
-    if (breaking or titled or found) and not texts:
-        out.append(f"the description: {commit_message.NEEDS_FOOTER}: {description}")
-    if breaking:
-        found.append("the description's `BREAKING CHANGE:` line")
     if found and not titled:
         out.append(
             f"the title lacks `!`, {', '.join(found)} being breaking: {edit} {marked(pull.title)}`"
