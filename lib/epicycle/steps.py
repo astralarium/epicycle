@@ -33,6 +33,8 @@ from . import worktree
 from .feature import BaseUnread
 from .feature import change
 from .feature import merge_base_of
+from .feature import merge_running
+from .feature import merge_started
 from .git import Failure
 from .git import git
 from .git import has_commit
@@ -784,12 +786,18 @@ def merges(
     or the step saying why it is finished.
     due: as for takes_clean."""
     if feature.merging():
+        if merge_running(ws, feature.branch):
+            return []
+        # The folders were listed earlier: the merge may have ended since.
+        if not (layout.task_home(ws, feature.branch) / worktree.MERGE_TASK).is_dir():
+            return []
+        started = merge_started(ws, feature.branch)
         return [
             Step(
                 CONTINUE,
                 feature.branch,
-                "a merge is under way",
-                ["feature", "merge", "--continue", feature.branch],
+                "a merge is under way" if started else "a merge stopped during its setup",
+                ["feature", "merge", "--continue" if started else "--abort", feature.branch],
                 True,
             )
         ]

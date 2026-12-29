@@ -730,6 +730,38 @@ class MergeTurnTest(MergeAndFinishCase):
                 if passes:
                     self.assertEqual((feature / "work.txt").read_text(), "both\n")
 
+    def test_an_abort_waits_for_a_new_merge_and_says_that_it_landed(self) -> None:
+        for at in ("push", "teardown"):
+            with self.subTest(at):
+                self.stop_all()
+                self.setUp()
+                stop, started, release = self.blocking()
+                feature = self.plain(
+                    check="true", checkout={"teardown": stop if at == "teardown" else "true"}
+                )[0]
+                self.merged(feature, "plain")
+                if at == "push":
+                    hook = self.dir / "plain.git" / "hooks" / "pre-receive"
+                    hook.write_text(f"#!/bin/sh\n{stop}\n")
+                    hook.chmod(0o755)
+                merging, _, merge_err = self.start(
+                    self.epc_argv("feature", "merge", "feat/x"), cwd=self.ws
+                )
+                self.until(started.exists, f"the merge's {at}")
+                abort, out, err = self.start(
+                    self.epc_argv("feature", "merge", "--abort", "feat/x"), cwd=self.ws
+                )
+                self.until(
+                    lambda: "waiting for" in err.read_text() or abort.poll() is not None,
+                    "the abort",
+                )
+                self.assertIsNone(abort.poll(), out.read_text() + err.read_text())
+                release.touch()
+                self.assertEqual(merging.wait(timeout=TIMEOUT), 0, merge_err.read_text())
+                self.assertEqual(abort.wait(timeout=TIMEOUT), 1, out.read_text())
+                self.assertIn("the merge into feat/x has landed", err.read_text())
+                self.assertFalse((self.ws / ".tasks" / "feat/x" / "merge").exists())
+
     def test_a_new_merge_is_refused_while_a_continue_removes_the_last_one(self) -> None:
         self.workspace("app", "lib")
         self.epc("feature", "start", "feat/x", "--repo", "app", cwd=self.ws)

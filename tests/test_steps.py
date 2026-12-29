@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
 import re
+import select
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1566,6 +1569,113 @@ class UnderWayTest(StepsCase):
         sha = self.under_way()
         self.pr("feat/x", 12, 13, False, sha)
         self.assertEqual(self.commands(), ["epc pr draft 13"])
+
+    def stopping(self) -> str:
+        """A command that stops until go, once stopped has read that it runs."""
+        paths = [self.ws / name for name in ("stopped", "go")]
+        for path in paths:
+            os.mkfifo(path)
+        self.stops, self.goes = (os.open(path, os.O_RDWR | os.O_NONBLOCK) for path in paths)
+        self.addCleanup(os.close, self.stops)
+        self.addCleanup(os.close, self.goes)
+        return f"echo >{shlex.quote(str(paths[0]))}; read -r _ <{shlex.quote(str(paths[1]))}"
+
+    def stopped(self) -> None:
+        self.assertTrue(select.select([self.stops], [], [], 60)[0], "the merge did not stop")
+        os.read(self.stops, 1)
+
+    def go(self) -> None:
+        os.write(self.goes, b"\n")
+
+    def merging(self, **checkout: str) -> subprocess.Popen[str]:
+        """A clean merge into feat/x; checkout: the commands of the merge's own worktree."""
+        self.make("feat/x", 12, pull=13)
+        self.advance()
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["repo"]["checkout"] = {
+            name: f'case "$PWD" in */merge/*) {command};; esac'
+            for name, command in checkout.items()
+        }
+        path.write_text(json.dumps(data))
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "feature", "merge", "feat/x"],
+            cwd=self.ws,
+            env=epc_env({**ENV, **self.host.env()}),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            text=True,
+        )
+        self.addCleanup(process.wait)
+        self.addCleanup(self.end_group, process.pid)
+        return process
+
+    @staticmethod
+    def end_group(pid: int) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+
+    def test_a_merge_in_its_setup_has_no_step_until_its_process_is_killed(self) -> None:
+        merging = self.merging(setup=self.stopping())
+        self.stopped()
+        self.assertEqual(self.merges(), [])
+        for option in ("--continue", "--abort"):
+            with self.subTest(option):
+                stderr = self.epc("feature", "merge", option, "feat/x", ok=False).stderr
+                found = re.search(r"process (\d+) is adding \S+/feat/x/merge/repo;", stderr)
+                assert found is not None, stderr
+        # Its parent takes its exit status, so the process is gone once the parent ends.
+        os.kill(int(found[1]), signal.SIGKILL)
+        self.go()
+        self.assertEqual(merging.wait(timeout=60), 1)
+        (command,) = self.merges()
+        self.assertEqual(command, "epc feature merge --abort feat/x")
+        self.epc(*shlex.split(command)[1:])
+        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
+
+    def test_a_merge_that_ends_while_epc_next_reads_has_no_step(self) -> None:
+        merging = self.merging(teardown=self.stopping())
+        self.stopped()
+
+        def ended(*_: object, **__: object) -> object:
+            self.go()
+            self.assertEqual(merging.wait(timeout=60), 0)
+            return mock.DEFAULT
+
+        with mock.patch.object(sync, "work", wraps=sync.work, side_effect=ended) as read:
+            self.assertEqual(self.merges(), [])
+        read.assert_called_once()
+
+    def test_a_second_merge_during_a_push_says_that_the_first_is_running(self) -> None:
+        stop = self.stopping()
+        merging = self.merging()
+        hook = self.origin() / "hooks" / "pre-receive"
+        hook.write_text(f"#!/bin/sh\n{stop}\n")
+        hook.chmod(0o755)
+        self.stopped()
+        stderr = self.epc("feature", "merge", "feat/x", ok=False).stderr
+        self.assertIn("is running in", stderr)
+        self.assertEqual(
+            re.findall("`(.*?)`", stderr.splitlines()[-1]),
+            ["epc feature merge feat/x --repo repo"],
+        )
+        self.go()
+        self.assertEqual(merging.wait(timeout=60), 0)
+
+    def test_a_merge_has_no_step_during_its_push_and_the_removal_of_its_folder(self) -> None:
+        stop = self.stopping()
+        merging = self.merging(teardown=stop)
+        hook = self.origin() / "hooks" / "pre-receive"
+        hook.write_text(f"#!/bin/sh\n{stop}\n")
+        hook.chmod(0o755)
+        for at in ("push", "teardown"):
+            self.stopped()
+            with self.subTest(at):
+                self.assertEqual(self.merges(), [])
+            self.go()
+        self.assertEqual(merging.wait(timeout=60), 0)
 
 
 class UpstreamStepTest(StepsCase):
