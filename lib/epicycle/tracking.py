@@ -320,10 +320,12 @@ def claim_name(session: provider.Session) -> str:
 
 class Issues:
     """The open issues of repos through session, each repo read once.
-    closed: PR key -> the number of the closed issue that closed_issue gives, else None."""
+    closed: PR key -> the number of the closed issue that closed_issue gives, else None.
+    settled: (owner/repo, branch) -> the base that settled_base found for the branch."""
 
     def __init__(self, session: provider.Session, repos: list[str]) -> None:
         self.session, self.repos, self.listed, self.closed = session, repos, {}, {}
+        self.settled: dict[tuple[str, str], str] = {}
 
     def opened(self, repo: str) -> list[provider.Details]:
         if repo.lower() not in self.listed:
@@ -1512,12 +1514,75 @@ def base_ref(primary: Path, repo: str, branch: str) -> str:
     raise Failure(f"the base {branch} does not name a branch of {repo}, local or of origin")
 
 
+def base_command(pull: provider.Details, base: str) -> str:
+    """The command that sets pull's base where GitHub's GraphQL is out of reach."""
+    return f"gh api -X PATCH repos/{pull.repo}/pulls/{pull.number} -f base={shlex.quote(base)}"
+
+
+def write_base(
+    session: provider.Session, pull: provider.Details, base: str, done: str, again: str = ""
+) -> None:
+    """Sets the base of pull and prints done; where the host refuses,
+    prints its reason and the command for the user instead.
+    again: the word of that line for a base that pull has already."""
+    try:
+        session.set_base(pull.repo, pull.number, base)
+    except provider.HostError as error:
+        # The line names a refused write; the exit status stays sync's.
+        if str(error) in agent.REFUSED:
+            agent.REFUSED.remove(str(error))
+        print(
+            f"{pull.reference}: {session.host.name} did not set the base {base}{again}: "
+            f"{error}; run `{base_command(pull, base)}`",
+            flush=True,
+        )
+        return
+    print(done, flush=True)
+
+
+def taken(issues: Issues, pull: provider.Details) -> bool:
+    """Whether an issue that guards pull has another Owner line than this workspace's,
+    which has none without the agents' login."""
+    own = own_name(issues.session)
+    owners = (owner_of(issue.body) for issue in guards(issues, pull))
+    return any(held is not None and not orchestrator.same(held, own) for held in owners)
+
+
+def settled_base(issues: Issues, pull: provider.Details) -> str | None:
+    """The base for pull where its own gives way (settling); else None."""
+    session, repo, key = issues.session, pull.repo, (pull.repo, pull.base)
+    if key not in issues.settled:
+        place = repo_of(session, repo)
+        primary = layout.path(*place) if place else None
+        if primary and not (primary / ".git").is_dir():
+            primary = None
+        issues.settled[key] = [
+            *settling(issues, repo, pull.base, primary, last=session.default_branch(repo))
+        ][-1]
+    base = issues.settled[key]
+    # A PR whose head is base, as in a sync back, keeps its base.
+    return None if base == pull.base or not pull.fork and pull.head == base else base
+
+
+def moves_base(issues: Issues, pull: provider.Details) -> bool:
+    """Whether check_bases sets the base of pull."""
+    try:
+        return (
+            membership.ours(issues.session, pull)
+            and settled_base(issues, pull) is not None
+            and not taken(issues, pull)
+        )
+    except Doubled:
+        return False
+
+
 def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
-    """Names each open PR whose base gives way, with its settled base; returns the failures.
-    elsewhere: the (owner/repo, branch) of each feature whose PR to leave out.
-    A PR from a fork or by an author outside the core trust level shows its number, kind,
-    state and author only."""
-    session, failed, settled = issues.session, [], {}
+    """Sets the settled base of each open PR whose base gives way; returns the failures.
+    A PR from a fork or by an author outside the core trust level keeps its base:
+    its line shows its number, kind, state and author only, and names the command.
+    One of another orchestrator keeps its base without a line.
+    elsewhere: the (owner/repo, branch) of each feature whose PR to leave out."""
+    session, failed = issues.session, []
     for repo in issues.repos:
         try:
             pulls = session.open_pulls(repo)
@@ -1528,27 +1593,32 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
             if not pull.fork and (repo, pull.head) in elsewhere:
                 continue
             try:
-                if (repo, pull.base) not in settled:
-                    settled[repo, pull.base] = [*settling(issues, repo, pull.base)][-1]
-                base = settled[repo, pull.base]
+                base = settled_base(issues, pull)
             except (provider.HostError, Failure) as error:
                 failed.append(
                     f"{pull.reference}: cannot read its base: {error}; run `epc sync` again"
                 )
                 continue
-            # A PR whose head is base, as in a sync back, keeps its base.
-            if base == pull.base or not pull.fork and pull.head == base:
+            if base is None:
                 continue
-            named = (
-                f"{pull.reference} {'pr (fork)' if pull.fork else 'pr'} {pull.state} {pull.author}"
-                if pull.fork or not session.trusted(repo, pull.author)
-                else pull.reference
-            )
-            print(
-                f"{named}: its base {pull.base} merged; run "
-                f"`gh pr edit {pull.number} -R {repo} --base {base}`",
-                flush=True,
-            )
+            if not membership.ours(session, pull):
+                kind = "pr (fork)" if pull.fork else "pr"
+                print(
+                    f"{pull.reference} {kind} {pull.state} {pull.author}: "
+                    f"its base {pull.base} merged; run `{base_command(pull, base)}`",
+                    flush=True,
+                )
+                continue
+            try:
+                if taken(issues, pull):
+                    continue
+            except (provider.HostError, Failure) as error:
+                failed.append(
+                    f"{pull.reference}: cannot read its owner: {error}; run `epc sync` again"
+                )
+                continue
+            done = f"epc: set the base of {pull.reference} to {base}, since its base {pull.base} merged"
+            write_base(session, pull, base, done)
     return failed
 
 
@@ -1669,7 +1739,8 @@ def check_features(
     """Reads each feature of features, {branch: open task folders}.
     A branch whose PR merged gets no line: epc sync's kept line names what is left of it.
     Another with no issue in the repo gets check_issueless.
-    Writes the base of a branch whose base merged (follow_base), and nothing else.
+    Writes the base of a branch whose base merged (follow_base) and of a PR (check_bases),
+    and nothing else.
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.

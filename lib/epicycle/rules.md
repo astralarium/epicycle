@@ -43,6 +43,17 @@ Committed text and host text name no path or note of a workspace, except as `<ws
 
 Code, tests and docs name no task, review round, plan or chat.
 
+Memory, working notes and the summary of a compaction are yours only, and can be lost.
+
+- Record first what others need: a decision, a follow-up, a reason to wait.
+- Put a lasting preference in the `AGENTS.md` of those it is for:
+  what a repo's developers share, such as style and design, in the repo's, in a PR;
+  what concerns only this machine or this user in the workspace's, once the user agrees.
+- Then keep only what you cannot read again:
+  what is in progress, the next step, and what must not be public.
+- Say where a thing is; do not copy it.
+- Rewrite your notes each time, and drop what is done.
+
 ## Git
 
 These rules hold in every repo.

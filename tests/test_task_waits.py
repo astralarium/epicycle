@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from typing import cast
+from unittest import mock
 
 from test_tasks import COMMIT
 from test_tasks import DOWN
@@ -19,6 +22,7 @@ from test_tracking import git
 
 from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import tasks  # noqa: E402
 
 THIRD = "## `#12.3` Third\n\nThe third.\n"
@@ -81,6 +85,19 @@ class TaskWaitsCase(TaskStartCase):
         return self.commit(checkout, f"feat: {name}", name=f"{name}.txt")[:12]
 
 
+def waited_details(body: str = "", number: int = 12, **changes: Any) -> provider.Details:
+    title = "`feat/x`: a feature"
+    held = provider.Details(
+        REPO, number, "issue", "open", "alice", title, body, (), "", "", False, parent=(REPO, 33)
+    )
+    return dataclasses.replace(held, **changes)
+
+
+ORIGIN = {"remotes": {"origin": f"https://github.com/{REPO}.git"}}
+WS = cast("layout.Workspace", SimpleNamespace(repos={"repo": ORIGIN}, root=None))
+CORE = SimpleNamespace(trusted=lambda repo, author: author != "eve")
+
+
 class WaitsTest(unittest.TestCase):
     def test_waits_for_reads_each_task_of_a_value_wrapped_over_two_lines(self) -> None:
         lines = ["## `#12.3` Third", "", "- **Waits for**: #12.1,", "  owner/lib#14.1"]
@@ -91,30 +108,66 @@ class WaitsTest(unittest.TestCase):
         self.assertEqual(tasks.waits_for(lines, THIRD_TASK), [])
 
     def test_read_wait_names_the_line_holding_the_waited_name_outside_code(self) -> None:
-        ws = cast("layout.Workspace", SimpleNamespace(repos={"repo": None}))
-        issue = SimpleNamespace(
-            body="## Tasks\n\n- [ ] #12.1 First: Planned\n", reference="owner/repo#12"
-        )
-        read = cast("Any", {("repo", 12): (None, issue, "")})
+        issue = waited_details("## Tasks\n\n- [ ] #12.1 First: Planned\n")
+        read = cast("Any", {("repo", 12): (CORE, issue)})
         with self.assertRaises(tasks.WaitError) as caught:
-            tasks.read_wait(ws, THIRD_TASK, "#12.1", read)
+            tasks.read_wait(WS, THIRD_TASK, "#12.1", read)
         self.assertIn('"- [ ] `#12.1` First: Planned"', caught.exception.fix or "")
 
     def test_read_wait_refuses_an_entry_naming_no_task_of_the_issue(self) -> None:
-        ws = cast("layout.Workspace", SimpleNamespace(repos={"repo": None}))
-        issue = SimpleNamespace(
-            body="## Tasks\n\n- [ ] `#12.1` First: Planned\n", reference="owner/repo#12"
-        )
-        read = cast("Any", {("repo", 12): (None, issue, "")})
+        issue = waited_details("## Tasks\n\n- [ ] `#12.1` First: Planned\n")
+        read = cast("Any", {("repo", 12): (CORE, issue)})
         for named, said in (
-            ("#12", fields.NAME_FORM),
+            ("12", fields.NAME_FORM),
             ("repo#12.1", fields.NAME_FORM),
             ("#12.9", "owner/repo#12 has no line for repo#12.9"),
         ):
             with self.subTest(named=named):
                 with self.assertRaises(tasks.WaitError) as caught:
-                    tasks.read_wait(ws, THIRD_TASK, named, read)
+                    tasks.read_wait(WS, THIRD_TASK, named, read)
                 self.assertIn(said, caught.exception.why)
+
+    def test_read_wait_of_a_whole_issue_is_over_only_once_it_closed_as_completed(self) -> None:
+        own = waited_details()
+
+        def waited(named: str = "#40", **changes: Any) -> tuple[str, int, str]:
+            read = {("repo", 12): (CORE, own), ("repo", 40): (CORE, waited_details(**changes))}
+            name, _, line = tasks.read_wait(WS, THIRD_TASK, named, cast("Any", read))
+            return str(name), line.rank, tasks.wait_status(line)
+
+        self.assertEqual(waited(number=40), ("repo#40", fields.PLANNED, "open"))
+        self.assertEqual(waited(number=40, state="closed"), ("repo#40", fields.DONE, "closed"))
+        done = f"- [x] `#40.1` T: {COMMIT}"
+        for named, changes, said in (
+            ("#40", {"state": "closed", "dropped": True}, "owner/repo#40 was closed, but not as"),
+            ("#40", {"kind": "pr"}, "owner/repo#40 is a PR"),
+            ("#40", {"author": "eve", "state": "closed"}, "outside the core trust level"),
+            ("#40.1", {"author": "eve", "body": f"## Tasks\n\n{done}"}, "outside the core trust"),
+            ("#12", {}, "own feature"),
+            ("#33", {}, "epic of the task's"),
+        ):
+            with self.subTest(named=named, **changes):
+                with self.assertRaises(tasks.WaitError) as caught:
+                    waited(named, number=40, **changes)
+                self.assertIn(said, caught.exception.why)
+                self.assertFalse(caught.exception.unread)
+
+    def test_read_wait_of_a_whole_issue_the_host_does_not_find_says_so(self) -> None:
+        read = cast("Any", {("repo", 12): (CORE, waited_details())})
+        session = mock.Mock()
+        session.details.side_effect = provider.HostError("no such item", 404)
+        with mock.patch.object(provider, "session_of", return_value=session):
+            with self.assertRaises(tasks.WaitError) as caught:
+                tasks.read_wait(WS, THIRD_TASK, "#99", read)
+        self.assertEqual(caught.exception.why, "owner/repo has no issue 99")
+        self.assertFalse(caught.exception.unread)
+
+    def test_wait_items_names_a_whole_issue_without_a_task(self) -> None:
+        lines = ["## `#12.3` Third", "", "- **Waits for**: #40, owner/lib#14.1"]
+        self.assertEqual(
+            tasks.wait_items(lines, THIRD_TASK, "owner/repo"),
+            [(("owner/repo", 40), ""), (("owner/lib", 14), "#14.1")],
+        )
 
 
 class TaskStartWaitsTest(TaskWaitsCase):
@@ -204,21 +257,37 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.issue(LIB, 1, "alice", **other_issue(1, f"- [x] `#1.1` Other: {COMMIT}"))
         self.epc("feature", "start", "feat/x", "--repo", "repo")
         self.refuses(
-            "the Waits for of repo#12.3 names elsewhere/lib#1.1: the workspace has no repo whose "
-            "origin is elsewhere/lib; run `epc repo add <url>`"
+            "repo#12.3 waits for elsewhere/lib#1.1 (the workspace has no repo whose "
+            "origin is elsewhere/lib); run `epc repo add <url>`"
         )
 
     def test_epc_task_start_refuses_a_waits_for_naming_the_task_itself_naming_epc_task_edit(
         self,
     ) -> None:
         self.waiting("#12.3")
-        self.refuses(f"the Waits for of repo#12.3 names repo#12.3: the task itself; {FIX}")
+        self.refuses(f"repo#12.3 waits for repo#12.3 (the task itself); {FIX}")
 
     def test_epc_task_start_refuses_a_waits_for_of_none_naming_epc_task_edit(self) -> None:
         self.waiting("none")
         self.refuses(
-            f"the Waits for of repo#12.3 names none: not a task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}; {FIX}"
+            f"repo#12.3 waits for none (not a task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}, or #<n>); {FIX}"
         )
+
+    def test_epc_task_start_refuses_a_task_waiting_on_an_open_epic_naming_it(self) -> None:
+        self.waiting("#40")
+        self.host.epic(REPO, 40, (REPO, 41))
+        self.host.feature(REPO, 41, "feat/e")
+        self.refuses(
+            "repo#12.3 waits for repo#40 (open); run `epc task start repo#12.3` again once "
+            "it finishes"
+        )
+        self.host.edit(REPO, 40, state="closed", state_reason="completed")
+        self.host.edit(REPO, 40, user={"login": "eve"})
+        run = self.epc("task", "start", "repo#12.3", ok=False)
+        self.assertIn("repo#40", run.stderr)
+        self.assertIn("eve: opened by an author outside the core trust level", run.stderr)
+        self.host.edit(REPO, 40, user={"login": "alice"})
+        self.starts()
 
     def test_epc_task_start_refuses_a_task_waiting_on_a_task_its_bases_branch_holds_and_its_feature_branch_lacks_naming_epc_feature_merge(
         self,
@@ -280,8 +349,8 @@ class TaskStartWaitsTest(TaskWaitsCase):
             "`epc feature merge feat/x main`"
         )
 
-    def squashed(self, held: bool) -> None:
-        self.waiting("#14.1")
+    def squashed(self, held: bool, waits: str = "#14.1") -> None:
+        self.waiting(waits)
         source, remote = (
             self.ws / ".remotes" / "repo-source",
             str(self.ws / ".remotes" / "repo.git"),
@@ -304,6 +373,53 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.squashed(held=False)
         self.refuses(
             "feat/x does not have the work of repo#14.1, which repo#12.3 waits for and main has; run "
+            "`epc feature merge feat/x main`"
+        )
+
+    def test_epc_task_start_refuses_a_task_waiting_on_a_whole_merged_feature_its_feature_branch_lacks(
+        self,
+    ) -> None:
+        self.squashed(held=False, waits="#14")
+        self.refuses(
+            "feat/x does not have the work of repo#14, which repo#12.3 waits for and main has; run "
+            "`epc feature merge feat/x main`"
+        )
+
+    def test_epc_task_start_refuses_a_wait_on_a_merged_feature_whose_title_names_no_branch(
+        self,
+    ) -> None:
+        self.squashed(held=False)
+        self.host.edit(REPO, 14, title="Another feature")
+        self.refuses(
+            f"repo#12.3 waits for repo#14.1 (the title of {REPO}#14 does not name a branch); run "
+            f"`gh issue edit 14 -R {REPO} --title '`<type>/<slug>`: <summary>'`"
+        )
+
+    def test_epc_task_start_refuses_a_task_waiting_on_an_epic_whose_merged_feature_its_feature_branch_lacks(
+        self,
+    ) -> None:
+        self.squashed(held=False, waits="owner/lib#40")
+        listed = json.loads((self.ws / "epicycle.json").read_text())
+        listed["repos"]["lib"] = {"remotes": {"origin": f"https://github.com/{LIB}.git"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(listed))
+        self.host.issue(REPO, 16, "eve", **other_issue(16, "", state="closed"))
+        self.host.epic(LIB, 40, (REPO, 16), (REPO, 14))
+        self.host.edit(LIB, 40, state="closed", state_reason="completed")
+        self.refuses(
+            "feat/x does not have the work of lib#40, which repo#12.3 waits for and main has; run "
+            "`epc feature merge feat/x main --repo repo`"
+        )
+
+    def test_epc_task_start_checks_the_commits_of_a_whole_closed_feature_that_no_pr_merged(
+        self,
+    ) -> None:
+        self.waiting("#14")
+        source = self.ws / ".remotes" / "repo-source"
+        commit = self.short_commit(source, "other work")
+        git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
+        self.issue_of(14, f"- [x] `#14.1` Other: {commit}", state="closed")
+        self.refuses(
+            "feat/x does not have the work of repo#14, which repo#12.3 waits for and main has; run "
             "`epc feature merge feat/x main`"
         )
 
@@ -344,8 +460,8 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.assertEqual(run.returncode, 1)
         self.assertRegex(
             run.stderr,
-            r"^epc task start: repo#12\.3 waits for repo#14\.1: cannot read owner/repo#14: "
-            r".*; run `epc task start repo#12\.3` again\n$",
+            r"^epc task start: repo#12\.3 waits for repo#14\.1 \(cannot read owner/repo#14: "
+            r".*\); run `epc task start repo#12\.3` again\n$",
         )
         self.no_task()
         self.unwritten()
@@ -370,6 +486,24 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.epc("task", "start", "repo#12.3")
         self.assertEqual(git("branch", "--show-current", cwd=self.third()), "task/feat/x/repo-12.3")
         self.assertNotIn(f"/repos/{REPO}/issues/14", self.host.requests)
+
+
+class TaskAddWaitsTest(TaskWaitsCase):
+    def test_epc_task_add_refuses_a_wait_on_the_epic_of_its_feature(self) -> None:
+        self.waiting(None)
+        self.host.epic(REPO, 40, (REPO, 12))
+        path = self.section("fix.md", "The x.\n\n- **Waits for**: #40\n")
+        self.refused(
+            "add",
+            "12",
+            "--title",
+            "Fix x",
+            "--file",
+            path,
+            said=f"--file {path} has the Waits for entry '#40', the epic of the task's feature, "
+            "which closes only after the task; drop the entry",
+        )
+        self.unwritten()
 
 
 class TaskViewWaitsTest(TaskWaitsCase):

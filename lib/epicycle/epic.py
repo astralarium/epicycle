@@ -45,6 +45,17 @@ def feature_head(session: provider.Session, issue: provider.Details) -> str | No
     return match.group(1)
 
 
+def completed(
+    session: provider.Session, subs: Iterable[provider.Details]
+) -> list[provider.Details]:
+    """The features among subs that closed as completed."""
+    return [
+        sub
+        for sub in subs
+        if sub.state != "open" and not sub.dropped and feature_head(session, sub) is not None
+    ]
+
+
 def claims(
     session: provider.Session, issue: provider.Details, pulls: Iterable[provider.Details]
 ) -> list[provider.Details]:

@@ -439,7 +439,6 @@ class TwoWorkspacesTest(HostCase):
         self.host.pull(REPO, 41, "alice", head="feat/w", body="- Closes #17", merged=True)
         self.host.pull(REPO, 40, "alice", base="feat/w", head="feat/x", body="- Closes #18")
         self.commit(self.second / "feat/x/repo", "feat: local work")
-        self.assertIn("gh pr edit 40", self.run_in(self.first, "sync").stdout)
         out = self.run_in(self.second, "sync").stdout
         owned = [line for line in out.splitlines() if taker in line]
         self.assertEqual(len(owned), 1, out)
@@ -449,7 +448,10 @@ class TwoWorkspacesTest(HostCase):
         for command in ("start", "finish", "cancel"):
             self.assertNotIn(f"epc task {command}", out)
         self.assertIn(f"kept {self.second / 'feat/x'}: ", out)
-        self.assertNotIn("gh pr edit", out)
+        self.assertNotIn("owner/repo#40", out)
+        self.assertEqual(self.host.pulls[REPO][40]["base"]["ref"], "feat/w")
+        self.run_in(self.first, "sync")
+        self.assertEqual(self.host.pulls[REPO][40]["base"]["ref"], "main")
         self.assertTrue(checkout.is_dir())
         self.assertTrue((self.second / "feat/x/repo/.git").exists())
 
