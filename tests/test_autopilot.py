@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
+from urllib.parse import unquote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -327,6 +328,25 @@ class StartableTaskTest(PilotCase):
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertIn("repo#12.1: can start", run.lines)
+
+    def test_epc_autopilot_ends_once_for_a_wait_that_never_ends_and_not_at_its_next_run(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        self.epic(("repo", 12))
+        self.lines("Blocked by #9")()
+        section = "\n\n## `#12.1` T\n\n- **Waits for**: #33"
+
+        def stuck() -> None:
+            self.lines("Planned")()
+            body = self.host.issues[REPO][12]["body"]
+            self.host.edit(REPO, 12, body=body + section, editor=BOT)
+
+        for change, status in ((stuck, 0), (lambda: None, None)):
+            run = self.pilot(change)
+            self.assertEqual(run.status, status, run.lines)
+            (line,) = run.lines
+            self.assertTrue(line.startswith("repo#12.1: waits for repo#33 "), line)
 
     def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epic_that_is_over(self) -> None:
         self.make("feat/x", 12, pull=13)
@@ -813,7 +833,9 @@ class KeptTimeTest(PilotCase):
 
 
 class LinesTest(PilotCase):
-    MISMATCH = "owner/repo#5: its base merged; run `gh pr edit 5 -R owner/repo --base main`"
+    MISMATCH = (
+        "owner/repo#5: its base merged; run `gh api -X PATCH repos/owner/repo/pulls/5 -f base=main`"
+    )
 
     def test_epc_autopilot_survives_a_step_line_it_cannot_split(self) -> None:
         self.advance(fetch=False)
@@ -1483,6 +1505,8 @@ class WaitingTest(WaitingCase):
         head = self.host.base_head(REPO, "feat/a")
         self.host.pulls[REPO][15]["base"].update(ref="feat/a", sha=head)
         self.epc("pr", "ready", "15")
+        # A commit past the merged PR keeps the branch a base.
+        self.commit(self.ws / "feat/a" / "repo", "feat: more", name="more.txt")
         self.merge_first()
         self.epc("sync")
         commands = self.commands()
@@ -1518,7 +1542,7 @@ class WaitingTest(WaitingCase):
         run = self.pilot(merged_and_fetched)
         self.assertEqual(run.status, 0, run.err)
         (line,) = [line for line in run.lines if line.startswith("owner/repo#15: ")]
-        self.assertIn("`gh pr edit 15 -R owner/repo --base main`", line)
+        self.assertIn("`gh api -X PATCH repos/owner/repo/pulls/15 -f base=main`", line)
         self.assertTrue(self.draft())
         self.assertNotIn("epc pr ready 15", self.commands())
 
@@ -1666,14 +1690,55 @@ class MergedParentTest(WaitingCase):
     def test_epc_autopilot_marks_a_waiting_one_task_feature_after_its_parents_squash_merge(
         self,
     ) -> None:
+        for name in ("origin to fetch", "origin fetched"):
+            with self.subTest(name):
+                self.setUp()
+                self.one_task()
+                self.epc("pr", "ready", "15")
+                self.assertIn("- Ready once #13 merges", self.waiting_body())
+                self.squash_first()
+                if name == "origin fetched":
+                    # The merged base alone calls for the sync.
+                    self.forwarded()
+                    git("worktree", "remove", str(self.ws / "feat/a" / "repo"), cwd=self.primary)
+                    self.assertEqual(self.commands(), ["epc sync"])
+                run = self.pilot(self.pushed_b)
+                self.assertIn("epc pr ready 15", run.ran(), run.err)
+                self.assertFalse(self.draft())
+                self.assertEqual(self.host.pulls[REPO][15]["base"]["ref"], "main")
+
+    def test_epc_next_names_the_sync_alone_for_a_ready_pr_whose_base_merged(self) -> None:
         self.one_task()
-        self.epc("pr", "ready", "15")
-        self.assertIn("- Ready once #13 merges", self.waiting_body())
+        self.host.pulls[REPO][15]["draft"] = False
         self.squash_first()
-        self.retarget()
-        run = self.pilot(self.pushed_b)
-        self.assertIn("epc pr ready 15", run.ran(), run.err)
-        self.assertFalse(self.draft())
+        self.forwarded()
+        self.assertEqual(self.commands(), ["epc sync"])
+
+    def test_epc_pr_ready_names_the_sync_for_a_base_merged_into_another_feature(self) -> None:
+        self.one_task()
+        # The host closes no issue for a merge into another branch than the default.
+        self.host.edit(REPO, 13, merged=True)
+        self.host.pulls[REPO][13]["base"]["ref"] = "feat/0"
+        run = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("its base feat/a merged; run `epc sync`", run.stderr)
+        self.assertNotIn("finish a task", run.stderr)
+
+    def test_epc_next_asks_for_no_pr_of_a_base_whose_pr_is_open_or_of_the_default_branch(
+        self,
+    ) -> None:
+        self.one_task()
+
+        def asked() -> list[str]:
+            self.host.requests.clear()
+            self.next()
+            found = [unquote(path) for path in self.host.requests if "state=all" in path]
+            return [name for name in ("feat/a", "main") if any(name in path for path in found)]
+
+        self.assertEqual(asked(), [])
+        self.squash_first()
+        self.forwarded()
+        self.assertEqual(asked(), ["feat/a"])
 
     def test_a_one_task_feature_on_a_squashed_parent_is_refused_for_a_commit_of_its_own_no_review_read(
         self,
@@ -1776,7 +1841,7 @@ class MergedParentTest(WaitingCase):
                 self.on_reused()
                 for number, fix in (
                     (19, "`epc feature start <branch> --title <title>`"),
-                    (17, "`gh pr edit 17 -R owner/repo --base main`"),
+                    (17, "`gh api -X PATCH repos/owner/repo/pulls/17 -f base=main`"),
                 ):
                     refused = self.epc("pr", "ready", str(number), ok=False)
                     self.assertEqual(refused.returncode, 1)
@@ -1849,11 +1914,8 @@ class MergedParentTest(WaitingCase):
         self.forwarded()
         self.pushed_b()
         refused = self.epc("pr", "ready", "15", ok=False).stderr
-        self.assertIn("run `gh pr edit 15 -R owner/repo --base main`", refused)
-        self.host.pulls[REPO][15]["base"] |= {
-            "ref": "main",
-            "sha": git("rev-parse", "origin/main", cwd=self.primary),
-        }
+        self.assertIn("run `epc sync`", refused)
+        self.epc("sync")
         refused = self.epc("pr", "ready", "15", ok=False).stderr
         self.assertIn("run `epc feature merge feat/b`", refused)
         self.assertNotIn("epc review record", refused)

@@ -70,7 +70,9 @@ ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 COMPACT_HOOK = "epc agent compacted"
 COMPACTED = (
     "The session was compacted. A skill's text above may be an old copy: "
-    "load it again before you use it. If you orchestrate, then run `epc next`."
+    "load it again before you use it. "
+    "Put on the host what others need and only your summary has, unless it must not be public. "
+    "If you orchestrate, then run `epc next`."
 )
 # The PreCompact hook: its output joins the instructions for a compaction's summary.
 # `|| true`: exit 2 blocks the compaction, and a release without the command exits 2.
@@ -78,7 +80,7 @@ COMPACTING_HOOK = "epc agent compacting || true"
 COMPACTING = (
     "Leave out rules that are in AGENTS.md, a skill or an issue: the session reads them again. "
     "Keep the user's decisions that are recorded nowhere else, what is in progress, "
-    "and the next step."
+    "the next step, and what must not be public."
 )
 # The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
 KIT_COPY = f"{layout.LOCAL}/kit"

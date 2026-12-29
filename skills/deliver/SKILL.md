@@ -111,6 +111,7 @@ If the next feature is an outline, follow its section An outline that is next.
    Outside an epic, start the first Planned task whose Waits for is over.
    Start a task of a later feature only if no earlier draft changes the same files
    and no check is waiting for its turn.
+   To leave the task that `epc next` names for later, change the order, add a wait or raise an item.
 
 Start a feature with `epc feature start <issue>`.
 Start a patch with `epc feature start <branch> --title <title>`,
@@ -151,7 +152,8 @@ If its Verified by is `user`, raise an item that says what to test.
 - Give an implementer a failure word for word.
 - Resume an implementer or a planner only while its context is small; otherwise brief a fresh one.
 
-A task that waits for an issue or a PR takes `epc task block <task> <issue or PR>`.
+If a task waits for a PR without an issue, or a wait comes up while it is under way,
+run `epc task block <task> <issue or PR>`; any other wait goes in its Waits for.
 End a task that is no longer wanted with `epc task cancel <task> --reason <text>`.
 If the task needs files outside its plan, change it once with `epc task edit`,
 or split it with `epc task add`.

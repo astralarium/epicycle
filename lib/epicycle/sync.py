@@ -740,22 +740,11 @@ def set_stale_bases(reading: steps.Reading, session: provider.Session) -> list[s
         if not stale:
             continue
         pull = feature.opened_pull
-        try:
-            session.set_base(pull.repo, pull.number, pull.base)
-        except provider.HostError as error:
-            # The note names a refused write; the exit status stays sync's.
-            if str(error) in agent.REFUSED:
-                agent.REFUSED.remove(str(error))
-            print(
-                f"{pull.reference}: {session.host.name} did not set the base {pull.base} again: "
-                f"{error}; "
-                f"run `gh pr edit {pull.number} -R {pull.repo} --base {shlex.quote(pull.base)}`"
-            )
-            continue
-        print(
+        done = (
             f"epc: set the base {pull.base} of {pull.reference} again, "
             "so that GitHub reads the commits merged since"
         )
+        tracking.write_base(session, pull, pull.base, done, " again")
     return list(dict.fromkeys(failed))
 
 
