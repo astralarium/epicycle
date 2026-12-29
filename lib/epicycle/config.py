@@ -130,7 +130,8 @@ CHECK = Field(
         ),
         Field(
             "feature",
-            "run on this machine before a feature is marked ready; default: GitHub's checks on the PR, "
+            "run on this machine before a feature is marked ready; "
+            "default: GitHub's checks on the PR, which may end after that, "
             "or check.task in a repo that has no workflow file or has an upstream",
             OPTIONAL,
         ),
