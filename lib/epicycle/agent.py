@@ -132,8 +132,8 @@ class Missing(Failure):
     """The host lacks the configured agents' app: deleted, or an ID it has no app for."""
 
 
-class ModelsProblem(config.ConfigError):
-    """The workspace's models field breaks its schema."""
+class HarnessProblem(config.ConfigError):
+    """The workspace's harness field breaks its schema."""
 
 
 @dataclass(frozen=True)
@@ -1245,11 +1245,11 @@ def env(cwd: str | Path) -> int:
     if root is not None and found:
         try:
             data = config.read_object(root)
-            problems = config.models_problems(data["models"]) if "models" in data else []
+            problems = config.harness_problems(data.get("harness", {}), agents=False)
             if problems:
-                raise ModelsProblem("; ".join(problems))
+                raise HarnessProblem("; ".join(problems))
         except config.ConfigError as error:
-            fix = "fix the models field" if isinstance(error, ModelsProblem) else "fix the file"
+            fix = "fix the harness field" if isinstance(error, HarnessProblem) else "fix the file"
             print(
                 f"epc agent env: warning: {Path(root) / config.CONFIG}: {error}; {fix}; until then, the "
                 "built-in model table applies",
