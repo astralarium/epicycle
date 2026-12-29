@@ -1,8 +1,6 @@
 ---
 name: agent-one
-description: Fixture agent agent-one, "revised".
+description: Fixture agent agent-one.
 ---
 
-Revised fixture instructions.
-
-They quote ''' and """, a path C:\kit\n and a tab:	end.
+Fixture instructions.

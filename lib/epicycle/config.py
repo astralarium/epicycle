@@ -108,11 +108,13 @@ class Field:
 
 # The model sizes from the fastest, lowest-cost model to the most capable.
 SIZES = ("sm", "md", "lg", "xl")
-# Each harness's built-in model table,
-# size -> model; a size left out runs the harness's default model.
+# Each harness's built-in model table, size -> model, with every size.
 BUILT_IN_MODELS = {
     "claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"},
 }
+# The effort levels of an agent, from the lowest.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+KIT_AGENTS = tuple(sorted(path.stem for path in (launcher.KIT / "agents").glob("*.md")))
 
 # The shell commands, run from the checkout root.
 CHECK = Field(
@@ -196,14 +198,31 @@ ACCOUNT = Field(
 )
 MODELS = Field(
     "models",
-    "harness -> size -> model name or alias at launch; overrides the kit's tables",
+    "size -> model; overrides the kit's table",
+    OPTIONAL,
+    (Field("<size>", "the model name or alias at launch", OPTIONAL, names=SIZES),),
+)
+EFFORT = Field(
+    "effort",
+    f"{', '.join(EFFORTS[:-1])} or {EFFORTS[-1]}; `epc sync` writes it into the agent's file",
+    OPTIONAL,
+)
+AGENTS = Field(
+    "agents",
+    "agent -> its settings",
+    OPTIONAL,
+    (Field("<agent>", "an agent of the kit", OPTIONAL, (EFFORT,), names=KIT_AGENTS),),
+)
+HARNESS = Field(
+    "harness",
+    "harness -> its settings",
     OPTIONAL,
     (
         Field(
             "<harness>",
-            "the harness's model sizes",
+            "the harness's models and agents",
             OPTIONAL,
-            (Field("<size>", "the model name or alias at launch", OPTIONAL, names=SIZES),),
+            (MODELS, AGENTS),
             names=tuple(BUILT_IN_MODELS),
         ),
     ),
@@ -234,7 +253,7 @@ WORKSPACE_FIELDS = (
     VERSION,
     USER,
     AGENT,
-    MODELS,
+    HARNESS,
 )
 
 GROUPS = tuple(field.name for field in COMMAND_FIELDS)
@@ -600,38 +619,56 @@ def shared_problems(repos: dict[str, Any]) -> list[str]:
     return out
 
 
-MODELS_SHAPE = '{"claude": {"lg": "<model>"}}'
-
-
-def models_problems(entry: object, prefix: str = "models") -> list[str]:
-    if not isinstance(entry, dict):
-        return [f"{prefix} must be an object of harness to size to model: {MODELS_SHAPE}"]
-    (harness_level,) = MODELS.fields
-    (size_level,) = harness_level.fields
-    assert harness_level.names is not None and size_level.names is not None
+def harness_problems(entry: object, agents: bool = True) -> list[str]:
+    """The problems of a workspace's harness field; without agents, none of those under agents."""
     out = []
-    for harness, sizes in entry.items():
-        if harness not in harness_level.names:
-            out.append(unknown_field(f"{prefix}.{harness}", prefix, ", ".join(harness_level.names)))
-        elif not isinstance(sizes, dict):
-            out.append(f"{prefix}.{harness} must be an object of size to model: {MODELS_SHAPE}")
-        else:
-            for size, model in sizes.items():
-                label = f"{prefix}.{harness}.{size}"
-                if size not in size_level.names:
-                    out.append(
-                        unknown_field(label, f"{prefix}.{harness}", ", ".join(size_level.names))
-                    )
-                elif not isinstance(model, str) or not model or re.search(r"\s", model):
-                    out.append(
-                        f"{label} must be a model name, a non-empty string with no whitespace"
-                    )
+
+    def level(label: str, value: object, known: tuple[str, ...]) -> list[tuple[str, object]]:
+        """(label, value) of each entry of value that known names; the rest are problems."""
+        if not isinstance(value, dict):
+            out.append(f"{label} must be an object with any of {', '.join(known)}")
+            return []
+        out.extend(
+            unknown_field(f"{label}.{key}", label, ", ".join(known))
+            for key in value
+            if key not in known
+        )
+        return [(f"{label}.{key}", held) for key, held in value.items() if key in known]
+
+    for harness, settings in level(HARNESS.name, entry, tuple(BUILT_IN_MODELS)):
+        for setting, held in level(harness, settings, (MODELS.name, AGENTS.name)):
+            if setting == f"{harness}.{MODELS.name}":
+                out += [
+                    f"{label} must be a model name, a non-empty string with no whitespace"
+                    for label, model in level(setting, held, SIZES)
+                    if not isinstance(model, str) or not model or re.search(r"\s", model)
+                ]
+                continue
+            for agent, fields in level(setting, held, KIT_AGENTS) if agents else ():
+                out += [
+                    f"{label} must be one of {', '.join(EFFORTS)}"
+                    for label, effort in level(agent, fields, (EFFORT.name,))
+                    if effort not in EFFORTS
+                ]
     return out
 
 
+def harness_settings(harness: str | None, data: dict[str, Any], setting: Field) -> dict[str, Any]:
+    return data.get(HARNESS.name, {}).get(harness, {}).get(setting.name, {})
+
+
 def resolved_models(harness: str | None, data: dict[str, Any]) -> dict[str, str]:
-    found = {**BUILT_IN_MODELS.get(harness, {}), **((data.get("models") or {}).get(harness) or {})}
+    found = {**BUILT_IN_MODELS.get(harness, {}), **harness_settings(harness, data, MODELS)}
     return {size: found[size] for size in SIZES if size in found}
+
+
+def agent_efforts(harness: str, root: str | Path) -> dict[str, str] | None:
+    """<agent>.md -> effort, as the workspace at root sets it; None where its field has problems."""
+    data = read_object(root)
+    if HARNESS.name in data and harness_problems(data[HARNESS.name]):
+        return None
+    agents = harness_settings(harness, data, AGENTS)
+    return {f"{name}.md": held[EFFORT.name] for name, held in agents.items() if EFFORT.name in held}
 
 
 def workspace_problems(data: dict[str, Any]) -> list[str]:
@@ -646,8 +683,8 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
     out += user_problems(data)
     if AGENT.name in data:
         out += agent_problems(data[AGENT.name])
-    if MODELS.name in data:
-        out += models_problems(data[MODELS.name])
+    if HARNESS.name in data:
+        out += harness_problems(data[HARNESS.name])
     repos = data.get(REPOS.name)
     if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]

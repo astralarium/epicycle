@@ -83,7 +83,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 | Path | Holds |
 | -- | -- |
-| `skills/`, `agents/` | skills and subagents; the workspace links them all |
+| `skills/`, `agents/` | skills and subagents; the workspace links to each, or to its own file of an agent whose effort it sets |
 | `bin/` | `epc` |
 | `lib/` | modules behind `bin/`, and beside a module the Markdown file of the rules its command prints; `rules.md`, which `epc sync` writes into a workspace |
 | `pyproject.toml` | the PyPI package `epicycle`: the kit, in its folder `epicycle_kit/`, and the `epc` command, which calls `launch` in `lib/epicycle/__init__.py` |
@@ -103,10 +103,15 @@ A session in the workspace loads no other agent settings of a repo, such as its 
 and its file `release` names the release.
 The harness's links and the `gh` shim lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
+`.epicycle/agents/` holds the kit's file of each agent
+whose effort the workspace's `epicycle.json` sets, with that effort.
+The agent's link in `.claude/agents/` leads there, and `epc sync` replaces that folder whole too.
+A plain file in `.claude/agents/` is the user's, and `epc sync` keeps it.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
-A workspace that runs the kit's checkout has no copy: they lead to the primary checkout.
+A workspace that runs the kit's checkout has no copy:
+the other links and the shim lead to the primary checkout.
 Where a repo's checkout holds `epicycle.json`, its commands and expected host settings hold,
 and `epc` refuses a commit or a PR whose words close an issue.
 Without that file, the workspace's entry for the repo holds its check and checkout commands.
