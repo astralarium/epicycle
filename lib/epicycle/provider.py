@@ -2651,18 +2651,14 @@ class Limits:
 
     def add(
         self,
-        limit: str,
         text: str,
         kind: str = style.FAILED,
         command: str | None = None,
-        subject: str | None = None,
         for_admin: bool = True,
     ) -> None:
         """for_admin: as in judge."""
         text, admin = style.escaped(text), self.admin or not for_admin
-        self.findings.append(
-            style.Finding(kind, text, command=command, limit=limit, subject=subject, admin=admin)
-        )
+        self.findings.append(style.Finding(kind, text, command=command, limit=True, admin=admin))
 
     def judge(
         self,
@@ -2682,13 +2678,13 @@ class Limits:
             refused = error if isinstance(error, HostError) else HostError("malformed answer")
             if self.host.proxy_refuses(refused, self.host.NO_ACCESS):
                 away = "ask the user to run `epc doctor` on their machine"
-                self.add(style.UNREAD, f"a cloud session cannot read {what}; {away}", style.NOTE)
+                self.add(f"a cloud session cannot read {what}; {away}", style.NOTE)
             elif not self.admin and (hidden or isinstance(error, Hidden)):
                 line = f"only an admin can read {what}; {ask}run `epc doctor`"
-                self.add(style.UNREAD, line, style.NOTE)
+                self.add(line, style.NOTE)
             else:
                 line = f"cannot read {what}: {refused}; {ask}check {page}"
-                self.add(style.UNREAD, line, for_admin=for_admin)
+                self.add(line, for_admin=for_admin)
             return
         if missing:
             wrong, *fix = missing
@@ -2696,7 +2692,7 @@ class Limits:
             if command and self.admin and environment.agent_session():
                 ask = "ask the user to "
             line = "; ".join([f"agents could merge: {wrong}", *(f"{ask}{step}" for step in fix)])
-            self.add(style.MISSING, line, command=command, subject=what, for_admin=for_admin)
+            self.add(line, command=command, for_admin=for_admin)
 
     def load(self) -> None:
         self.data = self.session.repo(self.repo)
@@ -2752,7 +2748,7 @@ class Limits:
             if not self.host.plan_lacks(error):
                 raise
             self.has_rulesets = False
-            self.add(style.MISSING, self.host.NO_RULESETS, style.NOTE)
+            self.add(self.host.NO_RULESETS, style.NOTE)
             return None
         numbers = [rule["ruleset_id"] for rule in rules if self.host.approves(rule)]
         self.rules = rules

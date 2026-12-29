@@ -173,14 +173,14 @@ def read_limits(
             session = user_session(host, sessions, workspace.root)
         except provider.HostError as error:
             unread = style.escaped(f"cannot read {name}: {error}")
-            finding = style.Finding(style.FAILED, unread, repo, limit=style.UNREAD)
+            finding = style.Finding(style.FAILED, unread, repo, limit=True)
             found.append((repo, finding))
             continue
         found.append((repo, session.limits(name, accounts, agents)))
     return found
 
 
-def limits(workspace: layout.Workspace, account: str | None = None) -> list[style.Finding]:
+def limits(workspace: layout.Workspace, account: str | None) -> list[style.Finding]:
     """The findings of read_limits, and a note where account can write to none of the repos."""
     findings, writes = [], []
     for repo, found in read_limits(workspace, account, {}):

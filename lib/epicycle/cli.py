@@ -234,8 +234,6 @@ It waits as `epc watch` does and prints `ran <command>: <reason>`,
 and the watch's lines. It prints a `can start` line only while no task is in progress.
 A step that is left to you at the start does not end it: run `epc next` first and act on it.
 A new one ends it, and so does any line of the watch, one at the start included.
-At its start and then once an hour it checks that the agents' login cannot merge its own PRs.
-It prints what is missing for the user to set, and ends if that is new since the start.
 After each exit, once you have done what it printed, start it again.
 It goes on where the last run stopped, so it does not show again the lines that a session
 ended without reading, or what changed in a repo that a run skipped.
