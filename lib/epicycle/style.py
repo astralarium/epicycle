@@ -37,7 +37,7 @@ class Finding:
     command: Optional[str] = None  # the command that fixes it
     limit: Optional[str] = None  # MISSING or UNREAD, for a line about a limit on the agents' login
     subject: Optional[str] = None  # which limit it is, in the same words whatever text says
-    admin: bool = True  # false where the host says that the user does not administer the repo
+    admin: bool = True  # false where it takes an admin of the repo, and the user is not one
 
 
 class Marked(str):

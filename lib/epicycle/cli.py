@@ -81,23 +81,18 @@ unless someone is assigned or another orchestrator owns the feature;
 unassign the user once no item is unchecked.
 Sync writes nothing else on GitHub: it names every other difference with its fix,
 but for a feature that another orchestrator owns it prints only the owner."""
-DOCTOR = """Check the workspace and name what is missing, out of date or wrong: the primary checkouts,
-the agents' login, the settings of repos and forks on GitHub,
-a fork whose origin is not a fork of its upstream, and a check lock that refuses.
-It fails, with exit status 1, where something in the workspace is broken,
-where the agents' login could merge its own PRs, or where epc cannot read whether it could.
-A missing agents' login, Issues that are off, a plan without rulesets,
-and what only an admin or only the user's machine can read do not fail.
+DOCTOR = """Check the workspace, the agents' login and the repos on GitHub,
+and name what is missing, out of date or wrong.
+It exits with status 1 where something is broken or the agents' login could merge its own PRs.
+A failed read of whether that login could merge gives status 1 too.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
 --fix repairs the worktrees and writes the harness.
 Then, for the user at a terminal, it lists what it would change on GitHub and asks once:
 the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
 In an organization it first asks which team approves the agents' PRs, one there or a new one,
 and gives it the role Write.
-In an agent session, or without a terminal, it changes nothing on GitHub.
 --account also checks whether a machine account could merge.
---tips does none of the above: for each repo that lacks a recommended setting on GitHub,
-it prints what the setting gives and the command that sets it."""
+--tips only prints the recommended GitHub settings each repo lacks and the command that sets them."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.

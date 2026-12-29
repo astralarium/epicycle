@@ -1,5 +1,4 @@
-"""epc doctor: the workspace's problems and notices, --fix for what it can change,
-and --tips for the recommended settings on GitHub."""
+"""`epc doctor`: finds the workspace's problems, fixes some and prints recommended settings."""
 
 from __future__ import annotations
 
@@ -328,13 +327,15 @@ def fix(directory: Path, account: str | None) -> int:
         return report(*doctor(directory, account=account))
     failed = [style.Finding(style.FAILED, line) for line in sync.local_fixes(workspace)]
     sys.stdout.flush()
-    changing = not environment.agent_session() and sys.stdin.isatty() and sys.stdout.isatty()
+    in_session = environment.agent_session()
+    changing = not in_session and sys.stdin.isatty() and sys.stdout.isatty()
     if changing:
         fix_limits(workspace, account)
         sys.stdout.flush()
     findings, ok = doctor(directory, account=account)
     command = provider.Limits.COMMAND
-    if not changing and any(held.command == command and held.admin for held in findings):
+    fixable = any(held.command == command and held.admin for held in findings)
+    if fixable and not changing and not in_session:
         line = f"changing GitHub needs a terminal; ask the user to run `{command}`"
         findings.append(style.Finding(style.NEEDS, line, command=command))
     return report(failed + findings, ok)

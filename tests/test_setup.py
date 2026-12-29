@@ -446,8 +446,24 @@ class WorkspaceTest(SetupTest):
         *notes, last = out.splitlines()
         self.is_set_up([last])
         self.assertEqual(steps(out), [last])
-        asked = [line for line in notes if "ask an admin of alice/consumer" in line]
+        asked = [line for line in notes if "alice/consumer" in line and "`epc doctor" in line]
         self.assertEqual(len(asked), 2, out)
+
+    def test_the_permissions_of_the_agents_app_are_the_users_step_without_admin_access(
+        self,
+    ) -> None:
+        ws = self.laid_out()
+        self.host.installations["alice"]["permissions"]["administration"] = "write"
+        self.host.answers["/repos/alice/consumer"]["permissions"]["admin"] = False
+        line = self.step(ws)
+        self.assertTrue(line.startswith("user: consumer: "), line)
+        self.assertIn("https://github.com/settings/apps/agents/permissions", line)
+        with self.subTest("a failed read"):
+            self.host.deny("/repos/alice/consumer/installation", 500, "the reason")
+            line = self.step(ws)
+            self.assertTrue(line.startswith("user: consumer: "), line)
+            self.assertIn("the reason", line)
+            self.assertNotIn("an admin", line)
 
     def test_a_missing_limit_and_another_failure_give_the_user_and_the_agent_a_step(self) -> None:
         self.edit_config(self.laid_out() / "main" / "consumer", extra=True)

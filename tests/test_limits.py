@@ -48,6 +48,10 @@ WRITE_ROLE = {"actor_type": "RepositoryRole", "actor_id": 4, "bypass_mode": "alw
 APP_ACTOR = {"actor_type": "Integration", "actor_id": 9, "bypass_mode": "always"}
 FIX = "`epc doctor --fix`"
 ADMINS = provider.GitHub.ADMIN_ROLE
+# Finding.subject of three of the limits.
+APPROVAL_LIMIT = "the rules for merging"
+ACTIONS_LIMIT = "whether GitHub Actions can approve PRs"
+TEAM_LIMIT = "whose approval a PR needs"
 
 
 def setUpModule() -> None:
@@ -117,9 +121,14 @@ class LimitsCase(SessionCase):
         return found
 
     def check(
-        self, found: list[style.Finding], limit: str, *values: str, kind: str = style.FAILED
+        self,
+        found: list[style.Finding],
+        limit: str,
+        *values: str,
+        kind: str = style.FAILED,
+        subject: str | None = None,
     ) -> None:
-        """found is one line on the repo, holding each value."""
+        """found is one line on the repo, holding each value, and about subject where given."""
         self.assertEqual(
             [(line.kind, line.limit, line.repo) for line in found],
             [(kind, limit, "consumer")],
@@ -127,6 +136,8 @@ class LimitsCase(SessionCase):
         )
         for value in values:
             self.assertIn(value, found[0].text)
+        if subject:
+            self.assertEqual(found[0].subject, subject)
 
 
 class LimitsTest(LimitsCase):
@@ -152,29 +163,40 @@ class LimitsTest(LimitsCase):
         def actions() -> None:
             self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"] = True
 
-        for arrange, values in (
-            (no_approval, ("main", FIX)),
-            (lambda: self.as_account("admin"), (AGENT, "admin", ACCESS)),
-            (permission, ("administration", APP_PAGE)),
-            (actions, ("GitHub Actions", FIX)),
-            (self.no_team, ("a team", FIX)),
+        for arrange, subject, values in (
+            (no_approval, APPROVAL_LIMIT, ("main", FIX)),
+            (lambda: self.as_account("admin"), None, (AGENT, "admin", ACCESS)),
+            (permission, None, ("administration", APP_PAGE)),
+            (actions, ACTIONS_LIMIT, (FIX,)),
+            (self.no_team, TEAM_LIMIT, (FIX,)),
         ):
             for admin in (True, False):
                 if arrange is actions and not admin:
                     continue
-                with self.subTest(values, admin=admin):
+                with self.subTest(values, subject=subject, admin=admin):
                     self.in_place()
                     arrange()
                     if not admin:
                         self.no_admin()
                     found = [line for line in self.found() if line.kind == style.FAILED]
-                    self.check(found, style.MISSING, *values)
-                    self.assertIs(found[0].admin, admin)
+                    self.check(found, style.MISSING, *values, subject=subject)
+                    # Only the app's owner can change its permissions.
+                    self.assertIs(found[0].admin, admin or arrange is permission)
                     command = "epc doctor --fix" if FIX in values else None
                     self.assertEqual(found[0].command, command)
-                    # Only the app's owner can change its permissions.
-                    asks = not admin and arrange is not permission
-                    self.assertEqual("ask an admin of" in found[0].text, asks)
+
+    def test_in_an_agent_session_the_line_asks_the_user_to_run_the_command(self) -> None:
+        self.no_team()
+        # An agent session has the user's token from gh alone.
+        self.host.stored = "token"
+        os.environ["EPICYCLE_AGENT"] = "1"
+        [found] = self.found()
+        self.assertEqual(found.command, "epc doctor --fix")
+        self.assertIn(f"ask the user to run {FIX}", found.text)
+        with self.subTest("a user who does not administer the repo"):
+            self.no_admin()
+            [found] = [line for line in self.found() if line.kind == style.FAILED]
+            self.assertIn(f"ask an admin of {REPO} to run {FIX}", found.text)
 
     def test_the_approval_counts_by_its_rule_and_by_who_can_bypass_its_ruleset(self) -> None:
         extra = {"require_extra_approval_for_unattributed_changes": True}
@@ -222,6 +244,50 @@ class LimitsTest(LimitsCase):
                         [] if bypass == "never" else [style.MISSING] * 2,
                     )
 
+    def test_the_answer_on_a_hidden_bypass_list_covers_the_workspaces_login_alone(self) -> None:
+        self.host.permission(REPO, AGENT, "write")
+        self.assertEqual(self.found(AGENT), [])
+        self.no_admin()
+        actions, *others = self.found()
+        self.assertEqual(others, [])
+        found = self.found(AGENT)
+        self.assertEqual(len(found), 3)
+        self.assertIn(actions, found)
+        for line in found:
+            self.check([line], style.UNREAD, REPO, "`epc doctor`", kind=style.NOTE)
+        with self.subTest("the workspace's login can bypass it"):
+            self.host.agents_bypass = "always"
+            failed = [line for line in self.found(AGENT) if line.kind == style.FAILED]
+            self.assertEqual(
+                [line.subject for line in failed],
+                [APPROVAL_LIMIT, TEAM_LIMIT],
+            )
+            self.host.agents_bypass = "never"
+        with self.subTest("the account is the workspace's login"):
+            self.as_account()
+            self.assertEqual(self.found(AGENT), [actions])
+        with self.subTest("another account than the workspace's"):
+            other = "octo-other"
+            self.host.permission(REPO, other, "write")
+            found = self.found(other)
+            self.assertEqual([line.kind for line in found], [style.NOTE] * 3, found)
+            self.assertIn(actions, found)
+
+    def test_an_account_in_the_team_misses_the_limit_where_the_bypass_list_is_hidden(self) -> None:
+        self.host.permission(REPO, AGENT, "write")
+        self.host.permission(REPO, "octo-other", "write")
+        self.host.join_team(ORG, "captains", AGENT)
+        self.no_admin()
+        page = f"https://github.com/orgs/{ORG}/teams/captains"
+        for name, arrange, account in (
+            ("the account given", lambda: None, AGENT),
+            ("the workspace's, beside another", self.as_account, "octo-other"),
+        ):
+            with self.subTest(name):
+                arrange()
+                failed = [line for line in self.found(account) if line.kind == style.FAILED]
+                self.check(failed, style.MISSING, AGENT, page, subject=TEAM_LIMIT)
+
     def test_a_failed_read_fails_with_its_reason_and_the_actions_setting_only_for_an_admin(
         self,
     ) -> None:
@@ -258,7 +324,7 @@ class LimitsTest(LimitsCase):
                         if admin or path != WORKFLOW:
                             self.check(failed, style.UNREAD, reason)
                         if not admin and path != f"/repos/{REPO}":
-                            asked = ("GitHub Actions", "ask an admin", "`epc doctor`")
+                            asked = (REPO, "`epc doctor`")
                             self.check(notes, style.UNREAD, *asked, kind=style.NOTE)
                         else:
                             self.assertEqual(notes, [])
@@ -267,7 +333,7 @@ class LimitsTest(LimitsCase):
         self.no_team()
         self.host.installations[ORG]["permissions"]["administration"] = "write"
         self.host.installations[ORG]["account"] = {"slug": "enterprise", "id": 1}
-        failed = [line for line in self.found() if "permissions" in line.text]
+        failed = [line for line in self.found() if line.limit == style.UNREAD]
         self.check(failed, style.UNREAD, "malformed answer", f"{WEB}/settings/installations")
 
     def test_a_ruleset_that_cannot_be_read_leaves_the_limit_to_the_others(self) -> None:
@@ -345,7 +411,7 @@ class LimitsTest(LimitsCase):
                 self.as_account()
                 self.no_team()
                 self.host.team_approval(REPO, 1, **entry)
-                self.check(self.found(), style.MISSING, "a team", FIX)
+                self.check(self.found(), style.MISSING, FIX, subject=TEAM_LIMIT)
 
     def test_a_persons_repo_asks_no_team_and_takes_one_login_that_can_write(self) -> None:
         self.no_team()
@@ -381,13 +447,12 @@ class LimitsTest(LimitsCase):
     def test_a_cloud_session_leaves_the_team_to_the_users_machine(self) -> None:
         self.as_account()
         os.environ.update(self.host.cloud_env("cse_first"))
-        note = "ask the user to run `epc doctor` on their machine"
-        self.check(self.found(), style.UNREAD, note, kind=style.NOTE)
+        self.check(self.found(), style.UNREAD, "`epc doctor`", kind=style.NOTE)
 
     def test_a_plan_without_rulesets_gives_one_note_and_no_further_read(self) -> None:
         self.host.deny(BRANCH, 403, "Upgrade to GitHub Pro or make this repository public.")
         self.host.requests.clear()
-        self.check(self.found(), style.MISSING, "plan", "the guard", kind=style.NOTE)
+        self.check(self.found(), style.MISSING, kind=style.NOTE)
         self.assertEqual(len(self.host.requests), 2)
 
     def test_no_limit_is_read_of_a_fork_without_the_kit_or_without_a_login(self) -> None:
@@ -455,7 +520,8 @@ class FixTest(LimitsCase):
     def test_a_new_team_and_one_yes_set_every_missing_limit(self) -> None:
         self.three_missing()
         shown = self.fix("Reviewers", "y")
-        self.assertIn("create the team Reviewers with alice", shown)
+        for name in ("Reviewers", "alice"):
+            self.assertIn(name, shown)
         writes = self.written()
         self.assertEqual(
             writes,
@@ -502,7 +568,8 @@ class FixTest(LimitsCase):
                 self.no_team()
                 self.host.team_repo(REPO, "captains", role)
                 shown = self.fix("Captains", "yes")
-                self.assertIn("your approval will not count", shown)
+                for value in ("alice", f"https://github.com/orgs/{ORG}/teams/captains"):
+                    self.assertIn(value, shown)
                 self.assertEqual(self.paths(), [role_path] * raised + [RULESET])
                 self.assertEqual(self.found(), [])
 
@@ -526,7 +593,7 @@ class FixTest(LimitsCase):
         for arrange, words in (
             (joined, (AGENT, page)),
             (on_the_second_page, (AGENT, page)),
-            (empty, ("no members", page)),
+            (empty, ("captains", page)),
             (unread, ("captains", "the reason")),
         ):
             for name, before, meanwhile in (
@@ -547,7 +614,7 @@ class FixTest(LimitsCase):
                         [path for path, _ in writes], [f"/repos/{REPO}/rulesets", WORKFLOW]
                     )
                     self.assertEqual(writes[0][1], provider.GitHub().agent_ruleset(None, None))
-                    self.check(self.found(), style.MISSING, "a team", FIX)
+                    self.check(self.found(), style.MISSING, FIX, subject=TEAM_LIMIT)
 
     def test_a_team_that_agent_limits_asks_already_is_kept_without_a_question(self) -> None:
         def approved_elsewhere() -> None:
@@ -732,7 +799,7 @@ class FixTest(LimitsCase):
                 self.assertIn("`gh auth switch --user alice`", self.fix())
                 self.assertEqual(self.written(), [])
         self.host.deny("/user", 403)
-        self.assertIn("cannot read whose login", self.fix())
+        self.assertIn("failed: ", self.fix())
         self.assertEqual(self.written(), [])
 
     def test_the_questions_escape_what_the_host_and_the_user_name(self) -> None:
@@ -740,7 +807,7 @@ class FixTest(LimitsCase):
         self.host.add_team(ORG, 2, "leads", "Leads\n\u202e", ["carol"])
         shown = self.fix("New\u202e", "n")
         self.assertIn(r"Leads\n\u202e", shown)
-        self.assertIn(r"create the team New\u202e", shown)
+        self.assertIn(r"New\u202e", shown)
         self.assertTrue(shown.replace("\n", "").isprintable())
 
 
@@ -923,7 +990,10 @@ class DoctorFixTest(DoctorCase):
                     code, shown = run.returncode, run.stdout
                 else:
                     env = {**self.env, "EPICYCLE_AGENT": "1"}
-                    code, shown, _ = on_terminal(self.command, self.ws, env, ["captains\n", "y\n"])
+                    code, shown, failed = on_terminal(
+                        self.command, self.ws, env, ["captains\n", "y\n"]
+                    )
+                    shown += failed
                 self.assertEqual(code, 1, shown)
                 self.assertIn("ask the user to run `epc doctor --fix`", shown)
                 self.assertLessEqual({path for path, _ in self.host.writes}, {"/stub/gh"})

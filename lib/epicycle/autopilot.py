@@ -219,7 +219,9 @@ class Autopilot:
             limit = (finding.repo, finding.subject)
             missing.add(limit)
             if limit not in self.missing_limits:
-                self.say(f"for the user: {doctor.named(finding)}")
+                # A line with a command says itself who has to run it.
+                whose = "" if finding.command else "for the user: "
+                self.say(f"{whose}{doctor.named(finding)}")
                 self.has_news = self.has_news or self.caught_up
         self.missing_limits = missing | (self.missing_limits if unread else set())
 

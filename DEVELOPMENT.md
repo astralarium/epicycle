@@ -334,6 +334,7 @@ A repo has the name and the owner of GitHub's answer, whatever its origin says.
 `epc doctor` fails where a limit is missing or cannot be read, or where it cannot read the repo.
 Its line has the command `epc doctor --fix` where that can set the limit,
 else the page on GitHub, and asks for an admin where the user is not one.
+In an agent session it asks for the user to run that command.
 For the permissions of the agents' app it asks for the app's owner.
 It prints one line and does not fail where:
 
@@ -345,6 +346,8 @@ It prints one line and does not fail where:
 `epc` reads the limits with the user's token.
 GitHub shows a ruleset's bypass list only to those who can edit the ruleset;
 without the list, `epc` reads with the agents' token whether the agents can bypass the ruleset.
+That answer covers only the workspace's login:
+with another account in `--account`, an admin has to run `epc doctor`.
 
 Other lines on GitHub, none of which fails:
 
@@ -362,8 +365,9 @@ Other lines on GitHub, none of which fails:
 It lists its changes, asks once, reads GitHub again and makes those that are still due:
 
 - It creates the ruleset `agent limits`, or corrects the active one:
-  the approval on the default branch, no force push, no deletion,
-  and a bypass for admins alone, through a PR.
+  the approval on the default branch, no force push, no deletion, and a bypass only for admins.
+  A new ruleset lets admins bypass it only through a PR.
+  A correction takes everyone but admins off the bypass list, and keeps how admins bypass it.
   It keeps the ruleset's other rules, targets and teams, and a higher number of approvals.
 - In an organization it first asks which team approves,
   unless `agent limits` already asks one for every file.

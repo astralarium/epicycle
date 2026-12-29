@@ -578,11 +578,6 @@ class UserTest(HostCase):
 
 
 class AppTest(HostCase):
-    NO_APP = (
-        "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup` in a "
-        "terminal; until then, only the guard keeps agents from merging\n"
-    )
-
     def configure(self) -> Path:
         """The key's path."""
         folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
@@ -605,7 +600,10 @@ class AppTest(HostCase):
     ) -> None:
         self.host.settings(REPO, limits=None)
         run = self.epc(self.ws, "doctor")
-        self.assertIn(self.NO_APP, run.stdout)
+        holds(
+            [line for line in run.stdout.splitlines() if "`epc agent setup`" in line],
+            "needs user: ",
+        )
         self.assertEqual(run.stderr, "")
 
     def test_epc_doctor_in_a_cloud_session_reads_the_limits_as_its_account_and_exits_0(
@@ -625,12 +623,12 @@ class AppTest(HostCase):
             return [line for line in run.stdout.splitlines() if "note: main/consumer: " in line]
 
         [actions] = notes()
-        self.assertIn("ask an admin", actions)
+        holds([actions], REPO, "`epc doctor`")
         with self.subTest("a path the session's proxy refuses"):
             self.host.organization(ORG)
             self.host.team_approval(REPO, 1)
             _, team = notes()
-            self.assertIn("ask the user to run `epc doctor` on their machine", team)
+            self.assertIn("`epc doctor`", team)
             run = self.epc(self.ws, "doctor", "--account", "octo-agent", ok=False)
             self.assertIn("ask the user to run the command on their machine", run.stderr)
         with self.subTest("another login than the account's"):

@@ -2584,7 +2584,8 @@ class Limits:
             self.judge(f"the role of the agents' account {account}", access, role)
         if self.agents and self.agents.app:
             page = host.installations_page(repo)
-            self.judge(f"the permissions of {self.APP}", page, self.permissions)
+            what = f"the permissions of {self.APP}"
+            self.judge(what, page, self.permissions, for_admin=False)
         page = host.actions_settings_page(repo)
         self.judge("whether GitHub Actions can approve PRs", page, self.actions, hidden=True)
         if self.rules is not None and any(can is not False for can in self.writes.values()):
@@ -2597,20 +2598,26 @@ class Limits:
         kind: str = style.FAILED,
         command: str | None = None,
         subject: str | None = None,
+        for_admin: bool = True,
     ) -> None:
-        text = style.escaped(text)
+        """for_admin: as in judge."""
+        text, admin = style.escaped(text), self.admin or not for_admin
         self.findings.append(
-            style.Finding(
-                kind, text, command=command, limit=limit, subject=subject, admin=self.admin
-            )
+            style.Finding(kind, text, command=command, limit=limit, subject=subject, admin=admin)
         )
 
     def judge(
-        self, what: str, page: str, read: Callable[[], Missing], hidden: bool = False
+        self,
+        what: str,
+        page: str,
+        read: Callable[[], Missing],
+        hidden: bool = False,
+        for_admin: bool = True,
     ) -> None:
         """Adds the line of the limit that read finds missing or fails to read.
-        hidden: only an admin can read it."""
-        ask = "" if self.admin else f"ask an admin of {self.repo} to "
+        hidden: only an admin of the repo can read it.
+        for_admin: whether it takes an admin of the repo to mend it."""
+        ask = "" if self.admin or not for_admin else f"ask an admin of {self.repo} to "
         try:
             missing = read()
         except UNREADABLE as error:
@@ -2622,13 +2629,16 @@ class Limits:
                 line = f"only an admin can read {what}; {ask}run `epc doctor`"
                 self.add(style.UNREAD, line, style.NOTE)
             else:
-                self.add(style.UNREAD, f"cannot read {what}: {refused}; {ask}check {page}")
+                line = f"cannot read {what}: {refused}; {ask}check {page}"
+                self.add(style.UNREAD, line, for_admin=for_admin)
             return
         if missing:
             wrong, *fix = missing
-            line = "; ".join([wrong, *(f"{ask}{step}" for step in fix)])
             command = self.COMMAND if self.FIX in fix else None
-            self.add(style.MISSING, f"agents could merge: {line}", command=command, subject=what)
+            if command and self.admin and environment.agent_session():
+                ask = "ask the user to "
+            line = "; ".join([f"agents could merge: {wrong}", *(f"{ask}{step}" for step in fix)])
+            self.add(style.MISSING, line, command=command, subject=what, for_admin=for_admin)
 
     def load(self) -> None:
         self.data = self.session.repo(self.repo)
@@ -2657,15 +2667,24 @@ class Limits:
 
     def holds_agents(self, ruleset: int) -> bool:
         """Whether only admins, and so no agents, can bypass the ruleset.
-        Without the list of who can, the agents' own token reads whether they can."""
+        Without the list of who can, the token of the workspace's login reads whether it can,
+        which says nothing of another account."""
+        from epicycle import agent
+
         url = self.host.ruleset_url(self.repo, ruleset)
         only = self.host.only_admins(self.session.get(url)[0])
         if only is not None:
             return only
         token = self.agents.token() if self.agents else None
-        if token is None:
+        if self.agents is None or token is None:
             raise Hidden("the answer has no bypass list")
-        return Session(self.host, token).get(url)[0]["current_user_can_bypass"] == "never"
+        if Session(self.host, token).get(url)[0]["current_user_can_bypass"] != "never":
+            return False
+        who = self.agents.who
+        own = who.login.lower() if isinstance(who, agent.Account) else None
+        if any(account.lower() != own for account in self.accounts):
+            raise Hidden("the answer has no bypass list")
+        return True
 
     def approval(self) -> Missing:
         branch = self.data["default_branch"]
@@ -2799,7 +2818,14 @@ class Limits:
         self, org: str, inside: list[tuple[str, str]], ruleset: int, number: int
     ) -> bool:
         """Whether the ruleset counts and the team that it asks is one of people."""
-        return self.unbypassed(ruleset) and self.of_people(org, inside, number)
+        try:
+            counts = self.unbypassed(ruleset)
+        except Hidden:
+            # With an account of agents in the team, the answer is no whoever can bypass it.
+            if self.of_people(org, inside, number):
+                raise
+            return False
+        return counts and self.of_people(org, inside, number)
 
     def has_team(self, org: str) -> bool:
         """Whether `agent limits` asks a team of people for every file, whatever its branches."""
