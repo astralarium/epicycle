@@ -349,7 +349,7 @@ class ReadyTest(ReadyCase):
 
     def test_an_open_pr_of_the_branch_refuses(self) -> None:
         self.host.pull(REPO, 13, "alice", head="feat/x", draft=True, sha=self.head())
-        self.assert_refused(f"run `gh pr close 13 -R {REPO}`")
+        self.assert_refused(f"`gh api -X PATCH repos/{REPO}/pulls/13 -f state=closed`")
 
     def test_commits_of_another_feature_refuse_until_upstream_holds_them(self) -> None:
         self.host.feature(REPO, 14, "feat/y")
@@ -1150,7 +1150,7 @@ class LandedTest(ReworkCase):
                     self.land(method)
                     said = self.epc("sync").stdout
                     self.assertFalse(self.feature.exists(), said)
-                    self.assertIn(f"`gh issue close 12 -R {REPO}`", said)
+                    self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/12 -f state=closed`", said)
 
     def test_a_pr_merged_into_another_branch_of_upstream_ends_the_feature(self) -> None:
         for method in METHODS:
@@ -1164,7 +1164,7 @@ class LandedTest(ReworkCase):
                 self.assertRegex(self.send(), "^refused: .*up/repo#5")
                 said = self.epc("sync").stdout
                 self.assertFalse(self.feature.exists(), said)
-                self.assertIn(f"`gh issue close 12 -R {REPO}`", said)
+                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/12 -f state=closed`", said)
 
     def test_an_open_pr_beside_a_merged_one_keeps_the_feature_going(self) -> None:
         git("branch", "release", "main", cwd=self.upstream)
@@ -1173,7 +1173,7 @@ class LandedTest(ReworkCase):
         self.assertNotIn("run `epc sync`", self.epc("next").stdout)
         said = self.epc("sync").stdout
         self.assertTrue(self.feature.exists(), said)
-        self.assertNotIn("gh issue close", said)
+        self.assertNotIn("state=closed", said)
         self.again()
         self.assertIn("https://github.com/up/repo/pull/6\n", self.send())
 
@@ -1185,7 +1185,7 @@ class LandedTest(ReworkCase):
         self.land("squash", author="mallory")
         said = self.epc("sync").stdout
         self.assertTrue(self.feature.exists())
-        self.assertNotIn("gh issue close", said)
+        self.assertNotIn("state=closed", said)
         self.assertIn("create the PR of feat/x", self.send())
         self.assertIn(
             "closed as not planned", self.epc("plan", "cancel", "12", "--reason", "x").stdout
@@ -1203,7 +1203,7 @@ class LandedTest(ReworkCase):
         pull["closed_at"] = closed
         said = self.epc("sync").stdout
         self.assertFalse(self.feature.exists(), said)
-        self.assertIn(f"`gh issue close 12 -R {REPO}`", said)
+        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/12 -f state=closed`", said)
 
     def test_epc_plan_cancel_refuses_a_feature_whose_upstream_pr_is_open_or_merged(self) -> None:
         cancel = ("plan", "cancel", "12", "--reason", "x")
@@ -1219,7 +1219,7 @@ class LandedTest(ReworkCase):
         self.host.deny("/repos/up/repo/pulls", None)
         said = self.epc(*cancel, ok=False).stderr
         self.assertIn("up/repo#5", said)
-        self.assertIn(f"`gh issue close 12 -R {REPO}`", said)
+        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/12 -f state=closed`", said)
         self.assertTrue(self.feature.exists())
         self.assertEqual(self.host.issues[REPO][12]["state"], "open")
 
@@ -1238,7 +1238,10 @@ class LandedTest(ReworkCase):
                 self.assertIn(f"up/repo#5, the PR of feat/x, merged without {later[:12]};", left)
                 sent = self.head("feat/x~1")[:12]
                 self.assertIn(f"reset --keep {sent}`", way_out)
-                start, close = "`epc feature start <branch> ", f"`gh issue close 12 -R {REPO}`"
+                start, close = (
+                    "`epc feature start <branch> ",
+                    f"`gh api -X PATCH repos/{REPO}/issues/12 -f state=closed`",
+                )
                 self.assertIn(start, said.partition(close)[0])
 
     def test_epc_sync_names_work_past_the_last_send_that_only_origin_holds(self) -> None:
@@ -1315,7 +1318,7 @@ class LandedTest(ReworkCase):
         self.maintain()
         self.epc("feature", "merge", "feat/x", "send/feat/x")
         self.land("squash")
-        self.assertIn("gh issue close 12", self.epc("sync").stdout)
+        self.assertIn(f"repos/{REPO}/issues/12 -f state=closed", self.epc("sync").stdout)
         self.assertFalse(self.feature.exists())
 
     def test_the_last_commit_sent_follows_the_merges_of_the_send_branch(self) -> None:
@@ -1338,7 +1341,7 @@ class LandedTest(ReworkCase):
         self.sent_pull(self.first, state="closed", closed_at="2999-01-01T00:00:00Z")
         said = self.epc("sync").stdout
         self.assertTrue(self.feature.exists())
-        self.assertNotIn("gh issue close", said)
+        self.assertNotIn("state=closed", said)
 
     def test_a_feature_upstream_merged_takes_no_task_and_no_start(self) -> None:
         self.host.edit(REPO, 12, body=f"{self.text()}\n- [ ] `#12.3` Third: Planned")
@@ -1371,7 +1374,7 @@ class LandedTest(ReworkCase):
                     reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
                     self.assertEqual(len(reads), 1, reads)
                 self.assertTrue(self.feature.exists())
-                self.assertNotIn("gh issue close", run.stdout)
+                self.assertNotIn("state=closed", run.stdout)
 
     def stacked(self) -> Path:
         """feat/y of issue 14 on feat/x, which it changed a file of; returns its worktree."""

@@ -205,11 +205,11 @@ class PlanMoveTest(InProcessCase):
         cases = (
             (
                 ("move", "13", "--backlog"),
-                f"{REPO}#40, the PR of feat/y, is open; run `gh pr close 40 -R {REPO}` first",
+                f"{REPO}#40, the PR of feat/y, is open; run `gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed` first",
             ),
             (
                 ("cancel", "13", "--reason", "x"),
-                f"{REPO}#40, the PR of feat/y, is open; run `gh pr close 40 -R {REPO}` first",
+                f"{REPO}#40, the PR of feat/y, is open; run `gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed` first",
             ),
             (
                 ("move", "11", "--backlog"),
@@ -364,7 +364,7 @@ class PlanMoveTest(InProcessCase):
                     "move",
                     "12",
                     *args,
-                    said=f"{REPO}#40, the PR of feat/x, is open; run `gh pr close 40 -R {REPO}` first",
+                    said=f"{REPO}#40, the PR of feat/x, is open; run `gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed` first",
                 )
         self.assertEqual((self.subs(), self.subs(34)), ([11, 12, 13], [14]))
         self.assertEqual(self.epic_writes(), [])
@@ -538,7 +538,7 @@ class PlanMoveTest(InProcessCase):
             (
                 ("13", "--backlog"),
                 f"{REPO}#13 is closed; a move takes an open feature issue: "
-                f"run `gh issue reopen 13 -R {REPO}`",
+                f"run `gh api -X PATCH repos/{REPO}/issues/13 -f state=open`",
             ),
         ):
             with self.subTest(args=args):
@@ -608,7 +608,7 @@ class PlanMoveTest(InProcessCase):
         self.host.edit(REPO, 34, state="closed")
         run = self.epc("plan", "move", "12", "--epic", "34", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"`gh issue reopen 34 -R {REPO}`", run.stderr)
+        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/34 -f state=open`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_plan_move_and_epc_plan_cancel_refuse_an_issue_core_did_not_write_naming_its_author(
@@ -729,7 +729,7 @@ class PlanCancelTest(InProcessCase):
             [("mallory", "x"), ("alice", "x")],
         )
 
-    def test_epc_plan_cancel_refuses_a_feature_whose_pr_merged_naming_gh_issue_close_as_epc_sync_does(
+    def test_epc_plan_cancel_refuses_a_feature_whose_pr_merged_naming_the_command_that_closes_the_issue(
         self,
     ) -> None:
         self.host.pull(
@@ -740,13 +740,14 @@ class PlanCancelTest(InProcessCase):
             "13",
             "--reason",
             "x",
-            said=f"{REPO}#40, the PR of feat/y, is merged; run `gh issue close 13 -R {REPO}`",
+            said=f"{REPO}#40, the PR of feat/y, is merged; run `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`",
         )
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
         run = self.epc("sync", ok=False)
         self.assertIn(
-            f"{REPO}#13 is open and its PR merged; run `gh issue close 13 -R {REPO}`\n", run.stdout
+            f"{REPO}#13 is open and its PR merged; run `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`\n",
+            run.stdout,
         )
         self.assertEqual(self.entry(13)["state"], "open")
 
@@ -769,7 +770,7 @@ class PlanCancelTest(InProcessCase):
             "--reason",
             "x",
             said=f"{REPO}#40, the PR of feat/y, is merged; run "
-            f"`epc issue needs 13 --done <name>`, then `gh issue close 13 -R {REPO}`",
+            f"`epc issue needs 13 --done <name>`, then `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`",
         )
         self.assertEqual(self.entry(13)["state"], "open")
 
