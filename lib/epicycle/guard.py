@@ -1,4 +1,4 @@
-"""The agent guard: blocks the git and gh mistakes the git hooks cannot see."""
+"""The agent guard: stops a git or gh command that is likely an agent's mistake before it runs."""
 
 from __future__ import annotations
 
@@ -41,8 +41,11 @@ OTHERWISE = ""
 
 
 class Rule(NamedTuple):
-    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument),
-    or every form of it where `words` is empty; with `match`, only where it names the form."""
+    """One likely mistake of an agent: the command to block, why, and what to do instead.
+
+    Blocks `command` in the checkouts of `where`.
+    With `words`, blocks only a form that has one of them, as an option or as its first argument.
+    With `match`, blocks only a form that `match` names."""
 
     command: str
     words: tuple[str, ...]
@@ -156,15 +159,6 @@ def approves(
     return api_writes(found, arguments, r"/pulls/[^/]+/reviews(/[^/]+/events)?")
 
 
-def rebasing(
-    found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
-) -> str | None:
-    return next(
-        (option for option, value in found if option in ("-r", "--rebase") and value != "false"),
-        None,
-    )
-
-
 HELP = {"-h", "--help"}
 # The git commands running a hook.
 HOOK_COMMANDS = {
@@ -186,8 +180,6 @@ HOOK_COMMANDS = {
 SKIPS_HOOKS = "skips the hooks"
 HOOK_FIX = "fix what the hook refuses"
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
-# Options of `git am` resuming after a conflict, beside RESUME.
-AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
 TASK_FIX = "run `epc task start <task>` and commit in its worktree"
 USER_WORK = "leave its uncommitted work to the user"
@@ -300,9 +292,6 @@ RULES = (
         match=removes_checkout,
     ),
     Rule("git commit", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=DRY_RUN),
-    Rule("git revert", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
-    Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
-    Rule("git am", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME + AM_RESUME),
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=RESUME),
     Rule("git switch", (), FAST_FORWARD, "changes the branch", BRANCH_FIXES),
     Rule(
@@ -325,12 +314,10 @@ RULES = (
         "git pull",
         (),
         FAST_FORWARD,
-        "rewrites the branch",
+        f"{MERGE_REASON} or rewrite the branch",
         PULL_FIX,
         unless=("--ff-only",) + DRY_RUN,
-        match=rebasing,
     ),
-    Rule("git pull", (), FAST_FORWARD, MERGE_REASON, PULL_FIX, unless=("--ff-only",) + DRY_RUN),
 )
 
 
@@ -415,7 +402,6 @@ SUBCOMMAND_OPTIONS = {
     ),
     "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
     "git worktree add": Options(),
-    "git worktree remove": Options(),
     "git merge": Options(
         short="mFsX",
         long=frozenset({"--message", "--file", "--strategy", "--strategy-option", "--into-name"}),
@@ -504,6 +490,9 @@ SUBCOMMAND_OPTIONS = {
     "gh repo sync": Options(short="bs", long=frozenset({"--branch", "--source"})),
     "gh api": GH_API_OPTIONS,
 }
+
+# gh's own aliases of the commands that have a rule.
+ALIASES = {"gh pr new": "gh pr create", "gh pr co": "gh pr checkout"}
 
 # The gh subcommands writing to the host (`new` aliases create); WORKFLOW_WRITES are gh workflow's.
 GH_WRITES = {
@@ -984,7 +973,8 @@ def invocation(
     or None.
 
     The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
-    SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs;
+    RULES or SUBCOMMAND_OPTIONS names one (`git worktree add`), an alias as what it stands for;
+    the options are (name, value) pairs;
     the next word is the one right after the command;
     the target is the directory it acts on, None when unknown.
     None too where an option ahead of the subcommand asks for help.
@@ -1005,8 +995,10 @@ def invocation(
     command, rest = f"{name} {arguments[0]}", arguments[1:]
     # gh takes its options ahead of the action too: `gh pr -R <repo> view`.
     action = read_options(rest, GH_OPTIONS, first=True)[1] if name == "gh" else rest
-    if action and f"{command} {action[0]}" in SUBCOMMAND_OPTIONS:
-        command, rest = f"{command} {action[0]}", rest[: len(rest) - len(action)] + action[1:]
+    longer = " ".join((command, *action[:1]))
+    longer = ALIASES.get(longer, longer)
+    if action and (longer in SUBCOMMAND_OPTIONS or any(r.command == longer for r in RULES)):
+        command, rest = longer, rest[: len(rest) - len(action)] + action[1:]
     found, arguments = read_options(rest, SUBCOMMAND_OPTIONS.get(command, Options()))
     return command, found, arguments, rest[0] if rest else None, target
 
