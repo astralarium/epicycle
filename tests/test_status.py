@@ -118,20 +118,22 @@ class StatusCommandTest(StatusCase):
             self.epc("status").stdout.splitlines(),
             [
                 "Needs attention",
-                "  #12  merge: Show the invoice total  ready, no checks",
-                "  #18  Choose a currency              2 open items",
+                "  #18  Choose a currency       2 open items",
                 "",
-                "Up next",
-                "  #15  Export an invoice              done, after #12",
-                "  #24  Add the tax                    done, checks running",
-                "  #26  Mail an invoice                done, after #12",
-                "  #28  Round the total                done, checks running",
-                "  #32  Show the VAT                   done, checks running",
+                "Ready to merge",
+                "  #12  Show the invoice total  no checks",
+                "",
+                "Ready next",
+                "  #15  Export an invoice       done, after #12",
+                "  #24  Add the tax             done, checks running",
+                "  #26  Mail an invoice         done, after #12",
+                "  #28  Round the total         done, checks running",
+                "  #32  Show the VAT            done, checks running",
                 "",
                 "In progress",
-                "  #20  Import invoices                1 task open, in fixes after review",
+                "  #20  Import invoices         1 task open, in fixes after review",
                 "",
-                "Epic: Invoices                        1 of 5 features merged",
+                "Epic: Invoices                 1 of 5 features merged",
                 STOPPED,
             ],
         )
@@ -156,30 +158,41 @@ class OverviewTest(StatusCase):
         with autopilot.alone(self.ws):
             self.assertEqual(self.overview()[-1], "Autopilot: running")
 
-    def test_a_ready_pr_names_the_verdict_of_its_checks(self) -> None:
+    def test_a_ready_pr_is_in_progress_where_its_checks_failed_or_it_conflicts(self) -> None:
         sha = self.ready(11, 12, "Total")
 
-        def said() -> str:
-            return self.overview()[1].rsplit("  ", 1)[1]
+        def shown(heading: str) -> str:
+            lines = self.overview()
+            return lines[lines.index(heading) + 1].rsplit("  ", 1)[1]
 
-        self.assertEqual(said(), "ready, no checks")
-        for state, conclusion, words in (
-            ("in_progress", "", "checks running"),
-            ("completed", "success", "checks green"),
-            ("completed", "failure", "checks failed"),
+        self.assertEqual(shown("Ready to merge"), "no checks")
+        for state, conclusion, heading, words in (
+            ("in_progress", "", "Ready to merge", "checks running"),
+            ("completed", "success", "Ready to merge", "checks green"),
+            ("completed", "failure", "In progress", "checks failed"),
         ):
             self.host.check_run(REPO, sha, "test", state, conclusion)
-            self.assertEqual(said(), f"ready, {words}")
+            self.assertEqual(shown(heading), words)
         self.host.answers[f"/repos/{REPO}/commits/{sha}/check-runs"] = {"check_runs": []}
         self.host.commit(REPO, sha, "2026-01-01T00:00:00Z", workflows=["ci.yml"])
         self.host.judge(REPO, 12, False)
-        self.assertEqual(said(), "ready, conflicts with its base")
+        self.assertEqual(shown("In progress"), "conflicts with its base")
 
     def test_a_conflicting_pr_with_green_checks_says_that_it_conflicts(self) -> None:
         sha = self.ready(11, 12, "Total")
         self.host.check_run(REPO, sha, "test", conclusion="success")
         self.host.judge(REPO, 12, False)
-        self.assertIn("ready, conflicts with its base", self.overview()[1])
+        self.assertEqual(
+            self.overview(),
+            [
+                "Nothing needs attention.",
+                "",
+                "In progress",
+                "  #12  Total  conflicts with its base",
+                "",
+                STOPPED,
+            ],
+        )
 
     def test_a_ready_pr_of_a_repo_without_its_primary_checkout_is_shown(self) -> None:
         self.ready(11, 12, "Total")
@@ -218,7 +231,7 @@ class OverviewTest(StatusCase):
             20, "`feat/x`: Theirs", "- Owner: `bob/1234`\n\n" + tasks(20, "In progress", "Planned")
         )
         lines = self.overview()
-        self.assertIn("merge: A lone change", lines[1])
+        self.assertEqual(lines[:2], ["Ready to merge", "  #12  A lone change  no checks"])
         self.assertEqual(lines[4].split(), ["#20", "Theirs", *"2 tasks open, in progress".split()])
 
     def test_a_title_over_44_characters_is_cut(self) -> None:
@@ -259,11 +272,11 @@ class TwoRepoStatusTest(StatusCase):
         self.issue(18, "Ask", attention("- [ ] One"))
         lines = self.overview()
         self.assertEqual(
-            [line.split()[0] for line in lines[1:3]] + [lines[5].split()[0]],
-            ["lib#12", "repo#18", "lib#15"],
+            [line.split()[0] for line in lines if line.startswith("  ")],
+            ["repo#18", "lib#12", "lib#15"],
             lines,
         )
-        self.assertTrue(lines[5].endswith("done, after lib#12"), lines)
+        self.assertTrue(lines[7].endswith("done, after lib#12"), lines)
 
     def test_a_repo_that_is_not_on_github_has_a_line_after_the_autopilot(self) -> None:
         held = json.loads((self.ws / "epicycle.json").read_text())
