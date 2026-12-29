@@ -97,6 +97,8 @@ A workspace holds a project's repos.
 The installed `epc` runs each command and hook there, and one serves every workspace of the machine.
 The user decides which repos the workspace holds, and each repo's own setup is in use.
 The workspace links each repo's skills and agents.
+A session in the workspace loads no other agent settings of a repo, such as its `.mcp.json`:
+`epc clone`, `epc repo add` and `epc convert` name those files.
 `.epicycle/kit/` is the workspace's own copy of the kit's skills, agents and `lib/`,
 and its file `release` names the release.
 The harness's links and the `gh` shim lead there.
@@ -111,7 +113,8 @@ Without that file, the workspace's entry for the repo holds its check and checko
 With or without it, each repo keeps its own commit rules.
 Each clone's git config names the kit's hooks, which its checkouts share.
 `pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
-In a session opened in the workspace, Claude Code asks the user before `epc repo add`.
+In a session opened in the workspace, Claude Code asks the user
+before `epc clone` and `epc repo add`.
 `user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
 `epc` assigns issues to it and requests its review.
 It gives no trust, and names another login than the agents' account.
@@ -121,7 +124,14 @@ from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
-`epc sync` adds a missing entry of the settings and keeps every other one.
+`epc doctor` names the settings file that turns the hooks off with `"disableAllHooks": true`.
+Of the workspace's `.claude/settings.local.json`, the user's `~/.claude/settings.json`
+and the workspace's `.claude/settings.json`, the first that holds the key counts.
+`epc sync` writes each entry of the kit into the settings once and keeps the user's.
+A guard hook in another wording,
+and a command hook of `SessionStart` or `PreCompact` that opens with `epc agent `,
+count as the kit's, and it replaces them.
+`epc doctor` names each key of the settings where `epc sync` would change something.
 The workspace's `AGENTS.md` holds the kit's rules in full.
 `epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:
 the layout, the rules, then an import of each repo's instructions from its primary checkout:
@@ -291,6 +301,8 @@ The user's override `git push --no-verify` skips them all, and with them the Git
 The agent guard, `epc guard`,
 runs from the workspace's `.claude/settings.json`,
 and in a cloud session from `~/.claude/settings.json`, which `epc agent settings` prints.
+A guard that fails blocks the command.
+With Claude Code 2.1.295 or later, so does one that runs longer than 60 seconds.
 Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
 `$1` the command about to run.
 Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:

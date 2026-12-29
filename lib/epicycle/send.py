@@ -281,8 +281,6 @@ def ready(
             ) from None
         else:
             message = next(iter(body.fenced(issue.body, SECTION)), "")
-            title, _, rest = message.partition("\n")
-            change = replace(change, title=title, body=rest)
             pull = None
             try:
                 pull = tracking.read_sent(session, ws, repo, issue, needed=True)[1]

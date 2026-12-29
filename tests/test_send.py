@@ -452,7 +452,7 @@ class ReadyTest(ReadyCase):
                 self.host.edit(REPO, 12, body=text)
                 self.assert_refused("under `## Upstream`", "run `epc issue edit 12 ")
 
-    def test_a_task_trailer_in_the_message_refuses_in_a_repo_without_epicycle_json(self) -> None:
+    def test_a_task_trailer_in_the_message_refuses(self) -> None:
         self.write("Rework the parser.\n\nTask: #12.1")
         self.assert_refused("`Task:`", "run `epc issue edit 12 ")
 

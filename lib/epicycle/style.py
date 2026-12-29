@@ -23,17 +23,6 @@ COMMAND = re.compile(r"`([^`\n]+)`")
 NEXT: list[str] = []
 
 
-class Marked(str):
-    """A line that carries its kind from where it is made to where it is printed."""
-
-    def __new__(cls, kind: str, text: str) -> Marked:
-        line = super().__new__(cls, text)
-        line.kind = kind
-        return line
-
-    kind: str
-
-
 def escaped(text: str) -> str:
     """text on one line, its newlines and control characters as backslash escapes."""
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)

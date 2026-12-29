@@ -37,6 +37,7 @@ from .workspace import finish
 from .workspace import hosted
 from .workspace import is_relative_path
 from .workspace import merged_config
+from .workspace import own_settings_line
 from .workspace import repo_name
 from .workspace import same_path
 from .workspace import spec
@@ -957,19 +958,6 @@ def moved_path(path: Path, moves: Iterable[Move]) -> Path:
     return path
 
 
-def repo_only(checkout: Path) -> list[str]:
-    """What of checkout's own agent setup a session at the workspace root does not load."""
-    found = [".mcp.json"] if (checkout / ".mcp.json").is_file() else []
-    folder = checkout / ".claude"
-    if folder.is_dir():
-        found += [
-            f".claude/{entry.name}"
-            for entry in sorted(folder.iterdir())
-            if entry.name not in ("skills", "agents") and not entry.name.startswith(".")
-        ]
-    return found
-
-
 def repo_of(workspace: layout.Workspace, top: Path) -> str | None:
     """The repo of workspace the checkout at top is another clone of;
     None for none, and for a checkout of the repo itself."""
@@ -1248,13 +1236,9 @@ class Plan:
                     f"relative to {move.source}"
                 )
         for move in moving:
-            found = repo_only(move.source)
-            if found:
-                named = " and ".join([", ".join(found[:-1]), found[-1]] if found[1:] else found)
-                out.append(
-                    f"move what the workspace needs from {move.name}'s {named} to {self.root}: "
-                    f"sessions in the workspace do not load {'them' if found[1:] else 'it'}"
-                )
+            line = own_settings_line(move.name, move.source, self.root)
+            if line:
+                out.append(line)
         return [f"after converting, {line}" for line in out]
 
     def setup_lines(self) -> list[str]:

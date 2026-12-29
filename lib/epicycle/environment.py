@@ -88,6 +88,11 @@ XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
 XDG_CONFIG_HOME = Variable(
     "XDG_CONFIG_HOME", "the config base, with the user's agent.json; default: ~/.config"
 )
+CLAUDE_CONFIG_DIR = Variable(
+    "CLAUDE_CONFIG_DIR",
+    "Claude Code's folder of the user's settings; default: ~/.claude",
+    listed=False,
+)
 TURN = Variable(
     "EPICYCLE_TURN",
     "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once",
@@ -127,6 +132,7 @@ VARIABLES = (
     GH_REPO,
     XDG_CACHE_HOME,
     XDG_CONFIG_HOME,
+    CLAUDE_CONFIG_DIR,
     TURN,
     CHECK_KIND,
     CHECK_BASE,

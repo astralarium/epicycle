@@ -208,6 +208,8 @@ A feature's end differs in steps 4 and 6:
 
 - Write the commit's message in the first fenced block of a section `## Upstream`,
   above `## Tasks` of the feature issue, with `epc issue edit`.
+  Follow upstream's commit style, and mark a breaking change where that style does:
+  `epc` checks neither.
 - Run `epc feature ready <branch>` in place of `epc pr ready`.
 
 An epic's review covers no feature sent upstream.
