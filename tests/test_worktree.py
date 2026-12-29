@@ -1825,7 +1825,7 @@ class FeatureStartItemTest(WorktreeTestCase):
                 ("12", "--repo", "lib"),
                 app,
                 "12 names example/app#12 of this checkout's repo app, and --repo names "
-                "lib; run `epc feature start 12`, or `epc feature start example/lib#12`",
+                "lib; leave `--repo` out, or name an issue of lib",
             ),
             (
                 "two repo names",
@@ -1874,15 +1874,13 @@ class FeatureStartItemTest(WorktreeTestCase):
             (stub / "epc").chmod(0o755)
             env = dict(self.env, PATH=f"{stub}:{self.env['PATH']}")
             fixes = []
-            for args in (("13",), ("example/lib#13",), ("12", "--repo", "lib")):
+            for args in (("13",), ("example/lib#13",)):
                 fixes += re.findall(r"epc feature start [^\s,;`]+", self.refused(*args, cwd=app))
             self.assertEqual(
                 fixes,
                 [
                     "epc feature start 11",
                     "epc feature start 'example/lib#12'",
-                    "epc feature start 12",
-                    "epc feature start example/lib#12",
                 ],
             )
             for fix in fixes:

@@ -70,6 +70,7 @@ from .worktree import NO_PEERS
 from .worktree import PEERS_KEY
 from .worktree import Plan
 from .worktree import Unread
+from .worktree import abort_fix
 from .worktree import add_all
 from .worktree import add_task
 from .worktree import base_of
@@ -1284,6 +1285,11 @@ def finishing(
     Where another holds it, waits with wait, else refuses; a worktree that is gone needs none."""
     checkout = layout.path(ws, repo, feature, task)
     admin = live_record(checkout)
+    work = (
+        f"a continue or abort of the merge into {feature}"
+        if task == MERGE_TASK
+        else f"a finish or cancel of {task}"
+    )
     if admin is None:
         yield
         return
@@ -1291,7 +1297,7 @@ def finishing(
         try:
             free = lock.try_lock(handle.fileno(), admin / FINISHING)
             if wait and not free:
-                print(f"epc: waiting for the finish of {task} to end", file=sys.stderr, flush=True)
+                print(f"epc: waiting for {work} to end", file=sys.stderr, flush=True)
                 lock.wait_lock(handle.fileno(), admin / FINISHING)
                 free = True
         except lock.Refusal:
@@ -1299,15 +1305,24 @@ def finishing(
                 f"cannot lock a file in {admin}; move the workspace to a local folder"
             ) from None
         if not free:
-            raise Failure(
-                f"another finish or a cancel of {task} is running in {checkout}; "
-                f"once it ends, run `{rerun}` again"
-            )
+            raise Failure(f"{work} is running in {checkout}; once it ends, run `{rerun}` again")
         FINISHING_FDS.append(handle.fileno())
         try:
             yield
         finally:
             FINISHING_FDS.remove(handle.fileno())
+
+
+@contextlib.contextmanager
+def finishing_merge(
+    ws: layout.Workspace, feature: str, rerun: str, wait: bool = False
+) -> Generator[None]:
+    """finishing of the merge into feature, in each worktree of its folder:
+    the peers outlast the merge's own worktree while the folder is removed."""
+    with contextlib.ExitStack() as held:
+        for repo in ws.repos:
+            held.enter_context(finishing(ws, repo, feature, MERGE_TASK, rerun, wait))
+        yield
 
 
 def squash_task(
@@ -1842,15 +1857,16 @@ def merge(
             raise Failure(f"--{'continue' if resume else 'abort'} takes only the feature branch")
         if abort:
             return abort_merge(ws, feature)
-        repo = task_repo(ws, feature, MERGE_TASK)
         rerun = continue_command(feature)
-        check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
-        author = writer_of(ws, repo, rerun)
-        check_continue(ws, repo, feature)
-        checkout = layout.path(ws, repo, feature, MERGE_TASK)
-        command = commands_at(ws, repo, checkout).check_task
-        merged = merge_turn(command, ws, repo, feature, checkout, continue_steps, rerun)
-        return after_merge(ws, repo, feature, merged, author)
+        with finishing_merge(ws, feature, rerun):
+            repo = task_repo(ws, feature, MERGE_TASK)
+            check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
+            author = writer_of(ws, repo, rerun)
+            check_continue(ws, repo, feature)
+            checkout = layout.path(ws, repo, feature, MERGE_TASK)
+            command = commands_at(ws, repo, checkout).check_task
+            merged = merge_turn(command, ws, repo, feature, checkout, continue_steps, rerun)
+            return after_merge(ws, repo, feature, merged, author)
     chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
     if len(chosen) > 1:
         raise Failure(f"a merge changes one repo; name one of {', '.join(chosen)}")
@@ -1976,8 +1992,10 @@ def merge_base_steps(
     None too where the feature held base already and was pushed."""
     primary = layout.path(ws, repo)
     branch = task_branch(feature, MERGE_TASK)
-    if check_merging(ws, repo, feature):
-        drop_merge(ws, [repo], feature)
+    # Refuses rather than waits: a --continue may wait for the check turn these steps hold.
+    with finishing_merge(ws, feature, rerun):
+        if check_merging(ws, repo, feature):
+            drop_merge(ws, [repo], feature)
     pulls = open_pulls(ws, repo, feature)
     check_draft(pulls, rerun)
     author, opened = writer_of(ws, repo, rerun), [pull.number for pull in pulls]
@@ -2078,18 +2096,40 @@ def merge_base_steps(
 def abort_merge(ws: layout.Workspace, feature: str) -> int:
     """Removes the merge's task folder, and with it MERGE_HEAD,
     and its branch in each repo holding that branch, as discard does.
-    The folder may outlast the branch: a merge's own removal ends with the peers.
-    Refuses where neither is left."""
+    Waits for a --continue of the merge, and says where the merge has landed.
+    Refuses where neither folder nor branch is left."""
     branch = task_branch(feature, MERGE_TASK)
-    cloned = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()]
-    repos = [repo for repo in cloned if has_ref(layout.path(ws, repo), f"refs/heads/{branch}")]
-    if not repos and (layout.task_home(ws, feature) / MERGE_TASK).is_dir():
-        repos = cloned[:1]
-    if not repos:
-        raise Failure(f"no merge into {feature} is under way")
-    drop_merge(ws, repos, feature)
-    print(f"epc: dropped the merge into {feature}; {feature} stays as it is")
+    bases = {
+        layout.path(ws, repo): branch_config(layout.path(ws, repo), branch, BASE_COMMIT_KEY)
+        for repo in merge_repos(ws, feature)
+    }
+    with finishing_merge(ws, feature, abort_fix(feature), wait=True):
+        landed = any(
+            base and is_ancestor(primary, base, f"refs/heads/{feature}")
+            for primary, base in bases.items()
+        )
+        said = f"the merge into {feature} has landed"
+        repos = merge_repos(ws, feature)
+        if not repos:
+            raise Failure(said if landed else f"no merge into {feature} is under way")
+        if landed:
+            print(f"epc: {said}; removing what is left of it", flush=True)
+        drop_merge(ws, repos, feature)
+    if not landed:
+        print(f"epc: dropped the merge into {feature}; {feature} stays as it is")
     return 0
+
+
+def merge_repos(ws: layout.Workspace, feature: str) -> list[str]:
+    """The repos to drop the merge into feature in: those with its branch.
+    The folder may outlast the branch, as a merge's own removal ends with the peers:
+    then any one repo, whose drop takes the folder."""
+    ref = f"refs/heads/{task_branch(feature, MERGE_TASK)}"
+    cloned = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()]
+    repos = [repo for repo in cloned if has_ref(layout.path(ws, repo), ref)]
+    if not repos and (layout.task_home(ws, feature) / MERGE_TASK).is_dir():
+        return cloned[:1]
+    return repos
 
 
 def drop_merge(ws: layout.Workspace, repos: Iterable[str], feature: str) -> None:
@@ -2137,15 +2177,6 @@ def continue_steps(
     ws: layout.Workspace, report: Report, repo: str, feature: str, rerun: str
 ) -> dict[str, Any]:
     """The steps of --continue; returns as commit_merge does."""
-    checkout = layout.path(ws, repo, feature, MERGE_TASK)
-    again = shlex.join(["epc", "feature", "merge", feature, "--repo", repo])
-    check_stayed(
-        layout.path(ws, repo),
-        checkout,
-        task_branch(feature, MERGE_TASK),
-        f"the merge of {checkout} finished or was dropped during the wait; "
-        f"to merge a base again, run `{again}`",
-    )
     pulls = open_pulls(ws, repo, feature)
     check_draft(pulls, rerun)
     writer, opened = writer_of(ws, repo, rerun), [pull.number for pull in pulls]
