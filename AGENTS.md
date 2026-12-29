@@ -51,12 +51,16 @@ Write it as you would say it to a colleague:
 - "cannot read", not "went unread"; "does not name", not "names no";
 - no "yet" and no "by hand".
 
+A process holds a lock: "holds" is right there.
+A text that a program or a skill reads back changes together with its reader,
+and may keep its words.
+
 Say what happened, then the next step if the reader would not know it:
 "`<folder>` is not empty; choose another folder with `--dir`" does not say to empty the folder.
 If the step is obvious, or there is none, stop after the fact: "`<folder>` already exists".
 Say who acts only if it must be the user: "ask the user to run `<command>`".
 Say "the branch", "the folder" or "the repo"; say "checkout" only where the folder itself matters.
-An error is one line.
+An error is one line; a list of separate problems may take a line each.
 For one command, write: run `<command>`; for several: run `a`, then `b`;
 for a rerun: run `<command>` again.
 The help of a command says what it does, what it changes and what the reader must give it,

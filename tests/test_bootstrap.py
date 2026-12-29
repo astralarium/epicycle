@@ -413,11 +413,13 @@ class InstalledTest(LauncherTest):
         command = {"tool_input": {"command": "git status"}}
         named = json.dumps({**command, "cwd": str(gone)})
         no_pwd, by_hand = ("env", "-u", "PWD"), ("--cwd", gone, "--", "git status")
-        for name, args, payload, unset, then in (
-            ("the payload names it", (), named, no_pwd, ""),
-            ("only PWD names it", (), json.dumps(command), (), ""),
-            ("--cwd names it", by_hand, "", no_pwd, ""),
-            ("it was made again", (), named, (), 'mkdir "$1" && '),
+        another = ("--cwd", self.dir, "--", "git status")
+        for name, args, payload, unset, then, folder in (
+            ("the payload names it", (), named, no_pwd, "", f" {gone}"),
+            ("only PWD names it", (), json.dumps(command), (), "", f" {gone}"),
+            ("--cwd names it", by_hand, "", no_pwd, "", f" {gone}"),
+            ("--cwd names another folder", another, "", no_pwd, "", ""),
+            ("it was made again", (), named, (), 'mkdir "$1" && ', f" {gone}"),
         ):
             with self.subTest(name):
                 gone.mkdir()
@@ -435,7 +437,7 @@ class InstalledTest(LauncherTest):
                 )
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-                self.assertIn(f"the session's folder {gone} is gone", result.stderr)
+                self.assertIn(f"the session's folder{folder} is gone", result.stderr)
                 self.assertIn("start a new session in the workspace", result.stderr)
 
     def test_after_an_upgrade_each_command_runs_the_new_release_and_asks_for_epc_sync_until_it_has_run(

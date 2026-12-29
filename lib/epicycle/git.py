@@ -30,6 +30,10 @@ class Failure(Exception):
     """The message is the user-facing reason; the command exits 1."""
 
 
+def one_line(text: str) -> str:
+    return "; ".join(line.strip() for line in text.splitlines() if line.strip())
+
+
 def english(env: dict[str, str]) -> dict[str, str]:
     """env with git's messages untranslated and the rest of its locale kept."""
     every = env.get("LC_ALL")
@@ -105,7 +109,7 @@ def git(*args: str, cwd: str | Path, env: dict[str, str] | None = None) -> str:
     run = run_git(args, cwd, env)
     if run.returncode != 0:
         command = " ".join(map(layout.bare_url, args))
-        raise Failure(f"git {command}: {run.stderr.strip()}")
+        raise Failure(f"git {command}: {one_line(run.stderr)}")
     return run.stdout.strip()
 
 
@@ -122,7 +126,7 @@ def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
     args = (*shown, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
     run = run_git(args, checkout)
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+        raise Failure(f"git {' '.join(args)}: {one_line(run.stderr)}")
     return tuple(run.stdout.splitlines())
 
 
@@ -280,7 +284,7 @@ def merge_tree(
     run = run_git([*args, *since, ours, theirs], primary, env)
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):
-        said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"
+        said = one_line(run.stderr) or f"exit {run.returncode}"
         command = ["git", "merge-tree", "--write-tree", *since, ours, theirs]
         raise Failure(f"{' '.join(command)}: {said}")
     return tree, list(dict.fromkeys(name for name in names if name)) if run.returncode else []

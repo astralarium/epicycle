@@ -368,7 +368,7 @@ class Watch:
     def host_time(self, moment: str | None) -> str:
         """Refuses an answer without a time."""
         if moment is None:
-            raise Failure("the host's answer has no Date header; check EPICYCLE_GITHUB_API")
+            raise Failure("the host's answer has no Date header")
         return moment
 
     def trusted(self, details: provider.Details, login: str) -> bool:
@@ -1015,7 +1015,7 @@ def targets_of(
         host, repo = provider.provider(url)
         if host is None:
             print(
-                f"{label}: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
+                f"{label}: skipped {name}: its origin, {url or 'unset'}, is not on GitHub",
                 file=err,
             )
         else:
