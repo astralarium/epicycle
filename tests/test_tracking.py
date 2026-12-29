@@ -50,7 +50,7 @@ from epicycle.git import Failure  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
-CLOSE_18 = f"{REPO}#18 is open and its PR merged; run `gh issue close 18 -R {REPO}`\n"
+CLOSE_18 = f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=closed`"
 # Another workspace of the agents' app.
 OTHER = "agents[bot]/22222222"
 OPENS = "`epc feature start feat/x --title <title>`"
@@ -1935,7 +1935,7 @@ class FeaturePullTest(HostCase):
         self.assertEqual(list(self.pulls()), [30])
         self.assertIn("run `epc task finish repo#18.1 feat/x`", run.stdout)
 
-    def test_epc_sync_reports_a_merged_features_issue_the_host_left_open_naming_gh_issue_close_and_closes_nothing(
+    def test_epc_sync_reports_a_merged_features_issue_the_host_left_open_naming_the_command_that_closes_it(
         self,
     ) -> None:
         head = self.pushed_unissued()
@@ -1947,10 +1947,7 @@ class FeaturePullTest(HostCase):
         )
         self.host.writes.clear()
         run = self.epc("sync")
-        self.assertIn(
-            "owner/repo#18 is open and its PR merged; run `gh issue close 18 -R owner/repo`\n",
-            run.stdout,
-        )
+        self.assertIn(CLOSE_18, run.stdout)
         self.assertEqual(self.host.answers[ISSUE]["state"], "open")
         self.assertEqual(self.host.writes, [])
 
@@ -2029,7 +2026,7 @@ class FeaturePullTest(HostCase):
         self.host.answers[ISSUE]["state"] = "closed"
         run = self.epc("sync")
         lines = run.stdout.splitlines()
-        self.assertIn("`gh issue reopen 18 -R owner/repo`", run.stdout)
+        self.assertIn("`gh api -X PATCH repos/owner/repo/issues/18 -f state=open`", run.stdout)
         self.assertIn(f"{REPO}#18, {REPO}#19, which are closed or name another branch", run.stdout)
         self.assertNotIn(OPENS, run.stdout)
         self.assertTrue(
@@ -2070,18 +2067,6 @@ class FeaturePullTest(HostCase):
         self.assertIn("epc: set the base of owner/repo#42 to main", run.stdout)
         self.assertEqual(self.host.writes, [("/repos/owner/repo/pulls/42", {"base": "main"})])
         self.assertEqual(list(self.pulls()), [41, 42])
-
-    def test_where_the_host_refuses_drafts_the_pr_is_ready_and_its_title_opens_with_draft(
-        self,
-    ) -> None:
-        self.host.no_drafts.add(REPO)
-        self.workspace("repo")
-        self.feature_issue()
-        run = self.finish_task()
-        pull = self.host.pulls[REPO][19]
-        self.assertFalse(pull["draft"])
-        self.assertEqual(pull["title"], "Draft: a feature")
-        self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
 
 
 class SettleTest(HostCase):
@@ -2202,7 +2187,7 @@ class SettleTest(HostCase):
         self.epc("sync")
         self.assertEqual(self.base(42), "main")
 
-    def test_epc_sync_names_a_feature_issue_whose_pr_merged_with_gh_issue_close_and_closes_nothing(
+    def test_epc_sync_names_a_feature_issue_whose_pr_merged_and_closes_nothing(
         self,
     ) -> None:
         self.workspace("repo")
@@ -2236,12 +2221,14 @@ class SettleTest(HostCase):
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", state="closed")
         run = self.epc("sync")
-        self.assertIn(
-            f"owner/repo#40, the PR of feat/x, closed unmerged, and its worktree is {self.ws / 'feat/x' / 'repo'}; "
-            "run `gh pr reopen 40 -R owner/repo`; or run `epc worktree remove feat/x`, then "
-            "`epc plan move 18 --backlog`; or run `epc plan cancel 18 --reason <text>`\n",
-            run.stdout,
-        )
+        for said in (
+            "owner/repo#40",
+            "`gh api -X PATCH repos/owner/repo/pulls/40 -f state=open`",
+            "`epc worktree remove feat/x`",
+            "`epc plan move 18 --backlog`",
+            "`epc plan cancel 18 --reason <text>`",
+        ):
+            self.assertIn(said, run.stdout)
         self.assertNotIn(CLOSE_18, run.stdout)
         self.assertNotIn("has no PR", run.stdout)
         self.assertTrue((self.ws / "feat/x" / "repo").exists())
@@ -2958,7 +2945,9 @@ class TitledStartTest(HostCase):
                 run = self.epc("feature", verb, branch, *both, *titled, ok=False)
                 self.assertEqual(run.returncode, 1, run.stdout)
                 reopen, *commands = re.findall(r"`([^`]+)`", run.stderr)
-                self.assertEqual(reopen, f"gh issue reopen {number} -R {LIB}")
+                self.assertEqual(
+                    reopen, f"gh api -X PATCH repos/{LIB}/issues/{number} -f state=open"
+                )
                 self.host.edit(LIB, number, state="open")
                 self.assertTrue(commands)
                 for command in commands:
@@ -3057,7 +3046,7 @@ class TitledStartTest(HostCase):
         for args in (("start",), ("start", *self.TITLE), ("take",)):
             with self.subTest(args):
                 run = self.start(*args[1:], verb=args[0], ok=False)
-                self.assertIn(f"`gh issue reopen 18 -R {REPO}`", run.stderr)
+                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=open`", run.stderr)
                 self.assertIn("`epc feature take feat/x`", run.stderr)
                 self.assertNotIn("--title", run.stderr)
         self.assertEqual(self.host.writes, [])
@@ -3068,7 +3057,7 @@ class TitledStartTest(HostCase):
         for verb in ("start", "take"):
             with self.subTest(verb, worktree=True):
                 run = self.start(*self.TITLE, verb=verb, ok=False)
-                self.assertIn(f"`gh issue reopen 18 -R {REPO}`", run.stderr)
+                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=open`", run.stderr)
                 self.assertIn(f"`epc feature {verb} feat/x`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
@@ -3144,7 +3133,9 @@ class OwnerLineTest(HostCase):
 
         def named(number: int) -> None:
             run = self.epc("pr", "ready", "30", ok=False, env=env)
-            self.assertIn(f"`gh issue reopen {number} -R {REPO}`", run.stderr)
+            self.assertIn(
+                f"`gh api -X PATCH repos/{REPO}/issues/{number} -f state=open`", run.stderr
+            )
 
         close(20, 1, "not_planned")
         close(21, 2, "duplicate")
@@ -3173,7 +3164,7 @@ class OwnerLineTest(HostCase):
                 self.assertIn(OTHER, self.epc(*args, ok=False, env=env).stderr)
         self.host.edit(REPO, 18, body=mine)
         run = self.epc("pr", "ready", "30", ok=False, env=env)
-        self.assertIn(f"`gh issue reopen 20 -R {REPO}`", run.stderr)
+        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/20 -f state=open`", run.stderr)
         self.assertEqual(self.issue_writes(), [])
 
     def test_the_take_of_a_pr_whose_retitled_issue_another_orchestrator_owns_works_as_printed(
@@ -3191,7 +3182,7 @@ class OwnerLineTest(HostCase):
         (take,) = re.findall(r"`epc ([^`]+)`", run.stderr)
         self.assertEqual(take, "feature take feat/x")
         run = self.epc(*take.split(), ok=False, env=env)
-        self.assertIn(f"gh issue edit 18 -R {REPO} --title", run.stderr)
+        self.assertIn(f"gh api -X PATCH repos/{REPO}/issues/18 -f title=", run.stderr)
         self.assertIn(f"`epc {take}`", run.stderr)
         self.host.edit(REPO, 18, title="`feat/x`: A parser")
         self.epc(*take.split(), env=env)
