@@ -39,11 +39,6 @@ from epicycle import setup  # noqa: E402
 
 FEATURE = setup.FEATURE
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
-# A repository's settings as epc doctor wants them.
-SETTINGS = {
-    "delete_branch_on_merge": True,
-    "has_issues": True,
-}
 
 
 # release_epc's epc.
@@ -257,7 +252,6 @@ class WorkspaceTest(SetupTest):
             test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
-        self.host.answers["/repos/alice/consumer"].update(SETTINGS)
         self.host.permission("alice/consumer", "alice", "admin")
         self.list("consumer")
 
@@ -416,7 +410,7 @@ class WorkspaceTest(SetupTest):
         self.assertIn("`epc doctor`", line)
 
     def test_a_setting_doctor_needs_changed_is_the_last_step(self) -> None:
-        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
+        self.host.answers["/repos/alice/consumer"]["has_issues"] = False
         self.assertIn("`epc doctor`", self.step(self.laid_out()))
 
     def test_each_adoption_under_way_gets_its_step(self) -> None:
@@ -455,7 +449,6 @@ class AdoptionTest(SetupTest):
         self.bare = github / "alice" / "app.git"
         run("git", "clone", "-q", "--bare", self.source("app"), self.bare, cwd=self.dir)
         self.host.repo("alice/app")
-        self.host.answers["/repos/alice/app"].update(SETTINGS)
         self.host.permission("alice/app", "alice", "admin")
         self.ws = self.clone(self.bare, self.outside / "app")
 

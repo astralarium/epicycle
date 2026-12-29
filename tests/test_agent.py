@@ -47,6 +47,7 @@ from epicycle import provider  # noqa: E402
 from epicycle import style  # noqa: E402
 
 REPO = "owner/repo"
+AGENT = "octo-agent"
 MINT = "/app/installations/{}/access_tokens"
 CONVERSION = "/app-manifests/code1/conversions"
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nstub\n-----END RSA PRIVATE KEY-----\n"
@@ -2632,6 +2633,45 @@ class SetupTest(AgentCase):
         install = "https://github.com/apps/carol-epicycle/installations/new"
         self.assertEqual(self.opened_urls(), [self.page, install])
         self.assertIn(f"Install the app on the workspace's repos: {install}\n", out)
+
+
+class AgentFieldTest(unittest.TestCase):
+    def test_an_agent_field_holds_an_app_and_its_key_or_an_account_never_both(self) -> None:
+        app = {"app": 2, "key": "app.pem"}
+        for value, named in (
+            ({"account": "Octo-Agent2"}, ()),
+            (app, ()),
+            ({**app, "account": AGENT}, ("remove account", "remove app and key")),
+            ({"key": "app.pem", "account": AGENT}, ("remove account", "remove key")),
+            ({"account": AGENT, "other": 1}, ("agent.other",)),
+            ({"account": "agents[bot]"}, ("agent.account", config.ACCOUNT_SHAPE)),
+            ({"account": [AGENT]}, ("agent.account", config.ACCOUNT_SHAPE)),
+            ({"account": None}, ("agent.account", config.ACCOUNT_SHAPE)),
+            (AGENT, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+            ({}, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+            ({"acount": AGENT}, ("agent.acount", config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+        ):
+            with self.subTest(value=value):
+                found = config.workspace_problems({"repos": {}, "agent": value})
+                self.assertEqual(len(found), 1 if named else 0, found)
+                for word in named:
+                    self.assertIn(word, found[0])
+
+
+class AppPermissionsTest(unittest.TestCase):
+    def test_a_lacked_and_an_extra_permission_are_each_worded_apart(self) -> None:
+        lacking = {k: v for k, v in agent.PERMISSIONS.items() if k != "checks"}
+        for asked, words in (
+            (lacking, "does not ask for checks: read"),
+            (
+                {**lacking, "administration": "write"},
+                "asks for administration: write; does not ask for checks: read",
+            ),
+        ):
+            with self.subTest(words):
+                [(_, line)] = agent.permission_lines("agents", {"permissions": asked}, "PAGE")
+                self.assertIn(f" agents {words}; ", line)
+                self.assertTrue(line.endswith(" PAGE"), line)
 
 
 if __name__ == "__main__":

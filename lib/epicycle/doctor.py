@@ -174,6 +174,7 @@ def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[t
     kind = style.NEEDS if admin and not away else style.NOTE
     then = "; ask the user to run `epc doctor` on their machine" if away else ""
     lines += [(kind, f"{label}{line}{then}") for line in unread_lines(name, found)]
+    lines += [(style.NOTE, f"{label}{line}") for line in found.notes]
     return [(kind, style.escaped(line)) for kind, line in lines]
 
 
@@ -298,7 +299,7 @@ def fork_lines(
     return [style.escaped(problem)], []
 
 
-def fix(directory: Path, yes: bool, account: str | None) -> int:
+def fix(directory: Path, account: str | None) -> int:
     """The local fixes, the repositories' settings, then doctor's report.
     A config failing to load runs no fix.
     Returns 1 where a fix failed or a problem remains."""
@@ -312,25 +313,23 @@ def fix(directory: Path, yes: bool, account: str | None) -> int:
         return report(*doctor(directory, account=account))
     failed = sync.local_fixes(workspace)
     sys.stdout.flush()
-    changing = not environment.agent_session() and (
-        yes or sys.stdin.isatty() and sys.stdout.isatty()
-    )
+    changing = not environment.agent_session() and sys.stdin.isatty() and sys.stdout.isatty()
     if changing:
-        failed += fix_settings(workspace, yes, account)
+        failed += fix_settings(workspace, account)
         sys.stdout.flush()
     problems, notices, ok = doctor(directory, offer=not changing, account=account)
     return report(failed + problems, notices, ok)
 
 
-def fix_settings(workspace: layout.Workspace, yes: bool, account: str | None) -> list[str]:
-    """Unless yes, asks each organization change at the terminal first.
-    Then applies the repos' changes once the user answers yes, or unasked where yes.
+def fix_settings(workspace: layout.Workspace, account: str | None) -> list[str]:
+    """Asks each organization change at the terminal first.
+    Then applies the repos' changes once the user answers yes.
     Returns a line per failed read and per repo setting not changed, for the report,
     whose own lines are the user's steps for the rest."""
     from epicycle import provider
 
     app = app_lines(workspace)[2]
-    teams = {} if yes else fix_organizations(workspace, app, account)
+    teams = fix_organizations(workspace, app, account)
     # New sessions read the repos again, after the organizations' changes.
     sessions, planned, failed = {}, [], []
     access = access_checks(workspace, app, sessions, teams, account)[0]
@@ -354,7 +353,7 @@ def fix_settings(workspace: layout.Workspace, yes: bool, account: str | None) ->
         show_change(change)
     if not changes:
         return failed
-    if not yes and not agreed("Apply these changes? [y/N] "):
+    if not agreed("Apply these changes? [y/N] "):
         style.say("none applied")
         return failed
     for rel, settings, held in planned:

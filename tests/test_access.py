@@ -2,35 +2,31 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import unittest
 import urllib.parse
 from collections.abc import Callable
-from collections.abc import Sequence
 from functools import partial
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import hoststub
 import test_epicycle
 from hoststub import Json
+from test_doctor import AGENT
+from test_doctor import ORG
+from test_doctor import OTHER
+from test_doctor import DoctorCase
+from test_doctor import on_terminal
 from test_epicycle import release_epc
-from test_settings import REPO
-from test_settings import HostCase
-from test_settings import SessionCase
-from test_settings import on_terminal
+from test_provider import REPO
+from test_provider import SessionCase
+from test_provider import holds
 
-from epicycle import agent
-from epicycle import config
 from epicycle import provider
 
-ORG = "owner"
-OTHER = f"{ORG}/other"
 APP = "agents[bot]"
-AGENT = "octo-agent"
 RULES = f"https://github.com/{REPO}/settings/rules"
 ACCESS = f"https://github.com/{REPO}/settings/access"
 CAPTAINS = provider.Team(1, "captains", "captains")
@@ -41,6 +37,7 @@ TEAMS = f"/orgs/{ORG}/teams"
 MEMBERS = f"{TEAMS}/captains/members"
 RULESETS = f"/repos/{REPO}/rulesets"
 BRANCH = f"/repos/{REPO}/rules/branches/main"
+WORKFLOW = f"/repos/{REPO}/actions/permissions/workflow"
 
 Judge = Callable[[provider.Session], provider.Settings]
 # A judgement of one change, and what ends the change's need.
@@ -53,14 +50,6 @@ def setUpModule() -> None:
 
 def tearDownModule() -> None:
     test_epicycle.tearDownModule()
-
-
-def holds(lines: Sequence[Any], *values: str) -> None:
-    """Asserts lines is one line, or one unread setting with its reason, holding each value."""
-    assert len(lines) == 1, lines
-    text = lines[0] if isinstance(lines[0], str) else ": ".join(lines[0])
-    missing = [value for value in values if value not in text]
-    assert not missing, f"{missing} not in {text}"
 
 
 class AccessCase(SessionCase):
@@ -626,27 +615,24 @@ class SettleTest(AccessCase):
         self.host.create_team(ORG, {"name": "Reviewers"})
         return judge, left
 
-    def repo_field(self) -> Kind:
-        self.host.settings(REPO, delete_branch_on_merge=False)
-        answer = self.host.answers[f"/repos/{REPO}"]
+    def actions_approval(self) -> Kind:
+        self.host.settings(REPO, actions_approve=True)
+        answer = self.host.answers[WORKFLOW]
         return (
             partial(provider.Session.settings, repo=REPO),
-            lambda: answer.update(delete_branch_on_merge=True),
+            lambda: answer.update(can_approve_pull_request_reviews=False),
         )
 
-    def repo_setting(self, **fields: Any) -> Kind:
-        self.host.settings(REPO, **fields)
-        return partial(provider.Session.settings, repo=REPO), lambda: None
+    def approval_ruleset(self) -> Kind:
+        self.host.settings(REPO, limit_enforcement="disabled")
+        ruleset = self.host.answers[f"{RULESETS}/0"]
+        rules = ruleset["rules"]
 
-    def branch_rules(self) -> Kind:
-        return self.repo_setting(protection=False)
+        def enable() -> None:
+            ruleset["enforcement"] = "active"
+            self.host.answers[BRANCH] = [{**rule, "ruleset_id": 0} for rule in rules]
 
-    def checks(self) -> Kind:
-        """A check the last merged PR's head reports that no ruleset requires."""
-        kind = self.repo_setting(reported=["test"])
-        rules = self.host.answers[BRANCH]
-        rules[:] = [rule for rule in rules if rule["type"] != "required_status_checks"]
-        return kind
+        return partial(provider.Session.settings, repo=REPO), enable
 
     def write_with(
         self, change: provider.Change, effect: bool, then: Callable[[], object] = lambda: None
@@ -679,7 +665,8 @@ class SettleTest(AccessCase):
             self.owner,
             self.new_team,
             self.team_member,
-            self.repo_field,
+            self.actions_approval,
+            self.approval_ruleset,
         )
         for kind in kinds:
             for outcome in ("made", "changed meanwhile", "refused", "without effect"):
@@ -717,8 +704,6 @@ class SettleTest(AccessCase):
         repo = f"/repos/{REPO}"
         permission = f"{repo}/collaborators/{AGENT}/permission"
         membership = f"/orgs/{ORG}/memberships/{AGENT}"
-        limits = partial(self.repo_setting, limit_enforcement="disabled")
-        extra = partial(self.repo_setting, actions_approve=True)
         custom = {"permission": "write", "role_name": "maintain"}
         members = f"{TEAMS}/reviewers/members"
 
@@ -727,11 +712,6 @@ class SettleTest(AccessCase):
 
         def child() -> None:
             self.host.child_member(ORG, "captains", AGENT)
-
-        def unread_rulesets() -> None:
-            """The rulesets of the kit's names stand, their rules unread."""
-            names = (provider.GitHub.BRANCH_RULESET, provider.GitHub.CHECKS_RULESET)
-            self.host.answers[RULESETS] = [{"id": 5 + n, "name": x} for n, x in enumerate(names)]
 
         # (kind, whether the write takes effect, what then changes, the outcome with its reason)
         for kind, effect, then, outcome, why in (
@@ -775,27 +755,23 @@ class SettleTest(AccessCase):
             (self.new_team, False, denied("/user"), 1, ""),
             (self.team_member, True, denied(members), 2, "502"),
             (self.team_member, False, denied(f"/orgs/{ORG}/memberships/carol"), 1, ""),
-            (self.repo_field, True, denied(f"{repo}/actions/secrets"), 0, ""),
-            (self.repo_field, True, denied(f"{repo}/actions/permissions/workflow"), 0, ""),
-            (self.repo_field, True, denied(repo), 2, "502"),
+            (self.actions_approval, True, denied(f"{repo}/actions/secrets"), 0, ""),
+            (self.actions_approval, True, denied(BRANCH), 0, ""),
+            (self.actions_approval, True, denied(repo), 2, "502"),
+            (self.actions_approval, True, denied(WORKFLOW), 2, "502"),
             (
-                self.repo_field,
+                self.actions_approval,
                 True,
-                lambda: self.host.answers[repo].pop("delete_branch_on_merge"),
+                lambda: self.host.answers[WORKFLOW].pop("can_approve_pull_request_reviews"),
                 2,
-                "admin access",
+                "malformed answer",
             ),
-            (extra, True, denied(f"{repo}/actions/permissions/workflow"), 2, "502"),
-            (limits, True, denied(BRANCH), 2, "502"),
-            (limits, False, denied(f"{RULESETS}/0"), 1, ""),
-            (self.checks, True, denied(BRANCH), 2, "502"),
-            (self.branch_rules, True, denied(BRANCH), 2, "502"),
-            (self.branch_rules, False, unread_rulesets, 1, ""),
-            (self.checks, False, unread_rulesets, 1, ""),
+            (self.approval_ruleset, True, denied(WORKFLOW), 0, ""),
+            (self.approval_ruleset, True, denied(BRANCH), 2, "502"),
+            (self.approval_ruleset, False, denied(f"{RULESETS}/0"), 1, ""),
             (self.base_of_two, True, denied(membership), 0, ""),
         ):
-            name = kind.func.__name__ if isinstance(kind, partial) else kind.__name__
-            with self.subTest(name, effect=effect, outcome=outcome, why=why):
+            with self.subTest(kind.__name__, effect=effect, outcome=outcome, why=why):
                 self.setUp()
                 judge, _ = kind()
                 [change] = judge(self.session).changes
@@ -857,166 +833,10 @@ class SettleTest(AccessCase):
         holds(unmade, "not applied: ", AGENT, "500")
 
 
-class ScopeFixTest(unittest.TestCase):
-    def setUp(self) -> None:
-        kept = mock.patch.dict(os.environ)
-        kept.start()
-        self.addCleanup(kept.stop)
-        for name in provider.TOKEN_VARIABLES:
-            os.environ.pop(name, None)
-        session = mock.patch.object(provider.environment, "agent_session", return_value=False)
-        self.session = session.start()
-        self.addCleanup(session.stop)
-
-    def fix(self, status: int, held: str | None, accepted: str) -> str | None:
-        """scope_fix of an answer of status with the scopes held, None for no such header."""
-        headers = {"X-Accepted-OAuth-Scopes": accepted}
-        if held is not None:
-            headers["X-OAuth-Scopes"] = held
-        return provider.GitHub().scope_fix(provider.HostError("refused", status, headers=headers))
-
-    def test_a_command_is_named_only_where_the_token_holds_none_of_the_accepted_scopes(
-        self,
-    ) -> None:
-        for status, held, accepted, scope in (
-            (403, "repo, read:org", "admin:org", "admin:org"),
-            (404, "gist", "admin:org, write:org", "admin:org"),
-            (403, "admin:org", "write:org", None),
-            (403, "admin:org", "read:org", None),
-            (403, "write:org", "read:org", None),
-            (403, "repo", "public_repo", None),
-            (403, "repo", "repo:status", None),
-            (403, "user", "read:user", None),
-            (403, "gist", "admin:org, gist", None),
-            (403, "gist", "", None),
-            (403, None, "admin:org", None),
-            (422, "gist", "admin:org", None),
-        ):
-            with self.subTest(status=status, held=held, accepted=accepted):
-                found = self.fix(status, held, accepted)
-                if scope is None:
-                    self.assertIsNone(found)
-                else:
-                    command = f"`gh auth refresh -h github.com -s {scope}`"
-                    holds([found], command, "`epc doctor --fix`")
-
-    def test_a_token_from_a_variable_gets_no_command_outside_an_agent_session(self) -> None:
-        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
-            for session in (False, True):
-                with self.subTest(name, session=session), mock.patch.dict(os.environ, {name: "t"}):
-                    self.session.return_value = session
-                    self.assertEqual(self.fix(403, "gist", "repo") is not None, session)
-
-    def test_a_token_answered_with_empty_scopes_gets_no_command(self) -> None:
-        self.assertIsNone(self.fix(403, "", "admin:org"))
-
-
-class AgentFieldTest(unittest.TestCase):
-    def test_an_agent_field_holds_an_app_and_its_key_or_an_account_never_both(self) -> None:
-        app = {"app": 2, "key": "app.pem"}
-        for value, named in (
-            ({"account": "Octo-Agent2"}, ()),
-            (app, ()),
-            ({**app, "account": AGENT}, ("remove account", "remove app and key")),
-            ({"key": "app.pem", "account": AGENT}, ("remove account", "remove key")),
-            ({"account": AGENT, "other": 1}, ("agent.other",)),
-            ({"account": "agents[bot]"}, ("agent.account", config.ACCOUNT_SHAPE)),
-            ({"account": [AGENT]}, ("agent.account", config.ACCOUNT_SHAPE)),
-            ({"account": None}, ("agent.account", config.ACCOUNT_SHAPE)),
-            (AGENT, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
-            ({}, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
-            ({"acount": AGENT}, ("agent.acount", config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
-        ):
-            with self.subTest(value=value):
-                found = config.workspace_problems({"repos": {}, "agent": value})
-                self.assertEqual(len(found), 1 if named else 0, found)
-                for word in named:
-                    self.assertIn(word, found[0])
-
-
-class AppPermissionsTest(unittest.TestCase):
-    def test_a_lacked_and_an_extra_permission_are_each_worded_apart(self) -> None:
-        lacking = {k: v for k, v in agent.PERMISSIONS.items() if k != "checks"}
-        for asked, words in (
-            (lacking, "does not ask for checks: read"),
-            (
-                {**lacking, "administration": "write"},
-                "asks for administration: write; does not ask for checks: read",
-            ),
-        ):
-            with self.subTest(words):
-                [(_, line)] = agent.permission_lines("agents", {"permissions": asked}, "PAGE")
-                self.assertIn(f" agents {words}; ", line)
-                self.assertTrue(line.endswith(" PAGE"), line)
-
-
-class DoctorCase(HostCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.host.settings(REPO, reported=["test"])
-        self.host.status(REPO, "f" * 40, "test", "success")
-        self.host.answers[f"/users/{AGENT}"] = {"login": AGENT, "type": "User"}
-        self.primary = self.ws / "main" / "consumer"
-
-    def app(self, installed: tuple[str, ...] = (REPO,)) -> None:
-        folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        key = folder / "agents.pem"
-        key.write_text(hoststub.app_key())
-        key.chmod(0o600)
-        (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
-        self.host.app(installed=list(installed))
-
-    def organization(self, ruled: bool = True, **fields: object) -> None:
-        """REPO in an organization, AGENT named; ruled: its rules ask the team captains."""
-        self.host.settings(REPO, reported=["test"])
-        self.host.organization(ORG, **fields)
-        self.host.member(ORG, AGENT)
-        self.host.permission(REPO, AGENT, "write")
-        self.host.team(REPO, 1, "captains")
-        if ruled:
-            self.host.team_approval(REPO, 1)
-        self.name_account(AGENT)
-
-    def name_account(self, login: object) -> None:
-        self.edit_config(self.ws, agent={"account": login})
-
-    def no_account(self) -> None:
-        """The workspace names no identity, so the machine's agent.json holds it."""
-        path = self.ws / "epicycle.json"
-        data = json.loads(path.read_text())
-        del data["agent"]
-        path.write_text(json.dumps(data))
-
-    def second_repo(self) -> None:
-        """Adds the repo other to the workspace, which names AGENT."""
-        other = self.ws / "main" / "other"
-        test_epicycle.copy_tree(self.primary, other)
-        workspace = json.loads((self.ws / "epicycle.json").read_text())
-        workspace["repos"]["other"] = {"remotes": {"origin": f"https://github.com/{ORG}/other"}}
-        (self.ws / "epicycle.json").write_text(json.dumps(workspace))
-        self.harness(self.primary)
-        self.host.repo(OTHER)
-        self.host.settings(OTHER, reported=["test"])
-        self.host.permission(OTHER, AGENT, "write")
-        self.name_account(AGENT)
-
-    def found(self, *args: str, ok: bool = True) -> list[str]:
-        """doctor's lines naming the organization, the app or one of its repos.
-        ok: whether doctor finds no problem."""
-        run = self.epc(self.ws, "doctor", *args, ok=ok)
-        self.assertEqual(self.host.writes, [])
-        self.assertEqual(run.stderr == "", ok, run.stderr)
-        return [
-            line
-            for line in run.stdout.splitlines()
-            if (ORG in line or "agents' app" in line) and "no agents' app" not in line
-        ]
-
-
 class DoctorAccessTest(DoctorCase):
     def test_epc_doctor_prints_no_line_where_every_setting_is_right(self) -> None:
         self.organization()
+        self.host.answers[f"/repos/{REPO}"]["delete_branch_on_merge"] = False
         self.name_account("Octo-Agent")
         self.host.permission(REPO, "Octo-Agent", "write")
         self.host.member(ORG, "Octo-Agent")
@@ -1121,15 +941,6 @@ class DoctorAccessTest(DoctorCase):
         self.host.permission(REPO, AGENT, "write")
         holds(self.found("--account", AGENT), REPO, APP, AGENT, ACCESS)
 
-    def test_epc_doctor_account_refuses_a_login_of_no_user(self) -> None:
-        """Also where the workspace has no repo whose roles doctor checks."""
-        self.host.answers[f"/repos/{REPO}"]["fork"] = True
-        for args in ((), ("--fix",)):
-            with self.subTest(args):
-                run = self.epc(self.ws, "doctor", *args, "--account", "octo-gone", ok=False)
-                holds(run.stderr.splitlines(), "--account octo-gone")
-                self.assertEqual(run.stdout, "")
-
     def test_epc_doctor_account_names_a_login_that_can_write_to_no_repo(self) -> None:
         self.second_repo()
         self.no_account()
@@ -1139,24 +950,6 @@ class DoctorAccessTest(DoctorCase):
                 self.host.permission(REPO, AGENT, role)
                 run = self.epc(self.ws, "doctor", "--account", AGENT)
                 self.assertEqual(run.stdout.count(AGENT), count, run.stdout)
-
-    def test_epc_doctor_names_the_apps_and_an_installations_permissions_each_with_its_page(
-        self,
-    ) -> None:
-        self.second_repo()
-        self.app(installed=(REPO, OTHER))
-        self.no_account()
-        self.host.answers["/app"]["permissions"]["administration"] = "write"
-        del self.host.answers["/app"]["permissions"]["statuses"]
-        for name in ("checks", "statuses"):
-            del self.host.installations[ORG]["permissions"][name]
-        app, installation = [line for line in self.found() if "agents' app" in line]
-        self.assertIn("administration: write", app)
-        self.assertIn("https://github.com/settings/apps/agents/permissions", app)
-        self.assertIn("checks: read", installation)
-        for name in ("administration", "statuses"):
-            self.assertNotIn(name, installation)
-        self.assertIn("https://github.com/settings/installations/100", installation)
 
 
 class DoctorFixTest(DoctorCase):
@@ -1201,6 +994,33 @@ class DoctorFixTest(DoctorCase):
         writes = list(self.host.writes)
         del self.host.writes[:]
         return writes
+
+    def test_epc_doctor_fix_sets_each_limit_that_alone_is_missing(self) -> None:
+        def no_ruleset() -> None:
+            self.organization(ruled=False)
+            self.host.settings(REPO, limits=None)
+            self.host.team_approval(REPO, 1)
+
+        def admin() -> None:
+            self.organization()
+            self.host.permission(REPO, AGENT, "admin")
+
+        def approving_actions() -> None:
+            self.organization()
+            self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"] = True
+
+        for arrange, words, answers in (
+            (no_ruleset, ("approval of a PR's last push",), ("y",)),
+            (admin, (AGENT, "admin", ACCESS), ("y",)),
+            (approving_actions, ("Actions approve pull requests",), ("y",)),
+            (self.unruled, ("a team's approval", RULES), ("captains", "y")),
+        ):
+            with self.subTest(arrange.__name__):
+                arrange()
+                holds(self.found(), REPO, *words)
+                self.fix(*answers)
+                self.assertEqual(len(self.written()), 1)
+                self.assertEqual(self.found(), [])
 
     def test_epc_doctor_fix_asks_each_organization_change_and_then_the_repos_once(self) -> None:
         self.wrong()
@@ -1253,32 +1073,13 @@ class DoctorFixTest(DoctorCase):
                 self.fix(answer, args=("--account", AGENT))
                 self.assertEqual(self.written(), written)
 
-    def test_epc_doctor_fix_yes_refuses_an_account_given(self) -> None:
-        run = self.epc(self.ws, "doctor", "--fix", "--yes", "--account", AGENT, ok=False)
-        holds(run.stderr.splitlines(), f"run `epc doctor --fix --account {AGENT}`")
-        self.assertEqual((run.stdout, self.host.authorizations), ("", []))
-
-    def test_epc_doctor_fix_yes_applies_the_repos_changes_and_writes_no_organization(self) -> None:
-        self.wrong(member="member", agent_in_team=False)
-        shown = self.fix(args=("--yes",))
-        self.assertEqual(self.written(), [self.TEAM_ROLE, self.ACCOUNT_ROLE])
-        self.assertIn("base permission admin", shown)
-        self.unruled()
-        shown = self.fix(args=("--yes",))
-        self.assertEqual(self.written(), [])
-        self.assertIn(RULES, shown)
-
-    def test_epc_doctor_fix_in_an_agent_session_or_piped_without_yes_writes_nothing(self) -> None:
+    def test_epc_doctor_fix_in_an_agent_session_or_piped_writes_nothing(self) -> None:
         # An agent session has the user's token from gh alone.
         self.host.stored = "token"
         self.host.cli(self.dir)
         env = dict(self.env, PATH=f"{self.dir}:{self.env['PATH']}")
         for arrange in (self.wrong, self.unruled):
-            for name, args, agent_session in (
-                ("piped", (), False),
-                ("an agent session", (), True),
-                ("an agent session with --yes", ("--yes",), True),
-            ):
+            for name, agent_session in (("piped", False), ("an agent session", True)):
                 with self.subTest(name, state=arrange.__name__):
                     arrange()
                     self.env = dict(env, EPICYCLE_AGENT="1") if agent_session else env
@@ -1286,7 +1087,6 @@ class DoctorFixTest(DoctorCase):
                         str(release_epc(test_epicycle.TMP, self.release)),
                         "doctor",
                         "--fix",
-                        *args,
                     ]
                     if agent_session:
                         code, output, _ = on_terminal(command, self.ws, self.env, ["y\n"] * 6)
@@ -1313,9 +1113,7 @@ class DoctorFixTest(DoctorCase):
         self.unruled(
             default_repository_permission="admin", members_can_create_private_repositories=True
         )
-        self.host.settings(
-            REPO, reported=["test"], limits=None, actions_approve=True, delete_branch_on_merge=False
-        )
+        self.host.settings(REPO, limits=None, actions_approve=True)
         self.host.member(ORG, AGENT, "admin")
         self.host.permission(REPO, AGENT, "admin")
         shown = self.fix("Reviewers", "@carol, alice", "y", "y", "y", "y", "y")
@@ -1330,7 +1128,7 @@ class DoctorFixTest(DoctorCase):
         )
         paths = [path for path, _ in writes]
         self.assertIn(f"{TEAMS}/reviewers/repos/{REPO}", paths)
-        entry = writes[paths.index(f"{RULESETS}/2")][1]
+        entry = writes[paths.index(f"{RULESETS}/1")][1]
         self.assertEqual((entry["name"], len(entry["rules"])), ("agent limits", 1))
         self.assertEqual(self.found(), [])
 
@@ -1378,21 +1176,20 @@ class DoctorFixTest(DoctorCase):
 
     def test_epc_doctor_fix_corrects_the_ruleset_and_adds_the_team_in_one_run(self) -> None:
         self.unruled()
-        self.host.settings(REPO, reported=["test"], limit_enforcement="disabled")
+        self.host.settings(REPO, limit_enforcement="disabled")
         self.fix("captains", "y")
         self.assertEqual([path for path, _ in self.written()], [self.ENTRY] * 2)
         self.assertEqual(self.found(), [])
 
     def test_epc_doctor_fix_fails_for_no_change_that_is_only_unread_since(self) -> None:
-        self.host.settings(REPO, reported=["test"], delete_branch_on_merge=False)
-        path = f"/repos/{REPO}"
+        self.host.settings(REPO, actions_approve=True)
 
         def turned_off(data: Json) -> hoststub.Reply:
-            self.host.deny(path, 502)
-            return self.host.update(path, data)
+            self.host.deny(f"/repos/{REPO}", 502)
+            return self.host.update_workflow(WORKFLOW, data)
 
-        self.host.server.patches[path] = turned_off
-        shown = self.fix(args=("--yes",))
+        self.host.server.puts[WORKFLOW] = turned_off
+        shown = self.fix("y")
         self.assertEqual(len(self.written()), 1)
         for word in ("applied: ", "refused: "):
             self.assertNotIn(word, shown)

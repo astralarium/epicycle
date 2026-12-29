@@ -2063,29 +2063,18 @@ class ReadyTest(WriteCase):
             ["owner/repo#8 checks pending (build in_progress)", "owner/repo#8 ready"],
         )
 
-    def test_epc_pr_ready_names_each_pending_check_the_base_requires_in_part(self) -> None:
+    def test_epc_pr_ready_names_each_pending_check(self) -> None:
         self.host.pull(REPO, 7, "alice", head="feat/x", draft=True)
         self.pull(8, draft=True, base="feat/x")
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.check_run(REPO, self.sha, "lint", status="queued")
         self.host.status(REPO, self.sha, "deploy", "pending")
         self.host.check_run(REPO, self.sha, "docs", time=T1)
-        self.host.required(REPO, "feat/x", ruleset=["build"])
         run = self.ready(f"{REPO}#8")
         self.assertEqual(
             run.stdout.splitlines()[0],
             "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)",
         )
-
-    def test_epc_pr_ready_passes_pending_checks_where_the_base_rules_are_unreadable(self) -> None:
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", status="in_progress")
-        self.host.required(REPO, "main", ruleset=["build"], protection=["build"])
-        self.host.deny(f"/repos/{REPO}/rules/branches/main", 403)
-        self.host.deny(f"/repos/{REPO}/branches/main", 404)
-        run = self.ready(f"{REPO}#8")
-        self.assertIn("owner/repo#8 checks pending (build in_progress)", run.stdout)
-        self.assertFalse(self.draft())
 
     def test_epc_pr_ready_refuses_a_failed_check_beside_a_pending_one(self) -> None:
         self.pull(8, draft=True)

@@ -307,69 +307,60 @@ and without the agents' login its writes wait for the user.
 
 ## Repository settings
 
-The kit expects these settings of each repo on GitHub holding `epicycle.json`,
-and Issues on of every fork.
-`epc doctor` covers those repos: it prints a line with the fix for each setting that differs,
-and one naming the settings its token cannot read; the lines leave its result unchanged.
 PRs merge by any method: squash, rebase or merge commit;
 GitHub refuses a rebase where its result would differ from a merge,
 such as for a branch that resolved a conflict with its base.
 A branch ends with its merge, and new work takes a new branch:
 a branch that merges again and again, such as `develop`, is not supported.
 
-| Setting | Why |
-| -- | -- |
-| Issues on | every feature has an issue, the home of its plan and its state |
-| Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
-| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
-| Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
-| One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass |
-| No Actions secret a workflow on another branch reads | the agents' bot pushes branches, whose workflows run |
-| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off | a workflow on a branch the bot pushed approves as another account |
+`epc doctor` checks GitHub's settings of each repo that has `epicycle.json` and is not a fork.
+A missing setting gives a line with the fix, and one that its token cannot read is named;
+neither changes the result of `epc doctor`.
+Four limits keep the agents' login from merging its own PRs:
 
-Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
-`non_fast_forward`, `deletion`) or the branch protection gives it with admins included.
-A `pull_request` rule of a ruleset the repository admin role bypasses,
-as `agent limits` is, counts for none of them.
-Reading the head branch deletion, the branch protection, a ruleset's bypass list,
-the Actions secrets and the Actions approvals takes a token with admin access,
+| Limit | Why |
+| -- | -- |
+| A ruleset on the default branch, the kit's own being `agent limits`, asks one approval of a PR's last push, dismissed by a new push and with the extra approval for unattributed changes off; only admins bypass it | the user approves and merges the agents' PRs, and merges their own through the bypass |
+| The agents' machine account has the role Write itself or less, no custom role, and owns no organization | an admin bypasses the ruleset |
+| GitHub Actions cannot approve PRs: Allow GitHub Actions to create and approve pull requests is off | a workflow on a branch that the agents pushed would approve as another account |
+| In an organization, a ruleset that only admins bypass asks one approval or more of a team for the pattern `*`; in a repo owned by a person, only one login of agents can write | the approval of one login of agents cannot merge the work of another |
+
+The team has Write or more on the repo, a person as a member and no agent account.
+`epc doctor` finds it by the ID in the ruleset, so it has any name.
+Where the machine account is a member of the organization,
+`epc doctor` also checks that the base permission is Write or less
+and that members create no repos: the account is admin of the repos it creates.
+
+The agents' login is that of the workspace:
+the agents' app, where installed on the repo, or the machine account.
+The machine account that `epc doctor --account <login>` names counts beside it:
+name another workspace's account there to check both.
+An account without write access to a repo gives no line there.
+A repo has the name and the owner of GitHub's answer, whatever its origin says.
+
+Other lines on GitHub:
+
+- Issues are off in a repo with `epicycle.json`, or in any fork:
+  every feature has an issue, the home of its plan and its state.
+  A new fork starts with Issues off. The line has the `gh repo edit` command that turns them on.
+- The app's permissions, or those of an installation, differ from the ones `epc agent setup` asks for.
+- Workflows on a branch besides the default one can read Actions secrets:
+  the agents push branches, whose workflows run.
+  The note has the number of the secrets: those of the repo,
+  and those of each environment that does not deploy from the default branch alone.
+- The account that `--account` names can write to none of the repos.
+
+Reading a ruleset's bypass list and the Actions setting takes a token with admin access,
 and reading an organization's settings takes an owner's token with the scope `admin:org`.
 
-Doctor names each repo-level Actions secret
-and each secret of an environment deploying from any branch,
-from protected branches, from a branch besides the default, or from a tag.
-The fix moves the secret to an environment deploying only from the default branch.
-
-The agent account is the agents' login of the workspace:
-the agents' app, where installed on the repo, or the machine account.
-The machine account that `epc doctor --account <login>` names counts beside it.
-On a repo holding `epicycle.json` that is no fork, the kit also expects:
-
-| Setting | Why |
-| -- | -- |
-| A machine account that can write to the repo has the role Write itself, no custom role, and owns no organization | an admin bypasses `agent limits` |
-| On an organization's repo an agent account can write to, a ruleset only admins bypass asks one approval or more of a team for the pattern `*` | the approval of one agent account cannot merge the work of others |
-| That team has Write or more on the repo, holds a person and no agent account | only such a team's approval counts |
-| Where the machine account is a member, the organization's base permission is Write or less, and members create no public, private or internal repos | the account is admin of the repos it creates |
-| The app asks for the permissions `epc agent setup` asks for, and each installation grants them | the agents' commands need these and no others |
-
-A repo owned by a person takes one agents' identity over all workspaces.
-`epc doctor` knows only its own workspace's:
-`epc doctor --account <login>` checks another workspace's machine account beside it,
-and names each such repo that both can write to.
-
-Doctor finds the team by the ID in the ruleset, so it has any name.
-An account without write access to a repo gives no line there;
-the one `--account` names gives one line where it can write to none of the repos.
-A repo has the name and the owner of the host's answer, whatever its origin says.
-
-A repo whose origin is a fork, with or without `epicycle.json`,
-takes the row Issues on alone; a new fork starts with it off.
-Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
-
-`epc doctor --fix` makes the settings it can and prints the steps left to you.
+`epc doctor --fix` makes the changes it can for the limits, once the user agrees at a terminal,
+and prints the steps left to you.
 It judges each setting again right before its write.
 It never lowers or removes the login running it.
+
+`epc doctor` does not check this advice.
+Require your CI checks, except those that a path filter can skip.
+For many repos, use an organization's rulesets.
 
 ## Tests
 

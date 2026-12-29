@@ -1325,47 +1325,10 @@ sys.exit(answer["status"])
         statuses[:] = [status for status in statuses if status["context"] != context]
         statuses.append({"context": context, "state": state, "updated_at": time or self.now})
 
-    def required(
-        self,
-        repo: str,
-        branch: str,
-        ruleset: Sequence[str] = (),
-        protection: Sequence[str] = (),
-        protection_checks: Sequence[str] = (),
-    ) -> None:
-        """The status checks branch requires.
-        ruleset's contexts come from a ruleset rule,
-        protection's from the branch protection's contexts, protection_checks' from its checks.
-        Each answer's path holds branch percent-encoded, a / included."""
-        quoted = urllib.parse.quote(branch, safe="")
-        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
-            {"type": "pull_request", "parameters": {}},
-            {
-                "type": "required_status_checks",
-                "parameters": {"required_status_checks": [{"context": name} for name in ruleset]},
-            },
-        ]
-        self.answers[f"/repos/{repo}/branches/{quoted}"] = {
-            "name": branch,
-            "protected": bool(protection or protection_checks),
-            "protection": {
-                "required_status_checks": {
-                    "contexts": list(protection),
-                    "checks": [{"context": name, "app_id": None} for name in protection_checks],
-                }
-            },
-        }
-
     def settings(
         self,
         repo: str,
         branch: str = "main",
-        sha: str = "f" * 40,
-        merged: int | None = True,
-        reported: Sequence[str] = (),
-        rules: Sequence[str] = (),
-        bypass: Sequence[str] | None = (),
-        protection: Json | Literal[False] | None = None,
         limits: Sequence[Json] | None = (ADMIN_ROLE,),
         approval: Json | None = APPROVAL,
         limit_rules: Sequence[str] = (),
@@ -1375,28 +1338,18 @@ sys.exit(answer["status"])
         **fields: object,
     ) -> None:
         """repo's settings, the kit's where unnamed.
-        fields override the repo answer's; None leaves one out.
+        fields override the repo answer's.
         branch: the default branch.
-        merged: the number of the PR last merged into it (True: after the repo's items; None: none).
-        reported: check runs reported on the head sha of that PR, each required by ruleset 1.
-        rules: further rule types of ruleset 1.
-        bypass: its bypass list (None: left out of its answer).
         limits: the bypass list of ruleset 0, the agent limits (None: no such ruleset);
         a POST's numbering leaves ruleset 0 out.
         approval: parameters of its pull_request rule (None: no such rule).
         limit_rules: its further rule types, given on the branch while limit_enforcement is active.
-        protection: overriding fields of the branch's protection answer;
-        False for an unprotected branch.
         actions_approve: whether its Actions approve pull requests.
         workflow_permissions: its workflows' default token permission, read or write.
         A POST of a ruleset creates it, its rules given on the default branch.
         A PUT of the Actions workflow permissions sets the fields it holds."""
         answer = self.answers[f"/repos/{repo}"]
-        answer.update(
-            default_branch=branch,
-            delete_branch_on_merge=True,
-            has_issues=True,
-        )
+        answer.update(default_branch=branch, has_issues=True)
         self.server.posts[f"/repos/{repo}/rulesets"] = lambda data: self.create_ruleset(repo, data)
         self.answers[f"/repos/{repo}/rulesets"] = lambda params: [
             {
@@ -1408,8 +1361,6 @@ sys.exit(answer["status"])
             if params.get("includes_parents") != "false" or entry["source_type"] == "Repository"
         ]
         answer.update(fields)
-        for name in [name for name, value in answer.items() if value is None]:
-            del answer[name]
         workflow = f"/repos/{repo}/actions/permissions/workflow"
         self.answers[workflow] = {
             "default_workflow_permissions": workflow_permissions,
@@ -1419,36 +1370,11 @@ sys.exit(answer["status"])
         quoted = urllib.parse.quote(branch, safe="")
         limit = [] if approval is None else [{"type": "pull_request", "parameters": dict(approval)}]
         limit += [{"type": kind} for kind in limit_rules]
-        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = (
-            [{"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules]
-            + [
-                {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": 0}
-                for rule in limit
-                if limits is not None and limit_enforcement == "active"
-            ]
-            + [
-                {
-                    "type": "required_status_checks",
-                    "ruleset_id": 1,
-                    "parameters": {
-                        "required_status_checks": [{"context": name} for name in reported]
-                    },
-                }
-            ]
-        )
-        self.answers[f"/repos/{repo}/rulesets/1"] = {
-            "id": 1,
-            "source_type": "Repository",
-            **(
-                {}
-                if bypass is None
-                else {
-                    "bypass_actors": [
-                        {"actor_type": actor, "bypass_mode": "always"} for actor in bypass
-                    ]
-                }
-            ),
-        }
+        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
+            {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": 0}
+            for rule in limit
+            if limits is not None and limit_enforcement == "active"
+        ]
         self.answers.pop(f"/repos/{repo}/rulesets/0", None)
         if limits is not None:
             self.answers[f"/repos/{repo}/rulesets/0"] = {
@@ -1464,31 +1390,6 @@ sys.exit(answer["status"])
             self.server.puts[f"/repos/{repo}/rulesets/0"] = lambda data: self.update_ruleset(
                 repo, 0, data
             )
-        self.answers[f"/repos/{repo}/branches/{quoted}"] = {
-            "name": branch,
-            "protected": True,
-            "protection": {"required_status_checks": {"contexts": []}},
-        }
-        if merged is True:
-            merged = max(self.issues.get(repo, {0: None})) + 1
-        if merged is not None:
-            self.pull(repo, merged, "alice", base=branch, head="feat/done", merged=True, sha=sha)
-        for name in reported:
-            self.check_run(repo, sha, name, time="2026-01-01T00:00:00Z")
-        path = f"/repos/{repo}/branches/{quoted}/protection"
-        self.deny(path, None)
-        if protection is False:
-            self.deny(path, 404, "Branch not protected")
-            return
-        self.answers[path] = {
-            "required_pull_request_reviews": {"required_approving_review_count": 0},
-            "allow_force_pushes": {"enabled": False},
-            "allow_deletions": {"enabled": False},
-            "enforce_admins": {"enabled": True},
-            **(protection or {}),
-        }
-        for name in [name for name, value in self.answers[path].items() if value is None]:
-            del self.answers[path][name]
 
     def update_workflow(self, path: str, data: Json) -> Reply:
         self.answers[path].update(data)

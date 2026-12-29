@@ -6,16 +6,21 @@ import contextlib
 import io
 import json
 import os
+import pty
 import re
+import select
 import shutil
 import subprocess
 import sys
 import unittest
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from unittest import mock
 
 import hoststub
 import test_epicycle
+from hoststub import HostStub
 from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import KitTest
@@ -23,9 +28,8 @@ from test_epicycle import git
 from test_epicycle import git_reporting
 from test_epicycle import release_epc
 from test_epicycle import run
-from test_settings import REPO
-from test_settings import HostCase
-from test_settings import on_terminal
+from test_provider import REPO
+from test_provider import holds
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import doctor  # noqa: E402
@@ -34,6 +38,10 @@ from epicycle import hooks  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
+ORG = "owner"
+OTHER = f"{ORG}/other"
+AGENT = "octo-agent"
+
 
 def setUpModule() -> None:
     test_epicycle.setUpModule()
@@ -41,6 +49,147 @@ def setUpModule() -> None:
 
 def tearDownModule() -> None:
     test_epicycle.tearDownModule()
+
+
+class HostCase(KitTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        self.host.repo(REPO)
+        self.ws = self.dir / "ws"
+        for folder in ("ws", "cache"):
+            test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
+        self.harness(self.ws / "main" / "consumer")
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["remotes"]["origin"] = f"https://github.com/{REPO}.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        self.env = dict(self.env, **self.host.env())
+
+    def doctor(self) -> list[str]:
+        run = self.epc(self.ws, "doctor")
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(run.stderr, "")
+        return [line for line in run.stdout.splitlines() if REPO in line]
+
+
+def on_terminal(
+    command: list[str],
+    cwd: str | Path,
+    env: Mapping[str, str],
+    answer: str | Sequence[str] | None = None,
+    merged: bool = False,
+) -> tuple[int, str, str]:
+    """Returns (exit status, what the terminal shows, stderr).
+    answer is typed at each question, one ending "[y/N] " or "): ";
+    a sequence answers one question each, in order.
+    merged puts stderr on the terminal too, and returns none."""
+    main, terminal = pty.openpty()
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=terminal,
+            stdout=terminal,
+            stderr=terminal if merged else subprocess.PIPE,
+        )
+    finally:
+        os.close(terminal)
+    shown = b""
+    typed = [answer] if isinstance(answer, str) else list(answer or ())
+    try:
+        while True:
+            ready, _, _ = select.select([main], [], [], 60)
+            if not ready:
+                process.kill()
+                raise AssertionError(f"the terminal showed nothing new within 60s: {shown!r}")
+            try:
+                chunk = os.read(main, 4096)
+            except OSError:  # the terminal closed with the command's exit
+                break
+            if not chunk:
+                break
+            shown += chunk
+            if typed and shown.endswith((b"[y/N] ", b"): ")):
+                os.write(main, typed.pop(0).encode())
+    finally:
+        os.close(main)
+    stderr = ""
+    if process.stderr is not None:
+        stderr = process.stderr.read().decode()
+        process.stderr.close()
+    return process.wait(60), shown.decode().replace("\r\n", "\n"), stderr
+
+
+def drain(main: int) -> None:
+    """Reads the pty at main until its terminal closes: a full pty blocks the command writing it."""
+    with contextlib.suppress(OSError):
+        while os.read(main, 4096):
+            pass
+
+
+class DoctorCase(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.settings(REPO)
+        self.host.answers[f"/users/{AGENT}"] = {"login": AGENT, "type": "User"}
+        self.primary = self.ws / "main" / "consumer"
+
+    def app(self, installed: tuple[str, ...] = (REPO,)) -> None:
+        folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        key = folder / "agents.pem"
+        key.write_text(hoststub.app_key())
+        key.chmod(0o600)
+        (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
+        self.host.app(installed=list(installed))
+
+    def organization(self, ruled: bool = True, **fields: object) -> None:
+        """REPO in an organization, AGENT named; ruled: its rules ask the team captains."""
+        self.host.settings(REPO)
+        self.host.organization(ORG, **fields)
+        self.host.member(ORG, AGENT)
+        self.host.permission(REPO, AGENT, "write")
+        self.host.team(REPO, 1, "captains")
+        if ruled:
+            self.host.team_approval(REPO, 1)
+        self.name_account(AGENT)
+
+    def name_account(self, login: object) -> None:
+        self.edit_config(self.ws, agent={"account": login})
+
+    def no_account(self) -> None:
+        """The workspace names no identity, so the machine's agent.json holds it."""
+        path = self.ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        del data["agent"]
+        path.write_text(json.dumps(data))
+
+    def second_repo(self) -> None:
+        """Adds the repo other to the workspace, which names AGENT."""
+        other = self.ws / "main" / "other"
+        test_epicycle.copy_tree(self.primary, other)
+        workspace = json.loads((self.ws / "epicycle.json").read_text())
+        workspace["repos"]["other"] = {"remotes": {"origin": f"https://github.com/{ORG}/other"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(workspace))
+        self.harness(self.primary)
+        self.host.repo(OTHER)
+        self.host.settings(OTHER)
+        self.host.permission(OTHER, AGENT, "write")
+        self.name_account(AGENT)
+
+    def found(self, *args: str, ok: bool = True) -> list[str]:
+        """doctor's lines naming the organization, the app or one of its repos.
+        ok: whether doctor finds no problem."""
+        run = self.epc(self.ws, "doctor", *args, ok=ok)
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(run.stderr == "", ok, run.stderr)
+        return [
+            line
+            for line in run.stdout.splitlines()
+            if (ORG in line or "agents' app" in line) and "no agents' app" not in line
+        ]
 
 
 class DoctorTest(KitTest):
@@ -472,7 +621,8 @@ class AppTest(HostCase):
         self.host.cli(tools)
         self.env["PATH"] = f"{tools}{os.pathsep}{self.env['PATH']}"
         self.env.update(self.host.cloud_env("cse_first"))
-        self.host.settings(REPO, reported=["test"], delete_branch_on_merge=None)
+        self.host.settings(REPO)
+        self.host.deny(f"/repos/{REPO}/actions/permissions/workflow", 403)
         self.host.permission(REPO, "octo-agent", "write")
         run = self.epc(self.ws, "doctor")
         (unread,) = [
@@ -578,6 +728,35 @@ class AppTest(HostCase):
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.app_lines(run), [])
         self.assertIn(f"/repos/{REPO}/installation", self.host.requests)
+
+
+class DoctorAccountTest(DoctorCase):
+    def test_epc_doctor_account_refuses_a_login_of_no_user(self) -> None:
+        """Also where the workspace has no repo whose roles doctor checks."""
+        self.host.answers[f"/repos/{REPO}"]["fork"] = True
+        for args in ((), ("--fix",)):
+            with self.subTest(args):
+                run = self.epc(self.ws, "doctor", *args, "--account", "octo-gone", ok=False)
+                holds(run.stderr.splitlines(), "--account octo-gone")
+                self.assertEqual(run.stdout, "")
+
+    def test_epc_doctor_names_the_apps_and_an_installations_permissions_each_with_its_page(
+        self,
+    ) -> None:
+        self.second_repo()
+        self.app(installed=(REPO, OTHER))
+        self.no_account()
+        self.host.answers["/app"]["permissions"]["administration"] = "write"
+        del self.host.answers["/app"]["permissions"]["statuses"]
+        for name in ("checks", "statuses"):
+            del self.host.installations[ORG]["permissions"][name]
+        app, installation = [line for line in self.found() if "agents' app" in line]
+        self.assertIn("administration: write", app)
+        self.assertIn("https://github.com/settings/apps/agents/permissions", app)
+        self.assertIn("checks: read", installation)
+        for name in ("administration", "statuses"):
+            self.assertNotIn(name, installation)
+        self.assertIn("https://github.com/settings/installations/100", installation)
 
 
 class ForkTest(HostCase):

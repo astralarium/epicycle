@@ -84,12 +84,12 @@ DOCTOR = """Check the workspace and name what is missing, out of date or wrong: 
 the agents' login, the settings of repos and forks on GitHub,
 a fork whose origin is not a fork of its upstream, and a check lock that refuses.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
---fix repairs the worktrees, writes the harness and, after one question,
-applies the repos' settings and roles.
+--fix repairs the worktrees and writes the harness.
+After one question it then sets, in the repos, the approval ruleset, the agents' role Write
+and that GitHub Actions cannot approve PRs.
 It can also make an approving team and change an organization, asking about each change.
---yes applies the repos' changes without asking and changes no organization.
---account also checks a machine account's roles; --fix changes them too, but never with --yes.
---fix is for the user: in an agent session, or with no terminal and no --yes,
+--account also checks a machine account's roles, and --fix changes them too.
+--fix is for the user: in an agent session, or without a terminal,
 it changes nothing on GitHub. An agent runs `epc sync` for the local fixes."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
@@ -581,17 +581,11 @@ def passage_options(command: Command, required: bool) -> None:
 
 
 def run_doctor(args: argparse.Namespace) -> int:
-    if args.yes and not args.fix:
-        command_parser(parser(), "doctor").error("--yes needs --fix")
-    if args.yes and args.account:
-        command_parser(parser(), "doctor").error(
-            f"--account takes no --yes; run `epc doctor --fix --account {args.account}`"
-        )
     doctor = epicycle.doctor
     if args.account:
         doctor.check_account(args.account)
     if args.fix:
-        return doctor.fix(Path.cwd(), args.yes, args.account)
+        return doctor.fix(Path.cwd(), args.account)
     return doctor.report(*doctor.doctor(Path.cwd(), account=args.account))
 
 
@@ -692,7 +686,6 @@ def parser() -> Root:
         action="store_true",
         help="run the local fixes and apply the host settings, then report",
     )
-    command.argument("--yes", action="store_true", help="apply the repos' changes unasked")
     command.argument(
         "--account",
         metavar="<login>",
@@ -1258,10 +1251,6 @@ def commands(root: Parser) -> list[tuple[tuple[str, ...], str, Parser]]:
                 for words, summary, found_parser in commands(child)
             ]
     return found
-
-
-def command_parser(root: Parser, *words: str) -> Parser:
-    return next(found for found_words, _, found in commands(root) if found_words == words)
 
 
 def rows(root: Parser) -> str:
