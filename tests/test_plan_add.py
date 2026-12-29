@@ -260,7 +260,7 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         self.host.edit(REPO, 33, state="closed")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, f"`gh issue reopen 33 -R {REPO}`")
+        self.assert_refused(run, f"`gh api -X PATCH repos/{REPO}/issues/33 -f state=open`")
 
     def test_a_rerun_into_an_epic_filled_meanwhile_names_the_move_of_the_issue_posted_earlier(
         self,
@@ -355,6 +355,20 @@ class PlanAddTest(unittest.TestCase):
                     f"b.md: its branch {branch} is not <type>/<slug>; name it <type>/<slug>, "
                     "the type one of feat, fix, ",
                 )
+
+    def test_epc_plan_add_takes_a_branch_of_two_slashes_only_where_origin_has_it(self) -> None:
+        files = (self.file("a.md", "`feat/ui/button`: A button"),)
+        for args in (("plan", "add", EPIC), ("plan", "add", "--backlog")):
+            with self.subTest(args=args):
+                run = self.epc(*args, *files, ok=False)
+                self.assert_refused(
+                    run, "a.md: feat/ui/button has more than one `/`; name it <type>/<slug>"
+                )
+        self.host.answers[f"/repos/{REPO}/branches/feat%2Fui%2Fbutton"] = {
+            "commit": {"sha": "0" * 40}
+        }
+        self.post(*files)
+        self.assertEqual(self.entry(34)["title"], "`feat/ui/button`: A button")
 
     def test_epc_plan_add_refuses_before_with_backlog_and_no_epic_naming_its_usage(
         self,

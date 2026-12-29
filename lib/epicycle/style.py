@@ -34,6 +34,12 @@ class Finding:
     command: Optional[str] = None  # the command that fixes it
     limit: bool = False  # whether it is about a limit on the agents' login
     admin: bool = True  # false where it takes an admin of the repo, and the user is not one
+    stops: bool = False  # whether the folder is not set up, and `epc setup` ends at its step
+
+
+def ask(step: str, to_user: bool = False) -> str:
+    """step, which only the user takes, as its reader gets it: an agent is told to ask."""
+    return step if to_user else f"ask the user to {step}"
 
 
 def escaped(text: str) -> str:

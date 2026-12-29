@@ -432,7 +432,10 @@ def feature_issue(
             if feature is None:
                 lacked = no_feature(issues, found, naming(Placeholder("<issue>")))
     except provider.HostError as error:
-        if error.status == 404:
+        if error.status == provider.TRANSFERRED:
+            fix = "name the feature issue" if command else "run `epc sync`"
+            raise Failure(f"{error}; {fix}") from None
+        if error.status in epic.GONE:
             if command is None:
                 raise Failure(
                     f"{own} has no issue {number}, which the task id names; run "
@@ -662,9 +665,12 @@ def base_named(
         except provider.HostError as error:
             if error.status not in epic.GONE:
                 raise
-            raise NoBranch(
-                f"the Base line of {issue.reference} names {written}, which does not exist"
-            ) from None
+            why = (
+                f", but {error}"
+                if error.status == provider.TRANSFERRED
+                else ", which does not exist"
+            )
+            raise NoBranch(f"the Base line of {issue.reference} names {written}{why}") from None
         branch = title_branch(found.title)
         if (
             found.kind != "issue"
@@ -908,12 +914,26 @@ def work_issues(
     the first holds it, and the Owner line of each guards the branch.
     The one that the branch's task folders here name, closed or under another title, stands alone;
     else those that its commits' trailers name, whose titles name no other branch,
-    then the closed one of pull, the branch's open PR."""
+    then the closed one of pull, the branch's open PR.
+    The error for a transferred one names the commands that give branch another."""
     session, place = issues.session, repo_of(issues.session, repo)
+
+    def item(number: int) -> provider.Details | None:
+        try:
+            return session.item(repo, number)
+        except provider.HostError as error:
+            if error.status != provider.TRANSFERRED:
+                raise
+            title = shlex.quote(f"`{branch}`: <summary>")
+            assert place
+            start = add_command(*place, branch)
+            fix = f"run `gh api repos/{repo}/issues -f title={title}`, then `{start}`"
+            text = f"{error}; if the feature is yours, {fix}"
+            raise provider.HostError(text, error.status) from None
 
     def named(tasks: Iterable[layout.Task]) -> list[provider.Details]:
         """The issues of tasks by a core author, the one that holds the work first."""
-        read = (session.item(repo, number) for number in {task.number for task in tasks})
+        read = map(item, {task.number for task in tasks})
         found = [
             issue
             for issue in read
@@ -995,18 +1015,14 @@ def open_head(session: provider.Session, repo: str, branch: str) -> provider.Det
     return next(filter(session.trusted_open, reversed(pulls)), None)
 
 
-def reopen_command(issue: provider.Details) -> str:
-    return f"gh issue reopen {issue.number} -R {issue.repo}"
-
-
 def retitle_command(issue: provider.Details, branch: str = "<type>/<slug>") -> str:
     title = shlex.quote(f"`{branch}`: <summary>")
-    return f"gh issue edit {issue.number} -R {issue.repo} --title {title}"
+    return f"gh api -X PATCH repos/{issue.repo}/issues/{issue.number} -f title={title}"
 
 
 def work_fix(issue: provider.Details, branch: str) -> str:
     """The command that makes issue, one of work_issues, the open feature issue of branch."""
-    return retitle_command(issue, branch) if issue.state == "open" else reopen_command(issue)
+    return retitle_command(issue, branch) if issue.state == "open" else state_command(issue, "open")
 
 
 def issue_fix(issues: Issues, repo: str, branch: str, pull: provider.Details | None = None) -> str:
@@ -1240,9 +1256,9 @@ class Based:
                 elif orchestrator.same(owner_of(issue.body), own_name(issues.session)):
                     self.mine.add(repo)
             except provider.HostError as error:
+                again = "" if error.status == provider.TRANSFERRED else f"; run `{rerun}` again"
                 raise Failure(
-                    f"cannot read the feature issue of {branch} in {repo}: {error}; "
-                    f"run `{rerun}` again"
+                    f"cannot read the feature issue of {branch} in {repo}: {error}{again}"
                 ) from None
             self.found[repo] = issues, issue, based
 
@@ -1519,6 +1535,13 @@ def base_command(pull: provider.Details, base: str) -> str:
     return f"gh api -X PATCH repos/{pull.repo}/pulls/{pull.number} -f base={shlex.quote(base)}"
 
 
+def state_command(item: provider.Details, state: str) -> str:
+    """The command that closes or reopens the issue or PR item: state is closed or open.
+    `gh issue` and `gh pr` need GraphQL."""
+    path = "pulls" if item.kind == "pr" else "issues"
+    return f"gh api -X PATCH repos/{item.repo}/{path}/{item.number} -f state={state}"
+
+
 def write_base(
     session: provider.Session, pull: provider.Details, base: str, done: str, again: str = ""
 ) -> None:
@@ -1710,12 +1733,12 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
                 f"{pull.reference}, the PR of {branch}, merged without "
                 f"{', '.join(commit[:12] for commit in left)}; put the work on a new branch: run "
                 "`epc feature start <branch> --title <title>`, then "
-                f"`gh issue close {issue.number} -R {issue.repo}`",
+                f"`{state_command(issue, 'closed')}`",
                 flush=True,
             )
             continue
         print(
-            f"{issue.reference} is open and its PR merged; run `gh issue close {issue.number} -R {issue.repo}`",
+            f"{issue.reference} is open and its PR merged; run `{state_command(issue, 'closed')}`",
             flush=True,
         )
     return failed
@@ -1752,7 +1775,8 @@ def check_features(
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.
-    elsewhere gets (owner/repo, branch) of each feature another orchestrator owns."""
+    elsewhere gets (owner/repo, branch) of each feature another orchestrator owns
+    or whose issue was transferred."""
     failed, session = [], issues.session
     primaries = {
         repo: layout.path(ws, repo)
@@ -1767,6 +1791,8 @@ def check_features(
             own = served(ws, repo)[1]
             try:
                 issue = issues.feature(branch, own)
+                if issue is None:
+                    work_issues(issues, own, branch, None)
                 refusal = owned_body(session, issue) if issue is not None else None
                 if refusal:  # the list may lag behind a take
                     issue = read_feature(issues, branch, own)
@@ -1775,7 +1801,13 @@ def check_features(
                 lacked = int(git(*alone, cwd=primary)) if refusal and local else 0
                 ended = None if refusal else merged_work(issues, issue, own, branch)[0]
             except (provider.HostError, Failure) as error:
-                failed.append(unread(branch, error, "run `epc sync` again").removeprefix("epc: "))
+                if isinstance(error, provider.HostError) and error.status == provider.TRANSFERRED:
+                    elsewhere.add((own, branch))
+                    print(f"{layout.path(ws, repo, branch)}: {error}", flush=True)
+                else:
+                    failed.append(
+                        unread(branch, error, "run `epc sync` again").removeprefix("epc: ")
+                    )
                 continue
             if refusal:
                 elsewhere.add((own, branch))
@@ -2020,7 +2052,7 @@ def check_closed(
     item = fix_item(ws, issue)
     print(
         f"{pull.reference}, the PR of {branch}, closed unmerged, and its worktree is "
-        f"{layout.path(ws, repo, branch)}; run `gh pr reopen {pull.number} -R {own}`; or run `epc worktree remove {shlex.quote(branch)}`, "
+        f"{layout.path(ws, repo, branch)}; run `{state_command(pull, 'open')}`; or run `epc worktree remove {shlex.quote(branch)}`, "
         f"then `epc plan move {item} --backlog`; or run `epc plan cancel {item} --reason <text>`",
         flush=True,
     )

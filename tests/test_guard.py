@@ -1273,6 +1273,21 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
+    def test_the_guard_passes_the_api_requests_that_close_reopen_and_retitle(self) -> None:
+        self.assert_verdicts(
+            [
+                (0, f"gh api -X PATCH repos/o/r/{request}", cwd)
+                for cwd in self.checkouts()
+                for request in (
+                    "issues/3 -f state=closed",
+                    "issues/3 -f state=open",
+                    "issues/3 -f title='`feat/x`: <summary>'",
+                    "pulls/12 -f state=closed",
+                    "pulls/12 -f state=open",
+                )
+            ]
+        )
+
     def test_the_guard_blocks_the_api_requests_that_merge_or_approve_a_pr_and_passes_their_reads(
         self,
     ) -> None:

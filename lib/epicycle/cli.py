@@ -206,8 +206,8 @@ It covers the open features of all the workspace's repos, whichever orchestrator
 Needs attention: the issues with open items for the workspace's user.
 Ready to merge: the ready PRs without failed checks or a conflict.
 Ready next: the finished features whose PR waits for another PR.
-In progress: the other features that have started,
-and each PR, ready or waiting, that has failed checks or conflicts with its base.
+In progress: the other features that have started, and each ready PR,
+or draft of a finished feature, that has failed checks or conflicts with its base.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
 It writes nothing."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
@@ -215,8 +215,10 @@ NEXT = """Print what to do next in the workspace, one step a line, in the order 
 Fix a failed check of a default branch first; its line does not name a command.
 Notes name an epic to review and close, a feature with no worktree here
 and a feature of another orchestrator that has gone quiet.
-`<repo>#<n>.<k>: can start` names the next task of an epic.
+`<repo>#<n>.<k>: can start` names the next task of each open epic,
+and the next one of the features outside any epic.
 Under `In progress:` follows a line for each feature of this workspace: its tasks, reviews and PR.
+A line below them names the open issues that are not planned.
 The last line says if no autopilot runs in the workspace.
 Next writes nothing."""
 WATCH = """Wait for a change on the workspace's PRs and issues, made by the user, CI or others.
@@ -237,7 +239,8 @@ AUTOPILOT = """Run the steps of `epc next` that need no judgement,
 and exit 0 once the orchestrator has something to do.
 It waits as `epc watch` does and prints `ran <command>: <reason>`,
 `failed <command>: <error>` for a failure that is left to you, the other steps
-and the watch's lines. It prints a `can start` line only while no task is in progress.
+and the watch's lines.
+It prints only the first `can start` line, and only while no task is in progress.
 A step that is left to you at the start does not end it: run `epc next` first and act on it.
 A new one ends it, and so does a PR that it returned to draft
 and any line of the watch, one at the start included.
@@ -269,8 +272,7 @@ the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""
 DRAFT = """Turn an open PR back into a draft.
 epc removes the request for the user's review, where GitHub allows it,
-sets the feature issue to In progress and removes its `Ready once` lines.
-Where GitHub does not allow drafts, epc puts `Draft: ` at the start of the title."""
+sets the feature issue to In progress and removes its `Ready once` lines."""
 REPLY = """Post a reply to a review comment as the agents' login, and print the reply's URL.
 Give the reply as <text> or with --file <file>.
 `epc pr view` prints each comment's id.
@@ -285,8 +287,7 @@ An empty --new file deletes the passage.
 The final newline of each file is ignored."""
 EDIT_PULL = """
 --title <old> <new> replaces the whole title instead; <old> is the title as it is now.
-Edit works only on a draft: run `epc pr draft` on a ready PR first.
-A `Draft: ` at the start of a draft's title stays."""
+Edit works only on a draft: run `epc pr draft` on a ready PR first."""
 REVIEW_RECORD = """Record a review round in one comment on the feature or epic issue.
 A task's round goes on its feature issue, and its task line then reads `Review <n>`.
 Give the reviewers' outputs (--xl, --lg, --md, each repeatable)
@@ -1118,7 +1119,7 @@ def parser() -> Root:
         issue,
         "edit",
         "Replace a passage of an issue's body",
-        EDIT.format(text="an issue's body", read="gh issue view <issue> --json body --jq .body"),
+        EDIT.format(text="an issue's body", read="epc issue view <issue>"),
         run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
     )
     command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")

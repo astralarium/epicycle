@@ -22,6 +22,8 @@ OWNED_FORM = f"<owner>/<repo>{NAME_FORM}"
 # A Waits for entry: a task, or with k None the whole issue <n>, a feature or an epic.
 # own is None for the entry's repo.
 WAIT = re.compile(rf"(?P<own>{OWNER_REPO})?#(?P<number>[1-9][0-9]*)(?P<k>\.[1-9][0-9]*)?")
+# The start of a line of an issue that waits for a merge.
+AFTER_MERGE = re.compile(rf"After (?:{OWNER_REPO})?#[1-9][0-9]* merges:")
 
 # A task line holds its name as code: the name, rest.
 BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(.*)")

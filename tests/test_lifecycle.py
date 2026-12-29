@@ -102,7 +102,10 @@ class LifecycleTest(HostCase):
         issue, pull = self.ready()
         self.squash_merge(pull)
         synced = self.epc("sync")
-        self.assertIn(f"gh issue close {issue} -R {REPO}", synced.stdout + synced.stderr)
+        self.assertIn(
+            f"gh api -X PATCH repos/{REPO}/issues/{issue} -f state=closed",
+            synced.stdout + synced.stderr,
+        )
         self.assertFalse(feature.exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=primary), "")
         self.assertTrue((primary / "work.txt").exists())

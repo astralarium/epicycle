@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 FEATURE_TITLE = re.compile(
     rf"`((?!(?i:{layout.PRIMARY})/)(?!\.\.?/)[^`/]+(?:/(?!\.\.?[/`])[^`/]+)+)`:"
 )
-# Host statuses of a missing item.
-GONE = (404, 410)
+# Host statuses of an item that the repo does not have: missing, or transferred away.
+GONE = (provider.TRANSFERRED, 404, 410)
 
 
 def subs_of(session: provider.Session, issue: provider.Details) -> list[provider.Details]:

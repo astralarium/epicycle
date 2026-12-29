@@ -638,7 +638,6 @@ def edit(
     reference = f"{repo}#{number}"
     if titles:
         old, new = (one_line(title, "--title", "<old> <new>") for title in titles)
-        old, new = (title.removeprefix(provider.DRAFT_PREFIX) for title in (old, new))
         options, moved = ["--title", *titles], "epc pr edit <pr> --title <old> <new>"
     else:
         assert old_path is not None and new_path is not None
@@ -698,20 +697,17 @@ def check_draft(
 def retitle(
     session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
 ) -> None:
-    """Gives pull, which check_draft passed, the title new in place of old,
-    each without DRAFT_PREFIX, which pull keeps.
+    """Gives pull, which check_draft passed, the title new in place of old.
     Reads the title last, and then the event of the write, which names the title it replaced."""
     title = session.pull(pull.repo, pull.number).title
-    held = title.removeprefix(provider.DRAFT_PREFIX)
-    if held != old:
+    if title != old:
         raise Failure(
             f"{pull.reference} has another title than <old>; read it with "
             f"`epc pr view {fix_item(pull, cwd)}` and pass it as <old>"
         )
-    written = title.removesuffix(held) + new
-    session.set_title(pull.repo, pull.number, written)
+    session.set_title(pull.repo, pull.number, new)
     renames = [event for event in session.events(pull.repo, pull.number) if event.rename]
-    if len(renames) > 1 and renames[-1].rename[1] == written:
+    if len(renames) > 1 and renames[-1].rename[1] == new:
         lost, author = renames[-1].rename[0], renames[-2].actor
         if lost != title:
             by = labelled(author, session.trust_level(pull.repo, author))
@@ -1140,7 +1136,7 @@ def ready(
     its issue gets a waiting line for each, and nothing else changes.
     Then, outside a cloud session, the PR's description loses the footers of such a session;
     the issue loses its waiting lines, as settled does;
-    a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
+    a draft becomes ready where its head is still the one judged;
     the waiting lines return where either of these two fails;
     the feature issue's status turns In review, best effort;
     then the user's review is requested, as request_review does."""
@@ -1230,18 +1226,14 @@ def ready(
             )
         try:
             # The user merges on the mark alone, so it follows each write that can refuse.
-            unprefixed = session.ready(repo, number, details.sha)
+            session.ready(repo, number, details.sha)
         except provider.HostError:
             # epc next names the rerun of a waiting PR by these lines.
             if waits(issue.body):
                 edit = Edit(issue.reference, put_waiting, awaited(issue.body))
                 session.edit_body(repo, issue.number, edit)
             raise
-        print(
-            f"{details.reference} ready"
-            + (f", its title without {provider.DRAFT_PREFIX.strip()}" if unprefixed else ""),
-            file=out,
-        )
+        print(f"{details.reference} ready", file=out)
         # The status is best effort.
         with contextlib.suppress(provider.HostError, WorkspaceRefusal):
             session.advance(issue, "In review")
@@ -1333,7 +1325,8 @@ def draft(
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body.
     The feature issue loses its waiting lines; a draft PR changes nothing else.
-    Removes the user's review request, printing one line where the host refuses;
+    Removes the user's review request, which stays where the PR also asks a team
+    that the app cannot see;
     turns the feature issue's status to In progress, best effort: a refused write prints one line.
     Returns the PR to draft last, so a failed write leaves it ready and a rerun redoes the rest."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -1354,12 +1347,11 @@ def draft(
 
         issues = tracking.Issues(session, [repo])
         tracking.check_owner(session, details, issues)
-        drafted = details.state == "draft"
         feature = tracking.pull_feature(session, details, issues)
         if feature is not None and waits(feature.body):
             session.edit_body(repo, feature.number, Edit(feature.reference, put_waiting, []))
             print(f"{feature.reference} no longer waits for another PR", file=out)
-        if drafted:
+        if details.state == "draft":
             print(f"{details.reference} is a draft already", file=out)
             return 0
         user = session.user
@@ -1368,7 +1360,7 @@ def draft(
                 f"{details.reference} left the review request alone: {session.no_user()}", file=out
             )
         elif user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
-            # GitHub refuses to withdraw a review request
+            # GitHub refuses the removal with 422
             # where the PR also asks a team that the app cannot see.
             try:
                 session.unrequest_review(repo, number, user)
@@ -1376,18 +1368,10 @@ def draft(
             except provider.HostError as error:
                 if error.status != 422:
                     raise
-                print(
-                    f"{details.reference}: cannot remove the review request of {user}: {error}",
-                    file=out,
-                )
         if feature is not None:
             resume(session, feature, out)
-        prefixed = session.to_draft(details)
-        print(
-            f"{details.reference} returned to draft"
-            + (f", its title opening with {provider.DRAFT_PREFIX.strip()}" if prefixed else ""),
-            file=out,
-        )
+        session.mark(repo, number, details.node, False)
+        print(f"{details.reference} returned to draft", file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0

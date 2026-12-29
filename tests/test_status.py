@@ -13,7 +13,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lib"))
+from test_steps import NAME  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
+from test_steps import orchestrator  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 
@@ -182,6 +184,28 @@ class OverviewTest(StatusCase):
                 self.host.judge(REPO, 25, mergeable)
                 lines = self.overview()
                 self.assertTrue(lines[lines.index(heading) + 1].endswith(words), lines)
+
+    def test_a_finished_features_draft_with_a_failed_check_is_named_by_status_and_next(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        _, sha = self.make("feat/tax", 24, pull=25, owner=NAME)
+        self.host.end_tasks(REPO, 24)
+        self.host.check_run(REPO, sha, "tests", conclusion="failure")
+        lines = self.overview()
+        row = lines[lines.index("In progress") + 1]
+        self.assertTrue(row.endswith("done, checks failed"), lines)
+        out = self.epc("next", env=self.host.app_env()).stdout.splitlines()
+        (line,) = [line for line in out if line.startswith("feat/tax (")]
+        self.assertTrue(line.endswith("draft PR #25, checks failed: tests failure"), line)
+        self.host.deny(f"/repos/{REPO}/commits/{sha}/check-runs", 403, "not allowed")
+        lines = self.overview()
+        self.assertIn("#24", "\n".join(lines))
+        self.assertNotIn("checks", "\n".join(lines))
+        out = self.epc("next", env=self.host.app_env()).stdout.splitlines()
+        (line,) = [line for line in out if line.startswith("feat/tax (")]
+        self.assertTrue(line.endswith("draft PR #25"), line)
 
     def test_a_conflicting_pr_with_green_checks_says_that_it_conflicts(self) -> None:
         sha = self.ready(11, 12, "Total")

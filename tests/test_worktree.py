@@ -236,6 +236,11 @@ class WorktreeTestCase(unittest.TestCase):
         git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=scratch)
         return self.head("HEAD", scratch)
 
+    def take_pushed(self, ws: Path, branch: str) -> None:
+        """Takes branch of app, made on origin first: the way to a name of two slashes."""
+        git("branch", branch, "main", cwd=self.dir / "app.git")
+        self.epc("feature", "take", branch, cwd=ws)
+
     def commit(self, checkout: Path, name: str = "work.txt") -> None:
         (checkout / name).write_text(f"{name}\n")
         git("add", "-A", cwd=checkout)
@@ -1466,7 +1471,7 @@ class FeatureStartTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app")
         self.epc("feature", "start", "feat/a", cwd=ws)
-        self.epc("feature", "start", "fix/deep/b", cwd=ws)
+        self.take_pushed(ws, "fix/deep/b")
         for branch, named in (
             ("feat/a/b", "branch feat/a;"),
             ("fix/deep", "branch fix/deep/b;"),
@@ -1737,6 +1742,17 @@ class FeatureStartItemTest(WorktreeTestCase):
             self.branch_config("branch.feat/x.epicycleBase", ws / "main" / "app"), "feat/w"
         )
 
+    def test_epc_feature_start_refuses_a_new_branch_with_two_slashes_and_posts_nothing(
+        self,
+    ) -> None:
+        ws = self.hosted("app")
+        before = self.folders(ws)
+        stderr = self.refused("feat/ui/button", "--title", "A button", cwd=ws)
+        self.assertIn("feat/ui/button", stderr)
+        self.assertIn("<type>/<slug>", stderr)
+        self.assertEqual(self.folders(ws), before)
+        self.assertFalse(self.host.issues.get("example/app"))
+
     def test_epc_feature_start_run_again_writes_the_base_line_a_stopped_run_left_out(self) -> None:
         ws = self.hosted("app")
         for branch, base in (("feat/w", "main"), ("feat/x", "feat/w")):
@@ -1764,12 +1780,12 @@ class FeatureStartItemTest(WorktreeTestCase):
             (
                 "16",
                 "an issue whose title names no branch",
-                "`gh issue edit 16 -R example/app --title '`<type>/<slug>`: <summary>'`",
+                "`gh api -X PATCH repos/example/app/issues/16 -f title='`<type>/<slug>`: <summary>'`",
             ),
             (
                 "12",
                 "a closed issue",
-                "`gh issue reopen 12 -R example/app`",
+                "`gh api -X PATCH repos/example/app/issues/12 -f state=open`",
             ),
             ("13", "a PR closing an issue", "`epc feature start 11`"),
             (
@@ -2546,8 +2562,9 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self,
     ) -> None:
         ws = self.workspace("app")
-        for branch in ("fix/deep/a", "feat/deep/a", "feat/b"):
-            self.epc("feature", "start", branch, cwd=ws)
+        for branch in ("fix/deep/a", "feat/deep/a"):
+            self.take_pushed(ws, branch)
+        self.epc("feature", "start", "feat/b", cwd=ws)
         self.epc("worktree", "remove", "fix/deep/a", cwd=ws)
         self.assertFalse((ws / "fix").exists())
         self.epc("worktree", "remove", "feat/deep/a", cwd=ws)
@@ -3536,12 +3553,6 @@ class WorktreeListTest(WorktreeTestCase):
             out = self.list(env=env)
             self.assertEqual(self.row(out, "feat/x/app"), bare)
             self.assertNotIn("feat/secret-base", out)
-        with self.subTest("a PR titled Draft as draft"):
-            host.pulls.clear()
-            host.pull("example/app", 7, "alice", head="feat/x", title="Draft: feat: add x")
-            self.assertEqual(
-                self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
-            )
 
     def test_epc_worktree_list_counts_a_feature_against_upstream_and_shows_its_open_pr_there(
         self,
@@ -3928,8 +3939,8 @@ class WorktreeListTest(WorktreeTestCase):
         self,
     ) -> None:
         ws = self.workspace("app")
-        for branch in ("feat/a-b", "feat/a/b"):
-            self.epc("feature", "start", branch, cwd=ws)
+        self.epc("feature", "start", "feat/a-b", cwd=ws)
+        self.take_pushed(ws, "feat/a/b")
         out = self.list()
         self.assertNotIn("checkouts in trouble", out)
         self.assertIn("\nfeat/a-b\n  feat/a-b/app ", out)

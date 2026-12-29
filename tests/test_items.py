@@ -1801,15 +1801,14 @@ class PrEditTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         return run.stderr
 
-    def test_epc_pr_edit_replaces_a_passage_leaving_the_rest_and_the_title_keeping_its_draft_prefix(
+    def test_epc_pr_edit_replaces_a_passage_leaving_the_rest_and_the_title(
         self,
     ) -> None:
         self.assertEqual(self.edit(*self.passage).returncode, 0)
         self.assertEqual(self.body(), "It parses.\n\n- Closes #7\n")
-        for prefix in ("", provider.DRAFT_PREFIX):
-            self.host.edit(REPO, 8, title=f"{prefix}feat: a parser")
-            self.assertEqual(self.edit("--title", "feat: a parser", "fix: a slip").returncode, 0)
-            self.assertEqual(self.host.issues[REPO][8]["title"], f"{prefix}fix: a slip")
+        self.host.edit(REPO, 8, title="feat: a parser")
+        self.assertEqual(self.edit("--title", "feat: a parser", "fix: a slip").returncode, 0)
+        self.assertEqual(self.host.issues[REPO][8]["title"], "fix: a slip")
         self.assertEqual(self.body(), "It parses.\n\n- Closes #7\n")
 
     def test_epc_pr_edit_refuses_a_passage_or_a_title_the_user_changed_since(self) -> None:
@@ -1880,7 +1879,7 @@ class PrEditTest(WriteCase):
             self.assertIn("run `epc pr draft 8`", self.refused(*args))
         self.host.edit(REPO, 8, draft=True)
         self.host.edit(REPO, 7, state="closed")
-        self.assertIn(f"gh issue reopen 7 -R {REPO}", self.refused(*title))
+        self.assertIn(f"gh api -X PATCH repos/{REPO}/issues/7 -f state=open", self.refused(*title))
         self.host.edit(REPO, 8, merged=True)
         self.assertIn("merged", self.refused(*title))
         self.host.pull(REPO, 9, "mallory", draft=True, title="feat: a parser", body="Intro.")
@@ -1980,7 +1979,7 @@ class ReadyTest(WriteCase):
         self.host.issue(REPO, 7, "alice", **issue)
         self.pull(8, head="feat/a", draft=True)
         self.host.edit(REPO, 7, state="closed")
-        refused("closed", f"gh issue reopen 7 -R {REPO}")
+        refused("closed", f"gh api -X PATCH repos/{REPO}/issues/7 -f state=open")
         self.host.edit(REPO, 7, state="open", title="A parser")
         refused("retitled", take)
         self.host.edit(REPO, 7, **issue)
@@ -2207,15 +2206,6 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks failed: deploy failure;", run.stderr)
         self.assertTrue(self.draft())
-
-    def test_epc_pr_ready_removes_draft_from_the_title_of_a_ready_pr_where_the_host_refuses_drafts(
-        self,
-    ) -> None:
-        self.host.no_drafts.add(REPO)
-        self.pull(8, title="Draft: feat: x")
-        run = self.ready(f"{REPO}#8")
-        self.assertEqual(self.host.pulls[REPO][8]["title"], "feat: x")
-        self.assertIn("owner/repo#8 ready, its title without Draft:", run.stdout)
 
     def test_epc_pr_ready_and_epc_pr_draft_leave_the_descriptions_text_and_the_answered_items(
         self,
@@ -2689,13 +2679,6 @@ class DraftTest(WriteCase):
             [],
         )
 
-    def test_epc_pr_draft_prefixes_the_title_where_the_host_refuses_drafts(self) -> None:
-        self.host.no_drafts.add(REPO)
-        self.ready_pull()
-        run = self.draft_run()
-        self.assertEqual(self.host.pulls[REPO][8]["title"], "Draft: feat: x")
-        self.assertIn("Draft:", run.stdout)
-
     def test_epc_pr_draft_leaves_a_draft_pr_unchanged_and_exits_0(self) -> None:
         self.pull(8, draft=True)
         run = self.draft_run()
@@ -2712,12 +2695,14 @@ class DraftTest(WriteCase):
         self.assertIn("owner/repo#18: cannot set its status", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
-    def test_epc_pr_draft_goes_on_where_withdrawing_the_review_request_is_refused(self) -> None:
+    def test_epc_pr_draft_says_nothing_where_the_pr_also_asks_a_team_the_app_cannot_see(
+        self,
+    ) -> None:
         self.ready_pull()
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertIn("owner/repo#8: cannot remove the review request of alice", run.stdout)
+        self.assertEqual(run.stdout, "owner/repo#8 returned to draft\n")
 
     def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
         self.ready_pull()

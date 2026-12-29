@@ -95,7 +95,7 @@ def waited_details(body: str = "", number: int = 12, **changes: Any) -> provider
 
 ORIGIN = {"remotes": {"origin": f"https://github.com/{REPO}.git"}}
 WS = cast("layout.Workspace", SimpleNamespace(repos={"repo": ORIGIN}, root=None))
-CORE = SimpleNamespace(trusted=lambda repo, author: author != "eve")
+CORE = SimpleNamespace(trusted=lambda repo, author: author != "eve", host=None)
 
 
 class WaitsTest(unittest.TestCase):
@@ -392,7 +392,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.edit(REPO, 14, title="Another feature")
         self.refuses(
             f"repo#12.3 waits for repo#14.1 (the title of {REPO}#14 does not name a branch); run "
-            f"`gh issue edit 14 -R {REPO} --title '`<type>/<slug>`: <summary>'`"
+            f"`gh api -X PATCH repos/{REPO}/issues/14 -f title='`<type>/<slug>`: <summary>'`"
         )
 
     def test_epc_task_start_refuses_a_task_waiting_on_an_epic_whose_merged_feature_its_feature_branch_lacks(

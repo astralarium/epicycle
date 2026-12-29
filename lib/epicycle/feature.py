@@ -69,11 +69,13 @@ from .worktree import BUILT_KEY
 from .worktree import MERGE_TASK
 from .worktree import NO_PEERS
 from .worktree import PEERS_KEY
+from .worktree import Graft
 from .worktree import Plan
 from .worktree import Unread
 from .worktree import abort_fix
 from .worktree import add_all
 from .worktree import add_task
+from .worktree import adding
 from .worktree import base_of
 from .worktree import changed_paths
 from .worktree import check_branch
@@ -167,6 +169,14 @@ def check_feature_name(branch: str) -> None:
             f"{branch} is not a feature name; name it <type>/<slug>, with <type> one of "
             f"{', '.join(tracking.BRANCH_TYPES)}"
         )
+
+
+def deep_name(branch: str) -> str | None:
+    """The refusal of a branch of more than one `/`, for the caller to raise
+    where origin has no branch of that name."""
+    if branch.count("/") <= 1:
+        return None
+    return f"{branch} has more than one `/`; name it <type>/<slug>"
 
 
 def check_startable(branch: str, hosted: bool) -> None:
@@ -285,6 +295,8 @@ def feature_plan(
             },
         )
     check_feature_name(branch)
+    if refusal := deep_name(branch):
+        raise Failure(refusal)
     listed = listed_base(ws, repo, *found, fetch=True)
     start = git("rev-parse", listed[1], cwd=primary)
     return Plan(
@@ -1295,7 +1307,7 @@ def finishing(
     checkout = layout.path(ws, repo, feature, task)
     admin = live_record(checkout)
     work = (
-        f"a continue or abort of the merge into {feature}"
+        f"another command on the merge into {feature}"
         if task == MERGE_TASK
         else f"a finish or cancel of {task}"
     )
@@ -1327,11 +1339,42 @@ def finishing_merge(
     ws: layout.Workspace, feature: str, rerun: str, wait: bool = False
 ) -> Generator[None]:
     """finishing of the merge into feature, in each worktree of its folder:
-    the peers outlast the merge's own worktree while the folder is removed."""
+    the peers outlast the merge's own worktree while the folder is removed.
+    Refuses, also with wait, while another process adds one of them."""
+    for repo in ws.repos:
+        busy = adding(layout.path(ws, repo, feature, MERGE_TASK))
+        if busy is not None:
+            raise Failure(f"{busy}; once it ends, run `{rerun}` again")
     with contextlib.ExitStack() as held:
         for repo in ws.repos:
             held.enter_context(finishing(ws, repo, feature, MERGE_TASK, rerun, wait))
         yield
+
+
+def merge_running(ws: layout.Workspace, feature: str) -> bool:
+    """Whether a live process makes, finishes or drops the merge into feature.
+    Creates no file."""
+    for repo in ws.repos:
+        checkout = layout.path(ws, repo, feature, MERGE_TASK)
+        if adding(checkout) is not None:
+            return True
+        admin = live_record(checkout)
+        if admin is None:
+            continue
+        # A file system without locks has no merge that holds one.
+        with contextlib.suppress(FileNotFoundError, lock.Refusal), open(admin / FINISHING) as file:
+            if not lock.try_lock(file.fileno(), admin / FINISHING):
+                return True
+    return False
+
+
+def merge_started(ws: layout.Workspace, feature: str) -> bool:
+    """Whether the merge into feature got past the setup of its worktree:
+    its branch then records the base."""
+    branch = task_branch(feature, MERGE_TASK)
+    return any(
+        branch_config(layout.path(ws, repo), branch, BASE_KEY) for repo in merge_repos(ws, feature)
+    )
 
 
 def squash_task(
@@ -1857,7 +1900,8 @@ def merge(
     clean_only refuses, before anything changes, a base whose merges conflict with feature.
     Refuses a missing or unclean feature worktree before the task is cut.
     Where the feature worktree, or for resume the task worktree, names a check.task,
-    one check turn spans the steps from the read of the feature's head to its fast-forward."""
+    one check turn spans the steps from the read of the feature's head to its fast-forward,
+    and for a new merge to the removal of the task folder."""
     ws = load(cwd)
     if clean_only and (resume or abort):
         raise Failure("--clean-only takes a new merge, not --continue or --abort")
@@ -1881,11 +1925,6 @@ def merge(
         raise Failure(f"a merge changes one repo; name one of {', '.join(chosen)}")
     repo = chosen[0]
     primary = layout.path(ws, repo)
-    check_merging(ws, repo, feature)
-    if not has_ref(primary, f"refs/heads/{feature}"):
-        raise Failure(
-            f"{repo} has no branch {feature}; run `epc feature start {feature} --repo {repo}`"
-        )
     rerun = shlex.join(
         [
             "epc",
@@ -1898,13 +1937,20 @@ def merge(
             repo,
         ]
     )
+    with finishing_merge(ws, feature, rerun):
+        check_merging(ws, repo, feature)
+    if not has_ref(primary, f"refs/heads/{feature}"):
+        raise Failure(
+            f"{repo} has no branch {feature}; run `epc feature start {feature} --repo {repo}`"
+        )
     check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
-    author = writer_of(ws, repo, rerun)
+    # Refuses before the wait for the check turn.
+    writer_of(ws, repo, rerun)
     feature_at = layout.path(ws, repo, feature)
     command, start = None, primary
     if (feature_at / ".git").exists():
         command, start = commands_at(ws, repo, feature_at).check_task, feature_at
-    merged = merge_turn(
+    merge_turn(
         command,
         ws,
         repo,
@@ -1915,7 +1961,7 @@ def merge(
         base=base,
         clean_only=clean_only,
     )
-    return after_merge(ws, repo, feature, merged, author)
+    return 0
 
 
 def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
@@ -1995,12 +2041,10 @@ def merge_base_steps(
     base: str | None,
     clean_only: bool,
     rerun: str,
-) -> dict[str, Any] | None:
-    """The steps of a new merge, to the feature worktree's fast-forward;
-    returns as commit_merge does.
-    None too where the feature held base already and was pushed."""
+) -> None:
+    """The steps of a new merge, to the removal of its task folder;
+    where the feature holds base already, only its push."""
     primary = layout.path(ws, repo)
-    branch = task_branch(feature, MERGE_TASK)
     # Refuses rather than waits: a --continue may wait for the check turn these steps hold.
     with finishing_merge(ws, feature, rerun):
         if check_merging(ws, repo, feature):
@@ -2046,7 +2090,7 @@ def merge_base_steps(
         failed = push_merged(ws, repo, feature, name, author)
         if failed:
             raise Failure("; ".join(failed))
-        return None
+        return
     with replacing(primary, known) as env:
         # A squashed PR brought ref's commits: the merge tells git so and keeps feature's files.
         brought = not git("rev-list", "-1", ref, "--not", head, cwd=primary, env=env)
@@ -2059,9 +2103,29 @@ def merge_base_steps(
         )
     check_feature_worktree(ws, repo, feature)
     failed = add_task(ws, repo, feature, MERGE_TASK)
-    checkout = layout.path(ws, repo, feature, MERGE_TASK)
     if failed:
         raise Failure("; ".join(failed))
+    author.at_work = functools.partial(at_work, continue_command(feature))
+    # Taken before make_merge ends the worktree's unfinished state, and held until it is gone.
+    with finishing_merge(ws, feature, rerun):
+        merged = make_merge(ws, repo, feature, name, ref, None if brought else known, author)
+        after_merge(ws, repo, feature, merged, author)
+
+
+def make_merge(
+    ws: layout.Workspace,
+    repo: str,
+    feature: str,
+    name: str,
+    ref: str,
+    known: list[Graft] | None,
+    author: Writer,
+) -> dict[str, Any]:
+    """Merges ref, the commit of the base name, in the merge's new worktree;
+    returns as commit_merge does.
+    known: the grafts to merge with; None where feature has ref's changes already."""
+    primary, branch = layout.path(ws, repo), task_branch(feature, MERGE_TASK)
+    checkout = layout.path(ws, repo, feature, MERGE_TASK)
     git("config", f"branch.{branch}.{BASE_KEY}", name, cwd=primary)
     git("config", f"branch.{branch}.{BASE_COMMIT_KEY}", ref, cwd=primary)
     then = (
@@ -2069,11 +2133,11 @@ def merge_base_steps(
     )
     message = merge_message(name, feature)
     try:
-        with replacing(primary, [] if brought else known) as env:
+        with replacing(primary, known or []) as env:
             shown(
                 *CONFLICT_STYLE,
                 "merge",
-                *(["-s", "ours"] if brought else []),
+                *(["-s", "ours"] if known is None else []),
                 "-q",
                 "--no-ff",
                 "--no-commit",
@@ -2098,7 +2162,6 @@ def merge_base_steps(
         shown("commit", "-q", "--no-edit", cwd=checkout, echo=True, env=author.author_env())
     except Failure as error:
         raise Failure(f"{error}; the merge is not committed: fix the failure, {then}") from None
-    author.at_work = functools.partial(at_work, continue_command(feature))
     return commit_merge(ws, repo, feature, True, author)
 
 
@@ -2304,12 +2367,10 @@ def commit_merge(
 
 
 def after_merge(
-    ws: layout.Workspace, repo: str, feature: str, merged: dict[str, Any] | None, writer: Writer
+    ws: layout.Workspace, repo: str, feature: str, merged: dict[str, Any], writer: Writer
 ) -> int:
     """Pushes feature where its steps left that, and removes the merge's task folder.
-    merged: commit_merge's value; None for nothing left."""
-    if merged is None:
-        return 0
+    merged: commit_merge's value."""
     failed = push_merged(ws, repo, feature, merged["base"], writer) if merged["push"] else []
     try:
         remove_folders(ws, [feature], continue_command(feature), MERGE_TASK, echo=True)

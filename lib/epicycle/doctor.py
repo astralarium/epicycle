@@ -606,7 +606,7 @@ def switch(workspace: layout.Workspace, host: provider.GitHub) -> str:
 
     data = kit_config.read_object(workspace.root)
     user = None if kit_config.user_problems(data) else data.get(kit_config.USER.name)
-    return agent.switch_fix(host, user, at_terminal=True)
+    return agent.switch_fix(host, user, to_user=True)
 
 
 def ask_team(org: str, asked: list[provider.Limits], own: str) -> provider.Team | None:

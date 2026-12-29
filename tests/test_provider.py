@@ -18,6 +18,7 @@ from hoststub import HostStub
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import environment  # noqa: E402
+from epicycle import epic  # noqa: E402
 from epicycle import provider  # noqa: E402
 
 TOKEN = environment.Secret("token", "the test")
@@ -47,6 +48,33 @@ class SessionCase(unittest.TestCase):
     def session(self) -> provider.Session:
         """A Session that has read nothing."""
         return provider.Session(provider.GitHub(), TOKEN)
+
+
+class OriginTest(unittest.TestCase):
+    def test_an_origin_on_github_gives_its_repo(self) -> None:
+        cases = {
+            "https://github.com/owner/repo": "owner/repo",
+            "https://github.com/owner/repo.git": "owner/repo",
+            "https://github.com/owner/repo/": "owner/repo",
+            "https://user@github.com/owner/repo.git": "owner/repo",
+            "github.com/owner/repo": "owner/repo",
+            "https://github.com/o.w-n/re_po.js.git": "o.w-n/re_po.js",
+            "git@github.com:owner/repo.git": "owner/repo",
+            "org-1234567@github.com:owner/repo.git": "owner/repo",
+            "github.com:owner/repo.git": "owner/repo",
+            "me@github.com:owner/repo": "owner/repo",
+            "ssh://git@github.com/owner/repo": "owner/repo",
+            "ssh://git@github.com:22/owner/repo.git": "owner/repo",
+            "ssh://git@ssh.github.com:443/owner/repo.git": "owner/repo",
+            "ssh://git@github.com:owner/repo": None,
+            "https://github.com/owner/repo?tab=readme": None,
+            "https://github.com/owner/re po": None,
+            "https://github.com/owner/repo/tree": None,
+            "https://example.com/github.com/owner/repo": None,
+        }
+        for url, repo in cases.items():
+            with self.subTest(url):
+                self.assertEqual(provider.GitHub().repo(url), repo)
 
 
 class RefusalTest(SessionCase):
@@ -109,6 +137,33 @@ class RefusalTest(SessionCase):
             "open the issue on GitHub",
             said,
         )
+
+    def test_a_redirected_post_fails_and_no_get_follows_it(self) -> None:
+        path = f"/repos/{REPO}/issues/7/comments"
+        for status in (301, 302, 303):
+            with self.subTest(status):
+                self.host.refuse(path, status, {"Location": "/repos/owner/new/issues/7/comments"})
+                with self.assertRaises(provider.HostError) as caught:
+                    self.session.comment(REPO, 7, "A comment")
+                self.assertEqual(caught.exception.status, status)
+                self.assertIn("another name or owner", str(caught.exception))
+                self.assertEqual(self.host.server.requests, [])
+
+    def test_a_read_that_answers_another_number_is_refused_naming_the_new_place(self) -> None:
+        def entry(repo: str, number: int) -> dict[str, object]:
+            url = f"{self.host.url}/repos/{repo}"
+            return {"number": number, "state": "open", "repository_url": url}
+
+        self.host.server.answers[self.PATH] = entry("owner/new", 13)
+        for read in (self.session.details, self.session.item):
+            with self.subTest(read.__name__), self.assertRaises(provider.HostError) as caught:
+                read(REPO, 7)
+            self.assertIn("owner/new#13", str(caught.exception))
+            self.assertTrue(caught.exception.lasting)
+            self.assertIn(caught.exception.status, epic.GONE)
+        # A renamed repo keeps the number.
+        self.host.server.answers[self.PATH] = entry("owner/new", 7)
+        self.assertEqual(self.session.details(REPO, 7).number, 7)
 
     def test_a_read_whose_redirects_do_not_end_claims_no_move(self) -> None:
         self.host.deny(self.PATH, 302, "Found", headers={"Location": self.PATH})

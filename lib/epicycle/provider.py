@@ -49,8 +49,6 @@ WRITES = 3
 UNSETTLED: list[str] = []
 TIMEOUT = 30
 LOOKUPS = 8
-# The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
-DRAFT_PREFIX = "Draft: "
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
@@ -316,7 +314,7 @@ def origin(url: str) -> tuple[str, str | None, int | None]:
 @functools.cache
 def opener(follow: bool) -> OpenerDirector:
     """Opens requests as urlopen does; a redirect to another origin goes without the token.
-    Without follow, a redirect raises the HTTPError of its status."""
+    A redirect of a write, or any without follow, raises the HTTPError of its status."""
     import urllib.request
 
     class Redirects(urllib.request.HTTPRedirectHandler):
@@ -329,7 +327,8 @@ def opener(follow: bool) -> OpenerDirector:
             headers: HTTPMessage,
             newurl: str,
         ) -> Request | None:
-            if not follow:
+            # urllib sends a redirected POST on as a GET, whose answer would pass as the write's.
+            if not follow or req.get_method() != "GET":
                 return None
             found = super().redirect_request(req, fp, code, msg, headers, newurl)
             # A proxy changes req.host and leaves req.full_url.
@@ -340,8 +339,12 @@ def opener(follow: bool) -> OpenerDirector:
     return urllib.request.build_opener(Redirects)
 
 
+# The status of an item that is under another number or repo now.
+TRANSFERRED = 301
+
+
 # The host's statuses for a repo that has another name or owner now.
-MOVED = (301, 302, 307, 308)
+MOVED = (301, 302, 303, 307, 308)
 
 
 # The remotes to correct for a moved repo that a workspace lists.
@@ -430,7 +433,7 @@ class HostError(Exception):
     @property
     def lasting(self) -> bool:
         """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
-        return not self.limited and self.status in (200, 403, 404, 410)
+        return not self.limited and self.status in (200, TRANSFERRED, 403, 404, 410)
 
     @property
     def paced(self) -> bool:
@@ -518,22 +521,27 @@ def includes(held: Sequence[str], scope: str) -> bool:
 CLOUD_SESSIONS = "https://github.com/astralarium/epicycle#cloud-sessions"
 
 
-def login_fix(fix: str, account: str | None = None) -> str:
+def login_fix(fix: str, account: str | None = None, to_user: bool = False) -> str:
     """The fix of a missing identity, login or token: fix,
     but in a cloud session, where no login can be made, the setup of its account."""
     if not environment.REMOTE_SESSION.read():
         return fix
     named = f" {account}" if account else ""
+    follow = f"follow Cloud sessions in the README, {CLOUD_SESSIONS}"
     return (
         f"this cloud session is not connected as the agents' account{named}; "
-        f"ask the user to follow Cloud sessions in the README, {CLOUD_SESSIONS}"
+        f"{style.ask(follow, to_user)}"
     )
 
 
 class GitHub:
     name = "GitHub"
-    # An origin URL on github.com, https, ssh or scp-like, any user; the group is owner/repo.
-    URL = re.compile(r"^(?:https://|ssh://)?(?:[^/@]+@)?github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+    # An origin URL on github.com, to match in full; the group is owner/repo.
+    URL = re.compile(
+        r"(?:(?:https://)?(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:"
+        r"|ssh://(?:[^/@]+@)?(?:github\.com(?::22)?|ssh\.github\.com:443)/)"
+        rf"({layout.OWNER_REPO})(?<!\.git)(?:\.git)?/?"
+    )
     # API statuses meaning the token or the repo is wrong; a rate-limited 403 is none of them.
     FATAL = (401, 403, 404, 410, 422)
 
@@ -552,7 +560,7 @@ class GitHub:
     }
 
     def repo(self, url: str) -> str | None:
-        match = self.URL.match(url)
+        match = self.URL.fullmatch(url)
         return match.group(1) if match else None
 
     def item_page(self, url: str) -> tuple[str, int] | None:
@@ -867,10 +875,6 @@ class GitHub:
         secrets = "1 Actions secret" if count == 1 else f"{count} Actions secrets"
         return f"a workflow on a branch besides {branch} can read {secrets} of {repo}"
 
-    def refuses_drafts(self, detail: str) -> bool:
-        detail = detail.lower()
-        return "draft" in detail and "not supported" in detail
-
     def parts_urls(
         self, repo: str, number: int, pr: bool, since: str | None = None
     ) -> dict[str, str]:
@@ -1057,7 +1061,7 @@ class GitHub:
         return f"{self.api(repo)}/forks"
 
     def fork_url(self, url: str, repo: str) -> str:
-        match = self.URL.match(url)
+        match = self.URL.fullmatch(url)
         assert match is not None
         return url[: match.start(1)] + repo + url[match.end(1) :]
 
@@ -1277,7 +1281,7 @@ class GitHub:
             return data["state"]
         if pull.get("merged_at"):
             return "merged"
-        if data["state"] == "open" and (data.get("draft") or drafted(data)):
+        if data["state"] == "open" and data.get("draft"):
             return "draft"
         return data["state"]
 
@@ -1329,7 +1333,7 @@ class GitHub:
 
     def pull_details(self, repo: str, pull: dict[str, Any]) -> Details:
         state = "merged" if pull.get("merged_at") else pull.get("state", "open")
-        if state == "open" and (pull.get("draft") or drafted(pull)):
+        if state == "open" and pull.get("draft"):
             state = "draft"
         head = pull.get("head") or {}
         return Details(
@@ -1478,10 +1482,6 @@ def cli_env() -> dict[str, str]:
         if not os.path.normpath(folder).endswith(os.sep + SHIMS)
     )
     return env
-
-
-def drafted(data: dict[str, Any]) -> bool:
-    return (data.get("title") or "").startswith(DRAFT_PREFIX)
 
 
 def merge_commit(pull: dict[str, Any] | None) -> str:
@@ -1752,8 +1752,18 @@ class Session:
             out += data if key is None else data.get(key) or []
         return out
 
+    def entry(self, repo: str, number: int) -> dict[str, Any]:
+        """The host's issues entry of the number.
+        Raises a HostError of status TRANSFERRED for a transferred issue,
+        which the host answers with the issue in its new repo, under that repo's number."""
+        data = self.get(self.host.item_url(repo, number))[0]
+        if data["number"] != number:
+            to = f"{self.host.entry_repo(data)}#{data['number']}"
+            raise HostError(f"{repo}#{number} was transferred to {to}", TRANSFERRED)
+        return data
+
     def details(self, repo: str, number: int) -> Details:
-        issue = self.get(self.host.item_url(repo, number))[0]
+        issue = self.entry(repo, number)
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
 
@@ -1761,7 +1771,7 @@ class Session:
         """From one request, which leaves out a PR's base and head;
         None where the host holds none."""
         try:
-            return self.host.details(repo, self.get(self.host.item_url(repo, number))[0], None)
+            return self.host.details(repo, self.entry(repo, number), None)
         except HostError as error:
             if error.status not in (404, 410):
                 raise
@@ -1819,12 +1829,12 @@ class Session:
         self, item: Details, history: list[Edit] | None, since: str | None = None
     ) -> list[TextEdit]:
         """Each edit of item's title and description, oldest first, those from since on where given.
-        The text item opened with is no edit, nor is a rename that moves DRAFT_PREFIX alone.
+        The text item opened with is no edit.
         history: the edits that body_history gives; None adds none of the description."""
         titles = [
             TextEdit("title", event.actor, event.time)
             for event in self.events(item.repo, item.number)
-            if len({title.removeprefix(DRAFT_PREFIX) for title in event.rename}) > 1
+            if event.rename
         ]
         opening = item.created, item.author
         bodies = [
@@ -2157,31 +2167,9 @@ class Session:
         return edits[below].body
 
     def create_pull(self, repo: str, head: str, base: str, title: str, body: str) -> Details:
-        """A host refusing drafts gets a ready PR, its title opening with DRAFT_PREFIX."""
         data = {"head": head, "base": base, "title": title, "body": body, "draft": True}
-        try:
-            answer = self.get(self.host.pulls_url(repo), "POST", data)[0]
-        except HostError as error:
-            if not (error.status == 422 and self.host.refuses_drafts(error.detail)):
-                raise
-            answer = self.get(
-                self.host.pulls_url(repo),
-                "POST",
-                dict(data, draft=False, title=DRAFT_PREFIX + title),
-            )[0]
+        answer = self.get(self.host.pulls_url(repo), "POST", data)[0]
         return self.host.pull_details(repo, answer)
-
-    def to_draft(self, details: Details) -> bool:
-        """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
-        Whether the title took the prefix."""
-        try:
-            self.mark(details.repo, details.number, details.node, False)
-        except HostError as error:
-            if not self.host.refuses_drafts(error.detail):
-                raise
-            self.set_title(details.repo, details.number, DRAFT_PREFIX + details.title)
-            return True
-        return False
 
     def mark(self, repo: str, number: int, node: str, ready: bool) -> None:
         """Marks the PR, node its GraphQL ID, ready where ready, else a draft.
@@ -2213,19 +2201,14 @@ class Session:
         with item_lock(f"{repo}#{number}"):
             self.edit_held(repo, number, lambda text: text, claim=False, footer=True)
 
-    def ready(self, repo: str, number: int, sha: str | None) -> bool:
-        """Marks the PR ready, refusing a head other than sha.
-        Returns whether the title lost the prefix."""
+    def ready(self, repo: str, number: int, sha: str | None) -> None:
+        """Marks the PR ready, refusing a head other than sha."""
         data = self.get(self.host.pull_url(repo, number))[0]
         head = data["head"]["sha"]
         if head != sha:
             raise HostError(f"the head of {repo}#{number} moved to {head[:12]}")
         if data.get("draft"):
             self.mark(repo, number, data.get("node_id") or "", True)
-        if drafted(data):
-            self.set_title(repo, number, data["title"][len(DRAFT_PREFIX) :])
-            return True
-        return False
 
     def set_title(self, repo: str, number: int, title: str) -> None:
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
@@ -2275,17 +2258,11 @@ class Session:
         body: str,
         kind: str | None = None,
     ) -> Details:
-        """A type the host refuses gives way to none."""
-        offered = kind is not None and kind in self.issue_types(repo)
-        url = self.host.new_issue_url(repo)
-        try:
-            data = self.get(
-                url, "POST", self.host.issue_data(title, body, kind if offered else None)
-            )[0]
-        except HostError as error:
-            if not (offered and error.status == 422):
-                raise
-            data = self.get(url, "POST", self.host.issue_data(title, body, None))[0]
+        """A type the repo does not offer gives way to none."""
+        offered = kind if kind is not None and kind in self.issue_types(repo) else None
+        data = self.get(
+            self.host.new_issue_url(repo), "POST", self.host.issue_data(title, body, offered)
+        )[0]
         return self.host.details(repo, data, None)
 
     def comment(self, repo: str, number: int, text: str) -> None:

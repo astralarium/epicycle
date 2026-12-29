@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import math
 import shlex
 import sys
@@ -32,6 +33,8 @@ from . import worktree
 from .feature import BaseUnread
 from .feature import change
 from .feature import merge_base_of
+from .feature import merge_running
+from .feature import merge_started
 from .git import Failure
 from .git import git
 from .git import has_commit
@@ -70,7 +73,8 @@ class Step:
     reason            why it is due
     args              the arguments of its epc command, none where no one command is its fix
     for_orchestrator  whether the orchestrator takes it
-    none_in_progress  for a task that can start: whether no task is in progress
+    first_while_idle  for a task that can start, whether the autopilot takes it:
+                      the first one named, while no task is in progress
     """
 
     def __init__(
@@ -80,10 +84,10 @@ class Step:
         reason: str,
         args: list[str],
         for_orchestrator: bool = False,
-        none_in_progress: bool = False,
+        first_while_idle: bool = False,
     ) -> None:
         self.kind, self.item, self.reason, self.args = kind, item, reason, args
-        self.for_orchestrator, self.none_in_progress = for_orchestrator, none_in_progress
+        self.for_orchestrator, self.first_while_idle = for_orchestrator, first_while_idle
 
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
@@ -112,6 +116,7 @@ class Feature:
     issue      its open feature issue; None for none
     doubled    the refusal where two open issues name the branch, else None
     owned      whether this workspace holds the feature (see Reading.load)
+    moved      that the issue holding the feature's work was transferred; else empty
     tasks      the task worktrees of the feature
     upstream   whether the repo has an upstream, to which the feature goes without a PR
     """
@@ -141,6 +146,7 @@ class Feature:
         self.issue: provider.Details | None = None
         self.doubled: tracking.Doubled | None = None
         self.owned = False
+        self.moved = ""
 
     @property
     def opened_pull(self) -> provider.Details:
@@ -276,7 +282,8 @@ class Reading:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         Where agents have an identity, a feature issue's Owner line names its orchestrator,
         and an open PR without an open issue is this workspace's where owned_body passes it;
-        without, an open PR of the branch or a feature issue holds it."""
+        without, an open PR of the branch or a feature issue holds it.
+        A feature whose issue was transferred has no owner."""
         session = feature.session
         pulls = sorted(
             (pull for pull in self.pulls(session, feature.own) if pull.head == feature.branch),
@@ -290,6 +297,15 @@ class Reading:
                 )
             except tracking.Doubled as error:
                 feature.doubled = error
+            if feature.issue is None and not feature.doubled:
+                issues = self.issues(session, feature.own)
+                try:
+                    tracking.work_issues(issues, feature.own, feature.branch, feature.pull)
+                except provider.HostError as error:
+                    if error.status != provider.TRANSFERRED:
+                        raise
+                    feature.moved = str(error)
+                    return
             if not session.identified():
                 feature.owned = any((feature.pull, feature.issue, feature.doubled))
             elif feature.doubled:
@@ -415,7 +431,7 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
         if asks_review
         else "",
         f"raise an item on or close {left}" if left else "",
-        f"once no sub-issue is open{checked}, run `gh issue close {issue.number} -R {issue.repo}`",
+        f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
     ]
     return "; ".join(filter(None, parts))
 
@@ -720,7 +736,7 @@ def untitled(reading: Reading, feature: Feature) -> Step | None:
     """The orchestrator's step for a feature with tasks under way and no PR,
     whose open issue is no longer titled for its branch."""
     under = any(place.task != worktree.MERGE_TASK for place in feature.tasks)
-    if feature.issue or feature.pull or feature.doubled or not under:
+    if feature.issue or feature.pull or feature.doubled or feature.moved or not under:
         return None
     session = feature.session
     with unread(session.host, reading.command):
@@ -782,12 +798,18 @@ def merges(
     or the step saying why it is finished.
     due: as for takes_clean."""
     if feature.merging():
+        if merge_running(ws, feature.branch):
+            return []
+        # The folders were listed earlier: the merge may have ended since.
+        if not (layout.task_home(ws, feature.branch) / worktree.MERGE_TASK).is_dir():
+            return []
+        started = merge_started(ws, feature.branch)
         return [
             Step(
                 CONTINUE,
                 feature.branch,
-                "a merge is under way",
-                ["feature", "merge", "--continue", feature.branch],
+                "a merge is under way" if started else "a merge stopped during its setup",
+                ["feature", "merge", "--continue" if started else "--abort", feature.branch],
                 True,
             )
         ]
@@ -835,7 +857,7 @@ def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") ->
     Asks the host only for a kept feature without an open PR.
     kept: sync.Work's. command: the rerun an unread host's message names."""
     session, issue, out = feature.session, feature.issue, {}
-    if feature.pull is not None or feature.branch not in kept:
+    if feature.pull is not None or feature.moved or feature.branch not in kept:
         return out
     with unread(session.host, command):
         issues = tracking.Issues(session, [feature.own])
@@ -867,51 +889,121 @@ def busy(feature: Feature) -> bool:
 
 def startable(
     ws: layout.Workspace, reading: Reading, epics: list[Epic]
-) -> tuple[layout.Task | None, list[Step]]:
-    """(the first task that can start, a step for each task whose wait never ends as planned),
-    by the order of the epics' sub-issues, then of the tasks in the issue.
-    Such a task is Planned, and its feature is no other orchestrator's,
+) -> tuple[list[tuple[layout.Task, str]], list[Step]]:
+    """((task, its stream) of the first task that can start of each stream,
+    a step for each task whose wait never ends as planned).
+    The streams are each epic, in order, then the open features outside all of them.
+    A task that can start, or never will, is Planned, and its feature is no other orchestrator's,
     has no ready PR and has no unchecked item on its issue.
     An unread wait raises Unread."""
-    first, stuck = None, []
+    first, stuck = [], []
     # (repo, issue number) -> what read_wait reads of it, from what is read already
     read = {}
-    listed = [
-        issue
-        for key, issues in reading.cache.items()
-        if key[0] == "issues"
-        for found in issues.listed.values()
-        for issue in found
-    ]
     for held in epics:
-        for issue in (held.issue, *held.subs, *listed):
+        for issue in (held.issue, *held.subs):
             repo = worktree.origin_repo(ws, issue.repo)
             if repo is not None:
                 read[repo, issue.number] = held.session, issue
-    for held in epics:
-        for sub in held.subs:
-            repo = worktree.origin_repo(ws, sub.repo)
-            feature = epic.feature_head(held.session, sub)
-            if sub.state != "open" or repo is None or feature is None:
-                continue
-            pulls = held.pulls[sub.key]
+    for key, issues in reading.cache.items():
+        if key[0] == "issues":
+            for issue in itertools.chain.from_iterable(issues.listed.values()):
+                repo = worktree.origin_repo(ws, issue.repo)
+                if repo is not None:
+                    read[repo, issue.number] = issues.session, issue
+    # Each stream: (session, feature issue, the words that name the stream)
+    streams = [
+        [
+            (
+                held.session,
+                sub,
+                f"epic {tracking.short(held.issue.repo, held.issue.number, sub.repo)}",
+            )
+            for sub in held.subs
+        ]
+        for held in epics
+    ]
+    placed = {sub.key for held in epics for sub in held.subs}
+    outside = []
+    for host in provider.PROVIDERS:
+        for own in dict.fromkeys(epic.workspace_repos(ws.root, host)):
+            session = reading.session(host)
+            for issue in sorted(reading.open_features(session, own), key=lambda i: i.number):
+                if issue.key not in placed:
+                    outside.append((session, issue, "no epic"))
+    for stream in [*streams, outside]:
+        named = False
+        for session, issue, words in stream:
+            repo = worktree.origin_repo(ws, issue.repo)
             if (
-                any(pull.state == READY for pull in pulls)
-                or body.pending(sub.body)
-                or tracking.other_owner(held.session, sub.body) is not None
+                issue.state != "open"
+                or repo is None
+                or epic.feature_head(session, issue) is None
+                or body.pending(issue.body)
+                or tracking.other_owner(session, issue.body) is not None
             ):
                 continue
-            for task, (_, line) in tracking.task_lines(body.lines_of(sub.body)[0], repo).items():
-                if task.number != sub.number or line.rank != fields.PLANNED or line.blocked:
-                    continue
+            planned = [
+                task
+                for task, (_, line) in tracking.task_lines(
+                    body.lines_of(issue.body)[0], repo
+                ).items()
+                if task.number == issue.number and line.rank == fields.PLANNED and not line.blocked
+            ]
+            if not planned or any(
+                pull.state == READY
+                for pull in epic.claims(session, issue, reading.pulls(session, issue.repo))
+            ):
+                continue
+            for task in planned:
                 try:
-                    if not tasks.judge_waits(ws, task, sub, read)[1]:
-                        first = first or task
+                    if not tasks.judge_waits(ws, task, issue, read)[1] and not named:
+                        first.append((task, words))
+                        named = True
                 except tasks.WaitError as error:
                     if error.unread:
                         raise Unread(f"{error.why}; run `epc next` again", error.error) from None
                     stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
     return first, stuck
+
+
+def unplanned(reading: Reading) -> str | None:
+    """The line on the open issues of the workspace's repos that nobody planned;
+    None where there is none.
+    Such an issue is no feature and has no sub-issue.
+    One by a core author also has no unchecked item and waits for no merge."""
+    found = []
+    for host in provider.PROVIDERS:
+        for own in dict.fromkeys(epic.workspace_repos(reading.ws.root, host)):
+            session = reading.session(host)
+            opened = reading.opened(session, own)
+            with unread(host, reading.command):
+                features = {issue.key for issue in reading.open_features(session, own)}
+                found += [
+                    issue
+                    for issue in opened
+                    if issue.key not in features
+                    and not issue.subs
+                    and not (held_back(issue.body) and session.trusted(issue.repo, issue.author))
+                ]
+    if not found:
+        return None
+    found.sort(key=lambda issue: (issue.created, issue.number))
+    named = []
+    for issue in found[-10:]:
+        repo = worktree.origin_repo(reading.ws, issue.repo) if len(reading.ws.repos) > 1 else ""
+        named.append(f"{repo}#{issue.number}")
+    older = f" and {len(found) - 10} older" if len(found) > 10 else ""
+    are = "is" if len(found) == 1 else "are"
+    return f"{items.plural(len(found), 'open issue')} {are} not planned: {', '.join(named)}{older}"
+
+
+def held_back(text: str) -> bool:
+    """Whether the text of an issue says what it waits for:
+    an unchecked item, or a line on a merge."""
+    lines = body.lines_of(text)[0]
+    return bool(body.pending(text)) or any(
+        fields.AFTER_MERGE.match(lines[index]) for index in body.unfenced(lines)
+    )
 
 
 def due(
@@ -1072,11 +1164,14 @@ def plan(
             steps += found
     if any(step.kind == DRAFT for step in steps):
         steps = [step for step in steps if step.kind != CLEAN]
-    task, stuck = startable(ws, reading, epics)
+    first, stuck = startable(ws, reading, epics)
     steps += stuck
-    if task is not None:
-        none_in_progress = not any(map(busy, features))
-        steps.append(Step(START, str(task), "can start", [], True, none_in_progress))
+    idle = not any(map(busy, features))
+    steps += [
+        Step(START, str(task), f"can start ({stream})", [], True, idle and not at)
+        for at, (task, stream) in enumerate(first)
+    ]
+    steps += [Step(NOTE, found.branch, found.moved, [], True) for found in features if found.moved]
     return sorted(steps, key=lambda step: step.kind)
 
 
@@ -1150,7 +1245,8 @@ def task_fix(
 
 
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
-    """What stands of feature, whose issue is issue: facts alone, and no text of the host.
+    """What stands of feature, whose issue is issue: facts, and of the host's text
+    only the names of the failed checks of the draft PR of a finished feature.
     None for a ready PR, or a feature the user can send, without an open task.
     Else reads the issue's comments, once."""
     tasks = tracking.task_lines(body.lines_of(issue.body)[0], feature.repo)
@@ -1188,12 +1284,22 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         states.append(task_fix(feature, tasks, recorded) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
-        states.append(f"{'ready' if ready else 'draft'} PR #{feature.pull.number}")
+        failed = "" if ready or opened else failed_checks(feature, feature.pull)
+        states.append(f"{'ready' if ready else 'draft'} PR #{feature.pull.number}{failed}")
     elif feature.upstream:
         states.append("ready to send" if feature.ready() else sent_words(feature, issue))
     else:
         states.append("no PR")
     return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"
+
+
+def failed_checks(feature: Feature, pull: provider.Details) -> str:
+    """What a feature_line adds for the failed checks of pull; empty where none failed."""
+    checks = review.draft_checks(feature.session, pull, feature.ws.root)
+    if checks is None or checks.verdict != "failed":
+        return ""
+    failed = [run for run in checks.runs if run.result in provider.FAILED]
+    return f", checks failed: {provider.listed(failed)}"
 
 
 def in_progress(reading: Reading) -> list[str]:
@@ -1222,6 +1328,9 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     lines = in_progress(reading)
     if lines:
         print(IN_PROGRESS, *lines, sep="\n", file=out)
+    issues = unplanned(reading)
+    if issues:
+        print(issues, file=out)
     if not autopilot.running(root):
         print(NO_AUTOPILOT, file=out)
     return 0

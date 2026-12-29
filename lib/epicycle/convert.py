@@ -949,6 +949,46 @@ def submodule_refusals(moves: list[Move], rerun: str) -> list[Refusal]:
     ]
 
 
+def borrower_refusals(moves: list[Move], checkouts: Iterable[Path], rerun: str) -> list[Refusal]:
+    """The Refusal of each of the sources of moves and of checkouts, and of each submodule
+    git dir of those of checkouts that moves leaves out,
+    whose alternates file would name another folder after moves:
+    an absolute path to a store that moves, a relative one that no longer reaches its store,
+    or a quoted one, which goes unread.
+    The submodules of the sources of moves are Submodule's."""
+    sources = [move.source for move in moves]
+    held = [(source, source / ".git") for source in sources]
+    for checkout in dict.fromkeys(checkouts):
+        if checkout not in sources:
+            held.append((checkout, checkout / ".git"))
+            held += [(git_dir, git_dir) for git_dir in submodule_git_dirs(checkout)]
+    out = []
+    for repo, git_dir in held:
+        objects = (git_dir / "objects").resolve()
+        alternates = objects / "info" / "alternates"
+        if not alternates.is_file():
+            continue
+        for line in os.fsdecode(alternates.read_bytes()).split("\n"):
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith('"'):
+                reason = f"{alternates} has a quoted path"
+            else:
+                store = (objects / line).resolve()
+                after = (moved_path(objects, moves) / line).resolve()
+                if not store.is_dir() or after == moved_path(store, moves):
+                    continue
+                reason = f"{repo} borrows objects from {store}, which the move would break"
+            # Without --work-tree, git fails in the git dir of a submodule whose checkout is gone.
+            fix = (
+                f"git -C {shlex.quote(str(repo))} --work-tree=. repack -a -d "
+                f"&& rm {shlex.quote(str(alternates))}"
+            )
+            out.append(Refusal(reason, f"run `{fix}`, then run `{rerun}` again"))
+            break
+    return out
+
+
 def moved_path(path: Path, moves: Iterable[Move]) -> Path:
     """Where path sits after moves, made in order."""
     for move in moves:
@@ -1127,11 +1167,11 @@ class Plan:
         self.relay, self.rerun = relay, rerun
         held = workspace.repos if workspace else {}
         self.new = [move for move in moves if move.name not in held]
+        primaries = [layout.path(workspace, repo) for repo in held] if workspace else []
         shared, twins = shared_refusals(self.new)
         self.refusals += shared + twins
         self.refusals += move_refusals(self.new, rerun)
         if workspace:
-            primaries = [layout.path(workspace, repo) for repo in held]
             self.refusals += filter(None, (minimum_refusal(found, rerun) for found in primaries))
         self.refusals += [
             reason for move in self.new for reason in placement_refusals(move, self.new, rerun)
@@ -1167,6 +1207,7 @@ class Plan:
         self.linked = self.list_worktrees(root) if root is not None else {}
         self.worktrees = self.lines_on_worktrees(root) if root is not None else []
         self.refusals += submodule_refusals(self.moves, rerun)
+        self.refusals += borrower_refusals(self.moves, primaries, rerun)
         self.updates = self.hand_updates()
         self.refusals = list({str(refusal): refusal for refusal in self.refusals}.values())
 

@@ -24,6 +24,7 @@ from epicycle import provider
 from epicycle import tasks
 from epicycle import tracking
 from epicycle import worktree
+from epicycle.feature import deep_name
 from epicycle.feature import finishing_merge
 from epicycle.git import task_branch
 from epicycle.membership import key
@@ -453,7 +454,7 @@ def open_epic(session: provider.Session, place: tuple[str, int]) -> provider.Det
     if found.state != "open":
         raise items.Failure(
             f"{found.reference} is closed; a feature joins an open epic: "
-            f"run `{tracking.reopen_command(found)}`"
+            f"run `{tracking.state_command(found, 'open')}`"
         )
     return found
 
@@ -695,7 +696,7 @@ def open_features(
         opening_features(ws, based, titled, bases)
     except provider.HostError as error:
         # Of what a start names, the epic alone may be missing.
-        missing = titled.epic is not None and error.status in epic.GONE
+        missing = titled.epic is not None and error.status in (404, 410)
         raise items.Failure(
             f"cannot open the feature issue of {based.branch}: {error}; run `{based.rerun}` again"
             + (", with an epic that exists" if missing else "")
@@ -786,6 +787,10 @@ def main(
     try:
         plans = with_siblings(placed_in([read_file(path) for path in files], cwd))
         session = provider.session_of(host, cwd)
+        for plan in plans:
+            refusal = deep_name(plan.branch)
+            if refusal and session.branch_head(plan.repo, plan.branch) is None:
+                raise items.Failure(f"{plan.path}: {refusal}")
         with lock.alone("repo", *(plan.repo for plan in plans)):
             post(session, place, plans, ahead, command, out)
     except provider.HostError as error:
@@ -867,7 +872,7 @@ def check_open_pull(session: provider.Session, issue: provider.Details, branch: 
             )
         raise items.Failure(
             f"{pull.reference}, the PR of {branch}, is open; run "
-            f"`gh pr close {pull.number} -R {pull.repo}` first"
+            f"`{tracking.state_command(pull, 'closed')}` first"
         )
 
 
@@ -1194,7 +1199,7 @@ def move(
         if issue.state != "open":
             raise items.Failure(
                 f"{issue.reference} is closed; a move takes an open feature issue: run "
-                f"`{tracking.reopen_command(issue)}`"
+                f"`{tracking.state_command(issue, 'open')}`"
             )
         dependents = dependents_of(tracking.Issues(session, [issue.repo]), issue, branch)
         found = moving(session, issue, target, ahead, dependents, names)
@@ -1265,7 +1270,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         pulls = tracking.feature_pulls(session, issue, needed=True) if twin is None else []
         merged = next((pull for pull in pulls if pull.state == "merged"), None)
         if merged is not None:
-            fix = f"`gh issue close {issue.number} -R {issue.repo}`"
+            fix = f"`{tracking.state_command(issue, 'closed')}`"
             if body.pending(body.drop_need(issue.body, items.SEND)):
                 fix = (
                     f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
