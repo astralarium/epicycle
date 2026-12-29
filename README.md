@@ -99,7 +99,7 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-`epc doctor --tips` prints the command for the recommended GitHub settings of your repos.
+`epc doctor --recommended` prints what it recommends for your repos, such as GitHub settings.
 To take a new release, run `pipx install --force epicycle`,
 then `epc sync` in each workspace.
 The [releases page](https://github.com/astralarium/epicycle/releases)

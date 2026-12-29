@@ -95,8 +95,9 @@ the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
 In an organization it first asks which team approves the agents' PRs, one there or a new one,
 and gives it the role Write.
 --account also checks whether a machine account could merge.
---tips prints only the recommended GitHub settings each repo lacks, the command that sets them,
-and a check.feature that GitHub's checks probably repeat."""
+--recommended prints only the recommendations: the GitHub settings each repo lacks,
+the command that sets them, and a check.feature that GitHub's checks probably repeat.
+Without it, doctor says how many there are."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.
@@ -640,8 +641,8 @@ def passage_options(command: Command, required: bool) -> None:
 
 def run_doctor(args: argparse.Namespace) -> int:
     doctor = epicycle.doctor
-    if args.tips:
-        return doctor.tips(Path.cwd())
+    if args.recommended:
+        return doctor.recommended(Path.cwd())
     if args.account:
         doctor.check_account(args.account)
     if args.fix:
@@ -748,9 +749,9 @@ def parser() -> Root:
         help="run the local fixes, set the limits on GitHub, then report",
     )
     mode.argument(
-        "--tips",
+        "--recommended",
         action="store_true",
-        help="print the command for the recommended settings on GitHub",
+        help="print the recommendations for the repos",
     )
     command.argument(
         "--account",
