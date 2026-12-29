@@ -18,17 +18,16 @@ Run from the checkout root; `./check -h` prints what each does.
   a change to what every test uses runs the whole suite.
   It leaves out tests of the change that are in other modules:
   run those as Quick runs, by class or test.
-- `./check`, `check.feature`: the whole suite, runs at each feature's end;
-  run it alone through `epc check --feature`, in the background.
-- `./check --full`: CI runs it on each PR;
-  run it as `PATH="<build venv>/bin:$PATH" epc lock -- ./check --full`, in the background
-  (the build venv: `DEVELOPMENT.md`, Tests).
+- `./check`: the whole suite.
+  No step of the workflow runs it on this machine.
+- `./check --full`: the whole suite and the package tests.
+  GitHub runs it on each PR; do not run it yourself.
 
 A missing lint tool, or one at another version, is the user's to install.
 
 ## Base check
 
-`./check` passes on the base before work starts.
+GitHub's checks of `main` have passed; `epc next` names a failed one.
 
 ## Quick runs
 
@@ -42,7 +41,10 @@ Run a whole module only where the step adds it or changes what all its tests use
 | Change | Check |
 | -- | -- |
 | any change | `epc check` |
-| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/release.py`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/release.py` | `epc check`, and the package tests |
+
+The package tests need the build venv (`DEVELOPMENT.md`, Tests):
+`PATH="<build venv>/bin:$PATH" KIT_PACKAGE_TESTS=1 tests/run-tests test_bootstrap`.
 
 ## User checks
 

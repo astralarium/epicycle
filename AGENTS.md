@@ -11,7 +11,7 @@ A repo states the oldest release that works in it, as `minimum_version` of its `
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check --changed` on every commit; `./check --task` at each finish;
-  `./check` before a PR is marked ready; CI runs `./check --full`.
+  GitHub's checks on the PR before it is marked ready.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
 ## Writing
@@ -152,5 +152,5 @@ A test that needs a repository builds a throwaway one.
   Text that `epc sync` writes, such as the rules, takes no `!`.
 - No attribution lines in commits or PRs.
 
-Pre-authorized, no confirmation needed: running `./check`, `epc check`,
-`epc check --feature` and `bin/epc doctor`; deleting the temporary directories the tests leave.
+Pre-authorized, no confirmation needed: running `./check`, `epc check`
+and `bin/epc doctor`; deleting the temporary directories the tests leave.
