@@ -24,9 +24,6 @@ COMMAND = re.compile(r"`([^`\n]+)`")
 NEXT: list[str] = []
 
 
-MISSING, UNREAD = "missing", "unread"
-
-
 @dataclass(frozen=True)
 class Finding:
     """What a line of `epc doctor` says."""
@@ -35,8 +32,7 @@ class Finding:
     text: str
     repo: Optional[str] = None  # the name in the workspace of the repo it is about
     command: Optional[str] = None  # the command that fixes it
-    limit: Optional[str] = None  # MISSING or UNREAD, for a line about a limit on the agents' login
-    subject: Optional[str] = None  # which limit it is, in the same words whatever text says
+    limit: bool = False  # whether it is about a limit on the agents' login
     admin: bool = True  # false where it takes an admin of the repo, and the user is not one
 
 
