@@ -35,6 +35,7 @@ from epicycle import style
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from collections.abc import Iterable
     from collections.abc import Mapping
     from email.message import Message
@@ -350,14 +351,21 @@ def holds_login(host: provider.GitHub, user: str | None) -> bool:
         return True
 
 
+def switch_command(host: provider.GitHub, user: str | None) -> str:
+    """The command that makes user's login gh's active one."""
+    if user is None or holds_login(host, user):
+        return f"gh auth switch --user {user or '<login>'}"
+    return "gh auth login"
+
+
 def switch_fix(host: provider.GitHub, user: str | None) -> str:
     """The fix where host.token() gives the token of the agents' account, not the user's."""
     variable = host.token_variable()
     if variable:
         return f"unset {variable}"
-    if user is None or holds_login(host, user):
-        return f"ask the user to run `gh auth switch --user {user or '<login>'}` in a terminal"
-    return f"ask the user to run `gh auth login` as {user} in a terminal"
+    command = switch_command(host, user)
+    named = f" as {user}" if command == "gh auth login" else ""
+    return f"ask the user to run `{command}`{named} in a terminal"
 
 
 def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
@@ -565,9 +573,10 @@ def covering(
         if error.status == 404:
             return None, None
         raise
-    if not isinstance(found, dict):
-        raise provider.HostError(f"{url}: malformed answer", 200)
-    own = provider.login(found.get("account")).lower() == owner_of(repo)
+    try:
+        own = found["account"]["login"].lower() == owner_of(repo)
+    except MALFORMED:
+        raise provider.HostError(f"{url}: malformed answer", 200) from None
     return found if own else None, None
 
 
@@ -608,6 +617,51 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
         ) from None
     except MALFORMED:
         raise Failure(f"cannot get a token for {repo}: malformed answer") from None
+
+
+@contextlib.contextmanager
+def as_host_error() -> Generator[None]:
+    """Raises a Failure inside as a provider.HostError."""
+    try:
+        yield
+    except Failure as error:
+        raise host_error(error) from None
+
+
+@dataclass(frozen=True)
+class Presence:
+    """The agents' login in one repo that the workspace holding cwd lists.
+    Each method raises provider.HostError where the login or the host fails."""
+
+    who: App | Account
+    repo: str
+    cwd: Path
+
+    @property
+    def app(self) -> App | None:
+        return self.who if isinstance(self.who, App) else None
+
+    def installation(self, name: str) -> dict[str, Any] | None:
+        """The app's installation in the repo, by the name the host gives it; None without one."""
+        assert self.app is not None
+        with as_host_error():
+            found, moved = covering(app_session(self.app), name, self.cwd)
+        if moved:
+            raise provider.HostError(moved, 200)
+        return found
+
+    def permissions_page(self) -> str:
+        assert self.app is not None
+        with as_host_error():
+            return provider.PROVIDERS[0].app_page(app_entry(self.app))
+
+    def token(self) -> environment.Secret | None:
+        """The login's own token; None where epc has none for the repo."""
+        with as_host_error():
+            try:
+                return listed_token(self.who, self.repo, self.cwd).token
+            except NotInstalled:
+                return None
 
 
 def install_page(slug: str) -> str:
@@ -1024,16 +1078,12 @@ def level(permission: object) -> int:
     )
 
 
-def permission_lines(slug: str, data: dict[str, Any], page: str) -> list[tuple[str, str]]:
-    """The notices of the app answer data where its permissions differ from PERMISSIONS."""
+def permission_lines(slug: str, data: dict[str, Any], page: str) -> list[style.Finding]:
+    """The findings on the app answer data where its permissions differ from PERMISSIONS."""
     asked = data.get("permissions")
     if not isinstance(asked, dict):
-        return [
-            (
-                style.NOTE,
-                f"cannot read the permissions of the agents' app {slug}: the answer has none",
-            )
-        ]
+        unread = f"cannot read the permissions of the agents' app {slug}: the answer has none"
+        return [style.Finding(style.NOTE, style.escaped(unread))]
     if asked == PERMISSIONS:
         return []
     extra = [f"{key}: {value}" for key, value in asked.items() if PERMISSIONS.get(key) != value]
@@ -1043,24 +1093,21 @@ def permission_lines(slug: str, data: dict[str, Any], page: str) -> list[tuple[s
         for words, found in (("asks for", extra), ("does not ask for", lacked))
         if found
     )
-    return [
-        (
-            style.NEEDS,
-            f"the agents' app {slug} {differs}; give it the permissions epc asks for at {page}",
-        )
-    ]
+    line = f"the agents' app {slug} {differs}; give it the permissions epc asks for at {page}"
+    return [style.Finding(style.NEEDS, style.escaped(line))]
 
 
 def installation_lines(
     slug: str, asked: object, data: dict[str, Any], page: str
-) -> list[tuple[str, str]]:
-    """The notices of the installation answer data lacking a permission of PERMISSIONS
+) -> list[style.Finding]:
+    """The findings on the installation answer data lacking a permission of PERMISSIONS
     that the app asks for, asked."""
     account = provider.login(data.get("account"))
     where = f"the agents' app {slug}'s installation on {account}"
     held = data.get("permissions")
     if not isinstance(held, dict):
-        return [(style.NOTE, f"cannot read the permissions of {where}: the answer has none")]
+        unread = f"cannot read the permissions of {where}: the answer has none"
+        return [style.Finding(style.NOTE, style.escaped(unread))]
     lacked = [
         f"{key}: {value}"
         for key, value in PERMISSIONS.items()
@@ -1068,44 +1115,50 @@ def installation_lines(
     ]
     if not lacked:
         return []
-    return [
-        (
-            style.NEEDS,
-            f"{where} lacks {', '.join(lacked)}, which the app asks for; accept it at {page}",
-        )
-    ]
+    line = f"{where} lacks {', '.join(lacked)}, which the app asks for; accept it at {page}"
+    return [style.Finding(style.NEEDS, style.escaped(line))]
 
 
 def doctor(
     cwd: str | Path, repos: Iterable[tuple[str, str]]
-) -> tuple[list[str], list[tuple[str, str]], Installed | None]:
-    """(problems, notices, where the app is installed) of the agents' identity of the workspace
+) -> tuple[list[style.Finding], Installed | None]:
+    """(the findings, where the app is installed) of the agents' identity of the workspace
     holding cwd; the last is None where the app is unread, and for an account.
-    Problems: a failing config, key, mode, openssl or signing; an app the host lacks.
-    Notices: no app; an account without a login here, or whose login is gh's active one;
+    repos: (the name in the workspace, the name on the host) of each repo.
+    Failed: a failing config, key, mode, openssl or signing; an app the host lacks.
+    The rest: no app; an account without a login here, or whose login is gh's active one;
     a repo that moved, the installation leaves out or the host leaves unread;
     the permissions of the app or of an installation that differ."""
+
+    def failure(error: object) -> style.Finding:
+        return style.Finding(style.FAILED, str(error))
+
+    # The text of a cloud session names a page in place of the command.
+    cloud = environment.REMOTE_SESSION.read()
     try:
         root, data = workspace_agent(cwd)
         app = find_identity(root, data)
     except NoApp:
-        return [], [(style.NEEDS, no_app())], None
+        command = None if cloud else "epc agent setup"
+        text = f"{no_app()}; until then, only the guard keeps agents from merging"
+        return [style.Finding(style.NEEDS, text, command=command)], None
     except Failure as error:
-        return [str(error)], [], None
+        return [failure(error)], None
     if isinstance(app, Account):
         host = provider.PROVIDERS[0]
         try:
             own = account_user(app.login).token
             if own != host.token() or host.token_variable():
-                return [], [], None
+                return [], None
         except NoLogin as error:
-            return [], [(style.NEEDS, str(error))], None
+            command = None if cloud else "gh auth login"
+            return [style.Finding(style.NEEDS, str(error), command=command)], None
         except (Failure, provider.HostError) as error:
             unread = f"cannot read the login of the agents' account {app.login}: {error}"
-            return [], [(style.NOTE, unread)], None
+            return [style.Finding(style.NOTE, unread)], None
         user = None if config.user_problems(data) else data.get(config.USER.name)
         active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user)}"
-        return [], [(style.NEEDS, active)], None
+        return [style.Finding(style.NEEDS, active, command=switch_command(host, user))], None
     problems = list(filter(None, [key_problem(app)]))
     folder = user_config().parent
     with contextlib.suppress(OSError):
@@ -1118,38 +1171,38 @@ def doctor(
     if shutil.which("openssl") is None:
         problems.append(OPENSSL)
     if problems:
-        return problems, [], None
+        return [failure(problem) for problem in problems], None
     try:
         session = app_session(app)
     except Failure as error:
-        return [str(error)], [], None
+        return [failure(error)], None
     try:
         entry = app_entry(app, session)
     except Missing as error:
-        return [str(error)], [], None
+        return [failure(error)], None
     except Failure as error:
         unread = f"cannot read the installations of the agents' app: {error}"
-        return [], [(style.NOTE, unread)], None
+        return [style.Finding(style.NOTE, unread)], None
     slug, host = entry["slug"], session.host
-    notices = permission_lines(slug, entry, host.app_page(entry))
+    findings = permission_lines(slug, entry, host.app_page(entry))
     held, installations = set(), {}
-    for label, repo in repos:
+    for name, repo in repos:
         try:
             found, moved = covering(session, repo, cwd)
         except provider.HostError as error:
-            unread = f"{label}: cannot read the agents' app's installation on {repo}: {error}"
-            notices.append((style.NOTE, unread))
+            unread = f"cannot read the agents' app's installation on {repo}: {error}"
+            findings.append(style.Finding(style.NOTE, style.escaped(unread), name))
             continue
         if found is None:
-            notices.append((style.NEEDS, f"{label}: {moved or not_installed(slug, repo)}"))
+            left = style.escaped(moved or not_installed(slug, repo))
+            findings.append(style.Finding(style.NEEDS, left, name))
             continue
         held.add(repo)
         installations[found.get("id")] = found
     for found in installations.values():
         page = host.installation_page(found)
-        notices += installation_lines(slug, entry.get("permissions"), found, page)
-    notices = [(kind, style.escaped(text)) for kind, text in notices]
-    return problems, notices, Installed(f"{slug}[bot]", frozenset(held))
+        findings += installation_lines(slug, entry.get("permissions"), found, page)
+    return findings, Installed(f"{slug}[bot]", frozenset(held))
 
 
 def not_installed(slug: str, repos: str) -> str:

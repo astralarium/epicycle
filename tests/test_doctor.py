@@ -57,6 +57,7 @@ class HostCase(KitTest):
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
         self.host.repo(REPO)
+        self.host.settings(REPO)
         self.ws = self.dir / "ws"
         for folder in ("ws", "cache"):
             test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
@@ -132,7 +133,6 @@ def drain(main: int) -> None:
 class DoctorCase(HostCase):
     def setUp(self) -> None:
         super().setUp()
-        self.host.settings(REPO)
         self.host.answers[f"/users/{AGENT}"] = {"login": AGENT, "type": "User"}
         self.primary = self.ws / "main" / "consumer"
 
@@ -187,7 +187,7 @@ class DoctorCase(HostCase):
         self.assertEqual(run.stderr == "", ok, run.stderr)
         return [
             line
-            for line in run.stdout.splitlines()
+            for line in (run.stdout + run.stderr).splitlines()
             if (ORG in line or "agents' app" in line) and "no agents' app" not in line
         ]
 
@@ -589,7 +589,10 @@ class UserTest(HostCase):
 
 
 class AppTest(HostCase):
-    NO_APP = "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup` in a terminal\n"
+    NO_APP = (
+        "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup` in a "
+        "terminal; until then, only the guard keeps agents from merging\n"
+    )
 
     def configure(self) -> Path:
         """The key's path."""
@@ -611,40 +614,39 @@ class AppTest(HostCase):
     def test_epc_doctor_names_a_workspace_whose_agents_have_no_app_naming_epc_agent_setup_and_exits_0(
         self,
     ) -> None:
+        self.host.settings(REPO, limits=None)
         run = self.epc(self.ws, "doctor")
         self.assertIn(self.NO_APP, run.stdout)
         self.assertEqual(run.stderr, "")
 
-    def test_epc_doctor_in_a_cloud_session_reads_the_settings_as_its_account(self) -> None:
+    def test_epc_doctor_in_a_cloud_session_reads_the_limits_as_its_account_and_exits_0(
+        self,
+    ) -> None:
         tools = self.dir / "tools"
         tools.mkdir()
         self.host.cli(tools)
         self.env["PATH"] = f"{tools}{os.pathsep}{self.env['PATH']}"
         self.env.update(self.host.cloud_env("cse_first"))
-        self.host.settings(REPO)
-        self.host.deny(f"/repos/{REPO}/actions/permissions/workflow", 403)
+        self.host.answers[f"/repos/{REPO}"]["permissions"]["admin"] = False
         self.host.permission(REPO, "octo-agent", "write")
-        run = self.epc(self.ws, "doctor")
-        (unread,) = [
-            line for line in run.stdout.splitlines() if "cannot read some settings" in line
-        ]
-        self.assertTrue(unread.startswith("epc doctor: note: "), unread)
-        self.assertIn("ask the user to run `epc doctor` on their machine", unread)
-        self.assertNotRegex(run.stdout, "gh auth|agent setup")
-        with self.subTest("a path the session's proxy refuses"):
-            self.host.organization(REPO.split("/")[0])
+
+        def notes() -> list[str]:
             run = self.epc(self.ws, "doctor")
-            lines = [
-                line for line in run.stdout.splitlines() if "membership (not an owner)" in line
-            ]
-            self.assertTrue(lines, run.stdout)
-            for line in lines:
-                self.assertIn("ask the user to run the command on their machine", line)
+            self.assertNotRegex(run.stdout, "gh auth|agent setup")
+            return [line for line in run.stdout.splitlines() if "note: main/consumer: " in line]
+
+        [actions] = notes()
+        self.assertIn("ask an admin", actions)
+        with self.subTest("a path the session's proxy refuses"):
+            self.host.organization(ORG)
+            self.host.team_approval(REPO, 1)
+            _, team = notes()
+            self.assertIn("ask the user to run `epc doctor` on their machine", team)
             run = self.epc(self.ws, "doctor", "--account", "octo-agent", ok=False)
             self.assertIn("ask the user to run the command on their machine", run.stderr)
         with self.subTest("another login than the account's"):
             self.env["GH_TOKEN"] = "gho_other"
-            run = self.epc(self.ws, "doctor")
+            run = self.epc(self.ws, "doctor", ok=False)
             self.assertIn(provider.CLOUD_SESSIONS, run.stdout)
             self.assertNotRegex(run.stdout + run.stderr, "gh auth|agent setup")
 
@@ -728,6 +730,25 @@ class AppTest(HostCase):
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.app_lines(run), [])
         self.assertIn(f"/repos/{REPO}/installation", self.host.requests)
+
+
+class DoctorLimitsTest(DoctorCase):
+    def test_epc_doctor_exits_1_only_where_a_limit_is_missing(self) -> None:
+        self.organization()
+        self.assertEqual(self.found(), [])
+        self.host.permission(REPO, AGENT, "admin")
+        holds(self.found(ok=False), "failed: main/consumer: ", AGENT, "admin")
+
+    def test_epc_doctor_names_a_repo_it_cannot_read_and_a_login_that_fails_once(self) -> None:
+        self.app()
+        self.host.deny(f"/repos/{REPO}", 404)
+        run = self.epc(self.ws, "doctor", ok=False)
+        holds([line for line in run.stderr.splitlines() if "failed" in line], REPO, "404")
+        self.assertNotIn("cannot read", run.stdout.replace("cannot read whether", ""))
+        self.name_account([AGENT])
+        run = self.epc(self.ws, "doctor", ok=False)
+        self.assertNotIn(REPO, run.stderr)
+        self.assertIn("agent.account", run.stderr)
 
 
 class DoctorAccountTest(DoctorCase):

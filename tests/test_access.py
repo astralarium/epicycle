@@ -16,7 +16,6 @@ import test_epicycle
 from hoststub import Json
 from test_doctor import AGENT
 from test_doctor import ORG
-from test_doctor import OTHER
 from test_doctor import DoctorCase
 from test_doctor import on_terminal
 from test_epicycle import release_epc
@@ -439,7 +438,7 @@ class ChosenTeamTest(AccessCase):
         github = provider.GitHub()
         sound = github.approval_ruleset(9)
         approval = sound["rules"][0]["parameters"]
-        extra = dict(approval, require_extra_approval_for_unattributed_changes=True)
+        weaker = dict(approval, require_last_push_approval=False)
         elsewhere = {"ref_name": {"include": ["refs/heads/release"], "exclude": []}}
         other_role = {"actor_type": "RepositoryRole", "actor_id": 4}
         for name, fields, fits in (
@@ -452,7 +451,7 @@ class ChosenTeamTest(AccessCase):
             ("tags", {"target": "tag"}, False),
             (
                 "other approval settings",
-                {"rules": [{"type": "pull_request", "parameters": extra}]},
+                {"rules": [{"type": "pull_request", "parameters": weaker}]},
                 False,
             ),
         ):
@@ -833,125 +832,6 @@ class SettleTest(AccessCase):
         holds(unmade, "not applied: ", AGENT, "500")
 
 
-class DoctorAccessTest(DoctorCase):
-    def test_epc_doctor_prints_no_line_where_every_setting_is_right(self) -> None:
-        self.organization()
-        self.host.answers[f"/repos/{REPO}"]["delete_branch_on_merge"] = False
-        self.name_account("Octo-Agent")
-        self.host.permission(REPO, "Octo-Agent", "write")
-        self.host.member(ORG, "Octo-Agent")
-        self.assertEqual(self.found(), [])
-
-    def test_epc_doctor_names_an_organizations_and_a_teams_fault_once_for_its_repos(self) -> None:
-        self.second_repo()
-        self.organization(
-            default_repository_permission="admin", members_can_create_private_repositories=None
-        )
-        self.host.team_approval(OTHER, 1)
-        for repo in (REPO, OTHER):
-            self.host.answers[TEAMS] = []
-            self.host.team(repo, 1, "captains", members=(), role="read")
-        lines = self.found()
-        for values, count in (
-            (("needs user", "base permission admin", PRIVILEGES), 1),
-            (("note", "private repository creation (off)", PRIVILEGES), 1),
-            (("no person", TEAM_PAGE), 1),
-            (("captains", "role read", ACCESS), 1),
-            (("captains", "role read", f"https://github.com/{OTHER}/settings/access"), 1),
-            (("epc doctor --fix", f" {ORG}: "), 1),
-        ):
-            with self.subTest(values):
-                held = [line for line in lines if all(value in line for value in values)]
-                self.assertEqual(len(held), count, lines)
-
-    def test_epc_doctor_checks_the_role_of_the_account_agent_account_names_on_each_repo(
-        self,
-    ) -> None:
-        self.second_repo()
-        self.organization()
-        self.host.permission(OTHER, AGENT, "none")
-        self.assertEqual(self.found(), [])
-        self.host.permission(OTHER, AGENT, "admin")
-        self.host.team_approval(OTHER, 1)
-        self.host.team_repo(OTHER, "captains", "write")
-        page = f"https://github.com/{OTHER}/settings/access"
-        [line] = [line for line in self.found() if page in line]
-        holds([line], OTHER, AGENT, "admin")
-
-    def test_epc_doctor_names_a_login_of_no_user_once_for_the_workspace(self) -> None:
-        self.second_repo()
-        self.organization()
-        self.host.team_approval(OTHER, 1)
-        self.host.team_repo(OTHER, "captains", "write")
-        self.name_account("octo-gone")
-        for repo in (REPO, OTHER):
-            path = f"/repos/{repo}/collaborators/octo-gone/permission"
-            self.host.deny(path, 404, "octo-gone is not a user")
-        run = self.epc(self.ws, "doctor")
-        lines = [line for line in run.stdout.splitlines() if "not a GitHub user" in line]
-        holds(lines, str(self.ws / "epicycle.json"), "octo-gone")
-
-    def test_epc_doctor_checks_the_role_of_the_account_agent_json_names(self) -> None:
-        self.organization()
-        self.no_account()
-        self.env.update(self.host.account_env(AGENT))
-        self.host.permission(REPO, AGENT, "admin")
-        run = self.epc(self.ws, "doctor")
-        lines = [line for line in run.stdout.splitlines() if f"account {AGENT}" in line]
-        self.assertTrue(any("role admin" in line for line in lines), lines)
-        self.assertTrue(any("`gh auth login`" in line for line in lines), lines)
-
-    def test_epc_doctor_asks_no_team_while_the_account_does_not_read(self) -> None:
-        self.app()
-        self.organization(ruled=False, default_repository_permission="admin")
-        self.name_account([AGENT])
-        self.assertEqual(self.found(ok=False), [])
-        self.assertIn("agent.account", self.epc(self.ws, "doctor", ok=False).stderr)
-
-    def test_epc_doctor_asks_a_repo_of_a_person_and_a_fork_for_no_team(self) -> None:
-        self.host.permission(REPO, AGENT, "write")
-        self.name_account(AGENT)
-        self.assertEqual(self.found(), [])
-        self.host.answers[f"/repos/{REPO}"]["fork"] = True
-        self.assertEqual(self.found(), [])
-
-    def test_epc_doctor_counts_the_app_only_where_it_is_installed(self) -> None:
-        self.organization(ruled=False)
-        self.no_account()
-        self.app(installed=())
-        self.assertEqual([line for line in self.found() if RULES in line], [])
-        self.app()
-        self.assertEqual(len([line for line in self.found() if RULES in line]), 1)
-
-    def test_epc_doctor_account_checks_the_roles_of_the_login_beside_the_app(self) -> None:
-        self.app()
-        self.organization()
-        self.no_account()
-        self.host.permission(REPO, AGENT, "admin")
-        self.assertEqual(self.found(), [])
-        run = self.epc(self.ws, "doctor", "--account", AGENT)
-        role, fix = [line for line in run.stdout.splitlines() if AGENT in line]
-        holds([role], REPO, AGENT, "admin", ACCESS)
-        holds([fix], f"`epc doctor --fix --account {AGENT}`")
-
-    def test_epc_doctor_account_names_a_persons_repo_that_the_app_can_write_to_too(self) -> None:
-        self.app()
-        self.host.permission(REPO, AGENT, "read")
-        self.assertEqual(self.found("--account", AGENT), [])
-        self.host.permission(REPO, AGENT, "write")
-        holds(self.found("--account", AGENT), REPO, APP, AGENT, ACCESS)
-
-    def test_epc_doctor_account_names_a_login_that_can_write_to_no_repo(self) -> None:
-        self.second_repo()
-        self.no_account()
-        self.host.permission(OTHER, AGENT, "read")
-        for role, count in (("read", 1), ("write", 0)):
-            with self.subTest(role):
-                self.host.permission(REPO, AGENT, role)
-                run = self.epc(self.ws, "doctor", "--account", AGENT)
-                self.assertEqual(run.stdout.count(AGENT), count, run.stdout)
-
-
 class DoctorFixTest(DoctorCase):
     REMOVAL: tuple[str, Json] = (f"{TEAMS}/captains/memberships/{AGENT}", {})
     BASE = (f"/orgs/{ORG}", {"default_repository_permission": "write"})
@@ -978,16 +858,16 @@ class DoctorFixTest(DoctorCase):
         self.host.team(REPO, 1, "captains", members=members or ("carol",), role=role)
         self.host.member(ORG, "carol")
 
-    def fix(self, *answers: str, args: tuple[str, ...] = ()) -> str:
-        """What epc doctor --fix shows at a terminal, one of answers typed at each question."""
+    def fix(self, *answers: str, args: tuple[str, ...] = (), ok: bool = True) -> str:
+        """What epc doctor --fix shows at a terminal, one of answers typed at each question.
+        ok: whether each limit then holds."""
         command = [str(release_epc(test_epicycle.TMP, self.release)), "doctor", "--fix", *args]
         env = dict(self.env, NO_COLOR="1")
         typed = [f"{answer}\n" for answer in answers]
         code, shown, errors = on_terminal(command, self.ws, env, typed)
-        self.assertEqual((code, errors), (0, ""), shown + errors)
+        self.assertEqual((code == 0, errors == ""), (ok, ok), shown + errors)
         self.assertEqual(shown.count("[y/N] ") + shown.count("(empty: "), len(answers), shown)
-        self.assertNotIn("run `epc doctor --fix`", shown)
-        return shown
+        return shown + errors
 
     def written(self) -> list[tuple[str, Any]]:
         """The host's writes since the last call."""
@@ -1012,12 +892,12 @@ class DoctorFixTest(DoctorCase):
         for arrange, words, answers in (
             (no_ruleset, ("approval of a PR's last push",), ("y",)),
             (admin, (AGENT, "admin", ACCESS), ("y",)),
-            (approving_actions, ("Actions approve pull requests",), ("y",)),
-            (self.unruled, ("a team's approval", RULES), ("captains", "y")),
+            (approving_actions, ("GitHub Actions can approve PRs",), ("y",)),
+            (self.unruled, ("the approval of a team", RULES), ("captains", "y")),
         ):
             with self.subTest(arrange.__name__):
                 arrange()
-                holds(self.found(), REPO, *words)
+                holds(self.found(ok=False), REPO, *words)
                 self.fix(*answers)
                 self.assertEqual(len(self.written()), 1)
                 self.assertEqual(self.found(), [])
@@ -1045,23 +925,16 @@ class DoctorFixTest(DoctorCase):
     ) -> None:
         self.wrong(member="member", agent_in_team=False)
         self.host.refuse(self.ACCOUNT_ROLE[0], 422)
-        shown = self.fix("", "y", "y")
+        shown = self.fix("", "y", "y", ok=False)
         self.assertEqual(self.written(), [self.CREATION, self.TEAM_ROLE, self.ACCOUNT_ROLE])
         self.host.answers[f"/orgs/{ORG}"].update(members_can_create_private_repositories=True)
         self.host.refuse(f"/orgs/{ORG}", 403)
-        refused = self.fix("y", "y", "n")
+        refused = self.fix("y", "y", "n", ok=False)
         self.assertEqual(self.written(), [self.BASE, self.CREATION])
         self.assertNotIn("applied: owner: ", refused.replace("not applied: ", ""))
         self.assertEqual(refused.count("refused: owner: "), 2)
-        for output, values in (
-            (shown, ("base permission admin", PRIVILEGES)),
-            (shown, (AGENT, "admin", ACCESS)),
-            (refused, ("base permission admin", PRIVILEGES)),
-            (refused, ("private repos", PRIVILEGES)),
-        ):
-            with self.subTest(values):
-                lines = [line for line in output.splitlines() if all(v in line for v in values)]
-                self.assertEqual(len(lines), 1, output)
+        lines = [line for line in shown.splitlines() if ACCESS in line]
+        holds(lines, AGENT, "admin")
 
     def test_epc_doctor_fix_asks_before_it_lowers_the_role_of_the_account_given(self) -> None:
         self.app()
@@ -1070,7 +943,7 @@ class DoctorFixTest(DoctorCase):
         self.host.permission(REPO, AGENT, "admin")
         for answer, written in (("n", []), ("y", [self.ACCOUNT_ROLE])):
             with self.subTest(answer):
-                self.fix(answer, args=("--account", AGENT))
+                self.fix(answer, args=("--account", AGENT), ok=answer == "y")
                 self.assertEqual(self.written(), written)
 
     def test_epc_doctor_fix_in_an_agent_session_or_piped_writes_nothing(self) -> None:
@@ -1101,8 +974,7 @@ class DoctorFixTest(DoctorCase):
                             timeout=60,
                         )
                         code, output = run.returncode, run.stdout
-                    self.assertEqual(code, 0, output)
-                    self.assertIn("run `epc doctor --fix`", output)
+                    self.assertEqual(code, 1, output)
                     for question in ("[y/N]", "(empty"):
                         self.assertNotIn(question, output)
                     paths = {path for path, _ in self.written()}
@@ -1152,7 +1024,7 @@ class DoctorFixTest(DoctorCase):
             with self.subTest(name):
                 self.unruled()
                 arrange()
-                shown = self.fix(*answers)
+                shown = self.fix(*answers, ok=False)
                 self.assertEqual([path for path, _ in self.written()], written)
                 self.assertIn(RULES, shown)
                 self.host.refuse(TEAMS, None)
@@ -1166,11 +1038,11 @@ class DoctorFixTest(DoctorCase):
 
     def test_epc_doctor_fix_asks_no_approval_of_a_team_that_cannot_give_it(self) -> None:
         self.unruled("carol", AGENT, role="read")
-        self.fix("captains", "n")
+        self.fix("captains", "n", ok=False)
         self.assertEqual(self.written(), [])
         self.unruled(role="read")
         self.host.child_member(ORG, "captains", AGENT)
-        shown = self.fix("captains")
+        shown = self.fix("captains", ok=False)
         self.assertEqual(self.written(), [])
         self.assertIn(f"{TEAM_PAGE}/teams", shown)
 

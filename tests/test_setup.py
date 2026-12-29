@@ -252,6 +252,7 @@ class WorkspaceTest(SetupTest):
             test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
+        self.host.settings("alice/consumer")
         self.host.permission("alice/consumer", "alice", "admin")
         self.list("consumer")
 
@@ -449,6 +450,7 @@ class AdoptionTest(SetupTest):
         self.bare = github / "alice" / "app.git"
         run("git", "clone", "-q", "--bare", self.source("app"), self.bare, cwd=self.dir)
         self.host.repo("alice/app")
+        self.host.settings("alice/app")
         self.host.permission("alice/app", "alice", "admin")
         self.ws = self.clone(self.bare, self.outside / "app")
 

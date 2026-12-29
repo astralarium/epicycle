@@ -313,32 +313,39 @@ such as for a branch that resolved a conflict with its base.
 A branch ends with its merge, and new work takes a new branch:
 a branch that merges again and again, such as `develop`, is not supported.
 
-`epc doctor` checks GitHub's settings of each repo that has `epicycle.json` and is not a fork.
-A missing setting gives a line with the fix, and one that its token cannot read is named;
-neither changes the result of `epc doctor`.
-Four limits keep the agents' login from merging its own PRs:
+Four limits keep the agents' login from merging its own PRs.
+`epc doctor` reads them in each repo that has `epicycle.json` and is not a fork:
 
 | Limit | Why |
 | -- | -- |
-| A ruleset on the default branch, the kit's own being `agent limits`, asks one approval of a PR's last push, dismissed by a new push and with the extra approval for unattributed changes off; only admins bypass it | the user approves and merges the agents' PRs, and merges their own through the bypass |
-| The agents' machine account has the role Write itself or less, no custom role, and owns no organization | an admin bypasses the ruleset |
+| A ruleset on the default branch, the kit's own being `agent limits`, asks one approval or more of a PR's last push, dismissed by a new push; only admins bypass it | the user approves and merges the agents' PRs, and merges their own through the bypass |
+| The agents' machine account has the role Write, Triage, Read or none, and no custom role; the installation of the agents' app does not have write for `administration`, `organization_administration` or `members` | an admin bypasses the ruleset |
 | GitHub Actions cannot approve PRs: Allow GitHub Actions to create and approve pull requests is off | a workflow on a branch that the agents pushed would approve as another account |
-| In an organization, a ruleset that only admins bypass asks one approval or more of a team for the pattern `*`; in a repo owned by a person, only one login of agents can write | the approval of one login of agents cannot merge the work of another |
+| Where agents can write: in an organization, a ruleset that only admins bypass asks one approval or more of a team for the pattern `*`, and the machine account is not in the team; in a repo owned by a person, only one login of agents can write | the approval of one login of agents cannot merge the work of another |
 
-The team has Write or more on the repo, a person as a member and no agent account.
-`epc doctor` finds it by the ID in the ruleset, so it has any name.
-Where the machine account is a member of the organization,
-`epc doctor` also checks that the base permission is Write or less
-and that members create no repos: the account is admin of the repos it creates.
-
-The agents' login is that of the workspace:
+The limits bind the agents' login:
+GitHub cannot tell an agent that works as the user from the user, and there only the guard helps.
+The login is that of the workspace:
 the agents' app, where installed on the repo, or the machine account.
 The machine account that `epc doctor --account <login>` names counts beside it:
 name another workspace's account there to check both.
-An account without write access to a repo gives no line there.
 A repo has the name and the owner of GitHub's answer, whatever its origin says.
 
-Other lines on GitHub:
+`epc doctor` fails where a limit is missing or cannot be read, or where it cannot read the repo.
+Its line names the page where the limit is set, and asks for an admin where the user is not one.
+For the permissions of the agents' app it asks for the app's owner.
+It prints one line and does not fail where:
+
+- agents have no login of their own and `--account` names none;
+- the repo's plan has no rulesets;
+- the user is not an admin of the repo, and only an admin can read the limit;
+- a cloud session refuses the read, as for an organization's teams.
+
+`epc` reads the limits with the user's token.
+GitHub shows a ruleset's bypass list only to those who can edit the ruleset;
+without the list, `epc` reads with the agents' token whether the agents can bypass the ruleset.
+
+Other lines on GitHub, none of which fails:
 
 - Issues are off in a repo with `epicycle.json`, or in any fork:
   every feature has an issue, the home of its plan and its state.
@@ -350,11 +357,10 @@ Other lines on GitHub:
   and those of each environment that does not deploy from the default branch alone.
 - The account that `--account` names can write to none of the repos.
 
-Reading a ruleset's bypass list and the Actions setting takes a token with admin access,
-and reading an organization's settings takes an owner's token with the scope `admin:org`.
-
 `epc doctor --fix` makes the changes it can for the limits, once the user agrees at a terminal,
 and prints the steps left to you.
+In an organization it also offers the base permission Write and that members create no repos,
+which takes an owner's token with the scope `admin:org`.
 It judges each setting again right before its write.
 It never lowers or removes the login running it.
 

@@ -212,8 +212,9 @@ After you merge a pull request or check a box while the session waits, send the 
 it may not see that itself.
 In a cloud session `epc` cannot tell who edited a description or checked a box,
 so it follows the edits of everyone with write access.
-`epc doctor` there leaves out the settings that need admin access:
-run it on your own machine for those.
+`epc doctor` there fails where agents could merge, as on your machine.
+It gives a note for each setting that it cannot read there,
+such as the team that approves pull requests: run it on your own machine for those.
 
 ## Configure
 

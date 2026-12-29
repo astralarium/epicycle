@@ -188,8 +188,18 @@ class Handler(BaseHTTPRequestHandler):
         data, link = self.server.answers[path], None
         if callable(data):
             data = data(params)
+        token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        administered = self.server.stub.administered(path)
+        if path.endswith("/actions/permissions/workflow") and not administered:
+            self.answer(403, {"message": "Must have admin rights to Repository."})
+            return
+        if (
+            re.fullmatch(r"/repos/[^/]+/[^/]+/rulesets/[0-9]+", path)
+            and not administered
+            and isinstance(data, dict)
+        ):
+            data = self.server.stub.outside(data, token)
         if path == "/user":
-            token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
             data = self.server.stub.accounts.get(token, data)
         if isinstance(data, list):
             size, page = int(params.get("per_page", PAGE)), int(params.get("page", 1))
@@ -421,6 +431,8 @@ class HostStub:
         # its login lowercased -> the token gh holds for it beside the active login's.
         self.accounts: dict[str, Json] = {}
         self.gh_users: dict[str, str] = {}
+        # Whether a login of agents can bypass a ruleset, as its answer says it to them.
+        self.agents_bypass = "never"
         # The app's installations by account; whether the app is installed on each repo added.
         self.installations, self.everywhere = {}, False
         # The token of gh's stored login, None for none, and its host; tokens answered 401.
@@ -1402,6 +1414,18 @@ sys.exit(answer["status"])
             key=lambda entry: entry["id"],
         )
 
+    def administered(self, path: str) -> bool:
+        """Whether the user administers the repo of path, as its answer says."""
+        repo = self.answers.get("/".join(path.split("/")[:4]))
+        return not isinstance(repo, dict) or repo.get("permissions", {}).get("admin") is not False
+
+    def outside(self, ruleset: Json, token: str) -> Json:
+        """A ruleset as a token without admin access reads it: in place of its bypass list,
+        whether the token can bypass it, which the user's always can."""
+        agents = token in self.minted or token in self.accounts
+        shown = {key: value for key, value in ruleset.items() if key != "bypass_actors"}
+        return {**shown, "current_user_can_bypass": self.agents_bypass if agents else "always"}
+
     def org_ruleset(self, repo: str, name: str) -> None:
         """A ruleset of repo's organization named name, with no rule.
         Its repo path refuses a PUT."""
@@ -1620,7 +1644,7 @@ sys.exit(answer["status"])
     ) -> None:
         """A repo with default branch default, a fork where fork,
         a fork of the repo parent where given.
-        The token's user writes to it where push.
+        The token's user administers it where push.
         Its lists of PRs and issues answer, empty at first.
         Its Actions approve no pull request.
         A fork answers a POST of merge-upstream (merge_upstream)."""
@@ -1629,7 +1653,7 @@ sys.exit(answer["status"])
             "owner": {**user(repo.split("/")[0]), "type": "User"},
             "default_branch": default,
             "fork": fork or parent is not None,
-            "permissions": {"admin": False, "maintain": False, "push": push, "pull": True},
+            "permissions": {"admin": push, "maintain": push, "push": push, "pull": True},
             **({"parent": {"full_name": parent}} if parent else {}),
         }
         if fork or parent is not None:

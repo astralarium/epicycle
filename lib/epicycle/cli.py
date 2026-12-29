@@ -83,12 +83,16 @@ but for a feature that another orchestrator owns it prints only the owner."""
 DOCTOR = """Check the workspace and name what is missing, out of date or wrong: the primary checkouts,
 the agents' login, the settings of repos and forks on GitHub,
 a fork whose origin is not a fork of its upstream, and a check lock that refuses.
+It fails, with exit status 1, where something in the workspace is broken,
+where the agents' login could merge its own PRs, or where epc cannot read whether it could.
+A missing agents' login, Issues that are off, a plan without rulesets,
+and what only an admin or only the user's machine can read do not fail.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
 --fix repairs the worktrees and writes the harness.
 After one question it then sets, in the repos, the approval ruleset, the agents' role Write
 and that GitHub Actions cannot approve PRs.
 It can also make an approving team and change an organization, asking about each change.
---account also checks a machine account's roles, and --fix changes them too.
+--account also checks whether a machine account could merge, and --fix changes its roles too.
 --fix is for the user: in an agent session, or without a terminal,
 it changes nothing on GitHub. An agent runs `epc sync` for the local fixes."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.

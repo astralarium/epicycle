@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from functools import partial
+from typing import Optional
 
 from epicycle import environment
 from epicycle import layout
@@ -197,9 +198,6 @@ class Settings:
     # A name ending in * is that of each setting beginning so.
     standing: tuple[tuple[str, str | None], ...] = ()
     barred: tuple[str, ...] = ()  # why the team the user chose is not asked, each with its fix
-    strangers: tuple[str, ...] = ()  # the agent accounts that are no GitHub users
-    readers: tuple[str, ...] = ()  # the agent accounts that cannot write to the repo
-    notes: tuple[str, ...] = ()  # what holds and may be meant so
 
 
 @dataclass(frozen=True)
@@ -458,6 +456,10 @@ class HostError(Exception):
         return style.escaped(f"{said}: {self.note}" if self.note else said)
 
 
+class Hidden(HostError):
+    """The host left out what it shows only to an admin."""
+
+
 class NoGraphQL(HostError):
     """The proxy of a cloud session refuses GraphQL."""
 
@@ -702,6 +704,11 @@ class GitHub:
         "the repository's plan lacks the API; upgrade the plan or make the repository public"
     )
 
+    NO_RULESETS = (
+        "the repo's plan has no rulesets, so only the guard keeps agents from merging; "
+        "a public repo or a paid plan has them"
+    )
+
     @staticmethod
     def plan_lacks(error: HostError) -> bool:
         return error.status == 403 and "upgrade to" in error.detail.lower()
@@ -840,7 +847,6 @@ class GitHub:
             and count >= 1
             and parameters.get("require_last_push_approval") is True
             and parameters.get("dismiss_stale_reviews_on_push") is True
-            and parameters.get("require_extra_approval_for_unattributed_changes") is not True
         )
 
     def merged_ruleset(self, existing: dict[str, Any], wanted: dict[str, Any]) -> dict[str, Any]:
@@ -917,8 +923,13 @@ class GitHub:
             needed.append("correct its approval settings")
         return needed
 
-    def issues_off(self, repo: str) -> str:
-        return f"{repo} has issues off; run `gh repo edit {repo} --enable-issues`"
+    # The permissions with which an app can change the limits on it.
+    ADMINISTERS = ("administration", "organization_administration", "members")
+
+    def administers(self, installation: dict[str, Any]) -> list[str]:
+        """The permissions of ADMINISTERS that the installation has write for."""
+        held = installation["permissions"]
+        return [name for name in self.ADMINISTERS if held.get(name) in ("write", "admin")]
 
     def closed_pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100"
@@ -1156,6 +1167,18 @@ class GitHub:
 
     def access_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/access"
+
+    def repo_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}"
+
+    def rulesets_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}/settings/rules"
+
+    def actions_settings_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}/settings/actions"
+
+    def installations_page(self, repo: str) -> str:
+        return f"https://github.com/{repo}/settings/installations"
 
     def ruleset_page(self, repo: str, ruleset: dict[str, Any], number: int) -> str:
         if ruleset.get("source_type") == "Organization":
@@ -2124,33 +2147,25 @@ class Session:
 
     def settings(self, repo: str, kit: bool = True) -> Settings:
         """Reads only.
-        kit: whether the repo holds epicycle.json.
-        Without that file only a fork is checked, and a fork only for its issues.
+        kit: whether the repo holds epicycle.json; without that file, and in a fork, all is right.
         Raises HostError where the repo itself fails to read."""
         data = self.repo(repo)
-        repo, fork = self.host.full_name(data, repo), self.host.fork(data)
-        if not kit and not fork:
+        repo = self.host.full_name(data, repo)
+        if not kit or self.host.fork(data):
             return Settings((), ())
-        issues = (self.host.issues_off(repo),) if data.get("has_issues") is False else ()
-        if fork:
-            return Settings(issues, ())
-        branch, notes = data.get("default_branch"), ()
+        branch = data.get("default_branch")
         if isinstance(branch, str) and branch:
             found = self.approval_settings(repo, branch)
-            count, failed = self.read(partial(self.open_secrets, repo, branch), "Actions secrets")
-            if count and not failed:
-                notes = (self.host.secrets_note(repo, branch, count),)
         else:
             found = Settings((), ((self.host.AGENT_RULESET, "the repo has no default branch"),))
         url = self.host.workflow_url(repo)
         workflow, _ = self.read(lambda: self.get(url)[0], url, admin=True)
         differs, unread, changes = self.host.actions_approvals(repo, workflow)
         return Settings(
-            (*issues, *found.differs, *differs),
+            (*found.differs, *differs),
             (*found.unread, *unread),
             (*found.changes, *changes),
             standing=(*found.standing, *((f"{repo} {name}", why) for name, why in unread)),
-            notes=notes,
         )
 
     def approval_settings(self, repo: str, branch: str) -> Settings:
@@ -2158,6 +2173,14 @@ class Session:
         rules, failed = self.read(lambda: self.pages(url), url)
         limited = failed or self.limited(repo, url, rules)
         return self.host.approval_settings(repo, branch, self.agent_ruleset(repo), limited)
+
+    def limits(self, repo: str, accounts: Sequence[str], agents: agent.Presence | None) -> Limits:
+        """Reads only: the limits that keep the agents' login from merging its own PRs in repo.
+        accounts: the machine accounts to check, that of agents among them.
+        agents: the agents' login there; None where they have none of their own."""
+        found = Limits(self, repo, accounts, agents)
+        found.read()
+        return found
 
     def lookup(self, url: str, accept: str | None = None) -> object:
         """The answer of url, an Absent for a 404 or an Unread for another failure."""
@@ -2217,7 +2240,7 @@ class Session:
             unread = (("agent accounts", why),) if app or agents else ()
             return Settings((), unread, standing=(("*", why),))
         org, organization = owner
-        differs, unreads, changes, standing, strangers, readers = [], [], [], [], [], []
+        differs, unreads, changes, standing = [], [], [], []
         page = self.host.access_page(repo)
         writes = app is not None
         writers = [app] if app else []
@@ -2228,9 +2251,6 @@ class Session:
                 continue
             url = self.host.permission_url(repo, account)
             found = self.lookup(url)
-            if isinstance(found, Absent) and "is not a user" in found.detail:
-                strangers.append(account)
-                continue
             role = self.host.role(found)
             if role is None:
                 why = found.reason if isinstance(found, Unread) else f"{url}: malformed answer"
@@ -2240,7 +2260,6 @@ class Session:
                 continue
             name, can_write = role
             if not can_write:
-                readers.append(account)
                 continue
             writes = True
             writers.append(account)
@@ -2278,8 +2297,6 @@ class Session:
             unread=(*unreads, *found.unread),
             changes=(*found.changes, *changes),
             standing=(*standing, *found.standing),
-            strangers=tuple(strangers),
-            readers=tuple(readers),
         )
 
     def team_approval(
@@ -2736,7 +2753,7 @@ class Session:
         if url not in self.lookups:
             try:
                 self.lookups[url] = call()
-            except (HostError, KeyError, TypeError, AttributeError) as error:
+            except UNREADABLE as error:
                 self.lookups[url] = error
         found = self.lookups[url]
         if not isinstance(found, Exception):
@@ -3406,6 +3423,235 @@ class Session:
         from epicycle import config
 
         return config.no_user(None if self.tokens is None else self.tokens.root)
+
+
+# What a read of a malformed answer raises beside a HostError.
+UNREADABLE = (HostError, KeyError, TypeError, AttributeError)
+# What is wrong, then the fix if an admin of the repo can make it; None for a limit that holds.
+Missing = Optional[tuple[str, ...]]
+
+
+class Limits:
+    """The limits that keep the agents' login from merging its own PRs in a repo.
+    approval, role and permissions, actions, and second_login each read one.
+    findings: a line for each one that is missing or unread.
+    writes: whether each login of agents can write to the repo; None where that is unread."""
+
+    APP = "the agents' app"
+    # The roles of a machine account with which it cannot change or bypass a ruleset.
+    ROLES = ("write", "triage", "read", "none")
+
+    def __init__(
+        self,
+        session: Session,
+        repo: str,
+        accounts: Sequence[str],
+        agents: agent.Presence | None,
+    ) -> None:
+        self.session, self.host, self.repo = session, session.host, repo
+        self.accounts, self.agents = accounts, agents
+        self.findings: list[style.Finding] = []
+        self.writes: dict[str, bool | None] = {}
+        self.data: dict[str, Any] = {}
+        self.rules: list[dict[str, Any]] | None = None
+        self.has_rulesets = True
+        self.admin = True
+        self.unbypassed = functools.cache(self.holds_agents)
+
+    def read(self) -> None:
+        """Leaves out a fork, and past the first limit a repo whose plan has no rulesets."""
+        self.judge(self.repo, self.host.repo_page(self.repo), self.load)
+        if self.findings or self.host.fork(self.data):
+            return
+        repo, host = self.repo, self.host
+        rulesets, access = host.rulesets_page(repo), host.access_page(repo)
+        self.judge("the rules for merging", rulesets, self.approval)
+        if not self.has_rulesets:
+            return
+        for account in self.accounts:
+            role = partial(self.role, account)
+            self.judge(f"the role of the agents' account {account}", access, role)
+        if self.agents and self.agents.app:
+            page = host.installations_page(repo)
+            self.judge(f"the permissions of {self.APP}", page, self.permissions)
+        page = host.actions_settings_page(repo)
+        self.judge("whether GitHub Actions can approve PRs", page, self.actions, hidden=True)
+        if self.rules is not None and any(can is not False for can in self.writes.values()):
+            self.judge("whose approval a PR needs", rulesets, self.second_login)
+
+    def add(self, limit: str, text: str, kind: str = style.FAILED) -> None:
+        text = style.escaped(text)
+        self.findings.append(style.Finding(kind, text, limit=limit, admin=self.admin))
+
+    def judge(
+        self, what: str, page: str, read: Callable[[], Missing], hidden: bool = False
+    ) -> None:
+        """Adds the line of the limit that read finds missing or fails to read.
+        hidden: only an admin can read it."""
+        ask = "" if self.admin else f"ask an admin of {self.repo} to "
+        try:
+            missing = read()
+        except UNREADABLE as error:
+            refused = error if isinstance(error, HostError) else HostError("malformed answer")
+            if self.host.proxy_refuses(refused, self.host.NO_ACCESS):
+                away = "ask the user to run `epc doctor` on their machine"
+                self.add(style.UNREAD, f"a cloud session cannot read {what}; {away}", style.NOTE)
+            elif not self.admin and (hidden or isinstance(error, Hidden)):
+                line = f"only an admin can read {what}; {ask}run `epc doctor`"
+                self.add(style.UNREAD, line, style.NOTE)
+            else:
+                self.add(style.UNREAD, f"cannot read {what}: {refused}; {ask}check {page}")
+            return
+        if missing:
+            wrong, *fix = missing
+            line = "; ".join([wrong, *(f"{ask}{step}" for step in fix)])
+            self.add(style.MISSING, f"agents could merge: {line}")
+
+    def load(self) -> None:
+        self.data = self.session.repo(self.repo)
+        self.repo = self.host.full_name(self.data, self.repo)
+        self.admin = (self.data.get("permissions") or {}).get("admin") is not False
+
+    def one_holds(self, checks: Iterable[Callable[[], bool]]) -> bool:
+        """Whether one of checks holds. Where none does, raises the error of one that failed,
+        one that judge can turn into a note only for want of another."""
+        errors: list[Exception] = []
+        for check in checks:
+            try:
+                if check():
+                    return True
+            except UNREADABLE as error:
+                errors.append(error)
+        if errors:
+            raise min(errors, key=self.excused)
+        return False
+
+    def excused(self, error: Exception) -> int:
+        """0 for a failure, 1 for what an admin can read, 2 for a refusal of a cloud session."""
+        if isinstance(error, HostError) and self.host.proxy_refuses(error, self.host.NO_ACCESS):
+            return 2
+        return int(isinstance(error, Hidden))
+
+    def holds_agents(self, ruleset: int) -> bool:
+        """Whether only admins, and so no agents, can bypass the ruleset.
+        Without the list of who can, the agents' own token reads whether they can."""
+        url = self.host.ruleset_url(self.repo, ruleset)
+        only = self.host.only_admins(self.session.get(url)[0])
+        if only is not None:
+            return only
+        token = self.agents.token() if self.agents else None
+        if token is None:
+            raise Hidden("the answer has no bypass list")
+        return Session(self.host, token).get(url)[0]["current_user_can_bypass"] == "never"
+
+    def approval(self) -> Missing:
+        branch = self.data["default_branch"]
+        try:
+            rules = self.session.pages(self.host.rules_url(self.repo, branch))
+        except HostError as error:
+            if not self.host.plan_lacks(error):
+                raise
+            self.has_rulesets = False
+            self.add(style.MISSING, self.host.NO_RULESETS, style.NOTE)
+            return None
+        numbers = [rule["ruleset_id"] for rule in rules if self.host.approves(rule)]
+        self.rules = rules
+        if self.one_holds(partial(self.unbypassed, number) for number in numbers):
+            return None
+        return (
+            f"no ruleset that only admins can bypass asks an approval of a PR's last push to "
+            f"{branch}, dismissed by a new push",
+            f"add one at {self.host.rulesets_page(self.repo)}",
+        )
+
+    def role(self, account: str) -> Missing:
+        self.writes[account] = None
+        found = self.session.get(self.host.permission_url(self.repo, account))[0]
+        self.writes[account] = self.host.writes(found)
+        name = "none" if found["permission"] == "none" else found["role_name"]
+        if name in self.ROLES:
+            return None
+        owner, organization = self.host.owner_of(self.data) or ("", False)
+        member = (
+            f"; if it owns the organization, make it a member at {self.host.people_page(owner)}"
+        )
+        return (
+            f"the agents' account {account} has the role {name}",
+            f"give it the role Write at {self.host.access_page(self.repo)}"
+            f"{member if organization else ''}",
+        )
+
+    def permissions(self) -> Missing:
+        assert self.agents is not None
+        self.writes[self.APP] = None
+        found = self.agents.installation(self.repo)
+        self.writes[self.APP] = found is not None
+        held = self.host.administers(found) if found is not None else []
+        if not held:
+            return None
+        try:
+            fix = f"its owner can take that away at {self.agents.permissions_page()}"
+        except UNREADABLE:
+            page = self.host.installations_page(self.repo)
+            fix = f"its owner can take that away; its installation is at {page}"
+        return (f"{self.APP} has write for {', '.join(held)}; {fix}",)
+
+    def actions(self) -> Missing:
+        found = self.session.get(self.host.workflow_url(self.repo))[0]
+        if found["can_approve_pull_request_reviews"] is False:
+            return None
+        page = self.host.actions_settings_page(self.repo)
+        return "GitHub Actions can approve PRs", f"turn that off at {page}"
+
+    def second_login(self) -> Missing:
+        """That no login of agents can approve for another: by a team in an organization,
+        in a person's repo by having one login alone."""
+        assert self.rules is not None
+        owner = self.host.owner_of(self.data)
+        if owner is None:
+            raise HostError("the answer for the repo does not name the owner's type")
+        org, organization = owner
+        if not organization:
+            writers = [name for name, can in self.writes.items() if can]
+            if len(writers) < 2:
+                return None
+            page = self.host.access_page(self.repo)
+            return (
+                f"{' and '.join(writers)} can both write to {self.repo}",
+                f"leave write access to one of them at {page}",
+            )
+        inside: list[tuple[str, str]] = []
+        entries = self.host.team_entries(self.rules)
+        if self.one_holds(partial(self.asks_people, org, inside, *entry) for entry in entries):
+            return None
+        if inside:
+            account, team = inside[0]
+            return (
+                f"the agents' account {account} is in the team {team}, whose approval counts",
+                f"remove it at {self.host.team_page(org, team)}",
+            )
+        return (
+            "no ruleset that only admins can bypass asks the approval of a team for every file",
+            f"add a team to one at {self.host.rulesets_page(self.repo)}",
+        )
+
+    def asks_people(
+        self, org: str, inside: list[tuple[str, str]], ruleset: int, number: int
+    ) -> bool:
+        """Whether the ruleset counts and the team that it asks has none of the accounts;
+        adds each (account, team) that is a member to inside."""
+        if not self.unbypassed(ruleset):
+            return False
+        if not self.accounts:
+            return True
+        teams = {team["id"]: team["slug"] for team in self.session.pages(self.host.teams_url(org))}
+        if number not in teams:
+            raise HostError(f"{org} does not list the team {number}, which a ruleset asks")
+        members = self.session.pages(self.host.team_members_url(org, teams[number]))
+        logins = {member["login"].lower() for member in members}
+        held = [account for account in self.accounts if account.lower() in logins]
+        inside += [(account, teams[number]) for account in held]
+        return not held
 
 
 PROVIDERS = (GitHub(),)

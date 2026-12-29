@@ -381,12 +381,10 @@ class OpenedTest(AgentCase):
         said = self.refused(old, ws)
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env, clear=True):
-            problems, notices, installed = agent.doctor(
-                ws, [("main/one", self.ONE), ("main/old", old)]
-            )
+            findings, installed = agent.doctor(ws, [("one", self.ONE), ("old", old)])
             with self.assertRaises(provider.HostError) as caught:
                 agent.uninstalled(ws, [self.ONE, old])
-        self.assertEqual((problems, notices), ([], [(style.NEEDS, f"main/old: {said}")]))
+        self.assertEqual(findings, [style.Finding(style.NEEDS, said, "old")])
         assert installed is not None
         self.assertEqual(installed.repos, {self.ONE})
         self.assertEqual(str(caught.exception), said)
@@ -1083,12 +1081,13 @@ class AccountTest(AgentCase):
                 with self.subTest(active=active, user=user):
                     path.write_text(json.dumps({**data, "user": user}))
                     self.host.stored = active
-                    notices = agent.doctor(ws, [("main/one", "owner/one")])[1]
-                    self.assertEqual(len(notices), lines)
-                    for kind, line in notices:
-                        self.assertEqual(kind, style.NEEDS)
-                        switch = f"`gh auth switch --user {user or '<login>'}` in a terminal"
-                        self.assertIn(switch, line)
+                    findings = agent.doctor(ws, [("one", "owner/one")])[0]
+                    self.assertEqual(len(findings), lines)
+                    for finding in findings:
+                        self.assertEqual(finding.kind, style.NEEDS)
+                        switch = f"gh auth switch --user {user or '<login>'}"
+                        self.assertEqual(finding.command, switch)
+                        self.assertIn(f"`{switch}` in a terminal", finding.text)
 
     def test_a_terminal_whose_variable_holds_the_accounts_token_names_the_variable(self) -> None:
         ws = self.upstream_workspace()
@@ -1102,7 +1101,7 @@ class AccountTest(AgentCase):
                     self.assertIn(f"unset {name}", line)
                     self.assertNotIn("gh auth switch", line)
                 with mock.patch.dict(os.environ, {**self.env, **env}):
-                    self.assertEqual(agent.doctor(ws, [("main/one", "owner/one")])[1], [])
+                    self.assertEqual(agent.doctor(ws, [("one", "owner/one")])[0], [])
 
     def test_without_a_login_of_the_account_a_read_takes_the_users_token_and_a_write_is_refused(
         self,
@@ -1133,14 +1132,14 @@ class AccountTest(AgentCase):
                 agent.ACCOUNT_USERS.clear()
                 if held:
                     self.host.account()
-                problems, notices, app = agent.doctor(ws, [("main/one", "owner/one")])
-                self.assertEqual((problems, app), ([], None))
-                self.assertEqual(len(notices), 0 if held else 1)
+                findings, app = agent.doctor(ws, [("one", "owner/one")])
+                self.assertIsNone(app)
+                self.assertEqual(len(findings), 0 if held else 1)
                 if not held:
-                    [(kind, line)] = notices
-                    self.assertEqual(kind, style.NEEDS)
-                    self.assertIn(self.ACCOUNT, line)
-                    self.assertIn(self.LOGIN, line)
+                    [finding] = findings
+                    self.assertEqual(finding.kind, style.NEEDS)
+                    self.assertIn(self.ACCOUNT, finding.text)
+                    self.assertIn(self.LOGIN, finding.text)
 
     def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_account(self) -> None:
         run = subprocess.run(
@@ -1217,11 +1216,10 @@ class MissingAppTest(AgentCase):
         self.configure()
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env):
-            problems, notices, _ = agent.doctor(self.scratch, [("repo", REPO)])
-        self.assertEqual(notices, [])
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("GitHub has no app 1, ", problems[0])
-        self.assertIn("epc agent setup", problems[0])
+            [finding], _ = agent.doctor(self.scratch, [("repo", REPO)])
+        self.assertEqual(finding.kind, style.FAILED)
+        self.assertIn("GitHub has no app 1, ", finding.text)
+        self.assertIn("epc agent setup", finding.text)
 
 
 class ListedTest(AgentCase):
@@ -2669,7 +2667,8 @@ class AppPermissionsTest(unittest.TestCase):
             ),
         ):
             with self.subTest(words):
-                [(_, line)] = agent.permission_lines("agents", {"permissions": asked}, "PAGE")
+                [finding] = agent.permission_lines("agents", {"permissions": asked}, "PAGE")
+                line = finding.text
                 self.assertIn(f" agents {words}; ", line)
                 self.assertTrue(line.endswith(" PAGE"), line)
 

@@ -154,10 +154,10 @@ def workspace(root: Path, session: provider.Session) -> None:
         default = origin_default(primary)
         if move := work_branch_line(primary, primary, several, default, to_user=True):
             step(USER, f"{name}: {move}", again=False)
-    problems, notices, _ = doctor.doctor(root)
-    passed = tuple(f"{layout.PRIMARY}/{name}: " for name in kitless)
-    needs = [text for kind, text in notices if kind == style.NEEDS and not text.startswith(passed)]
-    if problems or needs:
+    if any(
+        finding.kind == style.FAILED or finding.kind == style.NEEDS and finding.repo not in kitless
+        for finding in doctor.doctor(root)[0]
+    ):
         step(AGENT, "run `epc doctor`, and fix what each line names")
     else:
         step(USER, "the folder is set up: give an agent work", again=False)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from typing import Optional
 from typing import TextIO
 
@@ -21,6 +22,21 @@ ESCAPES = re.compile(
 COMMAND = re.compile(r"`([^`\n]+)`")
 # The step that follows from the running command alone (next_step); empty for none.
 NEXT: list[str] = []
+
+
+MISSING, UNREAD = "missing", "unread"
+
+
+@dataclass(frozen=True)
+class Finding:
+    """What a line of `epc doctor` says."""
+
+    kind: str
+    text: str
+    repo: Optional[str] = None  # the name in the workspace of the repo it is about
+    command: Optional[str] = None  # the command that fixes it
+    limit: Optional[str] = None  # MISSING or UNREAD, for a line about a limit on the agents' login
+    admin: bool = True  # false where the host says that the user does not administer the repo
 
 
 class Marked(str):
