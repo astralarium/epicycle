@@ -82,7 +82,7 @@ class TaskAddTest(TaskCase):
         self,
     ) -> None:
         self.feature()
-        run = self.epc("task", "add", "12", "--title", "Fix x")
+        run = self.epc("task", "add", "repo#12", "--title", "Fix x")
         self.assertEqual(run.stdout, "repo#12.3\n")
         added = BODY.replace(LINES, LINES + "\n- [ ] `#12.3` Fix x: Planned")
         self.assertEqual(self.body(ISSUE), added)
@@ -115,13 +115,6 @@ class TaskAddTest(TaskCase):
         self.assertEqual(
             self.body(ISSUE), BODY.replace(LINES, theirs + "\n- [ ] `#12.4` Ours: Planned")
         )
-
-    def test_epc_task_add_of_repo_12_refuses_naming_the_issues_owner_and_repo(self) -> None:
-        self.feature()
-        run = self.epc("task", "add", "repo#12", "--title", "Fix x", ok=False)
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn(f"`epc task add '{REPO}#12' --title 'Fix x'`", run.stderr)
-        self.unwritten()
 
     def test_the_fixes_of_epc_task_add_for_another_item_keep_the_options_given(self) -> None:
         self.feature()

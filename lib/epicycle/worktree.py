@@ -610,6 +610,24 @@ def item_of(text: str) -> tuple[provider.GitHub | None, str | None, int] | None:
         return None
 
 
+def folder_origin(name: str, cwd: str | Path, tail: str = "") -> str:
+    """The <owner>/<repo> of the origin of the repo in folder name, in the workspace holding cwd.
+    tail: what follows the name in the text typed, such as #<n>, for the form a refusal names."""
+    write = f"write <owner>/<repo>{tail}"
+    root = layout.find_workspace(cwd)
+    if root is None:
+        raise Failure(f"{name}{tail} needs a workspace to name its repo; {write}")
+    ws = config.load_workspace(root)
+    if name not in ws.repos:
+        raise Failure(
+            f"the workspace has no repo {name}; it has {', '.join(ws.repos) or 'none'}; {write}"
+        )
+    host, own = tracking.served(ws, name)
+    if host is None:
+        raise Failure(f"the origin of {name} is not on GitHub; {write}")
+    return own
+
+
 def item_repo(
     ws: layout.Workspace,
     text: str,
@@ -642,16 +660,14 @@ def item_repo(
     else:
         repo = here or (given[0] if given else chosen_repos(ws, [], cwd)[0])
     if given and given[0] != repo:
-        other = origins.get(given[0], (None, None))[1]
-        fix = f", or `epc feature start {other}#{number}`" if other else ""
-        if own is not None:
-            raise Failure(
-                f"{text} names an issue of {repo}, whose origin is {own}, and --repo names {given[0]}; "
-                f"run `epc feature start {own}#{number}`{fix}"
-            )
+        named_by = (
+            f"{text} names an issue of {repo}"
+            if own is not None
+            else f"{text} names {origins[repo][1] or repo}#{number} of this checkout's repo {repo}"
+        )
         raise Failure(
-            f"{text} names {origins[repo][1] or repo}#{number} of this checkout's repo {repo}, and --repo "
-            f"names {given[0]}; run `epc feature start {number}`{fix}"
+            f"{named_by}, and --repo names {given[0]}; leave `--repo` out, "
+            f"or name an issue of {given[0]}"
         )
     return chosen_repos(ws, [repo], cwd)[0]
 
