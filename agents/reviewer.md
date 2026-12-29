@@ -51,7 +51,7 @@ Defects: 1, suggestions: 1
 
 Each finding opens unindented, `<n>. defect` or `<n>. suggestion`, numbered from 1.
 Indent its further lines, lists and code blocks included, under its number.
-From the first finding on, an unindented line with the next number must open a finding.
+Quote a line of that form only indented or in a fence: elsewhere it opens a finding.
 A plan finding's location is `#<n>.<k>`, or `#<n>` for the whole issue, as in `1. defect #12.3`.
 Where the review covers several repos, put `<owner>/<repo>` ahead of the location.
 End with the line `Defects: n, suggestions: m`.
