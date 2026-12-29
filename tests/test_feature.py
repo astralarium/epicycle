@@ -3132,7 +3132,7 @@ class MergedTest(WorktreeTestCase):
         shim.write_text(
             "#!/bin/sh\n"
             f"real={shutil.which('git')}\n"
-            'case "$*" in "worktree add"*merge*) '
+            'case "$*" in *"worktree add"*merge*) '
             f'"$real" -C {shlex.quote(str(self.main))} update-ref refs/remotes/origin/main {later};; esac\n'
             'exec "$real" "$@"\n'
         )

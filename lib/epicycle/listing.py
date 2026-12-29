@@ -252,10 +252,17 @@ def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]
     return None if held else sync.no_branch(folder)
 
 
+def gone_path(root: Path, record: layout.Record) -> str:
+    """The path git records, relative to root where it is inside."""
+    inside = root in record.path.parents
+    return os.path.relpath(record.path, root) if inside else str(record.path)
+
+
 def list_worktrees(cwd: str | Path | None = None) -> int:
     """Prints the orchestrator's name, primary checkouts, feature folders,
     then "checkouts in trouble" and "other orchestrators".
-    Paths are relative to the workspace root; worktrees outside the layout stay out."""
+    Paths are relative to the workspace root; a worktree outside the layout stays out
+    unless its folder is gone."""
     ws = worktree.load(cwd)
     rel = ws.root.resolve()
     primaries = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()]
@@ -285,6 +292,11 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
         if not rows:
             continue
         features.append((folder, rows))
+    gone = [
+        ("  ", Row(gone_path(rel, record), ["its folder is gone; run `epc doctor`"]))
+        for repo in primaries
+        for record in layout.missed_worktrees(ws, repo)
+    ]
     lines = [layout.PRIMARY] + [
         (
             "  ",
@@ -297,8 +309,8 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
     ]
     for branch, rows in sorted(features, key=lambda found: found[0]):
         lines += [branch] + [("  ", row) for row in rows]
-    if unresolved or apart:
-        lines += [TROUBLE] + unresolved + apart
+    if unresolved or apart or gone:
+        lines += [TROUBLE] + unresolved + apart + gone
     others = other_rows(ws)
     if others:
         lines += [OTHERS] + [("  ", row) for row in others]

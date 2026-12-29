@@ -585,13 +585,14 @@ class SyncTest(WorktreeTestCase):
         if Path((admin / "gitdir").read_text().strip()).is_absolute():
             self.skipTest("this git lacks relative worktree links")
 
-    def test_epc_sync_reports_a_checkout_whose_epicycle_json_the_kit_refuses_and_runs_the_rest(
+    def test_epc_sync_removes_a_merged_feature_whose_epicycle_json_the_kit_refuses_and_names_the_file(
         self,
     ) -> None:
         ws = self.workspace("app", "lib")
         feature = self.merged_feature()
         primary = ws / "main" / "app"
-        (feature / "epicycle.json").write_text("{")
+        config = json.loads((feature / "epicycle.json").read_text())
+        (feature / "epicycle.json").write_text(json.dumps({**config, "gates": "true"}))
         git(
             *HOOKLESS,
             "commit",
@@ -603,11 +604,11 @@ class SyncTest(WorktreeTestCase):
         self.merge_on_remote("app", "feat/x")
         result = self.sync(ok=False)
         stderr = result.stderr
-        self.assertIn(f"cannot run checkout.teardown in {feature}: ", stderr)
+        self.assertRegex(stderr, rf"checkout\.teardown in {feature}: epicycle\.json.*gates")
         self.assertIn(f"cannot run checkout.prune in {primary}: ", stderr)
         self.assertIn(f"epc: removed the peer {ws / 'feat/x' / 'lib'}", result.stdout)
-        self.assertFalse((ws / "feat/x" / "lib").exists())
-        self.assertTrue(feature.is_dir())
+        self.assertFalse((ws / "feat/x").exists())
+        self.assertNotIn("feat/x", self.branches(ws))
 
     def test_epc_sync_keeps_a_task_branch_with_work_whose_worktree_was_removed_by_hand(
         self,
@@ -1240,6 +1241,14 @@ class NewerEpcTest(KitTest):
         self.assert_newer_alone(result)
         self.assertIn(str(merged), result.stderr)
         self.assertNotIn("teardown", result.stderr)
+        self.assertTrue(merged.is_dir())
+
+    def test_epc_worktree_remove_keeps_a_merged_feature_that_needs_a_newer_epc(self) -> None:
+        merged = self.merged()
+        result = self.epc(self.ws, "worktree", "remove", "feat/y", ok=False)
+        self.assert_newer_alone(result)
+        self.assertIn(f"{merged}/epicycle.json", result.stderr)
+        self.assertIn("`epc worktree remove feat/y` again", result.stderr)
         self.assertTrue(merged.is_dir())
 
 

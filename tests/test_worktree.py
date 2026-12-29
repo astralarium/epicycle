@@ -58,6 +58,7 @@ from epicycle import tracking  # noqa: E402
 from epicycle import workspace  # noqa: E402
 from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
+from epicycle.git import run_git  # noqa: E402
 
 # Runs KIT_TEST_TEARDOWN, a shell command a test sets, after logging the teardown.
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"; eval "${KIT_TEST_TEARDOWN:-}"'
@@ -2204,6 +2205,30 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(self.peer_lock(ws / "feat/x" / "app"), "epicycle peer")
 
 
+class RunGitTest(unittest.TestCase):
+    def test_git_has_its_limits_on_a_transfer_and_an_agents_git_asks_for_no_password(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        stub = folder / "git"
+        stub.write_text('#!/bin/sh\necho "prompt=$GIT_TERMINAL_PROMPT $*"\n')
+        stub.chmod(0o755)
+        agent = ("EPICYCLE_AGENT", "CLAUDECODE", "GIT_TERMINAL_PROMPT")
+        person = {name: value for name, value in ENV.items() if name not in agent}
+        person["PATH"] = f"{folder}{os.pathsep}{person['PATH']}"
+        limits = "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60"
+        for session, prompt in (
+            ({}, ""),
+            ({"EPICYCLE_AGENT": "1"}, "0"),
+            ({"CLAUDECODE": "1"}, "0"),
+        ):
+            for command in ("fetch origin", "clone url", "remote set-head origin --auto"):
+                with (
+                    self.subTest(session=session, command=command),
+                    mock.patch.dict(os.environ, {**person, **session}, clear=True),
+                ):
+                    out = run_git(command.split(), folder).stdout
+                    self.assertEqual(out, f"prompt={prompt} {limits} {command}\n")
+
+
 class WorktreeRemoveTest(WorktreeTestCase):
     def test_epc_worktree_remove_runs_teardown_then_removes_a_feature_worktree_and_its_merged_branch(
         self,
@@ -2271,6 +2296,37 @@ class WorktreeRemoveTest(WorktreeTestCase):
                 self.assertRegex(
                     result.stderr, rf"{checkout} .*{branch}.*{head[:12]}.*`{again}.*` again"
                 )
+
+    def feature_in_another_case(self, *args: str) -> tuple[Path, Path]:
+        """As feature gives, on a disk where Feat/X is its folder too."""
+        ws, feature = self.feature("feat/x", *args)
+        if not (ws / "Feat/X").exists():
+            self.skipTest("this disk tells names in another case apart")
+        return ws, feature
+
+    def test_epc_worktree_remove_of_a_branch_in_another_case_names_the_branch_checked_out(
+        self,
+    ) -> None:
+        ws, feature = self.feature_in_another_case()
+        stderr = self.refused("Feat/X", cwd=ws, action="remove")
+        self.assertIn("Feat/X/app has feat/x checked out", stderr)
+        self.assertNotIn("delete", stderr)
+        self.assertTrue(feature.is_dir())
+        self.assertIn("feat/x", self.branches(ws))
+
+    def test_epc_worktree_remove_keeps_a_detached_feature_and_its_peer_named_in_another_case(
+        self,
+    ) -> None:
+        self.workspace("app", "lib")
+        ws, feature = self.feature_in_another_case("--repo", "app")
+        git("switch", "-q", "--detach", cwd=feature)
+        stderr = self.refused("Feat/X", cwd=ws, action="remove")
+        for path in (feature, feature.parent / "lib"):
+            self.assertIn(f"as {path}; ", stderr)
+            self.assertTrue(path.is_dir())
+        self.assertNotIn("branch -D", stderr)
+        self.assertFalse(self.log.exists())
+        self.assertIn("feat/x", self.branches(ws))
 
     def test_a_worktree_another_command_removes_during_the_teardown_counts_as_removed(self) -> None:
         ws, feature = self.feature()
@@ -3358,6 +3414,17 @@ class WorktreeListTest(WorktreeTestCase):
             self.row(out, "feat/y/app"), "task app#1.3: feat: add three.txt, 1 ahead of feat/x"
         )
         self.assertEqual(self.row(out, "feat/z/app"), "no task finished, 0 ahead of main")
+
+    def test_epc_worktree_list_shows_worktrees_whose_folder_is_gone(self) -> None:
+        ws, feature = self.feature()
+        outside = self.outside / "elsewhere"
+        git("worktree", "add", "-q", "--detach", outside, cwd=ws / "main" / "app")
+        shutil.rmtree(feature.parent)
+        shutil.rmtree(outside)
+        out = self.list(cwd=ws)
+        self.assertIn("checkouts in trouble", out.splitlines())
+        for path in ("feat/x/app", str(outside.resolve())):
+            self.assertIn("`epc doctor`", self.row(out, path))
 
     def test_epc_worktree_list_names_the_features_own_last_task_after_a_merge_brings_in_anothers(
         self,

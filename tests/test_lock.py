@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -328,6 +329,21 @@ class AloneTest(LockTest):
             self.assertTrue(self.held(path))
         self.assertFalse(self.held(path))
         self.assertFalse(lock.holds_any())
+
+    def test_a_process_takes_the_same_names_in_one_order_however_they_are_given(self) -> None:
+        names = ("owner/b", "Owner/A", "owner/c")
+        flock, orders = fcntl.flock, []
+        for given in itertools.permutations(names):
+            taken = []
+
+            def recorded(fd: int, operation: int) -> None:
+                taken.append(os.fstat(fd).st_ino)
+                flock(fd, operation)
+
+            with mock.patch("fcntl.flock", recorded), lock.alone("repo", *given):
+                self.assertEqual(len(set(taken)), len(names))
+            orders.append(taken)
+        self.assertEqual(orders, orders[:1] * len(orders))
 
     def test_a_process_is_refused_a_new_name_of_a_kind_it_holds_or_of_an_earlier_one(self) -> None:
         with lock.alone("repo", "owner/repo"):
