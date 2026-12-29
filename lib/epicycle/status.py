@@ -1,4 +1,4 @@
-"""`epc status`: what waits for a person, what comes next and how far the work is."""
+"""`epc status`: what waits for a person, what is ready next and how far the work is."""
 
 from __future__ import annotations
 
@@ -22,12 +22,11 @@ from .git import Failure
 
 COMMAND = "epc status"
 # The verdict of session.checks -> the words of a ready PR's state.
-CHECKS = {
-    "passed": "checks green",
-    "pending": "checks running",
-    "failed": "checks failed",
-    "conflicting": "conflicts with its base",
-}
+MERGEABLE = {"passed": "checks green", "pending": "checks running"}
+UNMERGEABLE = {"failed": "checks failed", "conflicting": "conflicts with its base"}
+CHECKS = {**MERGEABLE, **UNMERGEABLE}
+# The headings whose rows wait for the user.
+WAITING = ("Needs attention", "Ready to merge")
 WIDTH = 44
 
 
@@ -99,7 +98,7 @@ def lines_of(reading: steps.Reading) -> list[str]:
         else:
             repos.setdefault(own.lower(), (name, own, host))
     # Each row is (number, title, state).
-    merge, asked, done, started = [], [], [], []
+    asked, ready, later, started = [], [], [], []
     for name, own, host in repos.values():
         session = reading.session(host)
         prefix = name if len(ws.repos) > 1 else ""
@@ -122,9 +121,10 @@ def lines_of(reading: steps.Reading) -> list[str]:
             if item is not pull and open_items(session, item):
                 continue
             stood.add(item.key)
-            title = cut(item.title)
-            said = f"ready, {checks_words(session, pull)}"
-            merge.append((f"{prefix}#{pull.number}", f"merge: {title}", said))
+            said = checks_words(session, pull)
+            # The user cannot merge such a PR: the agents still work on it.
+            part = started if said in UNMERGEABLE.values() else ready
+            part.append((f"{prefix}#{pull.number}", cut(item.title), said))
         for issue in opened:
             if issue.key in stood or not session.trusted(own, issue.author):
                 continue
@@ -137,11 +137,16 @@ def lines_of(reading: steps.Reading) -> list[str]:
             after = items.awaited(issue.body)
             if after and all(line.rank == fields.DONE for line in tasks_of(issue.body)):
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
-                done.append((number, title, f"done, after {named}"))
+                later.append((number, title, f"done, after {named}"))
             elif said := progress(issue.body, upstream):
                 started.append((number, title, said))
     lines = laid_out(
-        [("Needs attention", merge + asked), ("Up next", done), ("In progress", started)],
+        [
+            ("Needs attention", asked),
+            ("Ready to merge", ready),
+            ("Ready next", later),
+            ("In progress", started),
+        ],
         epic_rows(reading),
         "running" if autopilot.running(ws.root) else "not running here",
     )
@@ -174,12 +179,11 @@ def laid_out(
     ]
     heads = [head for _, rows in headed for head, _ in rows] + [head for head, _ in epics]
     width = max(map(len, heads), default=0) + 2
-    out = []
+    waiting = any(rows for heading, rows in parts if heading in WAITING)
+    out = [] if waiting else ["Nothing needs attention.", ""]
     for heading, rows in headed:
         if rows:
             out += [heading, *(f"{head:<{width}}{state}" for head, state in rows), ""]
-        elif heading == "Needs attention":
-            out += ["Nothing needs attention.", ""]
     out += [f"{head:<{width}}{state}" for head, state in epics]
     return [*out, f"Autopilot: {autopilot_state}"]
 
