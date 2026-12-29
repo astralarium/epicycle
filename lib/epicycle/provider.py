@@ -314,7 +314,7 @@ def origin(url: str) -> tuple[str, str | None, int | None]:
 @functools.cache
 def opener(follow: bool) -> OpenerDirector:
     """Opens requests as urlopen does; a redirect to another origin goes without the token.
-    Without follow, a redirect raises the HTTPError of its status."""
+    A redirect of a write, or any without follow, raises the HTTPError of its status."""
     import urllib.request
 
     class Redirects(urllib.request.HTTPRedirectHandler):
@@ -327,7 +327,8 @@ def opener(follow: bool) -> OpenerDirector:
             headers: HTTPMessage,
             newurl: str,
         ) -> Request | None:
-            if not follow:
+            # urllib sends a redirected POST on as a GET, whose answer would pass as the write's.
+            if not follow or req.get_method() != "GET":
                 return None
             found = super().redirect_request(req, fp, code, msg, headers, newurl)
             # A proxy changes req.host and leaves req.full_url.
@@ -338,8 +339,12 @@ def opener(follow: bool) -> OpenerDirector:
     return urllib.request.build_opener(Redirects)
 
 
+# The status of an item that is under another number or repo now.
+TRANSFERRED = 301
+
+
 # The host's statuses for a repo that has another name or owner now.
-MOVED = (301, 302, 307, 308)
+MOVED = (301, 302, 303, 307, 308)
 
 
 # The remotes to correct for a moved repo that a workspace lists.
@@ -428,7 +433,7 @@ class HostError(Exception):
     @property
     def lasting(self) -> bool:
         """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
-        return not self.limited and self.status in (200, 403, 404, 410)
+        return not self.limited and self.status in (200, TRANSFERRED, 403, 404, 410)
 
     @property
     def paced(self) -> bool:
@@ -1746,8 +1751,18 @@ class Session:
             out += data if key is None else data.get(key) or []
         return out
 
+    def entry(self, repo: str, number: int) -> dict[str, Any]:
+        """The host's issues entry of the number.
+        Raises a HostError of status TRANSFERRED for a transferred issue,
+        which the host answers with the issue in its new repo, under that repo's number."""
+        data = self.get(self.host.item_url(repo, number))[0]
+        if data["number"] != number:
+            to = f"{self.host.entry_repo(data)}#{data['number']}"
+            raise HostError(f"{repo}#{number} was transferred to {to}", TRANSFERRED)
+        return data
+
     def details(self, repo: str, number: int) -> Details:
-        issue = self.get(self.host.item_url(repo, number))[0]
+        issue = self.entry(repo, number)
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
 
@@ -1755,7 +1770,7 @@ class Session:
         """From one request, which leaves out a PR's base and head;
         None where the host holds none."""
         try:
-            return self.host.details(repo, self.get(self.host.item_url(repo, number))[0], None)
+            return self.host.details(repo, self.entry(repo, number), None)
         except HostError as error:
             if error.status not in (404, 410):
                 raise

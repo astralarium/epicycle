@@ -628,6 +628,22 @@ class PlanCancelTest(InProcessCase):
         super().setUp()
         self.hosted()
 
+    def test_epc_plan_cancel_of_a_transferred_issue_names_its_new_place_and_writes_nothing(
+        self,
+    ) -> None:
+        # The new repo's number 13 is another open feature of the old one.
+        self.host.issue("owner/new", 13, "alice", title="`feat/moved`: feature 30")
+        self.host.deny(
+            f"/repos/{REPO}/issues/30",
+            301,
+            "Moved Permanently",
+            headers={"Location": "/repos/owner/new/issues/13"},
+        )
+        run = self.epc("plan", "cancel", "30", "--reason", "x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("owner/new#13", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_plan_cancel_of_a_bare_number_in_a_workspace_of_two_repos_names_the_full_form(
         self,
     ) -> None:

@@ -695,7 +695,7 @@ def open_features(
         opening_features(ws, based, titled, bases)
     except provider.HostError as error:
         # Of what a start names, the epic alone may be missing.
-        missing = titled.epic is not None and error.status in epic.GONE
+        missing = titled.epic is not None and error.status in (404, 410)
         raise items.Failure(
             f"cannot open the feature issue of {based.branch}: {error}; run `{based.rerun}` again"
             + (", with an epic that exists" if missing else "")

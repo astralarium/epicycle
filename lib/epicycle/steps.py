@@ -116,6 +116,7 @@ class Feature:
     issue      its open feature issue; None for none
     doubled    the refusal where two open issues name the branch, else None
     owned      whether this workspace holds the feature (see Reading.load)
+    moved      that the issue holding the feature's work was transferred; else empty
     tasks      the task worktrees of the feature
     upstream   whether the repo has an upstream, to which the feature goes without a PR
     """
@@ -145,6 +146,7 @@ class Feature:
         self.issue: provider.Details | None = None
         self.doubled: tracking.Doubled | None = None
         self.owned = False
+        self.moved = ""
 
     @property
     def opened_pull(self) -> provider.Details:
@@ -280,7 +282,8 @@ class Reading:
         """Reads a feature's PR and issue and judges whether this workspace owns it.
         Where agents have an identity, a feature issue's Owner line names its orchestrator,
         and an open PR without an open issue is this workspace's where owned_body passes it;
-        without, an open PR of the branch or a feature issue holds it."""
+        without, an open PR of the branch or a feature issue holds it.
+        A feature whose issue was transferred has no owner."""
         session = feature.session
         pulls = sorted(
             (pull for pull in self.pulls(session, feature.own) if pull.head == feature.branch),
@@ -294,6 +297,15 @@ class Reading:
                 )
             except tracking.Doubled as error:
                 feature.doubled = error
+            if feature.issue is None and not feature.doubled:
+                issues = self.issues(session, feature.own)
+                try:
+                    tracking.work_issues(issues, feature.own, feature.branch, feature.pull)
+                except provider.HostError as error:
+                    if error.status != provider.TRANSFERRED:
+                        raise
+                    feature.moved = str(error)
+                    return
             if not session.identified():
                 feature.owned = any((feature.pull, feature.issue, feature.doubled))
             elif feature.doubled:
@@ -724,7 +736,7 @@ def untitled(reading: Reading, feature: Feature) -> Step | None:
     """The orchestrator's step for a feature with tasks under way and no PR,
     whose open issue is no longer titled for its branch."""
     under = any(place.task != worktree.MERGE_TASK for place in feature.tasks)
-    if feature.issue or feature.pull or feature.doubled or not under:
+    if feature.issue or feature.pull or feature.doubled or feature.moved or not under:
         return None
     session = feature.session
     with unread(session.host, reading.command):
@@ -845,7 +857,7 @@ def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") ->
     Asks the host only for a kept feature without an open PR.
     kept: sync.Work's. command: the rerun an unread host's message names."""
     session, issue, out = feature.session, feature.issue, {}
-    if feature.pull is not None or feature.branch not in kept:
+    if feature.pull is not None or feature.moved or feature.branch not in kept:
         return out
     with unread(session.host, command):
         issues = tracking.Issues(session, [feature.own])
@@ -1159,6 +1171,7 @@ def plan(
         Step(START, str(task), f"can start ({stream})", [], True, idle and not at)
         for at, (task, stream) in enumerate(first)
     ]
+    steps += [Step(NOTE, found.branch, found.moved, [], True) for found in features if found.moved]
     return sorted(steps, key=lambda step: step.kind)
 
 

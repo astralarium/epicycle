@@ -823,7 +823,12 @@ def move_work_folders(ws: layout.Workspace, session: provider.Session) -> list[s
         try:
             item = session.item(own, int(number))
         except provider.HostError as error:
-            failed.append(f"cannot read {reference}: {error}; kept {folder}; run `epc sync` again")
+            if error.status == provider.TRANSFERRED:
+                print(f"epc: {error}; kept {folder}; rename or delete the folder")
+            else:
+                failed.append(
+                    f"cannot read {reference}: {error}; kept {folder}; run `epc sync` again"
+                )
             continue
         if item is None or item.state not in ("closed", "merged"):
             continue

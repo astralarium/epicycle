@@ -571,6 +571,82 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(ws, folder)
         self.assertBuilt(ws, app=("feat/brought",), lib=("main",))
 
+    def test_epc_convert_refuses_a_clone_borrowing_from_one_it_would_move_until_it_is_repacked(
+        self,
+    ) -> None:
+        folder = self.outside / "project"
+        lib = self.checkout(self.remote(name="lib"), folder / "lib")
+        remote = self.remote()
+        app = folder / "app"
+        run("git", "clone", "-q", "--reference", lib, remote, app, cwd=self.dir)
+        before = snapshot(folder)
+        refused = self.refused(cwd=folder)
+        self.assertEqual(snapshot(folder), before)
+        alternates = self.alternates(app)
+        self.assertIn(str(alternates), refused)
+        (repack,) = [command for command in commands(refused) if command.startswith("git ")]
+        run("sh", "-c", repack, cwd=self.outside)
+        self.assertFalse(alternates.exists())
+        self.convert(cwd=folder)
+        git("fsck", cwd=folder / "main" / "app")
+
+    def test_a_borrowing_checkout_is_refused_only_where_the_move_changes_the_folder_it_names(
+        self,
+    ) -> None:
+        root = self.outside.resolve()
+        moving, standing = root / "lib", root / "mirror"
+        for checkout in (moving, standing):
+            (checkout / ".git" / "objects").mkdir(parents=True)
+        borrower = root / "app"
+        objects = borrower / ".git" / "objects"
+        (objects / "info").mkdir(parents=True)
+        both = [
+            convert.Move("lib", moving, root / "main" / "lib"),
+            convert.Move("app", borrower, root / "main" / "app"),
+        ]
+        alone = both[:1]
+        for case, store, relative, moves, refused in (
+            ("absolute, to one that moves", moving, False, alone, True),
+            ("absolute, to one that stays", standing, False, both, False),
+            ("relative, both moving alike", moving, True, both, False),
+            ("relative, to one that stays", standing, True, both, True),
+            ("relative, the borrower staying", moving, True, alone, True),
+            ("quoted", standing, None, alone, True),
+        ):
+            with self.subTest(case):
+                line = str(store / ".git" / "objects")
+                if relative is None:
+                    line = f'"{line}"'
+                elif relative:
+                    line = os.path.relpath(line, objects)
+                (objects / "info" / "alternates").write_text(f"{line}\n")
+                found = convert.borrower_refusals(moves, [borrower], "epc convert")
+                self.assertEqual(bool(found), refused, list(map(str, found)))
+
+    def test_epc_convert_refuses_a_clone_that_a_listed_checkouts_submodule_borrows_from(
+        self,
+    ) -> None:
+        app = self.submodule_app(self.outside / "app")
+        self.convert("app", "--dir", "ws", cwd=self.outside)
+        ws = self.outside / "ws"
+        lender = self.checkout(self.dir / "sub.git", self.outside / "lender")
+        app = ws / "main" / "app"
+        git("submodule", "deinit", "-q", "-f", "sub", cwd=app)
+        shutil.rmtree(app / ".git" / "modules" / "sub")
+        allow = ("-c", "protocol.file.allow=always")
+        git(*allow, "submodule", "update", "-q", "--init", "--reference", lender, "sub", cwd=app)
+        alternates = self.alternates(app / "sub")
+        refused = self.refused("lender", "--dir", "ws", cwd=self.outside)
+        self.assertTrue((lender / ".git").is_dir())
+        self.assertIn(str(alternates), refused)
+        (repack,) = [command for command in commands(refused) if command.startswith("git ")]
+        checkout = (app / "sub").rename(self.outside / "sub")
+        run("sh", "-c", repack, cwd=self.outside)
+        self.assertFalse(alternates.exists())
+        checkout.rename(app / "sub")
+        self.convert("lender", "--dir", "ws", cwd=self.outside)
+        git("fsck", cwd=app / "sub")
+
     def test_another_clone_of_a_listed_repo_is_refused_with_the_fetch_that_brings_a_branch(
         self,
     ) -> None:

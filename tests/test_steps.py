@@ -2389,6 +2389,104 @@ class WorkInProgressTest(StepsCase):
         self.assertIn("run `epc next` again", run.stderr)
 
 
+class TransferredTest(StepsCase):
+    """Issues that the host answers with an issue of another repo."""
+
+    held = True
+
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env() if self.held else {}
+
+    def transfer(self, number: int) -> None:
+        del self.host.issues["owner/repo"][number]
+        self.host.deny(
+            f"/repos/owner/repo/issues/{number}",
+            301,
+            "Moved Permanently",
+            headers={"Location": "/repos/owner/new/issues/13"},
+        )
+
+    def test_a_transferred_issue_is_named_and_stops_only_what_writes_to_its_feature(
+        self,
+    ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        # Each has a task under way: feat/x with a draft PR on a merged base,
+        # feat/r with a ready PR, and feat/w without a PR.
+        self.make("feat/x", 12, pull=40, owner=NAME)
+        self.make("feat/r", 22, pull=41, draft=False, owner=NAME)
+        self.make("feat/w", 18, owner=NAME)
+        branches = {"feat/x": 12, "feat/r": 22, "feat/w": 18}
+        for branch, number in branches.items():
+            self.start_task(number, branch)
+        self.host.pull("owner/repo", 39, "alice", head="feat/a", merged=True)
+        self.host.pulls["owner/repo"][40]["base"]["ref"] = "feat/a"
+        for number in (14, 16):
+            self.host.feature("owner/repo", number, f"feat/n{number}", owner=NAME)
+        section = "\n\n## `#14.1` First\n\n- **Waits for**: #30"
+        self.host.edit("owner/repo", 14, body=self.host.issues["owner/repo"][14]["body"] + section)
+        self.epic(("repo", 14), ("repo", 16))
+        self.host.issue("owner/repo", 30, "alice", title="`feat/e`: a feature")
+        notes = self.ws / ".notes" / "repo-30"
+        notes.mkdir(parents=True)
+        self.host.issue("owner/new", 13, "alice", title="`feat/moved`: a feature")
+        for number in (*branches.values(), 30):
+            self.transfer(number)
+        named = "owner/new#13"
+        for held in (True, False):
+            with self.subTest("epc next", held=held):
+                self.held = held
+                lines = self.next()
+                self.assertEqual(self.starting(), ["repo#14.2: can start (epic #33)"])
+                for start in ("repo#14.1:", *(f"{branch}:" for branch in branches)):
+                    (line,) = [line for line in lines if line.startswith(start)]
+                    self.assertIn(named, line)
+        env = self.host.app_env()
+        with self.subTest("the owner check"):
+            del self.host.writes[:]
+            run = self.epc("pr", "draft", "owner/repo#40", ok=False, env=env)
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn(named, run.stderr)
+            self.assertEqual(self.host.writes, [])
+        with self.subTest("epc sync"):
+            run = self.epc("sync", ok=False, env=env)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            for branch in branches:
+                self.assertRegex(run.stdout, rf"(?m){branch}/repo: .*{named}.*`gh api ")
+            (line,) = [line for line in run.stdout.splitlines() if str(notes) in line]
+            self.assertIn(named, line)
+            self.assertTrue(notes.is_dir())
+        with self.subTest("epc feature start"):
+            run = self.epc("feature", "start", "owner/repo#30", ok=False, env=env)
+            self.assertEqual(run.returncode, 1, run.stdout)
+            self.assertIn(named, run.stderr)
+            self.assertNotIn("has no issue", run.stderr)
+        with self.subTest("a Base line"):
+            self.make("feat/y", 20, owner=NAME)
+            body = self.host.issues["owner/repo"][20]["body"]
+            self.host.edit("owner/repo", 20, body=f"- Base: #30\n\n{body}")
+            run = self.epc("sync", ok=False, env=env)
+            (line,) = [line for line in run.stderr.splitlines() if "Base line" in line]
+            self.assertIn(named, line)
+            self.assertNotIn("does not exist", line)
+        with self.subTest("epc task finish"):
+            run = self.epc("task", "finish", "repo#18.1", "-m", "feat: w", ok=False, env=env)
+            self.assertIn(named, run.stderr)
+            self.assertEqual(re.findall("`(.*?)`", run.stderr), ["epc sync"])
+        for args in (("start", "feat/w"), ("take", "feat/x")):
+            with self.subTest("the commands named give the branch its issue", args=args):
+                run = self.epc("feature", *args, ok=False, env=env)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                found = re.search("`(gh api .*?<summary>')`, then `epc (.*?)`$", run.stderr)
+                assert found is not None, run.stderr
+                _, _, path, _, title = shlex.split(found[1])
+                self.assertEqual(path, "repos/owner/repo/issues")
+                self.host.create_issue("owner/repo", {"title": title.removeprefix("title=")})
+                self.epc(*shlex.split(found[2]), env=env)
+                run = self.epc("next", env=env)
+                self.assertIn(f"{args[1]} (repo#", run.stdout.partition(steps.IN_PROGRESS)[2])
+
+
 class UntitledStepTest(StepsCase):
     def test_epc_next_names_the_retitle_of_a_started_features_issue_that_lost_its_form(
         self,
