@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from typing import Optional
 from typing import TextIO
 
@@ -13,7 +14,7 @@ from . import environment
 FAILED, NEEDS, NOTE, OK = "failed", "needs user", "note", "ok"
 # kind -> (mark, the mark where the terminal's encoding lacks it, color); a note has none.
 MARKS = {FAILED: ("✗", "x", "31"), NEEDS: ("!", "!", "33"), OK: ("✓", "+", "32")}
-BOLD, DIM = "1", "2"
+BOLD = "1"
 # A terminal's escape sequences and control characters, newline and tab aside.
 ESCAPES = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)?|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
@@ -21,6 +22,22 @@ ESCAPES = re.compile(
 COMMAND = re.compile(r"`([^`\n]+)`")
 # The step that follows from the running command alone (next_step); empty for none.
 NEXT: list[str] = []
+
+
+MISSING, UNREAD = "missing", "unread"
+
+
+@dataclass(frozen=True)
+class Finding:
+    """What a line of `epc doctor` says."""
+
+    kind: str
+    text: str
+    repo: Optional[str] = None  # the name in the workspace of the repo it is about
+    command: Optional[str] = None  # the command that fixes it
+    limit: Optional[str] = None  # MISSING or UNREAD, for a line about a limit on the agents' login
+    subject: Optional[str] = None  # which limit it is, in the same words whatever text says
+    admin: bool = True  # false where it takes an admin of the repo, and the user is not one
 
 
 def escaped(text: str) -> str:

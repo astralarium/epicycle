@@ -39,11 +39,6 @@ from epicycle import setup  # noqa: E402
 
 FEATURE = setup.FEATURE
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
-# A repository's settings as epc doctor wants them.
-SETTINGS = {
-    "delete_branch_on_merge": True,
-    "has_issues": True,
-}
 
 
 # release_epc's epc.
@@ -122,6 +117,11 @@ class SetupTest(KitTest):
     def clone(self, source: Path, target: Path) -> Path:
         run("git", "clone", "-q", source, target, cwd=self.dir)
         return target
+
+    def is_set_up(self, lines: list[str]) -> None:
+        (line,) = lines
+        self.assertTrue(line.startswith("user: the folder is set up"), line)
+        self.assertIn("`epc doctor --tips`", line)
 
 
 class LoginTest(SetupTest):
@@ -257,7 +257,7 @@ class WorkspaceTest(SetupTest):
             test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
-        self.host.answers["/repos/alice/consumer"].update(SETTINGS)
+        self.host.settings("alice/consumer")
         self.host.permission("alice/consumer", "alice", "admin")
         self.list("consumer")
 
@@ -374,7 +374,7 @@ class WorkspaceTest(SetupTest):
             self.assertIn(f"{name}: without the kit: {reason}\n", out)
         (offer,) = [line for line in out.splitlines() if "`adopt.md`" in line]
         self.assertTrue(offer.startswith("without the kit: app, closed; "), offer)
-        self.assertEqual(steps(out), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(steps(out))
 
     def test_a_merged_adoption_of_a_repo_the_login_cannot_push_to_gets_its_step(self) -> None:
         self.add("read", push=False)
@@ -416,8 +416,63 @@ class WorkspaceTest(SetupTest):
         self.assertIn("`epc doctor`", line)
 
     def test_a_setting_doctor_needs_changed_is_the_last_step(self) -> None:
-        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
+        self.host.answers["/repos/alice/consumer"]["has_issues"] = False
         self.assertIn("`epc doctor`", self.step(self.laid_out()))
+
+    def test_a_missing_limit_is_the_users_step_until_the_four_hold(self) -> None:
+        ws = self.laid_out()
+        self.host.settings("alice/consumer", limits=None, actions_approve=True)
+        line = self.step(ws)
+        self.assertTrue(line.startswith("user: "), line)
+        for value in ("consumer", "`epc doctor --fix`", "`epc setup` again"):
+            self.assertIn(value, line)
+        self.host.settings("alice/consumer")
+        self.is_set_up([self.step(ws)])
+
+    def test_a_limit_epc_cannot_set_gives_its_page_as_the_users_step(self) -> None:
+        ws = self.laid_out()
+        self.host.settings("alice/consumer", approval=None)
+        self.host.answers["/repos/alice/consumer/rulesets/0"]["enforcement"] = "disabled"
+        line = self.step(ws)
+        self.assertTrue(line.startswith("user: consumer: "), line)
+        self.assertIn("https://github.com/alice/consumer/", line)
+        self.assertNotIn("doctor", line)
+
+    def test_limits_that_only_an_admin_can_set_or_read_are_notes(self) -> None:
+        ws = self.laid_out()
+        self.host.settings("alice/consumer", limits=None)
+        self.host.answers["/repos/alice/consumer"]["permissions"]["admin"] = False
+        out = self.printed(ws)
+        *notes, last = out.splitlines()
+        self.is_set_up([last])
+        self.assertEqual(steps(out), [last])
+        asked = [line for line in notes if "alice/consumer" in line and "`epc doctor" in line]
+        self.assertEqual(len(asked), 2, out)
+
+    def test_the_permissions_of_the_agents_app_are_the_users_step_without_admin_access(
+        self,
+    ) -> None:
+        ws = self.laid_out()
+        self.host.installations["alice"]["permissions"]["administration"] = "write"
+        self.host.answers["/repos/alice/consumer"]["permissions"]["admin"] = False
+        line = self.step(ws)
+        self.assertTrue(line.startswith("user: consumer: "), line)
+        self.assertIn("https://github.com/settings/apps/agents/permissions", line)
+        with self.subTest("a failed read"):
+            self.host.deny("/repos/alice/consumer/installation", 500, "the reason")
+            line = self.step(ws)
+            self.assertTrue(line.startswith("user: consumer: "), line)
+            self.assertIn("the reason", line)
+            self.assertNotIn("an admin", line)
+
+    def test_a_missing_limit_and_another_failure_give_the_user_and_the_agent_a_step(self) -> None:
+        self.edit_config(self.laid_out() / "main" / "consumer", extra=True)
+        self.host.settings("alice/consumer", actions_approve=True)
+        user, agents = steps(self.printed(self.ws))
+        self.assertTrue(user.startswith("user: "), user)
+        self.assertIn("`epc doctor --fix`", user)
+        self.assertTrue(agents.startswith("agent: "), agents)
+        self.assertIn("`epc doctor`", agents)
 
     def test_each_adoption_under_way_gets_its_step(self) -> None:
         self.add("app")
@@ -455,7 +510,7 @@ class AdoptionTest(SetupTest):
         self.bare = github / "alice" / "app.git"
         run("git", "clone", "-q", "--bare", self.source("app"), self.bare, cwd=self.dir)
         self.host.repo("alice/app")
-        self.host.answers["/repos/alice/app"].update(SETTINGS)
+        self.host.settings("alice/app")
         self.host.permission("alice/app", "alice", "admin")
         self.ws = self.clone(self.bare, self.outside / "app")
 
@@ -526,7 +581,7 @@ class AdoptionTest(SetupTest):
         (line,) = self.setup_steps()
         self.assertIn("`epc sync`", line)
         self.command("sync")
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
 
     def test_the_steps_for_a_primary_on_a_work_branch_make_it_a_feature_whatever_its_name(
         self,
@@ -543,7 +598,7 @@ class AdoptionTest(SetupTest):
                 head = git("rev-parse", "HEAD", cwd=main)
                 line, last = self.setup_steps()
                 self.assertTrue(line.startswith("user: app: "), line)
-                self.assertEqual(last, "user: the folder is set up: give an agent work")
+                self.is_set_up([last])
                 values = dict(type="feat", slug="dev", title="Brought")
                 follow([EPC], line, self.outside, self.env, " feature start ", **values)
                 feature = self.ws / branch / "app"
@@ -578,7 +633,7 @@ class AdoptionTest(SetupTest):
         self.command("convert")
         self.on_github()
 
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
         self.adopt()
         (line,) = self.setup_steps()
         self.assertIn("agent: app: go on with its adoption, as `adopt.md`", line)
@@ -588,7 +643,7 @@ class AdoptionTest(SetupTest):
         self.assertIn("`epc sync`", line)
         self.command("sync")
 
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
 
     def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up(self) -> None:
         self.command("convert")
@@ -603,7 +658,7 @@ class AdoptionTest(SetupTest):
         self.assertFalse((self.ws / FEATURE / "app").exists())
         main = self.ws / "main" / "app"
         self.assertEqual(git("branch", "--list", FEATURE, cwd=main), "")
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
 
 
 if __name__ == "__main__":

@@ -96,22 +96,20 @@ class StyleTest(unittest.TestCase):
             _, err = self.printed(style.error, "epc sync", "no")
         self.assertEqual(err, "✗ epc sync: no\n")
 
-    def report(
-        self, problems: list[str], notices: list[tuple[str, str]], terminal: bool = True
-    ) -> tuple[str, str]:
+    def report(self, *findings: style.Finding, terminal: bool = True) -> tuple[str, str]:
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
-            return self.printed(doctor.report, problems, notices, "v1.0.0", terminal=terminal)
+            return self.printed(doctor.report, list(findings), "v1.0.0", terminal=terminal)
 
     def test_doctors_terminal_report_holds_failures_and_notes_by_repo_and_ends_on_what_needs_the_user(
         self,
     ) -> None:
         out, err = self.report(
-            ["main/app: broken", "the harness: gone"],
-            [
-                (style.NOTE, "main/app: stale; run `epc sync`"),
-                (style.NEEDS, "main/web: differs; run `epc doctor --fix`"),
-                (style.NEEDS, "main/web: no check; run `epc agent setup`"),
-            ],
+            style.Finding(style.NOTE, "stale; run `epc sync`", "app", "epc sync"),
+            style.Finding(style.FAILED, "broken", "app"),
+            style.Finding(style.NEEDS, "differs; see its page", "web", "epc doctor --fix"),
+            style.Finding(style.FAILED, "the harness: gone"),
+            style.Finding(style.NEEDS, "no check; run `epc sync`", "web"),
+            style.Finding(style.NEEDS, "no app", command="epc agent setup"),
         )
         self.assertEqual(err, "")
         self.assertEqual(
@@ -125,18 +123,20 @@ class StyleTest(unittest.TestCase):
                 "",
                 "✗ 2 failed",
                 "",
-                "! main/web: differs; run `epc doctor --fix`",
-                "! main/web: no check; run `epc agent setup`",
-                "! 2 need you: run `epc doctor --fix`, then `epc agent setup`",
+                "! main/web: differs; see its page",
+                "! main/web: no check; run `epc sync`",
+                "! no app",
+                "! 3 need you: run `epc doctor --fix`, then `epc agent setup`",
             ],
         )
 
     def test_doctors_terminal_report_counts_what_needs_the_user_from_two_on(self) -> None:
-        out, _ = self.report([], [(style.NEEDS, "no app")])
+        out, _ = self.report(style.Finding(style.NEEDS, "no app"))
         self.assertEqual(out.splitlines(), ["✓ v1.0.0 ok", "", "! no app"])
 
     def test_a_failure_of_several_lines_takes_one_mark_and_indents_the_rest(self) -> None:
-        out, _ = self.report(["main/app: exited 1: Traceback\n  File a\n\nboom"], [])
+        text = "exited 1: Traceback\n  File a\n\nboom"
+        out, _ = self.report(style.Finding(style.FAILED, text, "app"))
         self.assertEqual(
             out.splitlines()[:4],
             ["main/app", "  ✗ exited 1: Traceback", "      File a", "    boom"],
@@ -146,9 +146,11 @@ class StyleTest(unittest.TestCase):
         self,
     ) -> None:
         out, err = self.report(
-            ["li\x1b[31mnt\rX\x9b2J\n\nmore"], [(style.NOTE, "a note")], terminal=False
+            style.Finding(style.FAILED, "li\x1b[31mnt\rX\x9b2J\n\nmore"),
+            style.Finding(style.NOTE, "a note", "app"),
+            terminal=False,
         )
-        self.assertEqual(out, "epc doctor: note: a note\n")
+        self.assertEqual(out, "epc doctor: note: main/app: a note\n")
         self.assertEqual(err, "epc doctor: failed: lintX2J\nepc doctor: failed: more\n")
 
     def test_a_character_the_terminals_encoding_lacks_is_escaped(self) -> None:
@@ -167,7 +169,7 @@ class StyleTest(unittest.TestCase):
 
     def test_a_closed_stream_raises_nothing(self) -> None:
         with mock.patch("sys.stdout", None), mock.patch("sys.stderr", None):
-            self.assertEqual(doctor.report(["broken"], [(style.NOTE, "a note")], "v1.0.0"), 1)
+            self.assertEqual(doctor.report([style.Finding(style.FAILED, "broken")], "v1.0.0"), 1)
 
 
 if __name__ == "__main__":

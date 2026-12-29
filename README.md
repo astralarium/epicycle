@@ -47,7 +47,7 @@ Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
-It asks before it changes a GitHub setting, such as the approval a merge needs.
+It sets on GitHub what keeps agents from merging, and asks before it changes anything there.
 Commit messages and pull request titles follow each repo's own style.
 
 To join a project that uses epicycle, install as above, once a machine,
@@ -90,6 +90,7 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
+`epc doctor --tips` prints the command for the recommended GitHub settings of your repos.
 To take a new release, run `pipx install --force epicycle`,
 then `epc sync` in each workspace.
 The [releases page](https://github.com/astralarium/epicycle/releases)
@@ -213,8 +214,9 @@ After you merge a pull request or check a box while the session waits, send the 
 it may not see that itself.
 In a cloud session `epc` cannot tell who edited a description or checked a box,
 so it follows the edits of everyone with write access.
-`epc doctor` there leaves out the settings that need admin access:
-run it on your own machine for those.
+`epc doctor` there fails where agents could merge, as on your machine.
+It gives a note for each setting that it cannot read there,
+such as the team that approves pull requests: run it on your own machine for those.
 
 ## Configure
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from typing import TextIO
 
 from . import config
+from . import doctor
 from . import items
 from . import launcher
 from . import layout
@@ -40,6 +41,8 @@ LOCK = "autopilot.lock"
 # The end of the window whose lines were printed, which the next run reads on from,
 # then a line `<owner>/<repo> <time>` for each upstream, whose own end can be earlier.
 SINCE = "autopilot.since"
+# Seconds between two reads of the limits on the agents' login.
+LIMITS_INTERVAL = 3600
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
@@ -132,6 +135,10 @@ class Autopilot:
     unpassed_branches  the default branches whose checks the last plan read as pending or failed
                        (steps.broken)
     plan_times         the host's times at which to plan again though nothing changed (steps.due)
+    missing_limits     (repo, style.Finding.subject) of each limit on the agents' login
+                       that was missing at the last read;
+                       apart from standing, so that none holds back a merge
+    limits_due         the host's time to read the limits again
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
     process            the step's process while it runs, else None
     early_signal       a signal that came before the step's process stood, else None
@@ -155,6 +162,8 @@ class Autopilot:
         self.failures: dict[str, str] = {}
         self.unpassed_branches, self.plan_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
+        self.missing_limits: set[tuple[str | None, str | None]] = set()
+        self.limits_due = ""
         self.retry_wait = 0.0
         self.branch_tips = self.process = self.early_signal = None
         self.caught_up = self.has_news = False
@@ -187,6 +196,31 @@ class Autopilot:
         bounds = {upstream.repo: upstream.bound for upstream in self.watch.upstreams}
         keep_since(self.ws.root, self.watch.window, bounds)
         self.has_news = self.has_news or bool(lines)
+
+    def host_time(self) -> str:
+        return self.watch.host_time(self.watch.session.now)
+
+    def read_limits(self) -> None:
+        """Prints each limit on the agents' login that was not missing at the last read;
+        after the start that ends the run.
+        A read that fails goes to stderr, and leaves each limit known as missing so."""
+        self.limits_due = watch.shifted(self.host_time(), LIMITS_INTERVAL)
+        unread, missing = False, set()
+        for finding in doctor.limits(self.ws):
+            if finding.kind != style.FAILED:
+                continue
+            if finding.limit == style.UNREAD:
+                print(f"epc autopilot: {doctor.named(finding)}", file=self.err)
+                unread = True
+                continue
+            limit = (finding.repo, finding.subject)
+            missing.add(limit)
+            if limit not in self.missing_limits:
+                # A line with a command says itself who has to run it.
+                whose = "" if finding.command else "for the user: "
+                self.say(f"{whose}{doctor.named(finding)}")
+                self.has_news = self.has_news or self.caught_up
+        self.missing_limits = missing | (self.missing_limits if unread else set())
 
     def read_branch_tips(self) -> str:
         """The branch tips of each primary and of its origin, and the head of an upstream,
@@ -396,12 +430,15 @@ class Autopilot:
         since, bounds = kept_since(self.ws.root)
         lines = self.waiter.open(None, since, str(self.ws.root), bounds)
         self.report(lines)
+        self.read_limits()
         self.run_due_steps()
         self.caught_up = True
         while not self.has_news:
             self.waiter.pause(self.retry_wait)
             lines = self.waiter.attempt(self.watch.poll)
             self.report(lines)
+            if self.host_time() >= self.limits_due:
+                self.read_limits()
             if (
                 lines
                 or self.watch.changed

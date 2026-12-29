@@ -82,17 +82,18 @@ unless someone is assigned or another orchestrator owns the feature;
 unassign the user once no item is unchecked.
 Sync writes nothing else on GitHub: it names every other difference with its fix,
 but for a feature that another orchestrator owns it prints only the owner."""
-DOCTOR = """Check the workspace and name what is missing, out of date or wrong: the primary checkouts,
-the agents' login, the settings of repos and forks on GitHub,
-a fork whose origin is not a fork of its upstream, and a check lock that refuses.
+DOCTOR = """Check the workspace, the agents' login and the repos on GitHub,
+and name what is missing, out of date or wrong.
+It exits with status 1 where something is broken or the agents' login could merge its own PRs.
+A failed read of whether that login could merge gives status 1 too.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
---fix repairs the worktrees, writes the harness and, after one question,
-applies the repos' settings and roles.
-It can also make an approving team and change an organization, asking about each change.
---yes applies the repos' changes without asking and changes no organization.
---account also checks a machine account's roles; --fix changes them too, but never with --yes.
---fix is for the user: in an agent session, or with no terminal and no --yes,
-it changes nothing on GitHub. An agent runs `epc sync` for the local fixes."""
+--fix repairs the worktrees and writes the harness.
+Then, for the user at a terminal, it lists what it would change on GitHub and asks once:
+the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
+In an organization it first asks which team approves the agents' PRs, one there or a new one,
+and gives it the role Write.
+--account also checks whether a machine account could merge.
+--tips only prints the recommended GitHub settings each repo lacks and the command that sets them."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.
@@ -230,6 +231,8 @@ It waits as `epc watch` does and prints `ran <command>: <reason>`,
 and the watch's lines. It prints a `can start` line only while no task is in progress.
 A step that is left to you at the start does not end it: run `epc next` first and act on it.
 A new one ends it, and so does any line of the watch, one at the start included.
+At its start and then once an hour it checks that the agents' login cannot merge its own PRs.
+It prints what is missing for the user to set, and ends if that is new since the start.
 After each exit, once you have done what it printed, start it again.
 It goes on where the last run stopped, so it does not show again the lines that a session
 ended without reading, or what changed in a repo that a run skipped.
@@ -593,17 +596,13 @@ def passage_options(command: Command, required: bool) -> None:
 
 
 def run_doctor(args: argparse.Namespace) -> int:
-    if args.yes and not args.fix:
-        command_parser(parser(), "doctor").error("--yes needs --fix")
-    if args.yes and args.account:
-        command_parser(parser(), "doctor").error(
-            f"--account takes no --yes; run `epc doctor --fix --account {args.account}`"
-        )
     doctor = epicycle.doctor
+    if args.tips:
+        return doctor.tips(Path.cwd())
     if args.account:
         doctor.check_account(args.account)
     if args.fix:
-        return doctor.fix(Path.cwd(), args.yes, args.account)
+        return doctor.fix(Path.cwd(), args.account)
     return doctor.report(*doctor.doctor(Path.cwd(), account=args.account))
 
 
@@ -699,12 +698,17 @@ def parser() -> Root:
         writes="fix",
         allow_abbrev=False,
     )
-    command.argument(
+    mode = command.exclusive()
+    mode.argument(
         "--fix",
         action="store_true",
-        help="run the local fixes and apply the host settings, then report",
+        help="run the local fixes, set the limits on GitHub, then report",
     )
-    command.argument("--yes", action="store_true", help="apply the repos' changes unasked")
+    mode.argument(
+        "--tips",
+        action="store_true",
+        help="print the command for the recommended settings on GitHub",
+    )
     command.argument(
         "--account",
         metavar="<login>",
@@ -1278,10 +1282,6 @@ def commands(root: Parser) -> list[tuple[tuple[str, ...], str, Parser]]:
                 for words, summary, found_parser in commands(child)
             ]
     return found
-
-
-def command_parser(root: Parser, *words: str) -> Parser:
-    return next(found for found_words, _, found in commands(root) if found_words == words)
 
 
 def rows(root: Parser) -> str:
