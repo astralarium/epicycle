@@ -95,8 +95,9 @@ the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
 In an organization it first asks which team approves the agents' PRs, one there or a new one,
 and gives it the role Write.
 --account also checks whether a machine account could merge.
---tips prints only the recommended GitHub settings each repo lacks, the command that sets them,
-and a check.feature that GitHub's checks probably repeat."""
+--recommended prints only the recommendations: the GitHub settings each repo lacks,
+the command that sets them, and a check.feature that GitHub's checks probably repeat.
+Without it, doctor says how many there are."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.
@@ -271,8 +272,7 @@ the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""
 DRAFT = """Turn an open PR back into a draft.
 epc removes the request for the user's review, where GitHub allows it,
-sets the feature issue to In progress and removes its `Ready once` lines.
-Where GitHub does not allow drafts, epc puts `Draft: ` at the start of the title."""
+sets the feature issue to In progress and removes its `Ready once` lines."""
 REPLY = """Post a reply to a review comment as the agents' login, and print the reply's URL.
 Give the reply as <text> or with --file <file>.
 `epc pr view` prints each comment's id.
@@ -287,8 +287,7 @@ An empty --new file deletes the passage.
 The final newline of each file is ignored."""
 EDIT_PULL = """
 --title <old> <new> replaces the whole title instead; <old> is the title as it is now.
-Edit works only on a draft: run `epc pr draft` on a ready PR first.
-A `Draft: ` at the start of a draft's title stays."""
+Edit works only on a draft: run `epc pr draft` on a ready PR first."""
 REVIEW_RECORD = """Record a review round in one comment on the feature or epic issue.
 A task's round goes on its feature issue, and its task line then reads `Review <n>`.
 Give the reviewers' outputs (--xl, --lg, --md, each repeatable)
@@ -642,8 +641,8 @@ def passage_options(command: Command, required: bool) -> None:
 
 def run_doctor(args: argparse.Namespace) -> int:
     doctor = epicycle.doctor
-    if args.tips:
-        return doctor.tips(Path.cwd())
+    if args.recommended:
+        return doctor.recommended(Path.cwd())
     if args.account:
         doctor.check_account(args.account)
     if args.fix:
@@ -750,9 +749,9 @@ def parser() -> Root:
         help="run the local fixes, set the limits on GitHub, then report",
     )
     mode.argument(
-        "--tips",
+        "--recommended",
         action="store_true",
-        help="print the command for the recommended settings on GitHub",
+        help="print the recommendations for the repos",
     )
     command.argument(
         "--account",

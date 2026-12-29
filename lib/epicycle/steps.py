@@ -419,7 +419,7 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
         if asks_review
         else "",
         f"raise an item on or close {left}" if left else "",
-        f"once no sub-issue is open{checked}, run `gh issue close {issue.number} -R {issue.repo}`",
+        f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
     ]
     return "; ".join(filter(None, parts))
 

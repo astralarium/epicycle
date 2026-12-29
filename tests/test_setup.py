@@ -121,7 +121,6 @@ class SetupTest(KitTest):
     def is_set_up(self, lines: list[str]) -> None:
         (line,) = lines
         self.assertTrue(line.startswith("user: the folder is set up"), line)
-        self.assertIn("`epc doctor --tips`", line)
 
 
 class LoginTest(SetupTest):
@@ -427,7 +426,13 @@ class WorkspaceTest(SetupTest):
         for value in ("consumer", "`epc doctor --fix`", "`epc setup` again"):
             self.assertIn(value, line)
         self.host.settings("alice/consumer")
-        self.is_set_up([self.step(ws)])
+        line = self.step(ws)
+        self.is_set_up([line])
+        self.assertNotIn("--recommended", line)
+        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
+        line = self.step(ws)
+        self.is_set_up([line])
+        self.assertIn("`epc doctor --recommended`", line)
 
     def test_a_limit_epc_cannot_set_gives_its_page_as_the_users_step(self) -> None:
         ws = self.laid_out()

@@ -1419,7 +1419,7 @@ def check_going_on(
     if taker and found[1].state != "open":
         raise Failure(
             f"{found[1].reference} is closed; {taker} takes an open feature issue: "
-            f"run `{tracking.reopen_command(found[1])}`"
+            f"run `{tracking.state_command(found[1], 'open')}`"
         )
 
 

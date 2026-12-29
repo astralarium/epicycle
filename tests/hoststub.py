@@ -418,8 +418,6 @@ class HostStub:
         self.reply_headers: dict[str, str] = {}
         self.server.posts["/graphql"] = self.graphql
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
-        # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
-        self.no_drafts = set()
         # Logins no issue can be assigned to.
         self.no_access = set()
         # The login of the token, author of each PR the API makes;
@@ -558,14 +556,7 @@ class HostStub:
 
     def create_pull(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items.
-        422 for a draft where the repo refuses one, and for a head and base an open PR holds."""
-        if data.get("draft") and repo in self.no_drafts:
-            return 422, {
-                "message": "Validation Failed",
-                "errors": [
-                    {"message": "Draft pull requests are not supported in this repository."}
-                ],
-            }
+        422 for a head and base an open PR holds."""
         if any(
             entry["state"] == "open"
             and entry["head"] == {"ref": data["head"], "repo": {"full_name": repo}}
@@ -1024,8 +1015,7 @@ sys.exit(answer["status"])
         edits.insert(0, {"editedAt": time, "diff": body, "editor": actor(editor)})
 
     def graphql(self, data: Json) -> Reply:
-        """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id,
-        refused where the repo refuses drafts.
+        """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id.
         Else the body and a page of body edits of the item the variables name,
         after the cursor after."""
         if self.rate_limited:
@@ -1075,13 +1065,6 @@ sys.exit(answer["status"])
                 "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}],
             }
         repo, number = found
-        if draft and repo in self.no_drafts:
-            return 200, {
-                "data": None,
-                "errors": [
-                    {"message": "Draft pull requests are not supported in this repository."}
-                ],
-            }
         self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = draft
         name = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
         return 200, {"data": {name: {"pullRequest": {"isDraft": draft}}}}

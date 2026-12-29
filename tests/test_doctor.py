@@ -792,7 +792,7 @@ class DoctorAccountTest(DoctorCase):
         self.assertIn("https://github.com/settings/installations/100", installation)
 
 
-class TipLinesTest(unittest.TestCase):
+class SettingLinesTest(unittest.TestCase):
     def test_the_command_has_the_flags_of_the_settings_that_are_off(self) -> None:
         delete, auto = "--delete-branch-on-merge", "--enable-auto-merge"
         for data, flags in (
@@ -803,13 +803,15 @@ class TipLinesTest(unittest.TestCase):
             ({}, ""),
         ):
             with self.subTest(data=data):
-                lines = doctor.tip_lines(REPO, data)
+                lines = doctor.setting_lines(REPO, doctor.missing_settings(data))
                 commands = re.findall("`(.*)`", "\n".join(lines))
                 self.assertEqual(commands, [f"gh repo edit {REPO} {flags}"] if flags else [])
 
 
-class TipsTest(DoctorCase):
-    def test_epc_doctor_tips_prints_one_command_for_each_repo_that_lacks_a_setting(self) -> None:
+class RecommendedTest(DoctorCase):
+    def test_epc_doctor_recommended_prints_one_command_for_each_repo_that_lacks_a_setting(
+        self,
+    ) -> None:
         self.second_repo()
         third, fork = f"{ORG}/third", f"{ORG}/fork"
         config = json.loads((self.ws / "epicycle.json").read_text())
@@ -825,7 +827,7 @@ class TipsTest(DoctorCase):
         self.host.settings(third, delete_branch_on_merge=True, allow_auto_merge=True)
         self.host.settings(fork, delete_branch_on_merge=False, allow_auto_merge=False)
 
-        run = self.epc(self.ws, "doctor", "--tips")
+        run = self.epc(self.ws, "doctor", "--recommended")
 
         self.assertEqual(
             re.findall("`(.*)`", run.stdout),
@@ -839,11 +841,11 @@ class TipsTest(DoctorCase):
 
         self.host.settings(REPO, delete_branch_on_merge=True, allow_auto_merge=True)
         self.host.settings(OTHER, delete_branch_on_merge=True, allow_auto_merge=True)
-        run = self.epc(self.ws, "doctor", "--tips")
+        run = self.epc(self.ws, "doctor", "--recommended")
         self.assertEqual(len(run.stdout.splitlines()), 1, run.stdout)
 
         self.host.deny(f"/repos/{OTHER}", 404)
-        run = self.epc(self.ws, "doctor", "--tips", ok=False)
+        run = self.epc(self.ws, "doctor", "--recommended", ok=False)
         self.assertEqual(run.returncode, 1)
         holds(run.stderr.splitlines(), OTHER, "404")
         self.assertEqual(run.stdout, "")
@@ -867,7 +869,7 @@ class CheckLinesTest(KitTest):
                 (primary / ".github" / "workflows" / "ci.yml").write_text("on: pull_request\n")
                 git("add", ".github", cwd=primary)
                 git("commit", "-qm", "ci: add a workflow", cwd=primary)
-            for place, check, last, warns, tips in (
+            for place, check, last, warns, repeats in (
                 (listed, task, unchecked, workflow, False),
                 (listed, task, checked, False, False),
                 (listed, task, None, False, False),
@@ -885,11 +887,11 @@ class CheckLinesTest(KitTest):
                             place, "consumer", "main", "https://page", requires
                         )
                         warning = doctor.unchecked_line(place, "consumer", lambda: last)
-                        tip = doctor.repeated_line(place, "consumer", lambda: last)
-                    self.assertEqual((bool(warning), bool(tip)), (warns, tips))
+                        repeated = doctor.repeated_line(place, "consumer", lambda: last)
+                    self.assertEqual((bool(warning), bool(repeated)), (warns, repeats))
                     hosted = workflow and place is listed and check is task
                     self.assertEqual((bool(unrequired), requires.called), (hosted, hosted))
-                    for line in filter(None, (warning, tip)):
+                    for line in filter(None, (warning, repeated)):
                         self.assertIn("#7", line)
                         self.assertIn("check.feature", line)
 
@@ -935,19 +937,45 @@ class MergedChecksTest(DoctorCase):
         self.assertIn("note: main/consumer: ", line)
         self.assertNotIn("403", line)
 
+    def test_epc_doctor_counts_the_recommendations_of_all_repos(self) -> None:
+        self.second_repo()
+        self.host.permission(REPO, AGENT, "write")
+        self.merge()
+        self.host.status(REPO, f"{7:040x}", "ci", "success")
+        self.edit_config(self.primary, check={"task": "true", "feature": "true"})
+        self.host.settings(OTHER, delete_branch_on_merge=False, allow_auto_merge=False)
+        (line,) = [line for line in self.doctor_lines() if "--recommended" in line]
+        self.assertIn("note: 3 recommendations; run `epc doctor --recommended`", line)
+
+        self.host.settings(REPO, delete_branch_on_merge=False, allow_auto_merge=True)
+        self.host.deny(f"/repos/{REPO}/pulls", 404)
+        lines = self.doctor_lines()
+        (line,) = [line for line in lines if "--recommended" in line]
+        self.assertIn("3 recommendations", line)
+        self.assertNotIn("404", "\n".join(lines))
+
+        self.host.deny(f"/repos/{REPO}/pulls", None)
+        self.host.settings(REPO, delete_branch_on_merge=True, allow_auto_merge=True)
+        self.host.settings(OTHER, delete_branch_on_merge=True, allow_auto_merge=True)
+        (line,) = [line for line in self.doctor_lines() if "--recommended" in line]
+        self.assertIn("1 recommendation;", line)
+
+        self.edit_config(self.primary, check={"task": "true"})
+        self.assertNotIn("recommendation", "\n".join(self.doctor_lines()))
+
     def doctor_lines(self) -> list[str]:
         """The lines of a doctor that finds no failure."""
         run = self.epc(self.ws, "doctor")
         self.assertEqual((run.stderr, self.host.writes), ("", []))
         return run.stdout.splitlines()
 
-    def test_epc_doctor_tips_prints_the_check_tip_beside_a_repos_settings(self) -> None:
+    def test_epc_doctor_recommended_prints_the_check_line_beside_a_repos_settings(self) -> None:
         self.merge()
         self.host.status(REPO, f"{7:040x}", "ci", "success")
         self.edit_config(self.primary, check={"task": "true", "feature": "true"})
         self.host.settings(REPO, delete_branch_on_merge=False, allow_auto_merge=True)
 
-        run = self.epc(self.ws, "doctor", "--tips")
+        run = self.epc(self.ws, "doctor", "--recommended")
 
         self.assertIn(f"gh repo edit {REPO} --delete-branch-on-merge", run.stdout)
         (line,) = [line for line in run.stdout.splitlines() if "check.feature" in line]
@@ -956,7 +984,7 @@ class MergedChecksTest(DoctorCase):
         self.assertEqual((run.stderr, self.host.writes), ("", []))
 
         self.host.deny(f"/repos/{REPO}/pulls", 404)
-        run = self.epc(self.ws, "doctor", "--tips", ok=False)
+        run = self.epc(self.ws, "doctor", "--recommended", ok=False)
         self.assertEqual(run.returncode, 1)
         holds(run.stderr.splitlines(), REPO, "404")
         self.assertIn("--delete-branch-on-merge", run.stdout)
