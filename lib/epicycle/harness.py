@@ -22,7 +22,6 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
-from .launcher import KIT
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -82,8 +81,9 @@ COMPACTING = (
     "Keep the user's decisions that are recorded nowhere else, what is in progress, "
     "the next step, and what must not be public."
 )
-# The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
+# What the harness leads to: the workspace's copy of a release of the kit, or a link to a checkout.
 KIT_COPY = f"{layout.LOCAL}/kit"
+# The parts of the kit that the copy has.
 COPIED = ("skills", "agents", "lib")
 # The kit's agents whose effort the workspace sets, <name>.md each.
 OWN_AGENTS = f"{layout.LOCAL}/agents"
@@ -94,14 +94,16 @@ PLACING = ".placing-"
 PLACING_SECONDS = 3600
 BYTECODE = "__pycache__"
 GH_SHIM = ".claude/shims/gh"
-# The gh shim loads epicycle.agent from the kit's lib, {lib}, relative to the workspace root.
-GH_SHIM_TEXT = """#!/usr/bin/env python3
+GH_SHIM_TEXT = f"""#!/usr/bin/env python3
 # Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
 import sys
-from pathlib import Path
+
+if not getattr(sys.flags, "safe_path", False):
+    del sys.path[0]  # this folder: no module beside the shim is imported
+from pathlib import Path  # noqa: E402
 
 sys.dont_write_bytecode = True
-lib = Path(__file__).resolve().parent.parent.parent / {lib!r}
+lib = Path(__file__).resolve().parent.parent.parent / "{KIT_COPY}/lib"
 # Else Python would take another package of this name.
 if not (lib / "epicycle" / "__init__.py").is_file():
     print("epc: the gh shim cannot find the kit's code in %s; run `epc sync`" % lib, file=sys.stderr)
@@ -403,9 +405,9 @@ def beside(folder: Path) -> Generator[Path]:
 
 
 def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bool]) -> None:
-    """Has write make folder anew at a path beside it, then renames that into place.
-    What was there, a file or a link too, goes,
-    unless placed says that another process has put the wanted folder there meanwhile."""
+    """Has write make folder, or a link, anew at a path beside it, then renames that into place.
+    What was there goes, of a link the link alone,
+    unless placed says that another process has put what is wanted there meanwhile."""
     with beside(folder) as aside:
         made = aside / "made"
         write(made)
@@ -430,10 +432,10 @@ def with_effort(text: str, effort: str) -> str:
 
 
 class Harness:
-    """The harness of the workspace, by the kit at source.
+    """The harness of the workspace, by the running kit.
 
-    tree     the kit its links lead to: the workspace's copy of source,
-             or source itself, a primary checkout, where the workspace runs that
+    source   the running kit; for a linked worktree of a repo of the workspace its primary checkout,
+             so that each checkout writes the same harness
     dry      writes nothing; stale names each piece a write would change
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
@@ -441,11 +443,10 @@ class Harness:
     refused  why AGENTS.md or CLAUDE.md of the root could not be written
     """
 
-    def __init__(self, workspace: layout.Workspace, source: str | Path, dry: bool = False) -> None:
-        self.workspace, self.source, self.dry = workspace, Path(source), dry
+    def __init__(self, workspace: layout.Workspace, dry: bool = False) -> None:
+        self.workspace, self.dry = workspace, dry
+        self.source = layout.primary_of(workspace, launcher.KIT)
         self.root = Path(workspace.root)
-        self.copies = workspace.version != layout.MAIN
-        self.tree = self.root / KIT_COPY if self.copies else self.source
         self.changed, self.stale, self.notes, self.refused = [], [], [], []
 
     def remove(self, path: Path) -> None:
@@ -461,6 +462,8 @@ class Harness:
         if self.dry:
             if path.is_symlink():
                 self.stale.append(f"{rel} links to {os.readlink(path)}, not to {value}")
+            elif path.exists():
+                self.stale.append(f"{rel} is not a link to {value}")
             else:
                 self.stale.append(f"{rel} is missing")
         else:
@@ -515,20 +518,14 @@ class Harness:
                 layout.write_whole(path, text, 0o755 if executable else None)
         self.changed.append(self.rel(path))
 
-    def target(self, link: Path) -> tuple[str, ...] | None:
-        """The parts of link's target relative to the root, read lexically; None outside it."""
-        target = os.path.normpath(link.parent / os.readlink(link))
-        rel = os.path.relpath(target, self.root)
-        return None if rel == ".." or rel.startswith(f"..{os.sep}") else tuple(Path(rel).parts)
-
     def owned(self, link: Path, rel: str, key: str) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
         a link to OWN_AGENTS/<name>,
-        to the entry key/<name> of the kit's copy or of a folder of main/,
+        to the entry key/<name> of KIT_COPY or of a folder of main/,
         or to rel/<name> of such a folder, whether or not the workspace lists its repo."""
         if not link.is_symlink():
             return False
-        parts, name = self.target(link) or (), link.name
+        parts, name = Path(self.rel(link.parent / os.readlink(link))).parts, link.name
         if parts[:1] == (layout.PRIMARY,):
             return parts[2:] in ((*rel.split("/"), name), (key, name))
         return parts in ((*Path(KIT_COPY).parts, key, name), (*Path(OWN_AGENTS).parts, name))
@@ -650,13 +647,31 @@ class Harness:
                 found[path] = held
             elif not (self.source / path).is_dir():
                 raise Failure(f"{self.source / path} is a link or cannot be read")
-        release = launcher.own_release(self.source) or launcher.NO_RELEASE
+        release = launcher.own_release() or launcher.NO_RELEASE
         return {**found, RELEASE: (f"{release}\n".encode(), False)}
+
+    def kit(self) -> None:
+        """Makes KIT_COPY a copy of the kit where that is installed, a link to a checkout."""
+        if launcher.installed_version() is not None:
+            self.whole(KIT_COPY, self.copied())
+            return
+        path, value = self.root / KIT_COPY, str(self.source)
+
+        def placed() -> bool:
+            return path.is_symlink() and os.readlink(path) == value
+
+        if placed():
+            return
+        if self.dry:
+            self.link(path, value)
+        else:
+            replace(path, lambda made: made.symlink_to(value), placed)
+            self.changed.append(KIT_COPY)
 
     def links(self) -> None:
         efforts = config.agent_efforts("claude", self.root)
         for rel, (key, suffix) in LINKS.items():
-            kit = {name: self.rel(self.tree / key / name) for name in self.kit_names(key, suffix)}
+            kit = {name: f"{KIT_COPY}/{key}/{name}" for name in self.kit_names(key, suffix)}
             if key == "agents":
                 if efforts is None:
                     continue
@@ -720,11 +735,7 @@ class Harness:
 
     def gh_shim(self) -> None:
         if self.folder(str(Path(GH_SHIM).parent)) is not None:
-            self.write_file(
-                self.root / GH_SHIM,
-                GH_SHIM_TEXT.format(lib=f"{self.rel(self.tree)}/lib"),
-                executable=True,
-            )
+            self.write_file(self.root / GH_SHIM, GH_SHIM_TEXT, executable=True)
 
     def settings(self) -> None:
         path = self.root / CLAUDE_SETTINGS
@@ -770,7 +781,7 @@ class Harness:
         self.gh_shim()
         self.settings()
         self.lock_folder()
-        self.whole(KIT_COPY, self.copied() if self.copies else {})
+        self.kit()
         self.links()
         self.ignores()
         for write_instructions in (self.agents_md, self.claude_md):
@@ -779,19 +790,6 @@ class Harness:
             except (config.ConfigError, layout.LayoutError) as error:
                 self.refused.append(str(error))
         return self
-
-
-def kit_tree(workspace: layout.Workspace) -> Path:
-    if workspace.version != layout.MAIN:
-        return KIT
-    primary = launcher.kit_primary(workspace)
-    if primary is None:
-        raise Failure(
-            f"{workspace.root / layout.CONFIG} sets version to {layout.MAIN}, "
-            f"but no primary checkout has {launcher.COMMAND} and {layout.CONFIG}; "
-            "add the kit's repo to repos there, or delete the field, then run `epc sync`"
-        )
-    return primary
 
 
 def alone(root: str | Path) -> AbstractContextManager[None]:
@@ -824,7 +822,7 @@ def write(root: str | Path) -> Harness:
     root = Path(root).resolve()
     with alone_where_possible(root):
         workspace = config.load_workspace(root)
-        done = Harness(workspace, kit_tree(workspace)).write()
+        done = Harness(workspace).write()
     for note in done.notes:
         print(f"epc: {note}")
     shown = {next((f for f in LINKS if rel.startswith(f"{f}/")), rel) for rel in done.changed}

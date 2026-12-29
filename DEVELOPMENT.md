@@ -23,36 +23,37 @@ Each `epc` command, hooks and the guard included, and the gh shim refuse an olde
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
 commands that change a workspace refuse an older git, and `epc doctor` names one.
 
-Once per machine, build the kit's workspace:
+Once per machine, build the kit's workspace with the release,
+then install its primary checkout as editable in the release's place:
 
 ```sh
 pipx install epicycle                                   # or: uv tool install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
+cd <workspace>
+pipx install --force --editable ./main/epicycle         # or: uv tool install --force --editable ./main/epicycle
+epc sync
 ```
 
-Then, in the workspace's `epicycle.json`, set `"version": "main"`
-and run `epc sync`.
+The hooks and commands of every workspace on the machine then run that checkout,
+in each worktree of the kit too.
+They follow each edit of its code.
+The links of a workspace lead to the checkout's skills and agents once `epc sync` has run there.
+A new field of `epicycle.json` and its first use in the kit's own repo take two PRs,
+the field first.
+After a change of `pyproject.toml`, install it again.
+While the checkout is missing, no `epc` command runs, and the guard blocks each command of an agent.
 
-There every command runs the working tree of the primary checkout, `main/epicycle`,
-and each checkout of the kit runs its own working tree's hooks
-(`kit_tree` in `lib/epicycle/launcher.py`).
-The installed `epc` still picks the tree and serves `epc lock` and `epc --version`.
-Where the primary checkout is missing, the installed `epc` runs, so `epc sync` clones it.
-To run unreleased code as the installed `epc`, install the primary checkout as editable.
-At the workspace's root, with pipx:
+To keep the release for the other workspaces, leave it installed,
+and install the checkout as editable in a virtual environment outside it:
 
 ```sh
-pipx install --force --editable ./main/epicycle
+python3 -m venv <epc venv>
+<epc venv>/bin/pip install --editable ./main/epicycle
+PATH="<epc venv>/bin:$PATH" epc sync
 ```
 
-or with uv:
-
-```sh
-uv tool install --force --editable ./main/epicycle
-```
-
-It follows each edit of the code;
-after a change of `pyproject.toml`, run the command again.
+Put `<epc venv>/bin` first on `PATH` in the kit's workspace only,
+in each terminal and for each program that starts an agent's session or commits there.
 
 The lint, `tests/lint`, takes each tool at its pinned version from `PATH`;
 a missing tool, or one at another version, fails the check:
@@ -112,8 +113,9 @@ A plain file in `.claude/agents/` is the user's, and `epc sync` keeps it.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
-A workspace that runs the kit's checkout has no copy:
-the other links and the shim lead to the primary checkout.
+Where the `epc` that runs is an editable install, `.epicycle/kit` is a link to its checkout.
+In the kit's workspace, the `bin/epc` of a linked worktree leads it to the primary checkout.
+An edit of a skill there shows without `epc sync`.
 Where a repo's checkout holds `epicycle.json`, its commands and expected host settings hold,
 and `epc` refuses a commit or a PR whose words close an issue.
 Without that file, the workspace's entry for the repo holds its check and checkout commands.
@@ -584,5 +586,5 @@ To go back to the newest release, run `pipx install --force epicycle`
 or `uv tool install --force epicycle`:
 after an install of an exact version, `pipx upgrade` and `uv tool upgrade` change nothing.
 The wheel's layout may change.
-An installed `epc` still has to find the workspace and read the `version`
-and the `minimum_version` of an `epicycle.json` that a later release wrote.
+An installed `epc` still has to find the workspace
+and read the `minimum_version` of an `epicycle.json` that a later release wrote.

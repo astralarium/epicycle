@@ -7,8 +7,7 @@ A repo states the oldest release that works in it, as `minimum_version` of its `
 
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
-- The kit's workspace runs its checkout, by `"version": "main"` in its `epicycle.json`:
-  every command and each checkout's hooks run a working tree of the kit.
+- An editable install of the primary checkout runs every command and hook of the kit's workspace.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check --changed` on every commit; `./check --task` at each finish;
   GitHub's checks on the PR before it is merged.

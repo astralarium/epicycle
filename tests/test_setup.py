@@ -32,7 +32,6 @@ from test_worktree import follow
 from epicycle import agent  # noqa: E402
 from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
 from epicycle import doctor  # noqa: E402
-from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import launcher  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -86,7 +85,7 @@ class SetupTest(KitTest):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
         # setup.main in this process runs the release too.
-        for module in (launcher, doctor, harness):
+        for module in (launcher, doctor):
             running = mock.patch.object(module, "KIT", EPC.parent.parent)
             running.start()
             self.addCleanup(running.stop)

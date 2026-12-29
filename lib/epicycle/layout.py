@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from typing import Any
 
 CONFIG = "epicycle.json"
-MAIN = "main"
 PRIMARY = "main"
 TASKS = ".tasks"
 # A repo name: letters, digits, `.`, `_` and `-`, not opening with `.` or `-`.
@@ -113,15 +112,14 @@ def folder_task(folder: str) -> Task | None:
 
 
 class Workspace:
-    """A workspace's root and the epicycle.json fields the layout and the launcher read.
+    """A workspace's root and the epicycle.json fields the layout reads.
 
-    root     the workspace folder
-    repos    repo name -> its entry
-    version  main where the workspace runs its checkout of the kit, else None
+    root   the workspace folder
+    repos  repo name -> its entry
     """
 
-    def __init__(self, root: str | Path, repos: dict[str, Any], version: str | None = None) -> None:
-        self.root, self.repos, self.version = Path(root), repos, version
+    def __init__(self, root: str | Path, repos: dict[str, Any]) -> None:
+        self.root, self.repos = Path(root), repos
 
 
 def refuse_read_only(path: Path) -> None:
@@ -208,9 +206,7 @@ def read_workspace(root: str | Path) -> Workspace:
     repos = workspace_repos(root)
     if repos is None:
         raise LayoutError(f"{Path(root) / CONFIG} has no repos")
-    data = read_config(root)
-    assert data is not None
-    return Workspace(root, dict(repos), data.get("version"))
+    return Workspace(root, dict(repos))
 
 
 def folder(workspace: Workspace, branch: str) -> Path:
@@ -566,6 +562,14 @@ def stray_workspace(checkout: str | Path) -> Path | None:
     if found is None or found == checkout or found in checkout.parents:
         return None
     return found if repo_of(read_workspace(found), gitdir) else None
+
+
+def primary_of(workspace: Workspace, folder: Path) -> Path:
+    """The primary checkout in workspace of the repo that folder is a linked worktree of;
+    folder where it is none, or where workspace does not list the repo."""
+    gitdir = gitdir_of(folder)
+    repo = repo_of(workspace, gitdir) if gitdir is not None and is_linked(gitdir) else None
+    return path(workspace, repo) if repo else folder
 
 
 def subfolders(folder: Path, dot: bool = True) -> list[Path]:
