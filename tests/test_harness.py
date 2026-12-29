@@ -544,12 +544,17 @@ class HarnessTest(unittest.TestCase):
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"
         folder.mkdir()
-        shared = {".claude/skills/shared/SKILL.md": "# Shared\n"}
+        shared = {
+            ".claude/skills/shared/SKILL.md": "# Shared\n",
+            ".claude/skills/verify/SKILL.md": "# Verify\n",
+        }
         for name, files in (("app", dict(shared, **OWN_SKILL)), ("lib", shared)):
             run("git", "clone", "-q", self.remote(name, files), folder / name, cwd=self.dir)
         out = self.epc("convert", cwd=folder).stdout
         self.assertRegex(out, r"(?m)^epc: left out \.claude/skills/shared, .*: app, lib$")
         self.assertFalse((folder / ".claude/skills/shared").exists())
+        self.assertNotIn(".claude/skills/verify", out)
+        self.assertFalse((folder / ".claude/skills/verify").is_symlink())
         self.assertEqual(
             self.link(folder / ".claude/skills/own-skill"),
             "../../main/app/.claude/skills/own-skill",

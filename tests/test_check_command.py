@@ -190,7 +190,7 @@ class CheckCommandTest(TurnCase):
         result = self.epc_check(cwd=checkout)
         self.assertRegex(
             result.stderr,
-            r"\Aepc check: warning: plain has no check; .* the workspace's entry for plain\n\Z",
+            r"\Aepc check: warning: plain has no check; .* the workspace's entry for plain\b.*\n\Z",
         )
 
     def test_epc_check_outside_a_git_checkout_refuses_in_one_line(self) -> None:

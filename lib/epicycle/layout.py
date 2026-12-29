@@ -158,6 +158,16 @@ def write_whole(path: str | Path, text: str, mode: int | None = None) -> None:
         raise
 
 
+def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """The object of a JSON text; as object_pairs_hook, it refuses a key that is there twice."""
+    found: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError(f"it has the key `{key}` twice")
+        found[key] = value
+    return found
+
+
 def read_config(folder: str | Path) -> dict[str, Any] | None:
     """None where nothing is at the config's path; refuses anything there but a readable file."""
     path = Path(folder) / CONFIG
@@ -170,7 +180,7 @@ def read_config(folder: str | Path) -> dict[str, Any] | None:
             raise LayoutError(
                 f"cannot read {path}: it is a folder, a broken link or not a regular file"
             )
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
     except OSError as error:
         raise LayoutError(f"cannot read {path}: {error.strerror}") from None
     except ValueError as error:

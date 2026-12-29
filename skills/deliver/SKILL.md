@@ -85,7 +85,7 @@ Take the rest to its next step, the first in this list that fits:
   unless the feature's issue says `Ready once #<n> merges` or `Ready once the checks pass`:
   the autopilot marks that PR ready.
   For a feature that `goes upstream` or has `rework to send to` an upstream PR,
-  follow A repo with an upstream.
+  follow `upstream.md` beside this file.
 
 While you wait for an answer, an agent or a check, work on what does not depend on it.
 In a cloud session, finish the open task before you wait for the user.
@@ -203,30 +203,6 @@ Its defects become patches or features of the epic.
 Raise an item on each question that is left, or close it.
 Close the epic once no sub-issue is open.
 
-## A repo with an upstream
-
-A feature of a repo whose workspace entry lists an `upstream` remote has no PR in the fork:
-the user sends it upstream as one commit.
-A feature's end differs in steps 4 and 6:
-
-- Write the commit's message in the first fenced block of a section `## Upstream`,
-  above `## Tasks` of the feature issue, with `epc issue edit`.
-  Follow upstream's commit style, and mark a breaking change where that style does:
-  `epc` checks neither.
-- Run `epc feature ready <branch>` in place of `epc pr ready`.
-
-An epic's review covers no feature sent upstream.
-
-The message under `## Upstream` names upstream's issues as they read there, such as `Closes #7`,
-and no issue, PR or task of the fork: upstream, that number is another issue.
-A task's commit message names no issue or PR of upstream.
-Elsewhere in the fork, write a reference to one in code marks:
-GitHub posts a plain reference to that issue or PR.
-Draft each reply to a maintainer as an item for the user, who posts it.
-Rework that a maintainer asks for is new tasks, then a new message and `epc feature ready` again.
-If a maintainer commits to the send branch, `epc feature ready` names the merge to run first.
-Once upstream merges the PR, `epc sync` names the issue to close.
-
 ## The user
 
 Every question for the user is an item, even while the user is in the session.
@@ -291,5 +267,6 @@ Where a follow-up goes:
 | Anything else | a feature in the backlog |
 
 Use plain `gh` for what `epc` does not cover.
+For a repo with an upstream, read `upstream.md` beside this file before each feature.
 For a repo without `epicycle.json`, read `conventions.md` beside this file before each feature.
 To adopt the workflow in a repo, read `adopt.md` beside this file.

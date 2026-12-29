@@ -14,7 +14,9 @@ The workspace is for work with `epc` on the kit itself.
 The kit runs on git 2.54 or later and Python 3.11 or later;
 with the agents' app configured, also `openssl`, which signs the app's tokens.
 `./check` needs `openssl` too, and the lint's tools below.
-Git 2.54 is the oldest git the kit supports.
+Git 2.54 is the first that runs hooks named in its config, as the kit installs its own.
+Where a system's git is older, get a newer one from Homebrew on macOS
+or from the `git-core` PPA on Ubuntu, as `README.md`, Cloud sessions, does.
 Python 3.11 is the oldest that still gets security fixes: 3.10's support ended in October 2026.
 Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
 (`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).

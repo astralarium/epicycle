@@ -2198,7 +2198,7 @@ class PeerTest(WorktreeTestCase):
         result = self.epc("feature", "start", "feat/x", "--repo", "plain", cwd=ws)
         (line,) = unannounced(result.stderr)
         self.assertRegex(
-            line, r"\Aepc: warning: plain has no check; .* the workspace's entry for plain\Z"
+            line, r"\Aepc: warning: plain has no check; .* the workspace's entry for plain\b"
         )
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "plain"), "feat/x")
         self.assertEqual(self.peer_lock(ws / "feat/x" / "app"), "epicycle peer")

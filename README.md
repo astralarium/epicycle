@@ -76,6 +76,12 @@ Fix the typo on the login page
 - A pull request marked ready has passed its reviews and the full check,
   on the agents' machine or on GitHub.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
+- A session keeps the autopilot, `epc autopilot`, running.
+  Where no conflict arises, it brings the default branch, or the branch a feature builds on,
+  into features before their first task and into draft pull requests;
+  in an epic, only into the draft next to merge.
+  It marks a waiting draft ready once its wait is over,
+  and returns a ready pull request to draft where it no longer passes.
 - In a repo that you added with `epc repo add --fork`, a finished feature has no pull request.
   Its issue has an item `Send`, which links the change to read;
   edit the message of its commit under Upstream there.
