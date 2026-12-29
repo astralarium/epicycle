@@ -178,6 +178,24 @@ class OverviewTest(StatusCase):
         self.host.judge(REPO, 12, False)
         self.assertEqual(shown("In progress"), "conflicts with its base")
 
+    def test_a_waiting_draft_is_in_progress_where_its_checks_failed_or_it_conflicts(self) -> None:
+        self.ready(11, 12, "Total")
+        both = attention("- Ready once #12 merges", "- Ready once the checks pass")
+        self.issue(24, "`feat/tax`: Add the tax", both + tasks(24, COMMIT))
+        self.host.pull(REPO, 25, "alice", head="feat/tax", draft=True, body="- Closes #24")
+        self.host.link()
+        sha = f"{25:040x}"
+        for state, conclusion, mergeable, heading, words in (
+            ("in_progress", "", True, "Ready next", "done, after #12"),
+            ("completed", "failure", True, "In progress", "done, checks failed"),
+            ("completed", "success", False, "In progress", "done, conflicts with its base"),
+        ):
+            with self.subTest(words):
+                self.host.check_run(REPO, sha, "test", state, conclusion)
+                self.host.judge(REPO, 25, mergeable)
+                lines = self.overview()
+                self.assertTrue(lines[lines.index(heading) + 1].endswith(words), lines)
+
     def test_a_conflicting_pr_with_green_checks_says_that_it_conflicts(self) -> None:
         sha = self.ready(11, 12, "Total")
         self.host.check_run(REPO, sha, "test", conclusion="success")

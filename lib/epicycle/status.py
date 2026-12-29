@@ -139,11 +139,13 @@ def lines_of(reading: steps.Reading) -> list[str]:
             waiting = epic.claims(session, issue, pulls) if items.waits(issue.body) else []
             numbers = {pull.number for pull in pulls}
             after = [number for number in items.awaited(issue.body) if number in numbers]
-            if finished and after:
+            said = checks_words(session, waiting[0], ws.root) if finished and waiting else ""
+            if said in UNMERGEABLE.values():
+                started.append((number, title, f"done, {said}"))
+            elif finished and after:
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
                 later.append((number, title, f"done, after {named}"))
-            elif finished and waiting:
-                said = checks_words(session, waiting[0], ws.root)
+            elif said:
                 later.append((number, title, f"done, {said}"))
             elif said := progress(issue.body, upstream):
                 started.append((number, title, said))

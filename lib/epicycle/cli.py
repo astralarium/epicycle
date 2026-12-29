@@ -203,7 +203,7 @@ Needs attention: the issues with open items for the workspace's user.
 Ready to merge: the ready PRs without failed checks or a conflict.
 Ready next: the finished features whose PR waits for another PR or for its checks.
 In progress: the other features that have started,
-and the ready PRs whose checks failed or that conflict with their base.
+and each PR, ready or waiting, that has failed checks or conflicts with its base.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
 It writes nothing."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
