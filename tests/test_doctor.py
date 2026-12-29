@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import workspace  # noqa: E402
 
@@ -70,6 +71,11 @@ class HostCase(KitTest):
         self.assertEqual(self.host.writes, [])
         self.assertEqual(run.stderr, "")
         return [line for line in run.stdout.splitlines() if REPO in line]
+
+
+def workspace_of(root: Path, entry: Mapping[str, object]) -> layout.Workspace:
+    """A workspace at root whose one repo, consumer, has entry."""
+    return layout.Workspace(root, {"consumer": dict(entry)}, "main")
 
 
 def on_terminal(
@@ -841,6 +847,89 @@ class TipsTest(DoctorCase):
         self.assertEqual(run.returncode, 1)
         holds(run.stderr.splitlines(), OTHER, "404")
         self.assertEqual(run.stdout, "")
+
+
+class CheckLinesTest(KitTest):
+    def test_a_line_names_a_full_check_that_is_missing_or_probably_repeated(self) -> None:
+        primary = self.consumer()
+        ws = primary.parent.parent
+        entry: dict[str, dict[str, str]] = {"remotes": {"origin": f"https://github.com/{REPO}.git"}}
+        fork = dict(entry["remotes"], upstream="https://github.com/upstream/consumer.git")
+        listed = workspace_of(ws, entry)
+        upstream = workspace_of(ws, {"remotes": fork})
+        task, feature = {"task": "true"}, {"task": "true", "feature": "true"}
+        checked, unchecked = (7, True), (7, False)
+        for workflow in (False, True):
+            if workflow:
+                (primary / ".github" / "workflows").mkdir(parents=True)
+                (primary / ".github" / "workflows" / "ci.yml").write_text("on: pull_request\n")
+                git("add", ".github", cwd=primary)
+                git("commit", "-qm", "ci: add a workflow", cwd=primary)
+            for place, check, last, warns, tips in (
+                (listed, task, unchecked, workflow, False),
+                (listed, task, checked, False, False),
+                (listed, task, None, False, False),
+                (listed, feature, unchecked, False, False),
+                (listed, feature, checked, False, workflow),
+                (listed, feature, None, False, False),
+                (upstream, task, unchecked, False, False),
+                (upstream, feature, checked, False, False),
+            ):
+                with self.subTest(workflow=workflow, check=check, last=last, ws=place.repos):
+                    self.edit_config(primary, check=check)
+                    with mock.patch.dict(os.environ, test_epicycle.ENV):
+                        warning = doctor.unchecked_line(place, "consumer", lambda: last)
+                        tip = doctor.repeated_line(place, "consumer", lambda: last)
+                    self.assertEqual((bool(warning), bool(tip)), (warns, tips))
+                    for line in filter(None, (warning, tip)):
+                        self.assertIn("#7", line)
+                        self.assertIn("check.feature", line)
+
+
+class MergedChecksTest(DoctorCase):
+    def merge(self) -> None:
+        """REPO's primary checkout with a workflow, and its merged PR 7."""
+        workflows = self.primary / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.primary)
+        git("commit", "-qm", "ci: add a workflow", cwd=self.primary)
+        self.host.pull(REPO, 7, "alice", merged=True)
+
+    def test_epc_doctor_warns_where_github_ran_no_check_on_the_last_merged_pr(self) -> None:
+        self.merge()
+        warning = "epc doctor: needs user: main/consumer: GitHub ran no check"
+        (line,) = [line for line in self.doctor_lines() if warning in line]
+        self.assertIn("#7", line)
+
+        self.host.deny(f"/repos/{REPO}/pulls", 404)
+        holds([line for line in self.doctor_lines() if "last merged PR" in line], REPO, "404")
+
+    def doctor_lines(self) -> list[str]:
+        """The lines of a doctor that finds no failure."""
+        run = self.epc(self.ws, "doctor")
+        self.assertEqual((run.stderr, self.host.writes), ("", []))
+        return run.stdout.splitlines()
+
+    def test_epc_doctor_tips_prints_the_check_tip_beside_a_repos_settings(self) -> None:
+        self.merge()
+        self.host.status(REPO, f"{7:040x}", "ci", "success")
+        self.edit_config(self.primary, check={"task": "true", "feature": "true"})
+        self.host.settings(REPO, delete_branch_on_merge=False, allow_auto_merge=True)
+
+        run = self.epc(self.ws, "doctor", "--tips")
+
+        self.assertIn(f"gh repo edit {REPO} --delete-branch-on-merge", run.stdout)
+        (line,) = [line for line in run.stdout.splitlines() if "check.feature" in line]
+        self.assertIn(REPO, line)
+        self.assertIn("#7", line)
+        self.assertEqual((run.stderr, self.host.writes), ("", []))
+
+        self.host.deny(f"/repos/{REPO}/pulls", 404)
+        run = self.epc(self.ws, "doctor", "--tips", ok=False)
+        self.assertEqual(run.returncode, 1)
+        holds(run.stderr.splitlines(), REPO, "404")
+        self.assertIn("--delete-branch-on-merge", run.stdout)
 
 
 class ForkTest(HostCase):

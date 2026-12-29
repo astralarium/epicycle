@@ -412,6 +412,9 @@ and prints the `gh repo edit` command for the settings it lacks:
 - `--enable-auto-merge`: you can set a PR to merge itself once it is approved and its checks pass.
 
 GitHub shows both settings only to those who can write to the repo.
+`--tips` also says to delete a `check.feature`, unless the project needs both,
+where GitHub's checks would be the full check without it
+and ran on the last PR merged into the default branch.
 
 ## Tests
 
