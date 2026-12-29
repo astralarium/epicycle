@@ -330,7 +330,7 @@ class TaskBlockTest(TaskCase):
             "block",
             "repo#12.3",
             "30",
-            said="repo#12.3 is Cancelled: covered; nothing to block; to do its work, run "
+            said="repo#12.3 is Cancelled: covered; to do its work, run "
             "`epc task add 12 --title <title>`",
         )
         self.unwritten()
@@ -502,7 +502,7 @@ class TaskTextTest(unittest.TestCase):
         )
         self.refused(
             lambda: self.edited(text, "repo#12.3", "Other"),
-            "repo#12.3 is Cancelled: covered; nothing to edit; to do its work, run "
+            "repo#12.3 is Cancelled: covered; to do its work, run "
             "`epc task add 12 --title <title>`",
         )
 
@@ -588,7 +588,6 @@ class TaskTextTest(unittest.TestCase):
                 layout.Task("repo#12.2"),
                 "12",
                 "Blocked by #31",
-                "block",
             ),
             BODY.replace("Second: Planned", "Second: Blocked by #31"),
         )
@@ -697,7 +696,7 @@ class TaskStartTest(TaskStartCase):
             refused(
                 lines,
                 "repo#12.3",
-                said="repo#12.3 is Cancelled: covered; nothing to start; to do its work, run "
+                said="repo#12.3 is Cancelled: covered; to do its work, run "
                 "`epc task add 12 --title <title>`",
             )
         with self.subTest("a blocked task"):
@@ -854,7 +853,7 @@ ELSEWHERE = (
     "or run `epc task start repo#12.2 --take` to start it again from the head of feat/x"
 )
 OWNED_ELSEWHERE = (
-    "feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+    "feat/x is owned by other[bot]; leave the branch, or if the user "
     "asks, run `epc feature take feat/x`"
 )
 
@@ -1142,7 +1141,7 @@ class TaskFinishTest(TaskStartCase):
                 "repo#12.2",
                 "-m",
                 "feat: x\n\nTask: #12.2",
-                said="the message has the trailer `Task: #12.2`, which epc adds; run "
+                said="the message has the trailer `Task: #12.2`; run "
                 "`epc task finish repo#12.2 -m 'feat: x'`",
             )
             self.refused(
@@ -1151,7 +1150,7 @@ class TaskFinishTest(TaskStartCase):
                 "feat/x",
                 "-m",
                 "feat: x\n\nWhy.\n\nTask: #12.2\nRefs: #9",
-                said="the message has the trailer `Task: #12.2`, which epc adds; run "
+                said="the message has the trailer `Task: #12.2`; run "
                 "`epc task finish repo#12.2 feat/x -m <the message without it>`",
             )
             unfinished()
@@ -1238,7 +1237,7 @@ class TaskFinishTest(TaskStartCase):
             "feat/x",
             "-m",
             "feat: x",
-            said="repo#12.3 is Cancelled: covered; nothing to finish; to do its work, run "
+            said="repo#12.3 is Cancelled: covered; to do its work, run "
             "`epc task add 12 --title <title>`",
         )
         self.unwritten()

@@ -615,8 +615,8 @@ class TrackingTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc task start: repo#18.2 is Cancelled: covered; nothing to "
-                "start; to do its work, run `epc task add 18 --title <title>`\n",
+                "epc task start: repo#18.2 is Cancelled: covered; to do its work, run "
+                "`epc task add 18 --title <title>`\n",
             ),
         )
         self.assertFalse((self.ws / ".tasks").exists())
@@ -633,7 +633,7 @@ class TrackingTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc task start: repo#18.1 is Cancelled; nothing to start; to do its "
+                "epc task start: repo#18.1 is Cancelled; to do its "
                 "work, run `epc task add owner/repo#18 --title <title>`\n",
             ),
         )
@@ -3192,7 +3192,7 @@ class OwnerLineTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc feature start: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "epc feature start: feat/x is owned by other[bot]; "
                 "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
@@ -3228,7 +3228,7 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=self.OWNED.replace("other[bot]", "agents[bot]"))
         run = self.add(ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owned by agents[bot] ", run.stderr)
+        self.assertIn("owned by agents[bot];", run.stderr)
         self.add(verb="take")
         self.assertEqual(self.body(), self.OWNED.replace("other[bot]", NAME))
 
@@ -3268,7 +3268,7 @@ class OwnerLineTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc feature take: feat/x is owned by third[bot] (the Owner line of its feature issue); "
+                "epc feature take: feat/x is owned by third[bot]; "
                 "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
@@ -3307,7 +3307,7 @@ class OwnerLineTest(HostCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc feature start: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "epc feature start: feat/x is owned by other[bot]; "
                 "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
@@ -3327,7 +3327,7 @@ class OwnerLineTest(HostCase):
                 hook(ISSUE, lambda: self.host.edit(REPO, 18, body=self.RIVAL))
                 run = self.add(ok=False)
                 self.assertEqual(run.returncode, 1)
-                self.assertIn(f"owned by {OTHER} ", run.stderr)
+                self.assertIn(f"owned by {OTHER};", run.stderr)
                 self.assertIn("`epc feature take feat/x`", run.stderr)
                 self.assertEqual(self.body(), self.RIVAL)
                 self.nothing_made()
@@ -3630,8 +3630,8 @@ class BodyCheckTest(HostCase):
                     (run.returncode, run.stderr),
                     (
                         1,
-                        f"epc feature start: {branch} is owned by other[bot] (the Owner line of "
-                        f"its feature issue); leave the branch, or if the user asks, run `epc feature take "
+                        f"epc feature start: {branch} is owned by other[bot]; leave the branch, "
+                        f"or if the user asks, run `epc feature take "
                         f"{branch}`\n",
                     ),
                 )

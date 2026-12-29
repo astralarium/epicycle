@@ -23,7 +23,7 @@ from epicycle import tasks  # noqa: E402
 
 THIRD = "## `#12.3` Third\n\nThe third.\n"
 THIRD_TASK = layout.Task("repo#12.3")
-FIX = "run `epc task edit repo#12.3 --file <section>` to re-plan the task"
+FIX = "run `epc task edit repo#12.3 --file <section>`"
 
 
 def feature_body(

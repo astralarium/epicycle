@@ -1611,11 +1611,11 @@ class MergeTest(WorktreeTestCase):
             self.assertTrue(feature.is_dir())
 
         for shown, args, said in (
-            ("a merge", ("feat/x",), "feat/x of app already has main; nothing to merge"),
+            ("a merge", ("feat/x",), "feat/x of app already has main"),
             (
                 "a clean-only merge",
                 ("--clean-only", "feat/x"),
-                "feat/x of app already has main; nothing to merge",
+                "feat/x of app already has main",
             ),
         ):
             with self.subTest(shown):
@@ -1623,8 +1623,7 @@ class MergeTest(WorktreeTestCase):
                 kept()
         with self.subTest("an abort with no merge under way"):
             stderr = self.merge("--abort", "feat/x", ok=False).stderr
-            for value in ("into feat/x", "task/feat/x/merge"):
-                self.assertIn(value, stderr)
+            self.assertIn("no merge into feat/x is under way", stderr)
             kept()
         refusal = "merge is not a task; write <repo>#<n>.<k>\n"
         for action, args in (("start", ()), ("finish", ("-m", "feat: land"))):
@@ -2074,7 +2073,7 @@ class MergeTest(WorktreeTestCase):
             len(git("rev-list", "--parents", "-n", "1", "HEAD", cwd=feature).split()), 3
         )
         self.assertIn(
-            "feat/x of app already has main; nothing to merge",
+            "feat/x of app already has main",
             self.merge("feat/x", ok=False).stderr,
         )
         self.assertEqual(

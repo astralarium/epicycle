@@ -440,7 +440,7 @@ class UserTest(HostCase):
 
 
 class AppTest(HostCase):
-    NO_APP = "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup` in a terminal\n"
+    NO_APP = "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup`\n"
 
     def configure(self) -> Path:
         """The key's path."""

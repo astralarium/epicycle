@@ -172,9 +172,7 @@ def message_gates(
         if title in git(*log, cwd=primary).splitlines():
             out.append(f"{name} has the title of an earlier send, `{title}`: {fix}")
     if any(map(tasks.TASK_TRAILER.match, message.splitlines())):
-        out.append(
-            f"{name} has a `Task:` trailer, whose number means another issue upstream: {fix}"
-        )
+        out.append(f"{name} has a `Task:` trailer: {fix}")
     return out
 
 
@@ -187,10 +185,7 @@ def item(ws: layout.Workspace, repo: str, change: provider.Details, host: provid
         start = git("merge-base", base, change.sha, cwd=primary)
     page = host.compare_page(change.repo, start, change.sha)
     command = items.feature_command("send", change, ws.root)
-    return (
-        f"Read [the change]({page}) and its message under {SECTION}, "
-        f"then run {command} in a terminal"
-    )
+    return f"Read [the change]({page}) and its message under {SECTION}, then run {command}"
 
 
 def put(text: str, asks: str, again: str) -> str:
@@ -230,7 +225,7 @@ def chosen(
         raise Failure(f"a feature belongs to one repo; name one of {', '.join(named)}")
     repo = named[0]
     if tracking.upstream_of(ws, repo) is None:
-        raise Failure(f"{repo} has no upstream, so its features have a PR: {fix}")
+        raise Failure(f"{repo} has no upstream; {fix}")
     host, own = tracking.served(ws, repo)
     if host is None:
         raise Failure(f"the origin of {repo} is not on GitHub")
@@ -418,7 +413,7 @@ def send(
     command = shlex.join(["epc", "feature", "send", branch, *named])
     harness.user_only(command)
     if not sys.stdin.isatty():
-        raise Failure(f"a send asks before it pushes: run `{command}` in a terminal")
+        raise Failure(f"`{command}` needs a terminal")
     cwd = Path(cwd or Path.cwd())
     ws, repo, host, own = chosen(repos, cwd, f"read and merge the PR of {branch}")
     primary, upstream = layout.path(ws, repo), tracking.upstream_of(ws, repo)

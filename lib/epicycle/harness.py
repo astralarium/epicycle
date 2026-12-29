@@ -56,7 +56,7 @@ GUARD = f'{GUARD_START}install it: {hooks.INSTALL}" >&2; exit 2; }}; epc guard |
 def user_only(command: str) -> None:
     """Refuses command in an agent's session."""
     if environment.agent_session():
-        raise Failure(f"ask the user to run `{command}` in a terminal outside the agent's session")
+        raise Failure(f"ask the user to run `{command}`")
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
@@ -601,9 +601,7 @@ class Harness:
             if path.is_symlink() and os.readlink(path) == value:
                 continue
             if (path.exists() or path.is_symlink()) and name not in replaced:
-                self.note(
-                    f"{rel}/{name} is the workspace's own; epc keeps it and adds no link there"
-                )
+                self.note(f"{rel}/{name} is the workspace's own; epc keeps it")
                 continue
             self.link(path, value)
 

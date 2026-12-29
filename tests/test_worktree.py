@@ -422,7 +422,8 @@ exec "$real" "$@"
         A merge that was made has nothing left to run.
         Returns the refusal."""
         result = self.epc(*command, cwd=ws, check=False)
-        if result.returncode and "nothing to merge" not in result.stderr:
+        made = re.compile(" already has (?!the base )")
+        if result.returncode and not made.search(result.stderr):
             self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
             named = re.findall("`([^`]+)`", result.stderr)[-1]
             argv = shlex.split(named)
@@ -431,7 +432,7 @@ exec "$real" "$@"
             else:
                 run(*argv, cwd=ws, env=self.env)
             result = self.epc(*command, cwd=ws, check=False)
-            if "nothing to merge" not in result.stderr:
+            if not made.search(result.stderr):
                 self.assertEqual(result.returncode, 0, result.stderr)
         return result.stderr
 
@@ -1346,7 +1347,7 @@ class FeatureStartTest(WorktreeTestCase):
         git("config", "branch.feat/y.epicycleBase", "feat/x", cwd=primary)
         self.assertEqual(
             self.refused("feat/y", "--base", "main", cwd=ws),
-            "epc feature start: feat/y of app already has the base feat/x; a branch keeps its base\n",
+            "epc feature start: feat/y of app already has the base feat/x\n",
         )
         self.assertFalse((ws / "feat/y").exists())
 
@@ -1829,7 +1830,7 @@ class FeatureStartItemTest(WorktreeTestCase):
                 "two repo names",
                 ("12", "--repo", "app,lib"),
                 ws,
-                "an issue or PR belongs to one repo; pass one repo to --repo, not app,lib",
+                "pass one repo to --repo, not app,lib",
             ),
             (
                 "an empty repo name",
@@ -2100,8 +2101,7 @@ class PeerTest(WorktreeTestCase):
         self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws)
         self.assertEqual(
             self.refused("feat/x", "--repo", "lib", "--peers", "none", cwd=ws),
-            "epc feature start: feat/x of app already uses the default peers, every repo; "
-            "a feature keeps its peers\n",
+            "epc feature start: feat/x of app already uses the default peers, every repo\n",
         )
         self.assertEqual(self.peer_lock(ws / "feat/x" / "lib"), "epicycle peer")
         self.epc("feature", "start", "feat/y", "--repo", "app", "--peers", "none", cwd=ws)
@@ -3275,7 +3275,7 @@ class TaskRemoveLineTest(HostCase):
         )
         run = self.epc("worktree", "remove", "repo#18.1", env=self.host.app_env())
         self.assertIn(
-            "epc: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+            "epc: feat/x is owned by other[bot]; leave the branch, or if the user "
             "asks, run `epc feature take feat/x`\n",
             run.stdout,
         )
@@ -4652,7 +4652,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                "epc task finish: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+                "epc task finish: feat/x is owned by other[bot]; leave the branch, or if the user "
                 "asks, run `epc feature take feat/x`"
             ],
         )
@@ -4680,7 +4680,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(
             run.stderr.splitlines(),
             [
-                "epc task finish: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+                "epc task finish: feat/x is owned by other[bot]; leave the branch, or if the user "
                 "asks, run `epc feature take feat/x`"
             ],
         )
@@ -4701,7 +4701,7 @@ class AgentCommitTest(HostCase):
         )
         run = self.finish()
         self.assertIn(
-            "epc: feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+            "epc: feat/x is owned by other[bot]; leave the branch, or if the user "
             "asks, run `epc feature take feat/x`\n",
             run.stdout,
         )

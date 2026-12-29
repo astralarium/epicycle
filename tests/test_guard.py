@@ -1100,7 +1100,7 @@ class RuleTest(unittest.TestCase):
                         result.stderr,
                     )
                     self.assertIn(
-                        "; ask the user to run `epc agent setup` in a terminal",
+                        "; ask the user to run `epc agent setup`",
                         result.stderr,
                     )
 
@@ -1952,7 +1952,7 @@ class FailureTest(unittest.TestCase):
                 lambda args: run("epc", "guard", *args, cwd=MAIN, check=False), usages
             )
             cases = [
-                (sentence, result, "the guard failed")
+                (sentence, result, "the guard cannot read its input")
                 for (sentence, _), result in zip(FAILS_CLOSED, payloads)
             ]
             cases += [

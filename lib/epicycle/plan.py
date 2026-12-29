@@ -239,8 +239,8 @@ def read_file(path: str | Path) -> Plan:
     owners = {found["own"].lower(): found["own"] for _, found in headings if found["own"]}
     if len(owners) > 1:
         raise items.Failure(
-            f"{path}: its task sections name the repos {', '.join(sorted(owners.values()))}; a feature "
-            "belongs to one repo: split it into one file for each repo"
+            f"{path}: its task sections name the repos {', '.join(sorted(owners.values()))}; "
+            "split it into one file for each repo"
         )
     repo = next(iter(owners.values()), "")
     if repo:
@@ -475,8 +475,7 @@ def check_room(
     )
     raise items.Failure(
         f"{named(place)} has room for {room} more feature{'' if room == 1 else 's'}, and this adds "
-        f"{len(added)}; name the next epic (the plan skill says how to open one, under A full epic)"
-        + (f", and run {moves}" if moves else "")
+        f"{len(added)}; name the next epic" + (f", and run {moves}" if moves else "")
     )
 
 

@@ -577,7 +577,7 @@ class PlanAddTest(unittest.TestCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc plan add: feat/a is owned by other[bot] (the Owner line of its feature issue); leave "
+                "epc plan add: feat/a is owned by other[bot]; leave "
                 "the branch, or if the user asks, run `epc feature take feat/a`\n",
             ),
         )
@@ -814,7 +814,9 @@ class PlanAddTest(unittest.TestCase):
             ),
             ok=False,
         )
-        self.assert_refused(run, "a.md", "owner/other, owner/repo", "a feature belongs to one repo")
+        self.assert_refused(
+            run, "a.md", "owner/other, owner/repo", "split it into one file for each repo"
+        )
         self.assertNotIn(OTHER, self.host.issues)
 
     def test_a_feature_file_filled_from_the_feature_template_posts_with_its_wait_and_a_planned_line_for_each_task(

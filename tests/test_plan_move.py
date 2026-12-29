@@ -545,7 +545,7 @@ class PlanMoveTest(InProcessCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc plan move: feat/b is owned by other[bot] (the Owner line of its feature issue); leave "
+                "epc plan move: feat/b is owned by other[bot]; leave "
                 "the branch, or if the user asks, run `epc feature take feat/b`\n",
             ),
         )
@@ -584,7 +584,7 @@ class PlanMoveTest(InProcessCase):
         with self.subTest("another epic"):
             run = self.epc("plan", "move", "12", "--epic", "34", ok=False, env=env)
             self.assertEqual(run.returncode, 1)
-            self.assertIn(f"owned by {NAME} ", run.stderr)
+            self.assertIn(f"owned by {NAME};", run.stderr)
             self.assertEqual(self.epic_writes(), [])
         with self.subTest("another place in its epic"):
             self.epc("plan", "move", "12", "--epic", "33", env=env)
@@ -653,7 +653,7 @@ class PlanCancelTest(InProcessCase):
         self.host.pull(REPO, 40, "alice", head="feat/b", draft=True)
         run = self.epc("plan", "cancel", "20", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {NAME} ", run.stderr)
+        self.assertIn(f"owned by {NAME};", run.stderr)
         self.assertEqual(self.epic_writes(), [])
         self.assertEqual((self.entry(20)["state"], self.entry(20)["body"]), ("open", owned))
 

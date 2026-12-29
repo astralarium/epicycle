@@ -394,8 +394,6 @@ def opened(
     kind: str,
     repo: str,
     number: int,
-    command: str,
-    cwd: str | Path,
     on_pr: Callable[[provider.Details], Failure] | None = None,
     usage: str | None = None,
 ) -> provider.Details:
@@ -405,9 +403,7 @@ def opened(
     if details.kind != kind and on_pr is not None:
         raise on_pr(details)
     if details.kind != kind:
-        raise Failure(
-            f"{details.reference} is an issue; epc pr {command} takes a PR: run `{usage}`"
-        )
+        raise Failure(f"{details.reference} is an issue; run `{usage}`")
     if not session.trusted(repo, details.author):
         shown = "pr (fork)" if details.fork else details.kind
         raise Failure(
@@ -538,11 +534,9 @@ def needs(
 
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "issue", repo, number, "needs", cwd, on_pr)
+        details = opened(session, "issue", repo, number, on_pr)
         if details.state != "open":
-            raise Failure(
-                f"{details.reference} is {details.state}; epc changes items only on open issues"
-            )
+            raise Failure(f"{details.reference} is {details.state}")
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
@@ -616,7 +610,7 @@ def decide(
 
     try:
         session = provider.session_of(host, cwd)
-        holder = opened(session, "issue", repo, number, "decide", cwd, on_pr)
+        holder = opened(session, "issue", repo, number, on_pr)
         write_decision(session, holder, name, text, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -664,8 +658,6 @@ def edit(
             kind,
             repo,
             number,
-            "edit",
-            cwd,
             None if kind == "pr" else lambda pull: Failure(f"{reference} is a PR; run `{moved}`"),
             moved,
         )
@@ -697,7 +689,7 @@ def check_draft(
             f"then `{again}` again"
         )
     if pull.state != "draft":
-        raise Failure(f"{pull.reference} is {pull.state}; epc edits only the text of a draft")
+        raise Failure(f"{pull.reference} is {pull.state}")
     if tracking.pull_feature(session, pull, issues) is None:
         raise Failure(f"{pull.reference} {tracking.no_feature(issues, pull, again)}")
 
@@ -1004,8 +996,7 @@ def feature_waits(
                 )
             elif key in waits:
                 gates[key] = (
-                    f"{found[key].reference} is open and a task of {waiter.reference} waits for it, "
-                    "so it must close first"
+                    f"{found[key].reference} is open and a task of {waiter.reference} waits for it"
                 )
     return list(gates.values()), partners
 
@@ -1148,9 +1139,9 @@ def ready(
         session = provider.session_of(host, cwd)
         details = session.details(repo, number)
         if details.kind != "pr":
-            raise Failure(f"{details.reference} is an issue; epc pr ready takes a PR")
+            raise Failure(f"{details.reference} is an issue")
         if details.state not in ("open", "draft"):
-            raise Failure(f"{details.reference} is {details.state}; epc marks only open PRs ready")
+            raise Failure(f"{details.reference} is {details.state}")
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(
@@ -1294,7 +1285,7 @@ def reply(
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "pr", repo, number, "reply", cwd, usage="epc issue view <issue>")
+        details = opened(session, "pr", repo, number, usage="epc issue view <issue>")
         from epicycle import tracking
 
         tracking.check_owner(session, details)
@@ -1302,7 +1293,7 @@ def reply(
         if thread is None:
             raise Failure(
                 f"{details.reference} has no review comment {comment}; "
-                f"run `epc pr view {fix_item(details, cwd)}` for the ids"
+                f"run `epc pr view {fix_item(details, cwd)}`"
             )
         print(session.reply_review(repo, number, thread, text), file=out)
     except provider.HostError as error:
@@ -1336,11 +1327,9 @@ def draft(
         session = provider.session_of(host, cwd)
         details = session.details(repo, number)
         if details.kind != "pr":
-            raise Failure(f"{details.reference} is an issue; epc pr draft takes a PR")
+            raise Failure(f"{details.reference} is an issue")
         if details.state not in ("open", "draft"):
-            raise Failure(
-                f"{details.reference} is {details.state}; epc returns only open PRs to draft"
-            )
+            raise Failure(f"{details.reference} is {details.state}")
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(

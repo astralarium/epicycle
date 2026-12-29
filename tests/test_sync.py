@@ -1057,7 +1057,7 @@ class SyncTest(WorktreeTestCase):
         stderr = self.epc("doctor", cwd=ws, check=False).stderr
         self.assertIn(
             f"main/app: git has the worktree {ws / 'feat/x' / 'app'} at "
-            f"{self.ws / 'feat/x' / 'app'}, outside the workspace, as happens when the workspace moves; "
+            f"{self.ws / 'feat/x' / 'app'}, outside the workspace; "
             "run `epc sync`",
             stderr,
         )

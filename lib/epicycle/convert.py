@@ -227,7 +227,7 @@ def bare_refusal(common: Path, checkout: Path | None) -> Refusal:
     with contextlib.suppress(Failure):
         trees = [str(found.path) for found in worktree_list(common)]
     held = f" (its worktrees: {', '.join(trees)})" if trees else ""
-    reason = f"{common} is a bare repo, which convert cannot move{held}"
+    reason = f"{common} is a bare repo{held}"
     return Refusal(reason, fresh_fix(common, project))
 
 
@@ -255,7 +255,7 @@ def no_primary(top: Path, to: str = "") -> Refusal:
             f"run `epc convert {shlex.quote(str(common.parent))}{to}`",
         )
     return Refusal(
-        f"{top} is not a primary checkout (its .git is a file), so convert cannot move it",
+        f"{top} is not a primary checkout (its .git is a file)",
         fresh_fix(top, top.parent),
     )
 
@@ -935,8 +935,7 @@ def submodule_refusals(moves: list[Move], rerun: str) -> list[Refusal]:
     where moves move it or the submodule's git dir."""
     return [
         Refusal(
-            f"{path} is a linked worktree of the submodule whose git dir is {git_dir}, "
-            "and convert moves one of them",
+            f"{path} is a linked worktree of the submodule whose git dir is {git_dir}",
             f"run `git -C {shlex.quote(str(path))} worktree remove {shlex.quote(str(path))}`, "
             f"then run `{rerun}` again",
         )
@@ -1101,11 +1100,7 @@ def joined(
             if (main / ".git").exists()
             else f"move it elsewhere, then run `{rerun}` again"
         )
-        refusals.append(
-            Refusal(
-                f"{main} already exists, and the workspace needs it for its primary checkouts", fix
-            )
-        )
+        refusals.append(Refusal(f"{main} already exists", fix))
     return root, workspace, first_into_main(moves, main), refusals
 
 
@@ -1237,7 +1232,7 @@ class Plan:
             for record, folder, owner in sync.shared_records(move.source):
                 out.append(
                     f"{move.target} records the worktree {folder}, which belongs to {owner}; "
-                    "`epc sync` refuses until you delete the stale record "
+                    "delete the stale record "
                     f"{moved_path(record, self.moves)}"
                 )
         for move in moving:
@@ -1332,7 +1327,7 @@ class Plan:
             step = f"merge `{json.dumps(entries)}` into `repos` in {root / CONFIG}, then "
         return (
             f"interrupted: the checkouts are at {at}, but {state}; {step}"
-            f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`, which adds the peers"
+            f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`"
         )
 
     def run(self) -> int:
@@ -1424,9 +1419,7 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
         for line in plan.lines():
             print(f"epc: {line}")
         if plan.refusals:
-            raise Failure(
-                f"the dry run changed nothing; {len(plan.refusals)} refused, each named above with its fix"
-            )
+            raise Failure(f"the dry run changed nothing; {len(plan.refusals)} refused")
         print("epc: dry run: nothing changed")
         return 0
     if plan.refusals:

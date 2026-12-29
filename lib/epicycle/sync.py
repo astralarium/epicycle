@@ -202,12 +202,12 @@ def unstarted(ws: layout.Workspace, repo: str, branch: str) -> str | None:
         and git("rev-parse", f"refs/heads/{branch}", cwd=primary) == start
     ):
         return (
-            f"{branch} of {repo} has no commits since it started, so it stays; to remove it, run "
+            f"{branch} of {repo} has no commits since it started; to remove it, run "
             f"`epc worktree remove {shlex.quote(branch)}`"
         )
     if worktree.has_origin(primary) and branch_config(primary, branch, "remote") is None:
         return (
-            f"{branch} of {repo} does not track a branch of origin, so it stays; run "
+            f"{branch} of {repo} does not track a branch of origin; run "
             f"`git -C {shlex.quote(str(primary))} push -u origin {shlex.quote(branch)}`, "
             f"or to remove it, `epc worktree remove {shlex.quote(branch)}`"
         )
@@ -752,10 +752,7 @@ def set_stale_bases(reading: steps.Reading, session: provider.Session) -> list[s
                 f"run `gh pr edit {pull.number} -R {pull.repo} --base {shlex.quote(pull.base)}`"
             )
             continue
-        print(
-            f"epc: set the base {pull.base} of {pull.reference} again, "
-            "so that GitHub reads the commits merged since"
-        )
+        print(f"epc: set the base {pull.base} of {pull.reference} again")
     return list(dict.fromkeys(failed))
 
 
@@ -846,9 +843,7 @@ def move_work_folders(ws: layout.Workspace, session: provider.Session) -> list[s
         except OSError as error:
             failed.append(f"cannot move {folder}: {error}; fix that, then run `epc sync` again")
             continue
-        print(
-            f"epc: moved {folder} to {target}, the working files of {reference}, which is {item.state}"
-        )
+        print(f"epc: moved {folder} to {target}, the working files of {reference}")
     return failed
 
 

@@ -584,7 +584,7 @@ def task_review(
     if held_line(review).rank == fields.DONE:
         raise Failure(finished_refusal(review))
     try:
-        tasks.open_entry(issue.body, issue.reference, task, fix, "review")
+        tasks.open_entry(issue.body, issue.reference, task, fix)
     except ValueError as error:
         raise Failure(str(error)) from None
     primary, named = layout.path(ws, task.repo), task_branch(titled, task)
@@ -804,8 +804,7 @@ def item_review(
         return Review(session, held, "epic", item, spans)
     raise Failure(
         f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
-        f"with a feature among its sub-issues; run `epc review {command} (<issue> | <epic>)`, "
-        "naming a feature issue or an epic"
+        f"with a feature among its sub-issues; run `epc review {command} (<issue> | <epic>)`"
     )
 
 
@@ -1054,7 +1053,7 @@ def recorded(
     )
     if review.task:
         status = fields.review_status(len(rounds))
-        edit = items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review")
+        edit = items.Edit(None, tasks.with_status, where, review.task, review.fix, status)
         tasks.write(review.session, review.holder, edit, again)
         print(f"{where} task {review.task}: {status}", file=out)
     write(review, comment, written)
@@ -1154,9 +1153,7 @@ def rule(
     for finding, (ruling, reason) in ruled.items():
         if not 1 <= finding <= len(held):
             if not held:
-                raise Failure(
-                    f"round {number} of the {review.label} has no findings; nothing to rule on"
-                )
+                raise Failure(f"round {number} of the {review.label} has no findings")
             listed = ", ".join(str(at) for at in range(1, len(held) + 1))
             noun = "findings" if len(held) > 1 else "finding"
             raise Failure(
@@ -1794,8 +1791,8 @@ def ready_gates(
         held.append(f"check.pr passed {passed}: run `epc feature check {shlex.quote(pull.head)}`")
     if lacked := worktree.lacked_grafts(ws, repo, pull):
         held.append(
-            f"the head {short(pull.sha)} does not have {', '.join(map(short, lacked))}, which "
-            f"merged a PR whose commits it has: run {items.merge_command(pull, cwd)}"
+            f"the head {short(pull.sha)} does not have {', '.join(map(short, lacked))}: "
+            f"run {items.merge_command(pull, cwd)}"
         )
     if issue is None:
         return held
