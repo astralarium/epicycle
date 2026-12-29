@@ -1154,7 +1154,7 @@ def ready(
     Fetches origin first.
     Needs: a body passing tracking.owned_body, a recorded base that is current
     and the gates held names.
-    A draft that holders names a PR for, or that waits for its checks (review.pr_check),
+    A draft that holders names a PR for, or that waits for its checks (review.full_check),
     stays a draft: its issue gets a waiting line for each, and nothing else changes.
     Then, outside a cloud session, the PR's description loses the footers of such a session;
     the issue loses its waiting lines, as settled does;

@@ -1637,7 +1637,7 @@ class WaitingTest(WaitingCase):
 
 
 class HostChecksTest(PilotCase):
-    """feat/b's draft PR 15, reviewed, in a repo that names no check.pr and has a workflow."""
+    """feat/b's draft PR 15, reviewed, in a repo that names no check.feature and has a workflow."""
 
     LINE = "- Ready once the checks pass"
 
@@ -1764,7 +1764,7 @@ class HostChecksTest(PilotCase):
     def test_the_lines_of_a_held_draft_name_epc_feature_check_only_where_it_has_a_check_to_run(
         self,
     ) -> None:
-        local, named = "`epc feature check feat/b`", "check.feature in epicycle.json"
+        local, named = "`epc feature check feat/b`", "check.task in epicycle.json"
         # (the head's epicycle.json, what both lines name, what they do not)
         cases: tuple[tuple[dict[str, object], str, str], ...] = (
             ({"check": "true"}, local, named),
@@ -1894,23 +1894,23 @@ class HostChecksTest(PilotCase):
         self.assertFalse(self.draft())
         self.assertEqual(self.next(), [])
 
-    def test_the_hosts_checks_count_without_a_check_pr_or_an_upstream_and_with_a_workflow(
+    def test_the_hosts_checks_count_without_a_check_feature_or_an_upstream_and_with_a_workflow(
         self,
     ) -> None:
         first = self.sha
-        workflow, listed = "ci.yml", {"feature": "true"}
-        named = {**listed, "pr": "true"}
+        workflow, listed = "ci.yml", {"task": "true"}
+        named = {**listed, "feature": "true"}
         # (the head's own check, its file in .github/workflows, the check of the workspace's entry,
         # whether the host's checks count)
         cases: dict[str, tuple[object, str, object, bool]] = {
-            "a check.feature": (listed, workflow, None, True),
+            "a check.task": (listed, workflow, None, True),
             "a command": ("true", "ci.yaml", None, True),
             "no check": (None, workflow, None, True),
-            "a check.pr": (named, workflow, None, False),
+            "a check.feature": (named, workflow, None, False),
             "no workflow file": (listed, "", None, False),
             "another file": (listed, "README.md", None, False),
             "an entry": (None, workflow, listed, True),
-            "an entry with a check.pr": (None, workflow, named, False),
+            "an entry with a check.feature": (None, workflow, named, False),
             "an entry and no workflow file": (None, "", listed, False),
         }
 

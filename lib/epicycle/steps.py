@@ -758,7 +758,7 @@ def waits(
                 gate = "; ".join(review.ready_gates(session, pull, None, ws.root))
                 fix = f"{gate}, then `epc pr ready {tracking.fix_item(ws, pull)}`"
             else:
-                fix = f"if they cannot finish, name a check.feature in {layout.CONFIG}"
+                fix = f"if they cannot finish, name a check.task in {layout.CONFIG}"
             why = (
                 f"it has waited for its checks since {began} "
                 f"({provider.listed(running) or checks.described()}); {fix}"

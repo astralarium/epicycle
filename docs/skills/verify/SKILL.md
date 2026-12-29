@@ -11,15 +11,15 @@ Run from the checkout root; `./check -h` prints what each does.
 
 - `./check --changed`, `check.commit`: pre-commit runs it at every commit.
   It runs no test, so run the Quick runs first.
-- `./check --task`, `check.feature`: runs at each finish.
+- `./check --task`, `check.task`: runs at each finish.
   Run it as `epc check`, in the background: `./check --task` by hand runs the whole suite.
   It runs the test modules the change adds or edits,
   and those named after the `lib` modules it changes;
   a change to what every test uses runs the whole suite.
   It leaves out tests of the change that are in other modules:
   run those as Quick runs, by class or test.
-- `./check`, `check.pr`: the whole suite, runs at each feature's end;
-  run it alone through `epc check --pr`, in the background.
+- `./check`, `check.feature`: the whole suite, runs at each feature's end;
+  run it alone through `epc check --feature`, in the background.
 - `./check --full`: CI runs it on each PR;
   run it as `PATH="<build venv>/bin:$PATH" epc lock -- ./check --full`, in the background
   (the build venv: `DEVELOPMENT.md`, Tests).

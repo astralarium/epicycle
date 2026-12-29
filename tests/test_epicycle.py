@@ -259,7 +259,7 @@ class KitTest(unittest.TestCase):
     def consumer(self) -> Path:
         """The primary checkout of a workspace of one repo, with its harness."""
         path = workspace(self.dir / "ws", "consumer")
-        config = {"check": {"commit": "true", "feature": "true"}}
+        config = {"check": {"commit": "true", "task": "true"}}
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(path, "chore: start")
         self.harness(path)
@@ -333,15 +333,15 @@ class ConfigProblemsTest(unittest.TestCase):
         cases: tuple[tuple[dict[str, object], str], ...] = (
             (
                 {"check": []},
-                "check must be a command or an object with [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [task] and [feature]",
             ),
             (
                 {"check": ""},
-                "check must be a command or an object with [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [task] and [feature]",
             ),
             (
                 {"check": {"skip": "true"}},
-                "unknown field 'check.skip'; check has commit, feature, pr",
+                "unknown field 'check.skip'; check has commit, task, feature",
             ),
             ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
             (

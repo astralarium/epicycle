@@ -1277,7 +1277,7 @@ class ListedTest(AgentCase):
         origin = f"https://github.com/{self.OTHER}.git"
         for entry, listed in (
             ({"remotes": {"origin": origin}, "other": 1}, True),
-            ({"remotes": {"origin": origin, "upstream": 3}, "check": {"feature": 3}}, True),
+            ({"remotes": {"origin": origin, "upstream": 3}, "check": {"task": 3}}, True),
             ({"remotes": {"origin": 3}}, False),
             ({"remotes": {}}, False),
             ("tools", False),

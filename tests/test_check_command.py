@@ -1,4 +1,4 @@
-"""`epc check` runs the checkout's check.feature, or with --pr its check.pr."""
+"""`epc check` runs the checkout's check.task, or with --feature its check.feature."""
 
 from __future__ import annotations
 
@@ -56,34 +56,34 @@ class CheckCommandTest(TurnCase):
         return checkout
 
     def every_check(self) -> dict[str, str]:
-        return {kind: self.logged(kind) for kind in ("commit", "feature", "pr")}
+        return {kind: self.logged(kind) for kind in ("commit", "task", "feature")}
 
-    def test_epc_check_runs_check_feature_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(
+    def test_epc_check_runs_check_task_from_the_checkout_root_in_a_turn_and_exits_0_when_it_passes(
         self,
     ) -> None:
         path = self.standalone({"check": self.every_check()})
         result = self.epc_check(cwd=path)
         self.assertEqual((result.stdout, result.stderr), ("", ""))
-        self.assertEqual(self.lines(), [f"feature {path.resolve()}"])
+        self.assertEqual(self.lines(), [f"task {path.resolve()}"])
         self.in_turn()
 
-    def test_epc_check_pr_runs_check_pr(self) -> None:
+    def test_epc_check_feature_runs_check_feature(self) -> None:
         path = self.standalone({"check": self.every_check()})
-        self.epc_check("--pr", cwd=path)
-        self.assertEqual(self.lines(), [f"pr {path.resolve()}"])
+        self.epc_check("--feature", cwd=path)
+        self.assertEqual(self.lines(), [f"feature {path.resolve()}"])
         self.in_turn()
 
     def test_epc_check_hands_its_check_the_kits_kind_and_base_over_its_callers(self) -> None:
         read = f'echo "$EPICYCLE_CHECK_KIND ${{EPICYCLE_CHECK_BASE-unset}}" >>{shlex.quote(str(self.log))}'
-        path = self.standalone({"check": {"feature": read, "pr": read}})
+        path = self.standalone({"check": {"task": read, "feature": read}})
         env = dict(self.env, EPICYCLE_CHECK_KIND="commit", EPICYCLE_CHECK_BASE="inherited")
         self.epc_check(cwd=path, env=env)
-        self.epc_check("--pr", cwd=path, env=env)
-        self.assertEqual(self.lines(), ["feature unset", "pr unset"])
+        self.epc_check("--feature", cwd=path, env=env)
+        self.assertEqual(self.lines(), ["task unset", "feature unset"])
 
     def test_epc_check_names_the_check_a_checkout_holding_check_commit_alone_lacks(self) -> None:
         path = self.standalone({"check": {"commit": "exit 3"}})
-        for args, lacked in (((), "check.feature"), (("--pr",), "check.pr")):
+        for args, lacked in (((), "check.task"), (("--feature",), "check.feature")):
             with self.subTest(args=args):
                 result = self.epc_check(*args, cwd=path)
                 self.assertIn(lacked, result.stdout)

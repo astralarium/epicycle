@@ -302,7 +302,7 @@ def refused(what: str, line: str, seen: bool) -> TurnRefused:
 
 
 def check_in_turn(command: str, checkout: str | Path, kind: str) -> None:
-    """Runs command, the check of kind "feature" or "pr".
+    """Runs command, the check of kind "task" or "feature".
     A failing check raises CheckFailed.
     A refusal by the lock, or a PATH holding no epc, raises TurnRefused."""
     argv = ["sh", "-c", CHECK_SHELL, "sh", command]
@@ -320,24 +320,24 @@ def commands_at(ws: layout.Workspace, repo: str, checkout: Path) -> config.Confi
         raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
 
 
-def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> None:
-    """Runs check.<kind>, "feature" or "pr", in the machine's check turn.
-    Warns where the checkout holds no check, or, for "pr", holds others and no check.pr.
+def run_check(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "task") -> None:
+    """Runs check.<kind>, "task" or "feature", in the machine's check turn.
+    Warns where the checkout holds no check, or, for "feature", holds others and no check.feature.
     A failing check raises CheckFailed."""
     commands = commands_at(ws, repo, checkout)
-    command = commands.check_pr if kind == "pr" else commands.check_feature
+    command = commands.check_feature if kind == "feature" else commands.check_task
     if command is None:
         if not commands.holds_check:
             config.warn_no_check("epc", repo, checkout)
-        elif kind == "pr":
+        elif kind == "feature":
             print(f"epc: {config.lacks_check(repo, kind)}")
         return
     print(f"epc: running the check `{command}` in {checkout}")
     check_in_turn(command, checkout, kind)
 
 
-def check_checkout(pr: bool) -> int:
-    """epc check: runs check.feature, or check.pr, of the current directory's checkout
+def check_checkout(feature: bool) -> int:
+    """epc check: runs check.task, or check.feature, of the current directory's checkout
     in the machine's check turn, else says which is lacking."""
     place = launcher.hook_place(Path.cwd())
     root = place.root if place else layout.checkout_root(Path.cwd())
@@ -361,13 +361,13 @@ def check_checkout(pr: bool) -> int:
         commands = config.checkout_commands(ws, repo, root) if ws and repo else config.load(root)
     except config.ConfigError as error:
         raise Failure(f"cannot read the {config.CONFIG} of {root}: {error}") from None
-    command = commands.check_pr if pr else commands.check_feature
+    command = commands.check_feature if feature else commands.check_task
     if command is None:
         name = repo or root.name
         if commands.holds_check:
-            print(f"epc check: {config.lacks_check(name, 'pr' if pr else 'feature')}")
+            print(f"epc check: {config.lacks_check(name, 'feature' if feature else 'task')}")
         else:
             config.warn_no_check("epc check", name, root)
         return 0
-    check_in_turn(command, root, "pr" if pr else "feature")
+    check_in_turn(command, root, "feature" if feature else "task")
     return 0

@@ -14,17 +14,18 @@ Its pull request is the adoption's record, and the user's merge approves it.
    - `minimum_version`: the version that `epc --version` prints, whole and with a `v` before it, as `v0.2.0`.
      Leave the field out where it prints no version.
    - `check` and `checkout`: those of the workspace's entry for the repo.
-     Where the entry lacks one, propose `check.feature` and `checkout.setup`
+     Where the entry lacks one, propose `check.task` and `checkout.setup`
      from the repo's CI, scripts and docs.
      Add `check.commit` where the repo has a source for it,
-     and `check.pr` where the repo needs one:
-     `project.md` beside this file says what each covers and when to name a `check.pr`.
+     and `check.feature` where the repo needs one:
+     `project.md` beside this file says what each covers and when to name a `check.feature`.
 
    The pull request carries the check:
    raise no item `check`, and write no check into the workspace's entry.
    Run each command in the task worktree before the finish.
    The setup runs in each new checkout, which lacks ignored files such as `.env`,
-   and before `epc feature check` runs check.pr, so it installs what the check needs and is cheap to repeat.
+   and before `epc feature check` runs `check.feature`,
+   so it installs what the check needs and is cheap to repeat.
 
 3. Add to the task worktree each section of `AGENTS.md` and of the verify skill that `project.md` lists
    and the repo has a source for, such as a contributing guide or a design folder.

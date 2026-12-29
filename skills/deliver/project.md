@@ -31,7 +31,7 @@ Agents that plan, implement or review read it, and look for these sections:
 
 | Section | What follows | Without it |
 | -- | -- | -- |
-| Check per change kind | A task's plan takes its check from here. | `check.feature`, else the tests that the change touches |
+| Check per change kind | A task's plan takes its check from here. | `check.task`, else the tests that the change touches |
 | Quick runs | The implementer runs them before each commit for what the step changed. A reviewer runs only the one test or command that proves a finding. | the tests of what changed, by name |
 | User checks | The implementer lists those that the change needs, and claims none. | the implementer judges which checks only the user can make |
 | Golden file at a revision | A reviewer views accepted screens this way, to compare new ones with them. | `git show <revision>:<path>` |
@@ -41,33 +41,33 @@ Agents that plan, implement or review read it, and look for these sections:
 
 Under `check`, name up to three shell commands. Each runs from the checkout's root.
 Without any, `epc` warns and goes on;
-`epc feature check` refuses where GitHub's checks are a pull request's full check
-and the repo names no `check.feature` or `check.pr`.
+`epc feature check` refuses where GitHub's checks are a feature's full check
+and the repo names no `check.task` or `check.feature`.
 
 | Check | Covers | Runs at |
 | -- | -- | -- |
 | `check.commit` | the change alone, fast | each commit |
-| `check.feature` | the full local check | `epc task finish`, `epc feature merge --continue`, `epc check` |
-| `check.pr`, by default `check.feature` | the whole project | `epc feature check`, `epc check --pr` |
+| `check.task` | the change and the tests it can break | `epc task finish`, `epc feature merge --continue`, `epc check` |
+| `check.feature`, by default `check.task` | the whole project | `epc feature check`, `epc check --feature` |
 
-- `"check": "<command>"` names `check.feature`.
-- A pull request's full check is `check.pr`, run on this machine.
+- `"check": "<command>"` names `check.task`.
+- A feature's full check is `check.feature`, run on this machine.
   Where a repo names none, it is GitHub's checks,
-  or `check.feature` in a repo that has no workflow file or has an upstream.
-- Name a `check.pr` if GitHub's checks leave out part of the project,
+  or `check.task` in a repo that has no workflow file or has an upstream.
+- Name a `check.feature` if GitHub's checks leave out part of the project,
   do not run on draft pull requests, or wait for a person.
-- Where `check.feature` would be the full check,
-  name a `check.pr` if `check.feature` runs only some of the tests or reads `EPICYCLE_CHECK_KIND`:
-  where both are one command, a finish's pass counts for the pull request too.
-- `check.feature` and `check.pr` run one at a time on a machine; `check.commit` never waits.
-- `check.feature` and `check.pr` leave no uncommitted file, and neither does `checkout.setup`:
+- Where `check.task` would be the full check,
+  name a `check.feature` if `check.task` runs only some of the tests or reads `EPICYCLE_CHECK_KIND`:
+  where both are one command, a finish's pass counts for the feature too.
+- `check.task` and `check.feature` run one at a time on a machine; `check.commit` never waits.
+- `check.task` and `check.feature` leave no uncommitted file, and neither does `checkout.setup`:
   `epc task finish`, `epc feature merge --continue` and `epc feature check` fail
   where `HEAD`, the index or a file changed during the check.
   Have git ignore what they write.
 
 A check can read these variables:
 
-- `EPICYCLE_CHECK_KIND`: `commit`, `feature` or `pr`.
+- `EPICYCLE_CHECK_KIND`: `commit`, `task` or `feature`.
 - `EPICYCLE_CHECK_BASE`: the merge base of `HEAD` and the branch the work joins,
   unset where git names none.
   A task joins its feature, a feature its base, any other checkout the default branch.

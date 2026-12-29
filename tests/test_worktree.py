@@ -486,7 +486,7 @@ exec "$real" "$@"
 
     def test_a_second_merge_ahead_of_the_merge_commit_of_the_first_is_refused(self) -> None:
         ws, folder = self.prepared(self.MERGE)
-        # Without a check.feature, no check turn holds the second run back.
+        # Without a check.task, no check turn holds the second run back.
         self.checking(ws / "feat/x" / "app", {"commit": "true"})
         said = self.dir / "said"
         again = shlex.join(

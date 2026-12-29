@@ -452,7 +452,7 @@ class PrCheckTest(unittest.TestCase):
         }
         for name, (local, checks, result) in cases.items():
             with self.subTest(name):
-                self.assertEqual(review.pr_check(local, checks), result)
+                self.assertEqual(review.full_check(local, checks), result)
         # items.gates refuses a failed verdict, naming each failed run.
         for name, workflows, verdict in (
             ("a failed workflow without a check", (done, failed), "failed"),

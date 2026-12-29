@@ -98,7 +98,7 @@ TURN = Variable(
     "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once",
 )
 CHECK_KIND = Variable(
-    "EPICYCLE_CHECK_KIND", "set by epc for each check it runs: commit, feature or pr"
+    "EPICYCLE_CHECK_KIND", "set by epc for each check it runs: commit, task or feature"
 )
 CHECK_BASE = Variable(
     "EPICYCLE_CHECK_BASE",

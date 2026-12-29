@@ -741,7 +741,7 @@ class PackageTest(unittest.TestCase):
         config = app / "epicycle.json"
         passing = config.read_text()
         config.write_text(
-            json.dumps({**json.loads(passing), "check": {"commit": "false", "feature": "true"}})
+            json.dumps({**json.loads(passing), "check": {"commit": "false", "task": "true"}})
         )
         self.assertNotEqual(
             run(*commit, "feat: a change", cwd=app, env=env, check=False).returncode, 0

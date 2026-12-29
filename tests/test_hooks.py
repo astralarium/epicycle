@@ -433,12 +433,12 @@ class ConfigTest(unittest.TestCase):
     def test_each_form_of_a_config_names_its_checks(self) -> None:
         forms: tuple[tuple[str, object, tuple[str | None, str | None, str | None]], ...] = (
             ("a command", "make test", (None, "make test", "make test")),
-            ("feature alone", {"feature": "make test"}, (None, "make test", "make test")),
+            ("task alone", {"task": "make test"}, (None, "make test", "make test")),
             ("commit alone", {"commit": "make lint"}, ("make lint", None, None)),
-            ("pr alone", {"pr": "make all"}, (None, None, "make all")),
+            ("feature alone", {"feature": "make all"}, (None, None, "make all")),
             (
                 "all three",
-                {"commit": "make lint", "feature": "make test", "pr": "make all"},
+                {"commit": "make lint", "task": "make test", "feature": "make all"},
                 ("make lint", "make test", "make all"),
             ),
             ("no check", None, (None, None, None)),
@@ -446,14 +446,16 @@ class ConfigTest(unittest.TestCase):
         for form, check, held in forms:
             with self.subTest(form):
                 loaded = kit_config.Config(config(check=check))
-                self.assertEqual((loaded.check_commit, loaded.check_feature, loaded.check_pr), held)
+                self.assertEqual(
+                    (loaded.check_commit, loaded.check_task, loaded.check_feature), held
+                )
                 self.assertEqual(loaded.holds_check, check is not None)
 
     def test_a_check_object_holding_no_command_is_refused(self) -> None:
-        for check in ({}, {"feature": None}):
+        for check in ({}, {"task": None}):
             with self.subTest(check=check):
                 self.assertIn(
-                    "check has no command; add commit, feature or pr",
+                    "check has no command; add commit, task or feature",
                     self.refusal(check=check),
                 )
 
@@ -461,7 +463,7 @@ class ConfigTest(unittest.TestCase):
         self,
     ) -> None:
         self.assertIn(
-            "unknown field 'check.skip'; check has commit, feature, pr",
+            "unknown field 'check.skip'; check has commit, task, feature",
             self.refusal(check={"commit": "true", "skip": "*.md"}),
         )
         self.assertIn(
@@ -693,12 +695,12 @@ class HookTest(unittest.TestCase):
         read = 'echo "$EPICYCLE_CHECK_KIND ${EPICYCLE_CHECK_BASE-unset}" >"$(git rev-parse --git-dir)/read"'
         checkout = app(self.dir, config(check={"commit": read}))
         self.commit(
-            checkout, env=dict(ENV, EPICYCLE_CHECK_KIND="pr", EPICYCLE_CHECK_BASE="inherited")
+            checkout, env=dict(ENV, EPICYCLE_CHECK_KIND="feature", EPICYCLE_CHECK_BASE="inherited")
         )
         self.assertEqual((checkout / ".git" / "read").read_text(), "commit unset\n")
 
-    def test_a_commit_in_a_checkout_holding_check_feature_alone_runs_no_check(self) -> None:
-        checkout = app(self.dir, config(check={"feature": "false"}))
+    def test_a_commit_in_a_checkout_holding_check_task_alone_runs_no_check(self) -> None:
+        checkout = app(self.dir, config(check={"task": "false"}))
         self.assertEqual(self.commit(checkout).stderr, "")
 
     def test_pre_commit_hands_check_commit_the_commits_index_in_place_of_the_hooks_git_variables(

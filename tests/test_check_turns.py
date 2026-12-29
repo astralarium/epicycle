@@ -508,13 +508,13 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         """The feature worktree."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"]["check"] = {"feature": "true", "pr": self.probe()}
+        data["repos"]["plain"]["check"] = {"task": "true", "feature": self.probe()}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("feature", "start", "feat/x", cwd=self.ws)
         self.commit(self.ws / "feat/x" / "plain")
         return self.ws / "feat/x" / "plain"
 
-    def test_epc_feature_check_runs_check_pr_in_a_turn_after_a_turn_another_command_holds(
+    def test_epc_feature_check_runs_check_feature_in_a_turn_after_a_turn_another_command_holds(
         self,
     ) -> None:
         self.checked_merge()
@@ -522,18 +522,18 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         self.assertEqual(status, 0, out + err)
         self.in_turn()
 
-    def test_epc_feature_check_hands_check_pr_its_kind_and_the_base_of_its_feature(
+    def test_epc_feature_check_hands_check_feature_its_kind_and_the_base_of_its_feature(
         self,
     ) -> None:
         feature = self.checked_merge()
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"]["check"] = {"pr": self.reading()}
+        data["repos"]["plain"]["check"] = {"feature": self.reading()}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         base = self.head("HEAD~", feature)
         self.epc("feature", "check", "feat/x", cwd=self.ws)
-        self.assertEqual(self.read(), [f"pr {base}"])
+        self.assertEqual(self.read(), [f"feature {base}"])
 
-    def test_a_pr_check_whose_feature_moves_while_it_waits_records_the_head_it_ran_on(
+    def test_a_feature_check_whose_feature_moves_while_it_waits_records_the_head_it_ran_on(
         self,
     ) -> None:
         feature = self.checked_merge()
@@ -548,7 +548,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
             self.head("HEAD", feature),
         )
 
-    def test_a_pr_check_whose_worktree_changes_while_it_waits_refuses_and_records_nothing(
+    def test_a_feature_check_whose_worktree_changes_while_it_waits_refuses_and_records_nothing(
         self,
     ) -> None:
         feature = self.checked_merge()
@@ -600,7 +600,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         )
         self.assertEqual(records(self.record), [])
 
-    def test_a_pr_check_whose_steps_are_killed_leaves_the_head_unchecked_and_names_its_rerun(
+    def test_a_feature_check_whose_steps_are_killed_leaves_the_head_unchecked_and_names_its_rerun(
         self,
     ) -> None:
         feature = self.checked_merge()
@@ -608,7 +608,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         script.write_text(KILL_STEPS)
         run = [sys.executable, "-B", str(script), str(self.check.with_name("holder"))]
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"]["check"] = {"pr": shlex.join(run)}
+        data["repos"]["plain"]["check"] = {"feature": shlex.join(run)}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         head = self.head("HEAD", feature)
         stderr = self.epc("feature", "check", "feat/x", cwd=self.ws, check=False).stderr
@@ -633,7 +633,7 @@ class MergeTurnTest(MergeAndFinishCase):
         self.push_commit(name)
         return head
 
-    def test_a_clean_base_merge_waits_its_turn_and_finishes_where_check_feature_fails(
+    def test_a_clean_base_merge_waits_its_turn_and_finishes_where_check_task_fails(
         self,
     ) -> None:
         ws, feature = self.feature()
@@ -706,7 +706,7 @@ class MergeTurnTest(MergeAndFinishCase):
         self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
         self.resolve()
         self.epc("feature", "merge", "--continue", "feat/x", cwd=self.ws)
-        self.assertEqual(self.read(), [f"feature {head}"])
+        self.assertEqual(self.read(), [f"task {head}"])
 
     def test_epc_feature_merge_continue_checks_and_pushes_its_merge_inside_one_turn(
         self,
@@ -827,7 +827,7 @@ class MergeTurnTest(MergeAndFinishCase):
 
 
 class TaskFinishTurnTest(MergeAndFinishCase):
-    def test_epc_task_finish_runs_the_check_feature_of_a_workspaces_entry_in_a_turn(
+    def test_epc_task_finish_runs_the_check_task_of_a_workspaces_entry_in_a_turn(
         self,
     ) -> None:
         feature, checkout = self.plain(check=self.probe())
@@ -841,11 +841,11 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         read = self.reading()
         # A passing hook may print a byte outside UTF-8.
         latin = r"printf '\351\n'"
-        feature = self.hooked({"commit": f"{latin}; {read}", "feature": read})[0]
+        feature = self.hooked({"commit": f"{latin}; {read}", "task": read})[0]
         head = self.head("HEAD", feature)
         (self.dir / "read").unlink(missing_ok=True)
         self.finish("app#1.1")
-        self.assertEqual(self.read(), [f"feature {head}", f"commit {head}"])
+        self.assertEqual(self.read(), [f"task {head}", f"commit {head}"])
 
     def test_a_finish_waiting_for_the_turn_leaves_its_task_worktree_on_the_task_branch(
         self,
@@ -1081,7 +1081,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self,
     ) -> None:
         check, started = self.running()
-        feature, checkout = self.hooked({"feature": "true", "commit": check})
+        feature, checkout = self.hooked({"task": "true", "commit": check})
         head = self.head("HEAD", feature)
         pid = self.ended_while_running(
             self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE),
@@ -1443,7 +1443,7 @@ class CheckTurnTest(TurnCase):
         self.releases.append(release)
         ws, feature = self.feature()
         job = [sys.executable, "-B", "-c", JOB, str(ROOT / "lib"), str(started), str(release)]
-        self.set_check(feature, {"feature": shlex.join(job)})
+        self.set_check(feature, {"task": shlex.join(job)})
         process, out, err = self.start(self.epc_argv("check"), cwd=feature, group=True)
         self.until(started.exists, "the job")
         self.addCleanup(self.end, int(started.read_text()))

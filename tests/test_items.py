@@ -2919,25 +2919,25 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.assertIn('"fixes #3"', self.ready_refused())
 
-    def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
+    def test_a_finish_in_a_repo_with_one_check_passes_the_feature_check_of_its_files(self) -> None:
         self.own_check()
         self.titled("feat: a thing")
         head = self.finish_task(2)
         self.round()
         out = self.epc("feature", "check", "feat/x").stdout
         self.assertIn(head[:12], out)
-        self.assertIn("epc check --pr", out)
+        self.assertIn("epc check --feature", out)
         self.assertNotIn("running the check", out)
         self.host.pulls[REPO][13]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
         self.ready()
 
-    def test_a_skipped_pr_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
+    def test_a_skipped_feature_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
         self.own_check()
         self.round()
         self.epc("feature", "check", "feat/x")
         git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
-        self.assertIn("epc check --pr", self.epc("feature", "check", "feat/x").stdout)
+        self.assertIn("epc check --feature", self.epc("feature", "check", "feat/x").stdout)
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
         self.assertIn(f"git -C {self.feature} push origin feat/x", self.ready_refused())

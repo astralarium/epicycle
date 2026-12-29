@@ -1703,7 +1703,7 @@ def head_checks(
         return session.checks(pull.repo, pull)
     if not takes_host_checks(ws, repo, commands, pull.sha):
         return session.checks(pull.repo, pull)
-    local = commands.check_pr is not None
+    local = commands.check_feature is not None
     try:
         return replace(session.checks(pull.repo, pull, whole=True), counted=True, local=local)
     except provider.HostError as error:
@@ -1715,7 +1715,9 @@ def head_checks(
         )
 
 
-def pr_check(passed: bool, checks: provider.Checks | None) -> Literal["passed", "waits", "missing"]:
+def full_check(
+    passed: bool, checks: provider.Checks | None
+) -> Literal["passed", "waits", "missing"]:
     """What stands of the full check of a PR's head.
     passed: whether epc recorded a pass of the head's files;
     checks: the head's, as head_checks gives them; None for a feature without a PR."""
@@ -1735,7 +1737,7 @@ def waits_for_checks(pull: provider.Details, checks: provider.Checks, cwd: str |
     assert place is not None  # a gate refuses a PR outside a workspace
     primary = layout.path(*place)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
-    return pr_check(same_files(primary, checked, pull.sha), checks) == "waits"
+    return full_check(same_files(primary, checked, pull.sha), checks) == "waits"
 
 
 def closing_words(text: str) -> list[str]:
@@ -1783,12 +1785,12 @@ def ready_gates(
 ) -> list[str]:
     """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
-    checks: as pr_check takes them.
+    checks: as full_check takes them.
     The gates read epc's records and pull's head commit:
     an epicycle.json without problems;
     a draft's title and description (message_gates),
     which the user may edit once it is ready;
-    the local check passed on the head's files, or as pr_check says by the host's checks;
+    the local check passed on the head's files, or as full_check says by the host's checks;
     where those count, no commit of the local branch that the head lacks;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed,
@@ -1815,7 +1817,7 @@ def ready_gates(
         (counted or checked == local) and fetched and not is_ancestor(primary, local, pull.sha)
     )
     pushable = unpushed and is_ancestor(primary, pull.sha, local)
-    stands = pr_check(same_files(primary, checked, pull.sha), checks)
+    stands = full_check(same_files(primary, checked, pull.sha), checks)
     behind = fetched and local != pull.sha and is_ancestor(primary, local, pull.sha)
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
@@ -1831,7 +1833,7 @@ def ready_gates(
     elif unpushed and counted:
         held.append(diverged(primary, pull.head, at))
     elif stands == "missing" and checks and not checks.local:
-        fix = f"name a check.feature in {layout.CONFIG}"
+        fix = f"name a check.task in {layout.CONFIG}"
         held.append(
             f"cannot read the workflow runs of {short(pull.sha)} on GitHub: {checks.unread}; {fix}"
             if checks.unread

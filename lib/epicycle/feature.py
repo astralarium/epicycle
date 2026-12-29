@@ -126,7 +126,7 @@ from .worktree import uncommitted
 from .worktree import unfinished
 
 BASE_COMMIT_KEY = "epicycleBaseCommit"
-# Branch config key of a feature: the head its check.pr passed on, which epc pr ready reads.
+# Branch config key of a feature: the head its check.feature passed on, which epc pr ready reads.
 CHECKED_KEY = "epc-checked"
 # The file in git's record of a task worktree that its finish locks.
 FINISHING = "epicycle-finish.lock"
@@ -145,7 +145,7 @@ FOLLOW = ("merge", "-q", "--ff-only", "--no-overwrite-ignore")
 WARNED: set[str] = set()
 # What the steps of run_held return.
 Value = TypeVar("Value")
-# `HELD <lib> <payload>`: the steps of a finish, merge or PR check, as a process of the kit.
+# `HELD <lib> <payload>`: the steps of a finish, merge or feature check, as a process of the kit.
 HELD = (
     "import sys; sys.path.insert(0, sys.argv[1]); from epicycle import feature; "
     "sys.exit(feature.held_main(sys.argv[2]))"
@@ -788,15 +788,15 @@ def uncommitted_paths(checkout: Path) -> list[str]:
     return list(dict.fromkeys([*held.loose, *changed_paths(checkout, held.head, held.tree)]))
 
 
-def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "feature") -> str:
+def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = "task") -> str:
     """run_check for the files checkout holds; returns their HEAD.
-    For "pr", checkout.setup runs first where the repo names the check, its writes judged as the
-    check's are.
+    For "feature", checkout.setup runs first where the repo names the check,
+    its writes judged as the check's are.
     A pass counts for files that stood still: raises Disturbed where HEAD or the index
     changed meanwhile, or where a file differs from the index."""
     before = standing(checkout)
-    # The worktree's install dates from its creation, or from the last PR check.
-    if kind == "pr" and commands_at(ws, repo, checkout).check_pr:
+    # The worktree's install dates from its creation, or from the last feature check.
+    if kind == "feature" and commands_at(ws, repo, checkout).check_feature:
         workspace.setup(ws, repo, checkout)
     run_check(ws, repo, checkout, kind)
     after = standing(checkout)
@@ -1317,7 +1317,7 @@ def squash_task(
     feature: str,
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
-    Where the task's checkout names a check.feature, one check turn spans finish_steps.
+    Where the task's checkout names a check.task, one check turn spans finish_steps.
     Refuses a feature another orchestrator owns (check_owner),
     and a task whose review stands against it (review.check_finish).
     Opens the feature's PR where it has none.
@@ -1359,7 +1359,7 @@ def squash_task(
     report = Report()
     try:
         commit = run_held(
-            commands_at(ws, repo, checkout).check_feature,
+            commands_at(ws, repo, checkout).check_task,
             ws,
             checkout,
             report,
@@ -1824,7 +1824,7 @@ def merge(
     clean_only: bool = False,
 ) -> int:
     """Takes base's new commits into feature as one --no-ff merge, finished as commit_merge does.
-    A clean merge runs no check.feature; resume runs it.
+    A clean merge runs no check.task; resume runs it.
     A conflict stops with the task worktree holding the merge, its base's lines shown.
     resume checks and finishes the merge committed there; abort drops it (abort_merge).
     The merge has no line on the feature issue: its commit carries no Task trailer.
@@ -1832,7 +1832,7 @@ def merge(
     the push of a finished merge, redone.
     clean_only refuses, before anything changes, a base whose merges conflict with feature.
     Refuses a missing or unclean feature worktree before the task is cut.
-    Where the feature worktree, or for resume the task worktree, names a check.feature,
+    Where the feature worktree, or for resume the task worktree, names a check.task,
     one check turn spans the steps from the read of the feature's head to its fast-forward."""
     ws = load(cwd)
     if clean_only and (resume or abort):
@@ -1848,7 +1848,7 @@ def merge(
         author = writer_of(ws, repo, rerun)
         check_continue(ws, repo, feature)
         checkout = layout.path(ws, repo, feature, MERGE_TASK)
-        command = commands_at(ws, repo, checkout).check_feature
+        command = commands_at(ws, repo, checkout).check_task
         merged = merge_turn(command, ws, repo, feature, checkout, continue_steps, rerun)
         return after_merge(ws, repo, feature, merged, author)
     chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
@@ -1878,7 +1878,7 @@ def merge(
     feature_at = layout.path(ws, repo, feature)
     command, start = None, primary
     if (feature_at / ".git").exists():
-        command, start = commands_at(ws, repo, feature_at).check_feature, feature_at
+        command, start = commands_at(ws, repo, feature_at).check_task, feature_at
     merged = merge_turn(
         command,
         ws,
@@ -2339,11 +2339,12 @@ def record_checked(ws: layout.Workspace, repo: str, feature: str, commit: str) -
     git("config", f"branch.{feature}.{CHECKED_KEY}", commit, cwd=layout.path(ws, repo))
 
 
-def own_pr_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
-    """check.pr where checkout's own epicycle.json names it, so that its files hold the command."""
+def own_feature_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
+    """The command of check.feature, where checkout's own epicycle.json names one:
+    its files then hold the command."""
     if not (checkout / layout.CONFIG).is_file():
         return None
-    return commands_at(ws, repo, checkout).check_pr
+    return commands_at(ws, repo, checkout).check_feature
 
 
 def takes_host_checks(
@@ -2352,7 +2353,7 @@ def takes_host_checks(
     """Whether the host's checks are the full check of a PR of repo at commit,
     whose config is commands.
     False for a commit that the primary checkout lacks."""
-    if commands.names_pr or tracking.upstream_of(ws, repo) is not None:
+    if commands.names_feature_check or tracking.upstream_of(ws, repo) is not None:
         return False
     listed = read_git(
         *("ls-tree", "-z", "--name-only", commit, ".github/workflows/"), cwd=layout.path(ws, repo)
@@ -2363,19 +2364,19 @@ def takes_host_checks(
 def record_passed(
     ws: layout.Workspace, repo: str, feature: str, checkout: Path, commit: str
 ) -> None:
-    """Records commit, whose files passed checkout's check.feature,
-    where that is the check.pr they hold and the host's checks are not the full check."""
-    commands, command = commands_at(ws, repo, checkout), own_pr_check(ws, repo, checkout)
+    """Records commit, whose files passed checkout's check.task,
+    where that is the check.feature they hold and the host's checks are not the full check."""
+    commands, command = commands_at(ws, repo, checkout), own_feature_check(ws, repo, checkout)
     if takes_host_checks(ws, repo, commands, commit):
         return
-    if command and command == commands.check_feature:
+    if command and command == commands.check_task:
         record_checked(ws, repo, feature, commit)
 
 
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
-    """Runs checkout.setup, then check.pr, in the feature worktree of feature,
+    """Runs checkout.setup, then check.feature, in the feature worktree of feature,
     recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
-    Where the repo's own epicycle.json names check.pr and the record holds the head's files,
+    Where the repo's own epicycle.json names check.feature and the record holds the head's files,
     records the head and runs neither.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes, and a config commands_at refuses.
@@ -2400,9 +2401,9 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
             raise Failure(f"{repo} has no branch {feature}; run `{fix}`")
         check_feature_worktree(ws, repo, feature)
     hosted = {
-        repo: f"{repo} has no check.feature or check.pr to run; GitHub's checks are its full check"
+        repo: f"{repo} has no check.task or check.feature to run; GitHub's checks are its full check"
         for repo in chosen
-        if (commands := commands_at(ws, repo, layout.path(ws, repo, feature))).check_pr is None
+        if (commands := commands_at(ws, repo, layout.path(ws, repo, feature))).check_feature is None
         and takes_host_checks(ws, repo, commands, f"refs/heads/{feature}")
     }
     if len(hosted) == len(chosen):
@@ -2414,14 +2415,14 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
         primary, at = layout.path(ws, repo), layout.path(ws, repo, feature)
         head = git("rev-parse", "HEAD", cwd=at)
         checked = branch_config(primary, feature, CHECKED_KEY)
-        if checked and own_pr_check(ws, repo, at) and same_files(primary, checked, head):
+        if checked and own_feature_check(ws, repo, at) and same_files(primary, checked, head):
             record_checked(ws, repo, feature, head)
             print(
                 f"epc: {feature} of {repo} passed the local check on {checked[:12]}, which has the same files "
-                f"as its head; to run it anyway, run `epc check --pr` in {at}"
+                f"as its head; to run it anyway, run `epc check --feature` in {at}"
             )
             continue
-        command = commands_at(ws, repo, at).check_pr
+        command = commands_at(ws, repo, at).check_feature
         try:
             head = run_held(command, ws, at, Report(), check_steps, repo=repo, feature=feature)
         except (TurnRefused, StepsEnded) as error:
@@ -2435,12 +2436,12 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
 
 
 def check_steps(ws: layout.Workspace, report: Report, repo: str, feature: str) -> str:
-    """The steps of a PR check; returns the head its check passed on."""
+    """The steps of a feature check; returns the head its check passed on."""
     check_feature_worktree(ws, repo, feature)
     at = layout.path(ws, repo, feature)
     head = git("rev-parse", "HEAD", cwd=at)
     try:
-        return check_standing(ws, repo, at, kind="pr")
+        return check_standing(ws, repo, at, kind="feature")
     except CheckFailed as error:
         raise Failure(
             f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; finish a fix task, then "

@@ -689,7 +689,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
             "sed 's/ *$//' code.py >code.tmp && mv code.tmp code.py && "
             'GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add code.py'
         )
-        self.checking(checkout, {"commit": strip, "feature": "true"})
+        self.checking(checkout, {"commit": strip, "task": "true"})
         (checkout / "code.py").write_text("x = 1   \n")
         (checkout / "local.log").write_text("task\n")
         git("add", "-f", "code.py", "local.log", cwd=checkout)
@@ -925,7 +925,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertRegex(
             stderr,
             "epc: warning: plain has no check; .*`epc issue needs <issue> --ask check <text>`.* "
-            "check.feature in the workspace's entry for plain\n",
+            "check.task in the workspace's entry for plain\n",
         )
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
@@ -941,11 +941,11 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertRegex(
-            stderr, r"epc: warning: app has no check; .* check\.feature in its epicycle\.json\n"
+            stderr, r"epc: warning: app has no check; .* check\.task in its epicycle\.json\n"
         )
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_checkout_holding_check_commit_alone_finishes_with_no_warning_and_passes_the_pr_check(
+    def test_a_checkout_holding_check_commit_alone_finishes_with_no_warning_and_passes_the_feature_check(
         self,
     ) -> None:
         ws, feature, checkout = self.task()
@@ -953,19 +953,21 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertNotIn("warning", stderr)
         out = self.epc("feature", "check", "feat/x", cwd=ws).stdout
-        self.assertIn("check.pr", out)
+        self.assertIn("check.feature", out)
         self.assertEqual(
             self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"),
             self.head("HEAD", feature),
         )
 
-    def test_a_finish_where_check_pr_is_another_command_leaves_the_pr_check_to_run(self) -> None:
+    def test_a_finish_where_check_feature_is_another_command_leaves_the_feature_check_to_run(
+        self,
+    ) -> None:
         ws, feature, checkout = self.task()
-        self.checking(checkout, {"feature": "true", "pr": 'echo pr >>"$KIT_TEST_LOG"'})
+        self.checking(checkout, {"task": "true", "feature": 'echo feature >>"$KIT_TEST_LOG"'})
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "")
         self.epc("feature", "check", "feat/x", cwd=ws)
-        self.assertIn("pr", self.log.read_text().splitlines())
+        self.assertIn("feature", self.log.read_text().splitlines())
 
     def test_a_finish_records_its_pass_unless_the_pr_waits_for_the_hosts_checks(self) -> None:
         ws, feature, checkout = self.task()
@@ -981,14 +983,14 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertEqual(self.branch_config(key, primary), recorded)
         self.epc("task", "start", "app#1.3", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat/x" / "app-1.3" / "app"
-        self.checking(checkout, {"feature": "true", "pr": "true"})
+        self.checking(checkout, {"task": "true", "feature": "true"})
         self.finish("app#1.3", "feat/x", "-m", "feat: name the full check")
         self.assertEqual(self.branch_config(key, primary), self.head("HEAD", feature))
 
     def test_a_finish_whose_commit_hook_stages_a_file_records_nothing(self) -> None:
         ws, feature, checkout = self.task()
         stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
-        self.checking(checkout, {"commit": stage, "feature": "true"})
+        self.checking(checkout, {"commit": stage, "task": "true"})
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(git("show", "HEAD:gen.txt", cwd=feature), "gen")
         self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "")
@@ -1295,7 +1297,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
     ) -> None:
         ws, feature, checkout = self.task()
         stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
-        self.checking(checkout, {"commit": stage, "feature": "true"})
+        self.checking(checkout, {"commit": stage, "task": "true"})
         head = self.head("HEAD", feature)
         self.deny_pushes(self.dir / "app.git")
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
@@ -3185,11 +3187,13 @@ class MergedTest(WorktreeTestCase):
 class FeatureCheckTest(WorktreeTestCase):
     KEY = "branch.feat/x.epc-checked"
 
-    def checked(self, merge: str = 'echo "pr $(pwd -P)" >>"$KIT_TEST_LOG"') -> tuple[Path, Path]:
+    def checked(
+        self, merge: str = 'echo "feature $(pwd -P)" >>"$KIT_TEST_LOG"'
+    ) -> tuple[Path, Path]:
         """Returns (the feature worktree, the primary checkout)."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"]["check"] = {"feature": "true", "pr": merge}
+        data["repos"]["plain"]["check"] = {"task": "true", "feature": merge}
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("feature", "start", "feat/x", cwd=self.ws)
         feature = self.ws / "feat/x" / "plain"
@@ -3197,13 +3201,13 @@ class FeatureCheckTest(WorktreeTestCase):
         self.log.unlink(missing_ok=True)
         return feature, self.ws / "main" / "plain"
 
-    def test_epc_feature_check_feat_x_runs_check_pr_in_its_feature_worktree_and_records_the_head_in_branch_feat_x_epc_checked(
+    def test_epc_feature_check_feat_x_runs_check_feature_in_its_feature_worktree_and_records_the_head_in_branch_feat_x_epc_checked(
         self,
     ) -> None:
         feature, primary = self.checked()
         out = self.epc("feature", "check", "feat/x", cwd=self.ws).stdout
         head = self.head("HEAD", feature)
-        self.assertEqual(self.log.read_text().splitlines(), [f"pr {feature}"])
+        self.assertEqual(self.log.read_text().splitlines(), [f"feature {feature}"])
         self.assertEqual(self.branch_config(self.KEY, primary), head)
         self.assertIn(f"epc: checked feat/x of plain at {head[:12]}\n", out)
 
@@ -3214,7 +3218,7 @@ class FeatureCheckTest(WorktreeTestCase):
 
         def entry(setup: str) -> None:
             data = json.loads((self.ws / "epicycle.json").read_text())
-            data["repos"]["plain"]["check"] = {"pr": 'cmp lock "$KIT_TEST_LOG"'}
+            data["repos"]["plain"]["check"] = {"feature": 'cmp lock "$KIT_TEST_LOG"'}
             data["repos"]["plain"]["checkout"] = {"setup": setup}
             (self.ws / "epicycle.json").write_text(json.dumps(data))
 
@@ -3246,7 +3250,7 @@ class FeatureCheckTest(WorktreeTestCase):
         self.assertIn("stays unchecked", stderr)
         self.assertEqual(self.branch_config(self.KEY, primary), "")
 
-    def test_epc_feature_check_runs_no_setup_where_the_repo_names_no_pr_check(self) -> None:
+    def test_epc_feature_check_runs_no_setup_where_the_repo_names_no_feature_check(self) -> None:
         feature, primary = self.checked()
         data = json.loads((self.ws / "epicycle.json").read_text())
         del data["repos"]["plain"]["check"]
@@ -3271,7 +3275,9 @@ class FeatureCheckTest(WorktreeTestCase):
         self.assertEqual(self.branch_config(self.KEY, ws / "main/app"), "")
         self.assertEqual(self.branch_config(self.KEY, ws / "main/other"), self.head("HEAD", other))
 
-    def test_a_clean_merge_that_changes_the_files_leaves_the_pr_check_to_run_again(self) -> None:
+    def test_a_clean_merge_that_changes_the_files_leaves_the_feature_check_to_run_again(
+        self,
+    ) -> None:
         ws, feature = self.feature()
         self.checking(feature, 'echo ran >>"$KIT_TEST_LOG"')
 
@@ -3299,7 +3305,7 @@ class FeatureCheckTest(WorktreeTestCase):
         for _ in range(2):
             run = self.epc("feature", "check", "feat/x", cwd=self.ws)
             self.assertIn("plain has no check", run.stderr)
-        entry({"pr": "exit 3"})
+        entry({"feature": "exit 3"})
         self.assertIn("exit 3", self.refused("feat/x", cwd=self.ws, action="check"))
 
     def test_epc_feature_check_in_a_feature_that_trails_the_adoption_names_the_merge_that_ends_it(
@@ -3318,7 +3324,7 @@ class FeatureCheckTest(WorktreeTestCase):
         run = self.epc("feature", "check", "feat/x", cwd=self.ws)
         self.assertNotIn("no epicycle.json", run.stderr)
 
-    def test_epc_feature_check_records_nothing_where_check_pr_fails(self) -> None:
+    def test_epc_feature_check_records_nothing_where_check_feature_fails(self) -> None:
         feature, primary = self.checked(merge="exit 3")
         stderr = self.refused("feat/x", cwd=self.ws, action="check")
         head = self.head("HEAD", feature)
@@ -3341,7 +3347,7 @@ class FeatureCheckTest(WorktreeTestCase):
         head, data = self.head("HEAD", feature), json.loads((self.ws / "epicycle.json").read_text())
         for name, edit in edits.items():
             with self.subTest(name):
-                data["repos"]["plain"]["check"] = {"pr": edit}
+                data["repos"]["plain"]["check"] = {"feature": edit}
                 (self.ws / "epicycle.json").write_text(json.dumps(data))
                 stderr = self.refused("feat/x", cwd=self.ws, action="check")
                 self.assertEqual(self.branch_config(self.KEY, primary), "")
@@ -3375,7 +3381,7 @@ class FeatureCheckTest(WorktreeTestCase):
         self.epc("feature", "start", "feat/x", "--repo", "app,lib", cwd=ws)
         ran = self.dir / "ran"
         for name, text in (
-            ("app", json.dumps({"check": {"feature": f"touch {ran}"}})),
+            ("app", json.dumps({"check": {"task": f"touch {ran}"}})),
             ("lib", "["),
         ):
             checkout = ws / "feat/x" / name
