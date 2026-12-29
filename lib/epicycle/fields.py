@@ -77,6 +77,14 @@ class TaskLine:
     def blocked(self) -> bool:
         return self.status.startswith(BLOCKED)
 
+    @property
+    def blocker(self) -> str:
+        """The item that blocks the task, as the line names it; empty for a task not blocked."""
+        if not self.blocked:
+            return ""
+        # A note may follow the item.
+        return self.status.removeprefix(BLOCKED).partition(" ")[0].rstrip(",:;.")
+
     def text(self) -> str:
         named = section_name(self.name, self.title) if self.title else f"`{self.name}`"
         if self.rank == CANCELLED:
