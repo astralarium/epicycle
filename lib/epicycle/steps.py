@@ -370,11 +370,7 @@ def over(held: Epic) -> Step | None:
     An open sub-issue whose title names a branch is a feature, whoever wrote it.
     None for any other epic, and where another orchestrator owns the feature completed last."""
     session, issue = held.session, held.issue
-    completed = [
-        sub
-        for sub in held.subs
-        if sub.state != "open" and not sub.dropped and epic.feature_head(session, sub) is not None
-    ]
+    completed = epic.completed(session, held.subs)
     if (
         any(sub.state == "open" and tracking.title_branch(sub.title) for sub in held.subs)
         or not completed
@@ -831,11 +827,15 @@ def busy(feature: Feature) -> bool:
     return bool(held)
 
 
-def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layout.Task | None:
-    """The first task that can start, by the order of the epics' sub-issues,
-    then of the tasks in the issue.
-    It is Planned, its waits are finished, and its feature is no other orchestrator's,
-    has no ready PR and has no unchecked item on its issue."""
+def startable(
+    ws: layout.Workspace, reading: Reading, epics: list[Epic]
+) -> tuple[layout.Task | None, list[Step]]:
+    """(the first task that can start, a step for each task whose wait never ends as planned),
+    by the order of the epics' sub-issues, then of the tasks in the issue.
+    Such a task is Planned, and its feature is no other orchestrator's,
+    has no ready PR and has no unchecked item on its issue.
+    An unread wait raises Unread."""
+    first, stuck = None, []
     # (repo, issue number) -> what read_wait reads of it, from what is read already
     read = {}
     listed = [
@@ -846,15 +846,15 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
         for issue in found
     ]
     for held in epics:
-        for issue in (*held.subs, *listed):
+        for issue in (held.issue, *held.subs, *listed):
             repo = worktree.origin_repo(ws, issue.repo)
-            branch = epic.feature_head(held.session, issue)
-            if repo is not None and branch is not None:
-                read[repo, issue.number] = held.session, issue, branch
+            if repo is not None:
+                read[repo, issue.number] = held.session, issue
     for held in epics:
         for sub in held.subs:
             repo = worktree.origin_repo(ws, sub.repo)
-            if sub.state != "open" or repo is None or (repo, sub.number) not in read:
+            feature = epic.feature_head(held.session, sub)
+            if sub.state != "open" or repo is None or feature is None:
                 continue
             pulls = held.pulls[sub.key]
             if (
@@ -868,11 +868,12 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
                     continue
                 try:
                     if not tasks.judge_waits(ws, task, sub, read)[1]:
-                        return task
+                        first = first or task
                 except tasks.WaitError as error:
                     if error.unread:
                         raise Unread(f"{error.why}; run `epc next` again", error.error) from None
-    return None
+                    stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
+    return first, stuck
 
 
 def due(
@@ -1035,7 +1036,8 @@ def plan(
             steps += found
     if any(step.kind == DRAFT for step in steps):
         steps = [step for step in steps if step.kind != CLEAN]
-    task = startable(ws, reading, epics)
+    task, stuck = startable(ws, reading, epics)
+    steps += stuck
     if task is not None:
         none_in_progress = not any(map(busy, features))
         steps.append(Step(START, str(task), "can start", [], True, none_in_progress))

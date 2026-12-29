@@ -9,13 +9,16 @@ import sys
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
+from typing import NamedTuple
 from typing import TextIO
 
 from . import body
 from . import config
+from . import epic
 from . import fields
 from . import items
 from . import layout
+from . import membership
 from . import provider
 from . import style
 from . import tracking
@@ -67,11 +70,12 @@ def section_text(path: str | Path) -> list[str]:
                 f"--file {path} has the section opening {lines[index].strip()!r}; "
                 "epc writes the task's opening; write a ## heading as ###, or drop a <details> line"
             )
-    for entry in fields.waits_for(unfenced_within(lines, 0, len(lines))):
+    for entry in waits_of(lines):
         if not fields.WAIT.fullmatch(entry):
             raise Failure(
-                f"--file {path} has the Waits for entry {entry!r}; name each task {fields.NAME_FORM}, "
-                f"or {fields.OWNED_FORM} in another repo, and drop the line for a task that waits for nothing"
+                f"--file {path} has the Waits for entry {entry!r}; name each task {fields.NAME_FORM} "
+                "or issue #<n>, with <owner>/<repo> before the # for another repo, "
+                "and drop the line for a task that waits for nothing"
             )
     return lines
 
@@ -356,6 +360,8 @@ def add(
             raise Failure(f"{feature} has no open feature issue in {own}; run `{fix}`")
         branch = feature
     worktree.check_going_on(ws, repo, (session, issue, branch), "a task", again)
+    if section is not None:
+        check_endless(f"--file {path}", waits_of(section), issue.repo, issue.parent, issue.key)
     edit = Edit(None, added, issue.reference, repo, issue.number, title, section, after)
     write(session, issue, edit, again)
     print(edit.result[0], file=out)
@@ -384,6 +390,8 @@ def edit(
     )
     session, issue, _ = task_issue(ws, task, again)
     item = tracking.fix_item(ws, issue)
+    if section is not None:
+        check_endless(f"--file {path}", waits_of(section), issue.repo, issue.parent, issue.key)
     wrote = write(
         session, issue, Edit(None, edited, issue.reference, task, item, title, section), again
     )
@@ -512,23 +520,41 @@ def start_issue(
     return session, issue, titled
 
 
+class WaitedIssue(str):
+    """The whole issue a wait names, as commands print it, <repo>#<n>."""
+
+    def __init__(self, text: str) -> None:
+        self.repo = text.split("#")[0]
+
+
+class Whole(NamedTuple):
+    """The state of a wait for a whole issue, read where a task's wait reads its line."""
+
+    rank: int
+    status: str
+
+
+Found = tuple[provider.Session, provider.Details]
+Wait = tuple[layout.Task | WaitedIssue, Found, fields.TaskLine | Whole]
+
+
 class WaitError(Exception):
-    """A Waits for entry that names no task, or whose task went unread (unread).
-    task: the task the entry names; None for an entry naming none.
+    """A Waits for entry that is not over and never will be, or whose issue went unread (unread).
+    task: the task or issue the entry names; None for an entry naming none.
     fix: the fix where re-planning the task is none."""
 
     def __init__(
         self,
         why: str,
         unread: bool = False,
-        task: layout.Task | None = None,
+        task: layout.Task | WaitedIssue | None = None,
         fix: str | None = None,
         error: provider.HostError | None = None,
     ) -> None:
         super().__init__(why)
         self.why, self.unread, self.task, self.fix = why, unread, task, fix
         self.error = error
-        self.entry = ""  # the entry as judge_waits names it
+        self.reason = ""  # what the task waits for and why, as judge_waits says it
 
 
 def unfenced_within(lines: list[str], start: int, end: int) -> list[str]:
@@ -537,56 +563,142 @@ def unfenced_within(lines: list[str], start: int, end: int) -> list[str]:
     return [lines[index] if index in outside else "" for index in range(start, end)]
 
 
+def waits_of(section: list[str]) -> list[str]:
+    return fields.waits_for(unfenced_within(section, 0, len(section)))
+
+
 def waits_for(lines: list[str], task: layout.Task) -> list[str]:
     held = task_sections(lines).get(task.name)
     return fields.waits_for(unfenced_within(lines, held[0] + 1, held[1])) if held else []
 
 
 def wait_items(lines: list[str], task: layout.Task, own: str) -> list[tuple[tuple[str, int], str]]:
-    """((owner/repo, number), task name) of each task that task names in its Waits for.
-    own: the owner/repo of the issue lines are of."""
+    """((owner/repo, number), task name) of each item task names in its Waits for,
+    the name empty for a whole issue. own: the owner/repo of the issue lines are of."""
     found = (fields.WAIT.fullmatch(named) for named in waits_for(lines, task))
     return [
-        ((entry["own"] or own, int(entry["name"][1:].split(".")[0])), entry["name"])
+        (
+            (entry["own"] or own, int(entry["number"])),
+            f"#{entry['number']}{entry['k']}" if entry["k"] else "",
+        )
         for entry in found
         if entry
     ]
+
+
+def endless(
+    ref: tuple[str, int], parent: tuple[str, int] | None, feature: tuple[str, int] | None
+) -> str | None:
+    """Why a task can never stop waiting for the whole issue ref; None where it can.
+    parent, feature: (owner/repo, number) of the task's epic and feature; None for one it lacks."""
+    for own, name in (
+        (feature, "the task's own feature"),
+        (parent, "the epic of the task's feature"),
+    ):
+        if own and membership.key(own) == membership.key(ref):
+            return f"{name}, which closes only after the task"
+    return None
+
+
+def check_endless(
+    where: str,
+    entries: list[str],
+    repo: str,
+    parent: tuple[str, int] | None,
+    feature: tuple[str, int] | None = None,
+) -> None:
+    """Refuses a Waits for entry that is endless.
+    where: what has the entries. repo: the owner/repo of an entry that names none."""
+    for named in entries:
+        entry = fields.WAIT.fullmatch(named)
+        if entry is None or entry["k"]:
+            continue
+        if why := endless((entry["own"] or repo, int(entry["number"])), parent, feature):
+            raise Failure(f"{where} has the Waits for entry {named!r}, {why}; drop the entry")
+
+
+def waited_issue(
+    ws: layout.Workspace,
+    repo: str,
+    number: int,
+    waited: layout.Task | WaitedIssue,
+    read: dict[tuple[str, int], Found],
+) -> Found:
+    """The issue that the wait for waited reads, of ws's repo. Raises WaitError,
+    also for an author outside the core trust level, whose issue ends no wait,
+    and for a feature whose title names no branch, whose PR epc cannot find.
+    read: as for read_wait."""
+    host, own = tracking.served(ws, repo)
+    try:
+        if (repo, number) not in read:
+            assert host is not None  # task's own repo, or one origin_repo found by its owner/repo
+            session = provider.session_of(host, ws.root)
+            read[repo, number] = session, session.details(own, number)
+        session, issue = read[repo, number]
+        trusted = session.trusted(issue.repo, issue.author)
+    except provider.HostError as error:
+        if error.status in epic.GONE:
+            raise WaitError(f"{own} has no issue {number}", task=waited) from None
+        raise WaitError(
+            f"cannot read {own}#{number}: {error}", unread=True, task=waited, error=error
+        ) from None
+    if not trusted:
+        raise WaitError(
+            f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author "
+            "outside the core trust level",
+            task=waited,
+        )
+    if issue.kind != "issue":
+        raise WaitError(f"{issue.reference} is a PR, not an issue", task=waited)
+    entries = tracking.task_lines(body.lines_of(issue.body)[0], repo)
+    if entries and epic.feature_head(session, issue) is None:
+        raise WaitError(
+            f"the title of {issue.reference} does not name a branch",
+            task=waited,
+            fix=f"run `{tracking.retitle_command(issue)}`",
+        )
+    return session, issue
 
 
 def read_wait(
     ws: layout.Workspace,
     task: layout.Task,
     named: str,
-    read: dict[tuple[str, int], tuple[provider.Session, provider.Details, str]],
-) -> tuple[layout.Task, tuple[provider.Session, provider.Details, str], fields.TaskLine]:
-    """Returns (waited task, feature_issue answer, task line) of named, a Waits for entry of task.
-    The line of a cancelled feature's task reads as cancelled, whatever it holds,
-    and so does an unfinished line of a feature that closed.
-    Raises WaitError.
-    read: (repo, issue number) -> feature_issue answer, filled as it reads."""
+    read: dict[tuple[str, int], Found],
+) -> Wait:
+    """Returns (waited task or issue, its waited_issue, state) of named,
+    a Waits for entry of task. The state of a task is its line.
+    Raises WaitError, also for a wait that is cancelled: a task that is,
+    a task of a cancelled feature, whatever its line holds,
+    an unfinished task of a feature that closed, and an issue not closed as completed.
+    read: (repo, issue number) -> waited_issue answer, filled as it reads;
+    it holds the issue of task."""
     entry = fields.WAIT.fullmatch(named)
     if entry is None:
-        raise WaitError(f"not a task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}")
+        raise WaitError(
+            f"not a task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}, or #<n>"
+        )
     repo = task.repo if entry["own"] is None else worktree.origin_repo(ws, entry["own"])
     if repo is None:
         raise WaitError(worktree.NO_ORIGIN.format(own=entry["own"]), fix=worktree.ADD_REPO)
-    waited = layout.Task(repo, entry["name"])
+    number = int(entry["number"])
+    if entry["k"] is None:
+        waited = WaitedIssue(f"{repo}#{number}")
+        feature = read[task.repo, task.number][1]
+        if why := endless((entry["own"] or feature.repo, number), feature.parent, feature.key):
+            raise WaitError(why, task=waited)
+        found = waited_issue(ws, repo, number, waited, read)
+        issue = found[1]
+        if issue.dropped:
+            raise WaitError(f"{issue.reference} was closed, but not as completed", task=waited)
+        if issue.state == "open":
+            return waited, found, Whole(fields.PLANNED, "open")
+        return waited, found, Whole(fields.DONE, "closed")
+    waited = layout.Task(repo, f"#{number}{entry['k']}")
     if waited == task:
         raise WaitError("the task itself", task=waited)
-    number = waited.number
-    if (repo, number) not in read:
-        try:
-            read[repo, number] = tracking.feature_issue(ws, repo, number, command=None)
-        except tracking.Unread as error:
-            raise WaitError(
-                f"cannot read {error.reference}: {error.reason}",
-                unread=error.host,
-                task=waited,
-                error=error.error,
-            ) from None
-        except Failure as error:
-            raise WaitError(str(error).split("; ")[0], task=waited) from None
-    issue = read[repo, number][1]
+    found = waited_issue(ws, repo, number, waited, read)
+    issue = found[1]
     entries = tracking.task_lines(body.lines_of(issue.body)[0], repo)
     if waited not in entries:
         held = tracking.uncoded_lines(body.lines_of(issue.body)[0]).get(waited.name)
@@ -595,13 +707,17 @@ def read_wait(
     line = entries[waited][1]
     if issue.dropped or issue.state != "open" and line.rank < fields.DONE:
         ended = "was cancelled" if issue.dropped else "closed with the task unfinished"
-        status = fields.cancelled_status(f"its feature {issue.reference} {ended}")
-        line = fields.TaskLine(line.name, line.title, status)
-    return waited, read[repo, number], line
+        why = fields.cancelled_status(f"its feature {issue.reference} {ended}")
+        raise WaitError(why, task=waited)
+    if line.rank == fields.CANCELLED:
+        raise WaitError(line.status, task=waited)
+    return waited, found, line
 
 
-def wait_status(line: fields.TaskLine) -> str:
-    return f"finished as {line.status}" if line.rank == fields.DONE else line.status
+def wait_status(line: fields.TaskLine | Whole) -> str:
+    if isinstance(line, fields.TaskLine) and line.rank == fields.DONE:
+        return f"finished as {line.status}"
+    return line.status
 
 
 def waits_line(
@@ -610,7 +726,7 @@ def waits_line(
     found: tuple[provider.Session, provider.Details, str],
 ) -> str | None:
     """Returns None for a Waits for without tasks."""
-    read = {(task.repo, found[1].number): found}
+    read = {(task.repo, found[1].number): found[:2]}
     shown = []
     for named in waits_for(body.lines_of(found[1].body)[0], task):
         try:
@@ -625,20 +741,20 @@ def judge_waits(
     ws: layout.Workspace,
     task: layout.Task,
     issue: provider.Details,
-    read: dict[tuple[str, int], tuple[provider.Session, provider.Details, str]],
-) -> tuple[
-    list[tuple[layout.Task, tuple[provider.Session, provider.Details, str], fields.TaskLine]],
-    list[tuple[layout.Task, fields.TaskLine]],
-]:
+    read: dict[tuple[str, int], Found],
+) -> tuple[list[Wait], list[tuple[layout.Task | WaitedIssue, fields.TaskLine | Whole]]]:
     """Judges whether the Waits for of task, in its feature issue, lets it start.
-    Returns (each wait as read_wait gives it, (task, line) of each wait that is not finished).
-    read: as for read_wait. Raises WaitError."""
+    Returns (each wait as read_wait gives it, (task, state) of each wait that is not finished).
+    read: as for read_wait. Raises WaitError, with its reason and its fix."""
     waits = []
     for named in waits_for(body.lines_of(issue.body)[0], task):
         try:
             waits.append(read_wait(ws, task, named, read))
         except WaitError as error:
-            error.entry = str(error.task or named or "an empty entry")
+            error.reason = f"waits for {error.task or named or 'an empty entry'} ({error.why})"
+            error.fix = (
+                error.fix or f"run `epc task edit {task} --file <section>` to re-plan the task"
+            )
             raise
     return waits, [(waited, line) for waited, _, line in waits if line.rank != fields.DONE]
 
@@ -649,43 +765,55 @@ def hold_waits(
     found: tuple[provider.Session, provider.Details, str],
     rerun: str,
 ) -> None:
-    """Refuses a Planned task until each task in its Waits for is finished:
-    a line that is not finished refuses, naming each with its status;
-    an entry naming no task refuses, naming `epc task edit`;
+    """Refuses a Planned task until each task and issue in its Waits for is finished:
+    one that is not finished refuses, naming each with its status;
+    one that can never finish refuses, naming the fix;
     an unread issue refuses, naming the rerun.
+    A waited epic stands for its completed features.
     Where a wait of repo belongs to another feature, fetches origin as `epc feature merge` does.
     Where a branch of the feature's stack holds that commit and the feature branch lacks it,
     refuses, naming the merges, lower branches of the stack first.
     found: the feature_issue answer of task's issue."""
     session, issue, branch = found
     repo = task.repo
-    replan = f"run `epc task edit {task} --file <section>` to re-plan the task"
     try:
-        waits, unmet = judge_waits(ws, task, issue, {(repo, issue.number): found})
+        waits, unmet = judge_waits(ws, task, issue, {(repo, issue.number): found[:2]})
     except WaitError as error:
-        if error.unread:
-            raise Failure(
-                f"{task} waits for {error.entry}: {error.why}; run `{rerun}` again"
-            ) from None
-        raise Failure(
-            f"the Waits for of {task} names {error.entry}: {error.why}; {error.fix or replan}"
-        ) from None
+        fix = f"run `{rerun}` again" if error.unread else error.fix
+        raise Failure(f"{task} {error.reason}; {fix}") from None
     if unmet:
         shown = ", ".join(f"{waited} ({wait_status(line)})" for waited, line in unmet)
-        struck = any(line.rank == fields.CANCELLED for _, line in unmet)
         once = "it finishes" if len(unmet) == 1 else "they finish"
-        fix = replan if struck else f"run `{rerun}` again once {once}"
-        raise Failure(f"{task} waits for {shown}; {fix}")
+        raise Failure(f"{task} waits for {shown}; run `{rerun}` again once {once}")
     primary = layout.path(ws, repo)
     feature = f"refs/heads/{branch}"
-    if not has_ref(primary, feature) or all(waited.repo != repo for waited, *_ in waits):
+    if not has_ref(primary, feature):
         return
-    others = any(
-        waited.repo == repo and held_issue.key != issue.key
-        for waited, (_, held_issue, _), _ in waits
-    )
     # The merge of an upstream PR closes no issue of the fork.
     upstream = tracking.upstream_of(ws, repo) is not None
+    others, work = False, []  # (waited, the name of a commit that holds its work)
+    for waited, (held_session, held_issue), line in waits:
+        try:
+            subs = epic.subs_of(held_session, held_issue) if isinstance(line, Whole) else []
+            for done in epic.completed(held_session, subs) if subs else [held_issue]:
+                if done.repo.lower() != issue.repo.lower():
+                    continue
+                commit = None
+                if done.key != issue.key:
+                    others = True
+                    if upstream or done.state != "open":
+                        commit = merge_commit(held_session, done)
+                if commit or isinstance(line, fields.TaskLine):
+                    work.append((waited, commit or line.status))
+                    continue
+                # A feature without a merge commit: the commits of its tasks.
+                entries = tracking.task_lines(body.lines_of(done.body)[0], repo).values()
+                work += [(waited, one.status) for _, one in entries if one.rank == fields.DONE]
+        except provider.HostError as error:
+            raise Failure(
+                f"cannot read the PRs of {waited}, which {task} waits for: {error}; "
+                f"run `{rerun}` again"
+            ) from None
     if others and worktree.has_origin(primary):
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
@@ -701,19 +829,8 @@ def hold_waits(
                     f"{str(error).splitlines()[0]}; run `{rerun}` again once upstream is reachable"
                 ) from None
     lacking = []
-    for waited, (held_session, held_issue, held_branch), line in waits:
-        if waited.repo != repo:
-            continue
-        commit = None
-        if held_issue.key != issue.key and (upstream or held_issue.state != "open"):
-            try:
-                commit = merge_commit(held_session, held_issue)
-            except provider.HostError as error:
-                raise Failure(
-                    f"cannot read the PRs of {held_branch}, which {task} waits for: {error}; "
-                    f"run `{rerun}` again"
-                ) from None
-        commit = commit_of(primary, commit or line.status)
+    for waited, name in work:
+        commit = commit_of(primary, name)
         if commit is not None and not is_ancestor(primary, commit, feature):
             lacking.append((waited, commit))
     if not lacking:
@@ -736,7 +853,7 @@ def hold_waits(
         for at in reversed(range(lowest + 1))
     ]
     raise Failure(
-        f"{branch} does not have the work of {', '.join(held)}, which {task} waits for and "
+        f"{branch} does not have the work of {', '.join(dict.fromkeys(held))}, which {task} waits for and "
         f"{stack[lowest][0]} has; run {', then '.join(merges)}"
     )
 
