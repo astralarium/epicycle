@@ -53,7 +53,7 @@ Each session:
    and again when a line of the autopilot names it.
    Raise each step for the user whose wait is over, as The user says.
 
-Then take up the features `epc next` lists under `Under way:`.
+Then take up the features `epc next` lists under `In progress:`.
 First see which agents still run, above all after a compaction:
 leave an agent its work, and record each review whose reviewers have all returned.
 Take the rest to its next step, the first in this list that fits:
@@ -239,6 +239,8 @@ The issues assigned to the user are the list of what needs them:
 raise an item once the user can do it, and never earlier.
 Until then it stands as plain text on its issue.
 Close a question's issue once its answer is recorded.
+
+If the user asks for the status, run `epc status` and give them its output.
 
 Take a sensible default where one exists, and ask the user to confirm.
 `epc next` names no task of a feature with an open item:
