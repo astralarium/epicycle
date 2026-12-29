@@ -102,11 +102,55 @@ def user_session(
     return session
 
 
+def unchecked_line(
+    workspace: layout.Workspace, repo: str, last: Callable[[], tuple[int, bool] | None]
+) -> str | None:
+    """The warning for a repo whose full check is GitHub's, which ran none on the last merged PR.
+    last gives Session.last_merged of the repo, and is called only for such a full check."""
+    from epicycle.feature import takes_host_checks
+
+    primary = layout.path(workspace, repo)
+    commands = kit_config.checkout_commands(workspace, repo, primary)
+    if not takes_host_checks(workspace, repo, commands, "HEAD"):
+        return None
+    found = last()
+    if found is None or found[1]:
+        return None
+    return (
+        f"GitHub ran no check on the last merged PR, #{found[0]}; "
+        f"add a workflow that checks pull requests, or name a `check.feature` in `{CONFIG}`"
+    )
+
+
+def repeated_line(
+    workspace: layout.Workspace, repo: str, last: Callable[[], tuple[int, bool] | None]
+) -> str | None:
+    """The tip for a repo that names a check.feature, where GitHub's checks would be the full
+    check without it and ran on the last merged PR. last is as for unchecked_line."""
+    from epicycle.feature import host_checks_usable
+
+    primary = layout.path(workspace, repo)
+    commands = kit_config.checkout_commands(workspace, repo, primary)
+    if not commands.names_feature_check or not host_checks_usable(workspace, repo, "HEAD"):
+        return None
+    found = last()
+    if found is None or not found[1]:
+        return None
+    return (
+        f"GitHub's checks ran on the last merged PR, #{found[0]}; "
+        "delete `check.feature` unless your project needs both"
+    )
+
+
+def unread_merge(host: provider.GitHub, name: str, error: Exception) -> str:
+    return style.escaped(f"cannot read the last merged PR of {name}: {host.why(error)}")
+
+
 def remarks(
     workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
 ) -> list[style.Finding]:
-    """The findings on the Issues and the Actions secrets of a repo holding epicycle.json,
-    and on the Issues of any fork.
+    """The findings on the Issues, the Actions secrets and the checks of a repo holding
+    epicycle.json, and on the Issues of any fork.
     Raises provider.HostError where the repo fails to read."""
     from epicycle import provider
 
@@ -134,6 +178,15 @@ def remarks(
         if count:
             line = style.escaped(host.secrets_note(name, branch, count))
             findings.append(style.Finding(style.NOTE, line, repo))
+    if not fork:
+        # An epicycle.json that fails to load is checkout_problems' to name.
+        with contextlib.suppress(Failure):
+            try:
+                line = unchecked_line(workspace, repo, lambda: session.last_merged(name, branch))
+                if line:
+                    findings.append(style.Finding(style.NEEDS, style.escaped(line), repo))
+            except provider.UNREADABLE as error:
+                findings.append(style.Finding(style.NOTE, unread_merge(host, name, error), repo))
     return findings
 
 
@@ -232,7 +285,7 @@ def tip_lines(name: str, data: dict[str, Any]) -> list[str]:
 
 
 def tips(directory: Path) -> int:
-    """Prints tip_lines of each repo holding epicycle.json that is not a fork.
+    """Prints tip_lines and repeated_line of each repo holding epicycle.json that is not a fork.
     Returns 1 where a repo fails to read."""
     from epicycle import provider
 
@@ -251,8 +304,23 @@ def tips(directory: Path) -> int:
             style.error("epc doctor", style.escaped(f"cannot read {name}: {error}"))
             status = 1
             continue
-        if not host.fork(data):
-            lines += tip_lines(host.full_name(data, name), data)
+        if host.fork(data):
+            continue
+        full = host.full_name(data, name)
+        lines += tip_lines(full, data)
+        with contextlib.suppress(Failure):
+            try:
+                session = user_session(host, sessions, place.workspace.root)
+                line = repeated_line(
+                    place.workspace,
+                    repo,
+                    lambda: session.last_merged(full, host.default_branch(data)),
+                )
+                if line:
+                    lines.append(style.escaped(f"{full}: {line}"))
+            except provider.UNREADABLE as error:
+                style.error("epc doctor", unread_merge(host, full, error))
+                status = 1
     for line in lines:
         style.say(line)
     if not lines and not status:
