@@ -1113,7 +1113,8 @@ def removal(
     a task's HEAD or branch at one skips its test.
     ended: the states, merged and closed (unmerged), in which the last PR of a feature
     lets the commits its head holds go; none asks the host for no PR.
-    Refuses a worktree holding another branch, uncommitted changes, a lock of the user's,
+    Refuses a worktree git records in another case, one holding another branch,
+    uncommitted changes, a lock of the user's,
     commits only a submodule's repo in it holds, or an unfinished worktree whose run is alive.
     Refuses a peer holding commits no branch holds.
     Refuses a feature whose HEAD or branch holds commits outside origin's default branch
@@ -1123,7 +1124,8 @@ def removal(
     primary = layout.path(ws, repo)
     target = layout.path(ws, repo, feature, task)
     branch = feature if task is None else task_branch(feature, task)
-    found = next((entry for entry in listed if entry.path == os.path.realpath(target)), None)
+    at = os.path.realpath(target)
+    found = next((entry for entry in listed if workspace.same_path(entry.path, at)), None)
     if found is None:
         if target.exists() or target.is_symlink():
             raise Failure(f"{target} is not a worktree of {repo}; move or delete it")
@@ -1137,6 +1139,8 @@ def removal(
         return Removal(repo, primary, target, branch, None, tip)
     if found.branch is not None and found.branch != branch:
         raise Failure(f"{target} has {found.branch} checked out in place of {branch}")
+    if found.path != at:
+        raise Failure(f"git records the worktree {target} as {found.path}; use that spelling")
     check_whole(target)
     present = target.is_dir()
     if present:

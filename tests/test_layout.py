@@ -672,13 +672,26 @@ class LayoutTest(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "repos has App and app"):
             write_workspace(self.ws, dict(FIXTURE, repos=repos))
 
-    def test_a_workspace_config_repeating_a_repo_name_is_refused(self) -> None:
+    def test_a_key_given_twice_is_refused_at_any_depth(self) -> None:
         self.ws.mkdir()
-        (self.ws / "epicycle.json").write_text(
-            '{"repos": {"app": {"remotes": {"origin": "u"}}, "app": {"remotes": {"origin": "v"}}}}'
-        )
-        with self.assertRaisesRegex(config.ConfigError, "repos lists app more than once"):
-            config.load_workspace(self.ws)
+        for text, key in (
+            ('{"check": "a", "check": "b"}', "check"),
+            ('{"check": {"task": "a", "task": "b"}}', "task"),
+            ('{"repos": {"app": {}, "app": {}}}', "app"),
+        ):
+            with self.subTest(text):
+                with self.assertRaisesRegex(config.ConfigError, f"`{key}` twice"):
+                    config.parse(text)
+                (self.ws / "epicycle.json").write_text(text)
+                with self.assertRaisesRegex(layout.LayoutError, f"{self.ws}.*`{key}` twice"):
+                    layout.read_config(self.ws)
+
+    def test_the_line_for_a_repo_without_a_check_names_where_to_add_one(self) -> None:
+        self.ws.mkdir()
+        line = config.no_check("app", self.ws)
+        self.assertIn("check.task to the workspace's entry for app", line)
+        (self.ws / "epicycle.json").write_text("{}")
+        self.assertIn("add check.task to its epicycle.json", config.no_check("app", self.ws))
 
     def test_two_repos_with_one_origin_are_refused(self) -> None:
         repos = {

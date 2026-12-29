@@ -381,19 +381,20 @@ class RepoAddTest(RepoAddCase):
     ) -> None:
         ws = self.workspace("app")
         origin = self.config()["repos"]["app"]["remotes"]["origin"]
-        other = self.dir / "other"
+        other = self.dir / "a folder" / "other"
         shutil.copytree(self.remote("lib"), other / "app.git")
+        named = f"other-app={other / 'app.git'}"
         before = snapshot(self.outside)
         refused = self.refused(other / "app.git", cwd=ws)
         for value in (
             "app",
             origin,
             other / "app.git",
-            f"`epc repo add other-app={other / 'app.git'}`",
+            f"`{shlex.join(['epc', 'repo', 'add', named])}`",
         ):
             self.assertIn(str(value), refused)
         self.assertEqual(snapshot(self.outside), before)
-        self.epc("repo", "add", f"other-app={other / 'app.git'}", cwd=ws)
+        self.epc("repo", "add", named, cwd=ws)
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
 
     def test_the_epc_repo_add_a_refused_write_names_adds_a_repo_named_like_a_listed_one(

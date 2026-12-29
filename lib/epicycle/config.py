@@ -361,12 +361,8 @@ def default_holds_config(place: layout.Place) -> bool:
 def no_check(repo: str, root: str | Path) -> str:
     """The warning for the checkout of repo at root, which holds no check;
     it names what brings the checkout one."""
-    lacks = (
-        f"{repo} has no check; ask the user to approve one with "
-        "`epc issue needs <issue> --ask check <text>`, then declare it as check.task in"
-    )
     if (Path(root) / CONFIG).is_file():
-        return f"{lacks} its {CONFIG}"
+        return f"{repo} has no check; add check.task to its {CONFIG}"
     place = layout.locate(Path(root).resolve())
     if place is not None and place.kind in ("feature", "task") and default_holds_config(place):
         assert place.folder is not None
@@ -374,7 +370,10 @@ def no_check(repo: str, root: str | Path) -> str:
             f"{repo}: no {CONFIG} in the branch; "
             f"run `epc feature merge {shlex.quote(place.folder)}`"
         )
-    return f"{lacks} the workspace's entry for {repo}"
+    return (
+        f"{repo} has no check; ask the user for one to add as check.task to the workspace's "
+        f"entry for {repo}; a PR that adopts the kit brings its own"
+    )
 
 
 def lacks_check(repo: str, kind: str) -> str:
@@ -414,15 +413,6 @@ class Config:
         return any((self.check_commit, self.check_task, self.check_feature))
 
 
-class Pairs(dict[str, object]):
-    """A parsed JSON object, keeping each key its text repeats."""
-
-    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
-        super().__init__(pairs)
-        keys = [key for key, _ in pairs]
-        self.repeated = sorted({key for key in keys if keys.count(key) > 1})
-
-
 def read(root: str | Path) -> tuple[str, Any]:
     path = Path(root) / CONFIG
     if not path.is_file():
@@ -436,7 +426,7 @@ def read(root: str | Path) -> tuple[str, Any]:
 
 def parse(text: str | bytes) -> object:
     try:
-        return json.loads(text, object_pairs_hook=Pairs)
+        return json.loads(text, object_pairs_hook=layout.unique_keys)
     except ValueError as error:
         raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
@@ -688,7 +678,6 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
     repos = data.get(REPOS.name)
     if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]
-    out += [f"repos lists {name} more than once" for name in getattr(repos, "repeated", ())]
     for name, entry in repos.items():
         out += repo_problems(name, entry)
     return out + shared_problems(repos)

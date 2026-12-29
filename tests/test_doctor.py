@@ -348,7 +348,7 @@ class DoctorTest(KitTest):
         )
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(
-            "epc doctor: failed: the workspace's epicycle.json: repos lists consumer more than once",
+            f"{config} is not valid JSON: it has the key `consumer` twice",
             result.stderr,
         )
 
@@ -543,7 +543,7 @@ class DoctorTest(KitTest):
         self.assertRegex(
             out,
             "epc doctor: needs user: main/consumer: consumer has no check; "
-            ".*the workspace's entry for consumer\n",
+            ".*the workspace's entry for consumer\\b.*\n",
         )
 
     def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(
