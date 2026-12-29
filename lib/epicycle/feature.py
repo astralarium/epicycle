@@ -2346,18 +2346,27 @@ def own_pr_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
     return commands_at(ws, repo, checkout).check_pr
 
 
-def takes_host_checks(ws: layout.Workspace, repo: str, commands: config.Config) -> bool:
-    """Whether the host's checks count as check.pr in the checkout of repo with commands."""
-    return commands.check_host and tracking.upstream_of(ws, repo) is None
+def takes_host_checks(
+    ws: layout.Workspace, repo: str, commands: config.Config, commit: str
+) -> bool:
+    """Whether the host's checks are the full check of a PR of repo at commit,
+    whose config is commands.
+    False for a commit that the primary checkout lacks."""
+    if commands.names_pr or tracking.upstream_of(ws, repo) is not None:
+        return False
+    listed = read_git(
+        *("ls-tree", "-z", "--name-only", commit, ".github/workflows/"), cwd=layout.path(ws, repo)
+    )
+    return any(name.endswith((".yml", ".yaml")) for name in (listed or "").split("\0"))
 
 
 def record_passed(
     ws: layout.Workspace, repo: str, feature: str, checkout: Path, commit: str
 ) -> None:
     """Records commit, whose files passed checkout's check.feature,
-    where that is the check.pr they hold and the host's checks do not count as it."""
+    where that is the check.pr they hold and the host's checks are not the full check."""
     commands, command = commands_at(ws, repo, checkout), own_pr_check(ws, repo, checkout)
-    if takes_host_checks(ws, repo, commands):
+    if takes_host_checks(ws, repo, commands, commit):
         return
     if command and command == commands.check_feature:
         record_checked(ws, repo, feature, commit)
@@ -2370,7 +2379,8 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
     records the head and runs neither.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes, and a config commands_at refuses.
-    A repo without check.pr says so and records its head.
+    A repo without a check to run says so, and records its head
+    unless the host's checks are its full check; refuses where no other repo is left.
     Returns the exit status."""
     ws = load(cwd)
     if repos:
@@ -2389,15 +2399,25 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
         if not has_ref(layout.path(ws, repo), f"refs/heads/{feature}"):
             raise Failure(f"{repo} has no branch {feature}; run `{fix}`")
         check_feature_worktree(ws, repo, feature)
-        commands_at(ws, repo, layout.path(ws, repo, feature))
+    hosted = {
+        repo: f"{repo} has no check.feature or check.pr to run; GitHub's checks are its full check"
+        for repo in chosen
+        if (commands := commands_at(ws, repo, layout.path(ws, repo, feature))).check_pr is None
+        and takes_host_checks(ws, repo, commands, f"refs/heads/{feature}")
+    }
+    if len(hosted) == len(chosen):
+        raise Failure("; ".join(hosted.values()))
     for repo in chosen:
+        if repo in hosted:
+            print(f"epc: {hosted[repo]}")
+            continue
         primary, at = layout.path(ws, repo), layout.path(ws, repo, feature)
         head = git("rev-parse", "HEAD", cwd=at)
         checked = branch_config(primary, feature, CHECKED_KEY)
         if checked and own_pr_check(ws, repo, at) and same_files(primary, checked, head):
             record_checked(ws, repo, feature, head)
             print(
-                f"epc: {feature} of {repo} passed check.pr on {checked[:12]}, which has the same files "
+                f"epc: {feature} of {repo} passed the local check on {checked[:12]}, which has the same files "
                 f"as its head; to run it anyway, run `epc check --pr` in {at}"
             )
             continue

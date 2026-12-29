@@ -967,6 +967,24 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.epc("feature", "check", "feat/x", cwd=ws)
         self.assertIn("pr", self.log.read_text().splitlines())
 
+    def test_a_finish_records_its_pass_unless_the_pr_waits_for_the_hosts_checks(self) -> None:
+        ws, feature, checkout = self.task()
+        key, primary = "branch.feat/x.epc-checked", ws / "main" / "app"
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
+        recorded = self.head("HEAD", feature)
+        self.assertEqual(self.branch_config(key, primary), recorded)
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.2" / "app"
+        (checkout / ".github" / "workflows").mkdir(parents=True)
+        self.commit(checkout, ".github/workflows/ci.yml")
+        self.finish("app#1.2", "feat/x", "-m", "feat: add a workflow")
+        self.assertEqual(self.branch_config(key, primary), recorded)
+        self.epc("task", "start", "app#1.3", "feat/x", cwd=ws)
+        checkout = ws / ".tasks" / "feat/x" / "app-1.3" / "app"
+        self.checking(checkout, {"feature": "true", "pr": "true"})
+        self.finish("app#1.3", "feat/x", "-m", "feat: name the full check")
+        self.assertEqual(self.branch_config(key, primary), self.head("HEAD", feature))
+
     def test_a_finish_whose_commit_hook_stages_a_file_records_nothing(self) -> None:
         ws, feature, checkout = self.task()
         stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
@@ -3236,6 +3254,22 @@ class FeatureCheckTest(WorktreeTestCase):
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("feature", "check", "feat/x", cwd=self.ws)
         self.assertEqual(self.branch_config(self.KEY, primary), self.head("HEAD", feature))
+
+    def test_epc_feature_check_records_no_head_that_githubs_checks_alone_can_pass(self) -> None:
+        ws = self.workspace("app", "other")
+        self.epc("feature", "start", "feat/x", "--repo", "app", "--repo", "other", cwd=ws)
+        app, other = (ws / "feat/x" / name for name in ("app", "other"))
+        (app / ".github" / "workflows").mkdir(parents=True)
+        self.commit(app, ".github/workflows/ci.yml")
+        self.checking(app, {"commit": "true"})
+        stderr = self.refused("feat/x", "--repo", "app", cwd=ws, action="check")
+        self.assertEqual(len(stderr.splitlines()), 1, stderr)
+        self.assertIn("app", stderr)
+        self.assertIn("GitHub", stderr)
+        # The other repo's check still runs.
+        self.epc("feature", "check", "feat/x", cwd=ws)
+        self.assertEqual(self.branch_config(self.KEY, ws / "main/app"), "")
+        self.assertEqual(self.branch_config(self.KEY, ws / "main/other"), self.head("HEAD", other))
 
     def test_a_clean_merge_that_changes_the_files_leaves_the_pr_check_to_run_again(self) -> None:
         ws, feature = self.feature()

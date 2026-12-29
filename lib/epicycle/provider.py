@@ -169,9 +169,10 @@ class Checks:
     workflows: tuple[str, ...]  # the workflow files of a head with no checks
     # When the last check finished, a head with none passed, or its conflict began; else empty.
     finished: str
-    # Whether they count as check.pr, their workflow runs then among runs (review.head_checks).
+    # Whether they are the PR's full check (review.head_checks); runs then has workflow runs too.
     counted: bool = False
     unread: str = ""  # why the host refused to list the workflow runs of counted checks
+    local: bool = True  # whether `epc feature check` has a check to run on the head
 
     def described(self, shown: bool = True) -> str:
         if self.runs:

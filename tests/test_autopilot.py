@@ -1637,14 +1637,18 @@ class WaitingTest(WaitingCase):
 
 
 class HostChecksTest(PilotCase):
-    """feat/b's draft PR 15, reviewed, in a repo whose check.host is true."""
+    """feat/b's draft PR 15, reviewed, in a repo that names no check.pr and has a workflow."""
 
     LINE = "- Ready once the checks pass"
 
     def setUp(self) -> None:
         super().setUp()
         self.checkout, _ = self.make("feat/b", 14)
-        (self.checkout / "epicycle.json").write_text('{"check": {"feature": "true", "host": true}}')
+        (self.checkout / "epicycle.json").write_text('{"check": "true"}')
+        workflow = self.checkout / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.checkout)
         self.sha = self.commit(self.checkout, "chore: name the check", name="b.txt")
         git("push", "-q", "origin", "feat/b", cwd=self.checkout)
         self.pr("feat/b", 14, 15, True, self.sha, owner=NAME)
@@ -1757,6 +1761,33 @@ class HostChecksTest(PilotCase):
         self.assertIn("`epc feature check feat/b`", line)
         self.assertEqual(self.next(), [line])
 
+    def test_the_lines_of_a_held_draft_name_epc_feature_check_only_where_it_has_a_check_to_run(
+        self,
+    ) -> None:
+        local, named = "`epc feature check feat/b`", "check.feature in epicycle.json"
+        # (the head's epicycle.json, what both lines name, what they do not)
+        cases: tuple[tuple[dict[str, object], str, str], ...] = (
+            ({"check": "true"}, local, named),
+            ({"check": {"commit": "true"}}, named, "epc feature check"),
+            ({}, named, "epc feature check"),
+        )
+        for number, (held, has, lacks) in enumerate(cases):
+            with self.subTest(held):
+                (self.checkout / "epicycle.json").write_text(json.dumps(held))
+                sha = self.commit(self.checkout, "chore: set the check", name=f"{number}.txt")
+                git("push", "-q", "origin", "feat/b", cwd=self.checkout)
+                self.judged(sha, T0)
+                self.host.now = at(11)
+                gate = self.epc("pr", "ready", "15", ok=False).stderr
+                self.check_run("in_progress")
+                self.epc("pr", "ready", "15")
+                self.host.now = at(121)
+                (step,) = self.next()
+                for line, value in ((gate, sha[:12]), (step, "tests in_progress")):
+                    self.assertIn(value, line)
+                    self.assertIn(has, line)
+                    self.assertNotIn(lacks, line)
+
     def test_the_step_of_a_late_draft_leads_to_a_pass_where_the_local_branch_is_behind(
         self,
     ) -> None:
@@ -1863,9 +1894,26 @@ class HostChecksTest(PilotCase):
         self.assertFalse(self.draft())
         self.assertEqual(self.next(), [])
 
-    def test_check_host_counts_from_a_workspace_entry_and_not_in_a_repo_with_an_upstream(
+    def test_the_hosts_checks_count_without_a_check_pr_or_an_upstream_and_with_a_workflow(
         self,
     ) -> None:
+        first = self.sha
+        workflow, listed = "ci.yml", {"feature": "true"}
+        named = {**listed, "pr": "true"}
+        # (the head's own check, its file in .github/workflows, the check of the workspace's entry,
+        # whether the host's checks count)
+        cases: dict[str, tuple[object, str, object, bool]] = {
+            "a check.feature": (listed, workflow, None, True),
+            "a command": ("true", "ci.yaml", None, True),
+            "no check": (None, workflow, None, True),
+            "a check.pr": (named, workflow, None, False),
+            "no workflow file": (listed, "", None, False),
+            "another file": (listed, "README.md", None, False),
+            "an entry": (None, workflow, listed, True),
+            "an entry with a check.pr": (None, workflow, named, False),
+            "an entry and no workflow file": (None, "", listed, False),
+        }
+
         def counted() -> bool:
             env = epc_env({**ENV, **self.host.env()})
             with mock.patch.dict(os.environ, env, clear=True):
@@ -1873,16 +1921,27 @@ class HostChecksTest(PilotCase):
                 session = reading.session(provider.PROVIDERS[0])
                 return review.head_checks(session, session.details(REPO, 15), self.ws).counted
 
-        self.assertTrue(counted())
-        git("rm", "-q", "epicycle.json", cwd=self.checkout)
-        self.judged(self.commit(self.checkout, "chore: drop the config", name="c.txt"), T0)
-        self.assertFalse(counted())
-        held = json.loads((self.ws / "epicycle.json").read_text())
-        held["repos"]["repo"]["check"] = {"feature": "true", "host": True}
-        (self.ws / "epicycle.json").write_text(json.dumps(held))
-        self.assertTrue(counted())
-        add_upstream(self)
-        self.assertFalse(counted())
+        folder = self.checkout / ".github" / "workflows"
+        for name, (own, file, entry, counts) in cases.items():
+            with self.subTest(name):
+                git("rm", "-rq", "--ignore-unmatch", ".github", "epicycle.json", cwd=self.checkout)
+                if own:
+                    (self.checkout / "epicycle.json").write_text(json.dumps({"check": own}))
+                if file:
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / file).write_text("on: push\n")
+                git("add", "-A", cwd=self.checkout)
+                self.judged(self.commit(self.checkout, "chore: set the checks", name=name), T0)
+                held = json.loads((self.ws / "epicycle.json").read_text())
+                held["repos"]["repo"].pop("check", None)
+                held["repos"]["repo"].update({"check": entry} if entry else {})
+                (self.ws / "epicycle.json").write_text(json.dumps(held))
+                self.assertEqual(counted(), counts)
+        with self.subTest("an upstream"):
+            self.judged(first, T0)
+            self.assertTrue(counted())
+            add_upstream(self)
+            self.assertFalse(counted())
 
     def test_a_waiting_draft_without_a_check_is_planned_again_only_once_its_verdict_changes(
         self,

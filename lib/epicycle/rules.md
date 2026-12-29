@@ -87,7 +87,9 @@ Never force-push, rewrite pushed history or skip hooks.
 ### Checks
 
 A commit, `epc task finish` and `epc feature merge --continue` run the repo's checks.
-Where a repo's `check.host` is true, GitHub's checks on a PR count as its full check.
+A PR's full check is `check.pr`, run on this machine;
+where a repo names none, it is GitHub's checks,
+or `check.feature` in a repo that has no workflow file or has an upstream.
 Run one of these checks yourself only to find out why it failed.
 Run directly only the tests of what you changed or doubt, by name:
 `epc task finish` runs the task's check again.

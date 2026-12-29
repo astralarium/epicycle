@@ -753,12 +753,15 @@ def waits(
             if (session.now or "") < late:
                 plan_times.append(late)
                 return []
-            # Without GitHub's checks, the gate left is that of the full check.
-            gate = "; ".join(review.ready_gates(session, pull, None, ws.root))
+            if checks.local:
+                # Without GitHub's checks, the gate left is that of the local check.
+                gate = "; ".join(review.ready_gates(session, pull, None, ws.root))
+                fix = f"{gate}, then `epc pr ready {tracking.fix_item(ws, pull)}`"
+            else:
+                fix = f"if they cannot finish, name a check.feature in {layout.CONFIG}"
             why = (
                 f"it has waited for its checks since {began} "
-                f"({provider.listed(running) or checks.described()}); {gate}, "
-                f"then `epc pr ready {tracking.fix_item(ws, pull)}`"
+                f"({provider.listed(running) or checks.described()}); {fix}"
             )
             return [Step(MARK, pull.reference, why, [], True)]
         if not reasons and items.holders(session, pull, ws.root):

@@ -457,39 +457,11 @@ class ConfigTest(unittest.TestCase):
                     self.refusal(check=check),
                 )
 
-    def test_check_host_is_true_or_false_beside_a_check_of_a_feature_or_a_pr(self) -> None:
-        # (the check, whether the host's checks count, what its problem names)
-        cases: tuple[tuple[dict[str, object], bool, str | None], ...] = (
-            ({"feature": "true", "host": True}, True, None),
-            ({"pr": "true", "host": True}, True, None),
-            ({"feature": "true", "host": False}, False, None),
-            ({"feature": "true"}, False, None),
-            ({"feature": "true", "host": "yes"}, False, "check.host must be true or false"),
-            ({"commit": "true", "host": True}, False, "check.host needs"),
-            ({"host": True}, False, "check has no command"),
-            ({"host": False}, False, "check has no command"),
-        )
-        remotes = {"origin": "https://github.com/owner/repo.git"}
-        for check, counts, named in cases:
-            entry = {"repos": {"repo": {"remotes": remotes, "check": check}}}
-            forms = [("epicycle.json", kit_config.problems({"check": check}), "")]
-            # An entry takes no check.commit.
-            if "commit" not in check:
-                forms.append(("an entry", kit_config.workspace_problems(entry), "repos.repo."))
-            for form, found, prefix in forms:
-                with self.subTest(form, check=check):
-                    self.assertEqual(len(found), 1 if named else 0, found)
-                    for line in found:
-                        self.assertIn(f"{prefix}{named}", line)
-            if named is None:
-                with self.subTest("Config", check=check):
-                    self.assertEqual(kit_config.Config({"check": check}).check_host, counts)
-
     def test_a_config_with_an_unknown_check_or_checkout_key_is_refused_naming_the_key_and_its_groups_known_ones(
         self,
     ) -> None:
         self.assertIn(
-            "unknown field 'check.skip'; check has commit, feature, pr, host",
+            "unknown field 'check.skip'; check has commit, feature, pr",
             self.refusal(check={"commit": "true", "skip": "*.md"}),
         )
         self.assertIn(

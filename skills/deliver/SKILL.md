@@ -124,8 +124,7 @@ Take a branch over or remove it only at the user's word.
 
 Before the first task of a new feature, run the plan skill's Plan review if it asks for one.
 Before any first task, the repo's check passes on the base,
-where `check.host` is true and the repo has no upstream,
-by the checks of the default branch on GitHub,
+where the repo names no `check.pr` and GitHub checks the default branch, by those checks,
 and the preconditions `AGENTS.md` names hold.
 If `AGENTS.md` names accepted designs, the user first accepts each screen the feature needs;
 the design skill it names proposes a missing one.
@@ -187,7 +186,7 @@ One fix review of the feature then covers every fix that needs one.
 1. Move each Decision that outlives the feature into the repo's docs, through a task.
    If the docs do not fit, move it to the epic with `epc issue decide`.
 2. Run `epc feature check <branch>`;
-   where `check.host` is true and the repo has no upstream, only if `epc pr ready` names it.
+   where the repo names no `check.pr`, only if `epc pr ready` or `epc feature ready` names it.
 3. Unless its feature review `left no defect`, have the feature reviewed.
    Settle the findings, suggestions too.
    A patch's task review counts as its feature review.

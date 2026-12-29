@@ -181,9 +181,9 @@ Where the repo's own `epicycle.json` names the check,
 It records its passes, and where `check.pr` and `check.feature` are one command,
 so do `epc task finish`, for a commit holding the files it checked,
 and `epc feature merge --continue`.
-Where `check.host` is true and the repo has no upstream,
-those two record none, and GitHub's checks on a PR's head count as a pass of `check.pr`
-once each workflow run, check run and commit status has finished,
+Where a repo names no `check.pr`, has a workflow file in the commit and has no upstream,
+those two record none, and GitHub's checks on a PR's head are its full check:
+they pass once each workflow run, check run and commit status has finished,
 none has failed and at least one check has succeeded.
 A workspace entry's `check` holds no `commit`.
 
