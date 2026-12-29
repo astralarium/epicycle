@@ -6,6 +6,7 @@ import datetime
 import errno
 import fcntl
 import io
+import json
 import os
 import shlex
 import signal
@@ -41,6 +42,7 @@ from test_tracking import git  # noqa: E402
 from epicycle import autopilot  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import watch  # noqa: E402
@@ -1659,8 +1661,12 @@ class HostChecksTest(PilotCase):
         self.host.workflow_run(REPO, sha, 1, 7, 1, "pull_request", "feat/b")
         self.host.workflow_runs[-1].update(name="ci", status="completed", conclusion="success")
 
-    def check_run(self, status: str, conclusion: str = "success") -> None:
-        self.host.check_run(REPO, self.sha, "tests", status, conclusion, BEFORE, suite=1)
+    def check_run(
+        self, status: str, conclusion: str = "success", started: str | None = None
+    ) -> None:
+        self.host.check_run(
+            REPO, self.sha, "tests", status, conclusion, BEFORE, suite=1, started=started
+        )
 
     def text(self) -> str:
         return self.host.issues[REPO][14]["body"]
@@ -1747,8 +1753,62 @@ class HostChecksTest(PilotCase):
         self.assertEqual((run.status, run.ran()), (0, []), run.err)
         (line,) = [line for line in run.lines if line.startswith("owner/repo#15: ")]
         self.assertIn("tests in_progress", line)
+        self.assertIn(T0, line)
         self.assertIn("`epc feature check feat/b`", line)
         self.assertEqual(self.next(), [line])
+
+    def test_the_step_of_a_late_draft_leads_to_a_pass_where_the_local_branch_is_behind(
+        self,
+    ) -> None:
+        git("reset", "-q", "--hard", "HEAD^", cwd=self.checkout)
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        self.host.now = at(119)
+        self.assertEqual(self.next(), [])
+        self.host.now = at(121)
+        (line,) = self.next()
+        forward = f"git -C {self.checkout} merge --ff-only origin/feat/b"
+        self.assertTrue(
+            line.endswith(
+                f"run `{forward}`, then `epc feature check feat/b`, then `epc pr ready 15`"
+            ),
+            line,
+        )
+        git("merge", "-q", "--ff-only", "origin/feat/b", cwd=self.checkout)
+        self.epc("feature", "check", "feat/b")
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+
+    def test_the_two_hours_count_from_the_latest_start_of_a_check_that_still_runs(self) -> None:
+        def workflow() -> None:
+            self.check_run("completed")
+            self.host.workflow_runs[-1].update(status="in_progress", run_started_at=at(180))
+
+        def commit_status() -> None:
+            self.host.workflow_runs[-1].update(status="completed")
+            self.host.status(REPO, self.sha, "deploy", "pending")
+            statuses = self.host.answers[f"/repos/{REPO}/commits/{self.sha}/status"]["statuses"]
+            statuses[-1]["created_at"] = at(180)
+
+        def queued() -> None:
+            self.check_run("queued")
+            self.host.workflow_runs[-1].update(status="in_progress", run_started_at=at(180))
+
+        self.check_run("in_progress", started=T0)
+        self.epc("pr", "ready", "15")
+        for kind, start in (
+            ("a check run", lambda: self.check_run("in_progress", started=at(180))),
+            ("the workflow run of a check run without a start", queued),
+            ("a workflow run", workflow),
+            ("a commit status", commit_status),
+        ):
+            with self.subTest(kind):
+                start()
+                self.host.now = at(299)
+                self.assertEqual(self.next(), [])
+                self.host.now = at(301)
+                (line,) = self.next()
+                self.assertIn(at(180), line)
 
     def test_epc_pr_ready_names_workflow_runs_that_github_refuses_to_list(self) -> None:
         self.check_run("completed")
@@ -1799,9 +1859,30 @@ class HostChecksTest(PilotCase):
         self.assertIn(forward, refused.stderr)
         self.assertEqual(refused.stderr.count("`epc feature check feat/b`"), 1, refused.stderr)
         self.check_run("completed")
-        refused = self.epc("pr", "ready", "15", ok=False)
-        self.assertIn(forward, refused.stderr)
-        self.assertNotIn("epc feature check", refused.stderr)
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+        self.assertEqual(self.next(), [])
+
+    def test_check_host_counts_from_a_workspace_entry_and_not_in_a_repo_with_an_upstream(
+        self,
+    ) -> None:
+        def counted() -> bool:
+            env = epc_env({**ENV, **self.host.env()})
+            with mock.patch.dict(os.environ, env, clear=True):
+                reading = steps.Reading(config.load_workspace(self.ws), "epc next")
+                session = reading.session(provider.PROVIDERS[0])
+                return review.head_checks(session, session.details(REPO, 15), self.ws).counted
+
+        self.assertTrue(counted())
+        git("rm", "-q", "epicycle.json", cwd=self.checkout)
+        self.judged(self.commit(self.checkout, "chore: drop the config", name="c.txt"), T0)
+        self.assertFalse(counted())
+        held = json.loads((self.ws / "epicycle.json").read_text())
+        held["repos"]["repo"]["check"] = {"feature": "true", "host": True}
+        (self.ws / "epicycle.json").write_text(json.dumps(held))
+        self.assertTrue(counted())
+        add_upstream(self)
+        self.assertFalse(counted())
 
     def test_a_waiting_draft_without_a_check_is_planned_again_only_once_its_verdict_changes(
         self,

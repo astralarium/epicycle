@@ -333,15 +333,15 @@ class ConfigProblemsTest(unittest.TestCase):
         cases: tuple[tuple[dict[str, object], str], ...] = (
             (
                 {"check": []},
-                "check must be a command or an object with [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [feature], [pr] and [host]",
             ),
             (
                 {"check": ""},
-                "check must be a command or an object with [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [feature], [pr] and [host]",
             ),
             (
                 {"check": {"skip": "true"}},
-                "unknown field 'check.skip'; check has commit, feature, pr",
+                "unknown field 'check.skip'; check has commit, feature, pr, host",
             ),
             ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
             (

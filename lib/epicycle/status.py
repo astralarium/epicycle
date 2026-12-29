@@ -136,10 +136,9 @@ def lines_of(reading: steps.Reading) -> list[str]:
             if tracking.title_branch(issue.title) is None:
                 continue
             finished = all(line.rank == fields.DONE for line in tasks_of(issue.body))
-            waiting = epic.claims(session, issue, pulls) if items.awaits_checks(issue.body) else []
-            after = items.awaited(issue.body)
-            if waiting:
-                after = [number for number in after if number in {pull.number for pull in pulls}]
+            waiting = epic.claims(session, issue, pulls) if items.waits(issue.body) else []
+            numbers = {pull.number for pull in pulls}
+            after = [number for number in items.awaited(issue.body) if number in numbers]
             if finished and after:
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
                 done.append((number, title, f"done, after {named}"))

@@ -1272,6 +1272,7 @@ sys.exit(answer["status"])
         conclusion: str = "success",
         time: str | None = None,
         suite: int = 0,
+        started: str | None = None,
     ) -> None:
         """Updates the run of name in the check suite, else adds one."""
         runs = self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["check_runs"]
@@ -1284,6 +1285,7 @@ sys.exit(answer["status"])
         run.update(
             status=status,
             conclusion=conclusion if status == "completed" else None,
+            started_at=started,
             completed_at=(time or self.now) if status == "completed" else None,
         )
 

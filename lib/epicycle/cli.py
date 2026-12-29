@@ -125,8 +125,9 @@ Where the repo names that check, `checkout.setup` runs first.
 Where the repo's own epicycle.json names that check, epc does not run it again
 on a head whose files already passed it, in this command, a finish
 or `epc feature merge --continue`: it only records the head.
-Where `check.host` is true, only a pass of this command counts,
-and a PR needs one only where `epc pr ready` names this command."""
+Where `check.host` is true and the repo has no upstream,
+only GitHub's checks and a pass of this command count,
+and a PR needs this command only if `epc pr ready` names it."""
 FEATURE_READY = """In a repo with an upstream, ask the user to send the feature upstream.
 The feature has no PR in this repo.
 epc adds the item `Send` to the issue, with a link to the change and the command to run,

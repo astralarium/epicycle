@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -102,6 +103,10 @@ class StatusCommandTest(StatusCase):
         self.issue(28, "`feat/round`: Round the total", merged + tasks(28, COMMIT))
         self.host.pull(REPO, 29, "alice", head="feat/round", draft=True, body="- Closes #28")
         self.host.check_run(REPO, f"{29:040x}", "test", "in_progress")
+        alone = attention("- Ready once #9 merges")
+        self.issue(32, "`feat/vat`: Show the VAT", alone + tasks(32, COMMIT))
+        self.host.pull(REPO, 33, "alice", head="feat/vat", draft=True, body="- Closes #32")
+        self.host.check_run(REPO, f"{33:040x}", "test", "in_progress")
         self.issue(20, "`feat/import`: Import invoices", tasks(20, COMMIT, "Review 1"))
         self.issue(22, "`feat/later`: Send reminders", tasks(22, "Planned"))
         self.issue(30, "Invoices")
@@ -121,6 +126,7 @@ class StatusCommandTest(StatusCase):
                 "  #24  Add the tax                    done, checks running",
                 "  #26  Mail an invoice                done, after #12",
                 "  #28  Round the total                done, checks running",
+                "  #32  Show the VAT                   done, checks running",
                 "",
                 "In progress",
                 "  #20  Import invoices                1 task open, in fixes after review",
@@ -174,6 +180,13 @@ class OverviewTest(StatusCase):
         self.host.check_run(REPO, sha, "test", conclusion="success")
         self.host.judge(REPO, 12, False)
         self.assertIn("ready, conflicts with its base", self.overview()[1])
+
+    def test_a_ready_pr_of_a_repo_without_its_primary_checkout_is_shown(self) -> None:
+        self.ready(11, 12, "Total")
+        shutil.rmtree(self.ws / "main" / "repo")
+        lines = self.overview()
+        self.assertIn("#12", lines[1])
+        self.assertIn("no checks", lines[1])
 
     def test_an_issue_with_an_open_item_of_the_user_stands_in_place_of_its_ready_pr(self) -> None:
         self.ready(11, 12, "Total")
@@ -241,7 +254,7 @@ class TwoRepoStatusTest(StatusCase):
 
     def test_each_number_opens_with_its_repos_folder(self) -> None:
         self.ready(11, 12, "Total", "owner/lib")
-        waiting = attention("- Ready once #9 merges")
+        waiting = attention("- Ready once #12 merges")
         self.issue(15, "`feat/export`: Export", waiting + tasks(15, COMMIT), "owner/lib")
         self.issue(18, "Ask", attention("- [ ] One"))
         lines = self.overview()
@@ -250,7 +263,7 @@ class TwoRepoStatusTest(StatusCase):
             ["lib#12", "repo#18", "lib#15"],
             lines,
         )
-        self.assertTrue(lines[5].endswith("done, after lib#9"), lines)
+        self.assertTrue(lines[5].endswith("done, after lib#12"), lines)
 
     def test_a_repo_that_is_not_on_github_has_a_line_after_the_autopilot(self) -> None:
         held = json.loads((self.ws / "epicycle.json").read_text())

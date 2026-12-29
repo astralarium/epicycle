@@ -58,7 +58,8 @@ READY = "open"
 IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
-# Seconds after the push of a draft's head from which its pending checks are a step.
+# Seconds that a draft waits for its checks before they are a step,
+# from the latest of the push of its head and the start of each pending check.
 CHECKS_WAIT = 2 * 60 * 60
 NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
 Unread = worktree.Unread
@@ -729,7 +730,7 @@ def waits(
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
     judged on what holds now; none while it holds another open PR or waits for its checks.
     The orchestrator takes one whose gate refuses, whose named PR closed unmerged
-    or whose checks still run CHECKS_WAIT after the push, the last without args.
+    or whose checks have kept it waiting for CHECKS_WAIT, the last without args.
     unpassed_branches gets the PR's head where its counted checks are pending or failed,
     plan_times the end of CHECKS_WAIT.
     Needs origin's commits in the primary and a current recorded base."""
@@ -746,15 +747,17 @@ def waits(
             read = functools.partial(session.checks, own, pull, whole=True)
             unpassed_branches.append((read, checks))
         if not reasons and review.waits_for_checks(pull, checks, ws.root):
-            late = shifted(session.pushed(pull), CHECKS_WAIT)
+            running = [run for run in checks.runs if run.result in provider.PENDING]
+            began = max([session.pushed(pull), *(run.began for run in running)])
+            late = shifted(began, CHECKS_WAIT)
             if (session.now or "") < late:
                 plan_times.append(late)
                 return []
-            running = [run for run in checks.runs if run.result in provider.PENDING]
+            # Without GitHub's checks, the gate left is that of the full check.
+            gate = "; ".join(review.ready_gates(session, pull, None, ws.root))
             why = (
-                "its checks have not finished two hours after the push "
-                f"({provider.listed(running) or checks.described()}); "
-                f"run `epc feature check {shlex.quote(pull.head)}`, "
+                f"it has waited for its checks since {began} "
+                f"({provider.listed(running) or checks.described()}); {gate}, "
                 f"then `epc pr ready {tracking.fix_item(ws, pull)}`"
             )
             return [Step(MARK, pull.reference, why, [], True)]

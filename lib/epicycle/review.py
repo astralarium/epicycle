@@ -530,11 +530,17 @@ def write(review: Review, comment: int | None, text: str) -> None:
         session.edit_comment(holder.repo, comment, text)
 
 
+def listed_repo(ws: layout.Workspace, own: str) -> str | None:
+    """The name of own in ws, its primary checkout there or not; None for a repo ws lacks."""
+    names = (name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower())
+    return next(names, None)
+
+
 def repo_of(ws: layout.Workspace, own: str) -> str:
-    held = [name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()]
-    if not held:
+    held = listed_repo(ws, own)
+    if held is None:
         raise Failure(f"{worktree.NO_ORIGIN.format(own=own)}; {worktree.ADD_REPO}")
-    return worktree.chosen_repos(ws, held[:1], ws.root)[0]
+    return worktree.chosen_repos(ws, [held], ws.root)[0]
 
 
 def finished_refusal(review: Review) -> str:
@@ -1681,14 +1687,17 @@ def head_checks(
 ) -> provider.Checks:
     """The Checks of pull's head, counted where the workspace holding cwd
     takes the host's checks as check.pr there: by the config of the head, else the repo's entry.
-    A config with problems, which config_gate names, counts none."""
-    place = items.placed(pull, cwd)
-    if place is None:
+    None count for a config with problems, which config_gate names,
+    and for a repo without its primary checkout."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
         return session.checks(pull.repo, pull)
-    ws, repo = place
-    primary = layout.path(ws, repo)
+    ws = config.load_workspace(root)
+    repo = listed_repo(ws, pull.repo)
+    if repo is None or not (primary := layout.path(ws, repo)).is_dir():
+        return session.checks(pull.repo, pull)
     try:
-        held = head_config(primary, pull) if primary.is_dir() else None
+        held = head_config(primary, pull)
         commands = config.entry_commands(ws, repo) if held is None else config.Config(held)
     except config.ConfigError:
         return session.checks(pull.repo, pull)
@@ -1803,16 +1812,11 @@ def ready_gates(
         (counted or checked == local) and fetched and not is_ancestor(primary, local, pull.sha)
     )
     pushable = unpushed and is_ancestor(primary, pull.sha, local)
-    behind = (
-        checked != pull.sha
-        and fetched
-        and local != pull.sha
-        and is_ancestor(primary, local, pull.sha)
-    )
+    stands = pr_check(same_files(primary, checked, pull.sha), checks)
+    behind = fetched and local != pull.sha and is_ancestor(primary, local, pull.sha)
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
     named = shlex.quote(pull.head)
-    stands = pr_check(same_files(primary, checked, pull.sha), checks)
     if pushable:
         ahead = (
             f"check.pr passed on {short(checked)}, the head of {pull.head} here, not origin's "
@@ -1823,7 +1827,7 @@ def ready_gates(
         held.append(f"{ahead}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`")
     elif unpushed and counted:
         held.append(diverged(primary, pull.head, at))
-    elif behind:
+    elif stands == "missing" and behind:
         tracked = f"origin/{pull.head}"
         source = (
             tracked
@@ -1839,11 +1843,10 @@ def ready_gates(
                 *worktree.add_steps(ws, repo, pull.head, f"{named} --repo {repo}"),
             ]
         )
-        if stands == "missing":
-            forward.append(f"epc feature check {named}")
         held.append(
             f"origin's {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
-            "run " + ", then ".join(f"`{command}`" for command in forward)
+            "run "
+            + ", then ".join(f"`{command}`" for command in [*forward, f"epc feature check {named}"])
         )
     elif stands == "missing":
         passed = (
