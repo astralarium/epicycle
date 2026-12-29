@@ -52,7 +52,6 @@ LEFT_OUT = 422
 # The key of the app's JWT in Tokens.refusals.
 JWT = "jwt"
 USER_CONFIG = "agent.json"
-REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SETUP = "ask the user to run `epc agent setup`"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
@@ -1476,7 +1475,7 @@ def command_repo(args: list[str]) -> str | None:
 def named_repo(text: str) -> str:
     """The owner/repo that text, a value of -R or GH_REPO, names; raises Unlisted for none."""
     repo = provider.provider(text)[1] or provider.provider(f"github.com/{text}")[1]
-    if repo is None or not REPO.fullmatch(repo):
+    if repo is None:
         raise Unlisted(f"{text} does not name a repo on GitHub; name the repo as <owner>/<repo>")
     return repo
 

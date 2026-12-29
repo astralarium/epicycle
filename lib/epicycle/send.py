@@ -79,7 +79,7 @@ def gates(
     found, together = items.gates(session, change, rest, ws.root)
     found += [
         f"{pull.reference} is open for {change.head}, which goes upstream without a PR here: "
-        f"run `gh pr close {pull.number} -R {pull.repo}`"
+        f"run `{tracking.state_command(pull, 'closed')}`"
         for pull in items.other_pulls(session, change)
         if pull.head == change.head
     ]

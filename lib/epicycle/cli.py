@@ -268,8 +268,7 @@ the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""
 DRAFT = """Turn an open PR back into a draft.
 epc removes the request for the user's review, where GitHub allows it,
-sets the feature issue to In progress and removes its `Ready once` lines.
-Where GitHub does not allow drafts, epc puts `Draft: ` at the start of the title."""
+sets the feature issue to In progress and removes its `Ready once` lines."""
 REPLY = """Post a reply to a review comment as the agents' login, and print the reply's URL.
 Give the reply as <text> or with --file <file>.
 `epc pr view` prints each comment's id.
@@ -284,8 +283,7 @@ An empty --new file deletes the passage.
 The final newline of each file is ignored."""
 EDIT_PULL = """
 --title <old> <new> replaces the whole title instead; <old> is the title as it is now.
-Edit works only on a draft: run `epc pr draft` on a ready PR first.
-A `Draft: ` at the start of a draft's title stays."""
+Edit works only on a draft: run `epc pr draft` on a ready PR first."""
 REVIEW_RECORD = """Record a review round in one comment on the feature or epic issue.
 A task's round goes on its feature issue, and its task line then reads `Review <n>`.
 Give the reviewers' outputs (--xl, --lg, --md, each repeatable)

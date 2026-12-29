@@ -861,17 +861,6 @@ class WatchTest(WatchCase):
             err,
         )
 
-    def test_epc_watch_reads_a_ready_pr_titled_draft_as_a_draft(self) -> None:
-        self.host.pull(REPO, 3, "alice", title="Draft: feat: a change", created=at(-60))
-        self.assertEqual(
-            self.changes(lambda: self.host.edit(REPO, 3, assignees=["alice"])),
-            ["owner/repo#3 pr draft: assignees alice"],
-        )
-        self.assertEqual(
-            self.changes(lambda: self.host.edit(REPO, 3, title="feat: a change")),
-            ["owner/repo#3 pr open: ready"],
-        )
-
     def test_epc_watch_exits_once_on_a_pr_that_epc_pr_needs_returned_to_draft(self) -> None:
         self.host.pull(
             REPO,
@@ -1781,20 +1770,6 @@ class WatchTest(WatchCase):
                 line = f"owner/repo#{number} issue open: box checked by {editor} ({level})"
                 self.assertEqual(self.changes(check), [line])
                 self.assertIn(line, self.changes(since=at(-0.5)))
-
-    def test_epc_watch_takes_a_rename_that_adds_the_draft_prefix_for_a_state_change_alone(
-        self,
-    ) -> None:
-        self.feature(1, NAME, pull=3)
-        self.host.edit(REPO, 3, draft=False, title="feat: x")
-
-        def prefix() -> None:
-            rename = {"from": "feat: x", "to": "Draft: feat: x"}
-            self.host.edit(REPO, 3, title=rename["to"])
-            self.host.event(REPO, 3, "renamed", actor="alice", rename=rename)
-
-        with self.app():
-            self.assertEqual(self.changes(prefix), ["owner/repo#3 pr draft: draft"])
 
     def test_epc_watch_leaves_out_an_assignment_the_agents_bot_made_on_a_start_item(self) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))

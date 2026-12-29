@@ -49,6 +49,33 @@ class SessionCase(unittest.TestCase):
         return provider.Session(provider.GitHub(), TOKEN)
 
 
+class OriginTest(unittest.TestCase):
+    def test_an_origin_on_github_gives_its_repo(self) -> None:
+        cases = {
+            "https://github.com/owner/repo": "owner/repo",
+            "https://github.com/owner/repo.git": "owner/repo",
+            "https://github.com/owner/repo/": "owner/repo",
+            "https://user@github.com/owner/repo.git": "owner/repo",
+            "github.com/owner/repo": "owner/repo",
+            "https://github.com/o.w-n/re_po.js.git": "o.w-n/re_po.js",
+            "git@github.com:owner/repo.git": "owner/repo",
+            "org-1234567@github.com:owner/repo.git": "owner/repo",
+            "github.com:owner/repo.git": "owner/repo",
+            "me@github.com:owner/repo": "owner/repo",
+            "ssh://git@github.com/owner/repo": "owner/repo",
+            "ssh://git@github.com:22/owner/repo.git": "owner/repo",
+            "ssh://git@ssh.github.com:443/owner/repo.git": "owner/repo",
+            "ssh://git@github.com:owner/repo": None,
+            "https://github.com/owner/repo?tab=readme": None,
+            "https://github.com/owner/re po": None,
+            "https://github.com/owner/repo/tree": None,
+            "https://example.com/github.com/owner/repo": None,
+        }
+        for url, repo in cases.items():
+            with self.subTest(url):
+                self.assertEqual(provider.GitHub().repo(url), repo)
+
+
 class RefusalTest(SessionCase):
     """The text of a HostError for a request that the host refuses."""
 

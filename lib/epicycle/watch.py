@@ -85,10 +85,6 @@ def event_change(event: provider.Event, assignees: str) -> str | None:
         return STATE_EVENTS[event.kind]
     if event.kind in ("assigned", "unassigned"):
         return assignees
-    if event.kind == "renamed" and event.rename:
-        was, now = (title.startswith(provider.DRAFT_PREFIX) for title in event.rename)
-        if was != now:
-            return "draft" if now else "ready"
     return None
 
 
