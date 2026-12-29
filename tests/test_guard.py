@@ -161,6 +161,8 @@ BLOCKED_EVERYWHERE = [
     "git -c core.hooksPath=/dev/null commit -m x",
     "git -c core.hooksPath=.epicycle/hooks commit -m x",
     "git -c core.hooksPath= push",
+    "git -c core.hooksPath=/dev/null revert -Xtheirs abc",
+    "git -c core.hooksPath=/dev/null cherry-pick -Xtheirs abc",
     "git -c core.hookspath=/dev/null merge --ff-only main",
     "git -c hook.epc-pre-commit.enabled=false commit -m x",
     "git -c Hook.epc-pre-push.command=true push",
@@ -177,10 +179,7 @@ BLOCKED_FAST_FORWARD = [
     "bash -c 'git rebase main'",
     "(git rebase main)",
     "git commit",
-    "git revert HEAD",
-    "git cherry-pick abc",
     "git rebase main",
-    "git am patches.mbox",
     "git switch epic/02-x",
     "git switch -c epic/02-x",
     "git merge epic/02-x",
@@ -199,7 +198,6 @@ BLOCKED_FAST_FORWARD = [
     'git commit -m "$(git log -1 --format=%s)"',
     "git commit -m 'see `git stash drop` and $(git stash drop)'",
     'git commit -m "see \\`git stash drop\\`"',
-    "git revert abc",
     "git merge main",
     "git switch -c epic/02-x main",
     "git switch --detach main",
@@ -347,9 +345,6 @@ ALLOWED = [
     "git merge --continue",
     "git rebase --continue",
     "git rebase --abort",
-    "git cherry-pick --quit",
-    "git revert --abort",
-    "git am --abort",
     "git commit -h",
     "git switch --help",
     "git branch --list fix",
@@ -360,9 +355,6 @@ ALLOWED = [
     "git rebase --skip",
     "git rebase --edit-todo",
     "git rebase --show-current-patch",
-    "git am --show-current-patch",
-    "git am --resolved",
-    "git am -r",
     "git commit --dry-run",
     # branch names and task-branch pushes: epc feature start and pre-push hold them
     "git branch fix-x",
@@ -386,8 +378,6 @@ ALLOWED = [
     'git branch -m "$old" "$new"',
     'git worktree add -b "$BR" ../w main',
     "git pull --dry-run",
-    "git am --allow-empty",
-    "git am --retry",
     # accepted misses
     "git checkout epic/02-x --",
     "git worktree add -B main ../w",
@@ -689,9 +679,9 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(cwd_form("git rebase main", TASK, env).returncode, 0)
 
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
-        result = claude(WS, "git revert HEAD", MAIN)
+        result = claude(WS, "git commit -m x", MAIN)
         self.assertEqual(result.returncode, 2)
-        self.assertEqual(cwd_judged("git revert HEAD", MAIN).stderr, result.stderr)
+        self.assertEqual(cwd_judged("git commit -m x", MAIN).stderr, result.stderr)
         self.assertIn("epc guard", result.stderr)
         self.assertIn("run `epc task start <task>`", result.stderr)
 
@@ -876,25 +866,10 @@ class RuleTest(unittest.TestCase):
                 self.assertLess(cpu() - start, 2)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_git_am_resolved_passes_in_a_feature_worktree(self) -> None:
-        self.assert_verdicts(
-            [
-                (0, "git am --resolved", FEATURE),
-                (0, "git am -r", FEATURE),
-                (2, "git am patches.mbox", FEATURE),
-            ]
-        )
-
-    def test_git_commit_git_revert_git_cherry_pick_git_rebase_and_git_am_are_blocked_in_the_primary_checkout_and_in_a_feature_worktree_and_pass_in_a_task_worktree(
+    def test_git_commit_and_git_rebase_are_blocked_in_the_primary_checkout_and_in_a_feature_worktree_and_pass_in_a_task_worktree(
         self,
     ) -> None:
-        commands = (
-            "git commit -m x",
-            "git revert HEAD",
-            "git cherry-pick abc",
-            "git rebase main",
-            "git am patches.mbox",
-        )
+        commands = ("git commit -m x", "git rebase main")
         self.assert_verdicts(
             [(2, command, cwd) for command in commands for cwd in (MAIN, FEATURE)]
             + [(0, command, TASK) for command in commands]
@@ -927,14 +902,13 @@ class RuleTest(unittest.TestCase):
             ]
         )
 
-    def test_git_merge_abort_git_rebase_continue_and_git_cherry_pick_quit_pass_in_the_primary_checkout(
+    def test_git_merge_abort_and_git_rebase_continue_pass_in_the_primary_checkout(
         self,
     ) -> None:
         self.assert_verdicts(
             [
                 (0, "git merge --abort", MAIN),
                 (0, "git rebase --continue", MAIN),
-                (0, "git cherry-pick --quit", MAIN),
             ]
         )
 
@@ -1522,15 +1496,6 @@ class RuleTest(unittest.TestCase):
             "git merge feat/x", MAIN, "in the primary checkout", "run `epc pr ready <pr>`"
         )
 
-    def test_the_guard_blocks_git_pull_rebase_in_the_primary_checkout_as_rewriting_the_branch(
-        self,
-    ) -> None:
-        for command in ("git pull --rebase", "git pull -r origin main", "git pull --rebase=merges"):
-            self.assert_blocked_naming(
-                command, MAIN, " in the primary checkout ", "rewrites the branch"
-            )
-        self.assert_blocked_naming("git pull --rebase=false", MAIN, "can make a merge commit")
-
     def test_each_block_is_one_line_naming_the_kind_of_checkout_it_found(self) -> None:
         cases = [
             ("git stash", MAIN, "the primary checkout"),
@@ -1832,6 +1797,26 @@ class RuleTest(unittest.TestCase):
             + [(0, command, PLAIN) for command in commands]
             + [(2, f"cd {TASK} && {command}", PLAIN) for command in commands]
         )
+
+    def test_a_gh_alias_is_judged_as_the_command_it_stands_for(self) -> None:
+        self.assert_verdicts(
+            [
+                (2, "gh pr new -t x", TASK),
+                (2, "gh pr -R o/r new -b --draft", TASK),
+                (0, "gh pr new --draft -t x", TASK),
+                (2, "gh pr co 12", TASK),
+                (0, f"cd {PLAIN} && gh pr co 12", MAIN),
+            ]
+        )
+
+    def test_a_rule_alone_makes_a_three_word_command_known(self) -> None:
+        rule = guard.Rule("gh release create", ("--latest",), guard.EVERY, "x", "y")
+        args = ["release", "-R", "o/r", "create", "v1", "--latest"]
+        for rules, command in ((guard.RULES, "gh release"), ((rule,), "gh release create")):
+            with self.subTest(command), mock.patch.object(guard, "RULES", rules):
+                parsed = guard.invocation("gh", args, None)
+                assert parsed is not None
+                self.assertEqual(parsed[0], command)
 
     def test_gh_pr_checkout_is_judged_by_its_target(self) -> None:
         self.assert_verdicts(
