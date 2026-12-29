@@ -78,7 +78,7 @@ def login(cwd: Path) -> provider.Session | None:
                 raise
             session = None
     if session is None:
-        step(USER, provider.login_fix(f"in a terminal, {host.token_fix()}"))
+        step(USER, provider.login_fix(host.token_fix()))
         return None
     if problem:
         step(USER, problem)

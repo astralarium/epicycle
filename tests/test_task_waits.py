@@ -27,7 +27,7 @@ from epicycle import tasks  # noqa: E402
 
 THIRD = "## `#12.3` Third\n\nThe third.\n"
 THIRD_TASK = layout.Task("repo#12.3")
-FIX = "run `epc task edit repo#12.3 --file <section>` to re-plan the task"
+FIX = "run `epc task edit repo#12.3 --file <section>`"
 
 
 def feature_body(
@@ -500,8 +500,8 @@ class TaskAddWaitsTest(TaskWaitsCase):
             "Fix x",
             "--file",
             path,
-            said=f"--file {path} has the Waits for entry '#40', the epic of the task's feature, "
-            "which closes only after the task; drop the entry",
+            said=f"--file {path} has the Waits for entry '#40', the epic of the task's feature; "
+            "drop the entry",
         )
         self.unwritten()
 

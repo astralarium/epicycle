@@ -58,8 +58,7 @@ RUN = re.compile(r"run `([^`]+)`")
 
 def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[str]:
     return [
-        f"{rel}: git has the worktree {place} at {recorded}, outside the workspace, as happens when "
-        "the workspace moves; run `epc sync`"
+        f"{rel}: git has the worktree {place} at {recorded}, outside the workspace; run `epc sync`"
         for place, recorded in layout.moved_worktrees(workspace, repo)
     ]
 
@@ -156,10 +155,7 @@ def unread_lines(name: str, found: provider.Settings) -> list[str]:
 def apply_line(label: str, account: str | None) -> tuple[str, str]:
     """The notice that epc doctor --fix changes some settings of label."""
     option = f" --account {account}" if account else ""
-    apply = (
-        f"{label}: to apply these settings, run `epc doctor --fix{option}` in a terminal outside "
-        "an agent session"
-    )
+    apply = f"{label}: to apply these settings, ask the user to run `epc doctor --fix{option}`"
     return style.NEEDS, apply
 
 

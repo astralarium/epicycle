@@ -150,8 +150,7 @@ class SettingsTest(HostCase):
     ) -> None:
         differing(self.host)
         self.assertIn(
-            "epc doctor: needs user: main/consumer: to apply these settings, run `epc doctor --fix` in a terminal "
-            "outside an agent session\n",
+            "epc doctor: needs user: main/consumer: to apply these settings, ask the user to run `epc doctor --fix`\n",
             self.epc(self.ws, "doctor").stdout,
         )
 

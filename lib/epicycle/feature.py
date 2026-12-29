@@ -233,9 +233,7 @@ def feature_plan(
         elif base is not None:
             found, held = base_of(primary, repo, base)[0], branch_config(primary, branch, BASE_KEY)
             if held is not None and held != found:
-                raise Failure(
-                    f"{branch} of {repo} already has the base {held}; a branch keeps its base"
-                )
+                raise Failure(f"{branch} of {repo} already has the base {held}")
             plan.config[BASE_KEY] = found
         if adopted:
             held = plan.config.get(BASE_KEY) or branch_config(primary, branch, BASE_KEY)
@@ -1999,7 +1997,7 @@ def merge_base_steps(
         way_on = f"run `{shlex.join(['epc', 'feature', 'merge', feature, str(default), '--repo', repo])}`"
         _, last = listed_base(ws, repo, str(default), f"refs/remotes/origin/{default}")
         if is_ancestor(primary, last, head):
-            way_on = f"{feature} already has {default}, so it needs no merge"
+            way_on = f"{feature} already has {default}"
         refused = finished(ws, repo, feature, head) or finished(ws, repo, name, ref, way_on)
         known = grafts(ws, repo, head, ref)
     except (provider.HostError, Failure) as error:
@@ -2015,7 +2013,7 @@ def merge_base_steps(
             or not has_origin(primary)
             or not git("rev-list", "-1", head, "--not", "--remotes=origin", cwd=primary)
         ):
-            raise Failure(f"{feature} of {repo} already has {name}; nothing to merge")
+            raise Failure(f"{feature} of {repo} already has {name}")
         print(f"epc: {feature} of {repo} already has {name}; pushing {feature}")
         author.at_work = functools.partial(at_work, rerun)
         failed = push_merged(ws, repo, feature, name, author)
@@ -2088,7 +2086,7 @@ def abort_merge(ws: layout.Workspace, feature: str) -> int:
     if not repos and (layout.task_home(ws, feature) / MERGE_TASK).is_dir():
         repos = cloned[:1]
     if not repos:
-        raise Failure(f"no merge into {feature} is under way: no repo has the branch {branch}")
+        raise Failure(f"no merge into {feature} is under way")
     drop_merge(ws, repos, feature)
     print(f"epc: dropped the merge into {feature}; {feature} stays as it is")
     return 0

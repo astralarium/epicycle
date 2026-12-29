@@ -1433,7 +1433,7 @@ class BodyCheckTest(WriteCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc issue needs: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "epc issue needs: feat/x is owned by other[bot]; "
                 "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
@@ -1464,7 +1464,7 @@ class BodyCheckTest(WriteCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc issue needs: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "epc issue needs: feat/x is owned by other[bot]; "
                 "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
@@ -2490,7 +2490,7 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8", ok=False, **self.host.app_env())
         self.assertEqual(
             run.stderr,
-            "epc pr ready: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+            "epc pr ready: feat/x is owned by other[bot]; "
             "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
         )
         self.assertTrue(self.draft())

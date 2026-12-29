@@ -52,7 +52,7 @@ LEFT_OUT = 422
 JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SETUP = "ask the user to run `epc agent setup` in a terminal"
+SETUP = "ask the user to run `epc agent setup`"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
 # What reading a token and its expiry out of malformed data raises.
@@ -356,8 +356,8 @@ def switch_fix(host: provider.GitHub, user: str | None) -> str:
     if variable:
         return f"unset {variable}"
     if user is None or holds_login(host, user):
-        return f"ask the user to run `gh auth switch --user {user or '<login>'}` in a terminal"
-    return f"ask the user to run `gh auth login` as {user} in a terminal"
+        return f"ask the user to run `gh auth switch --user {user or '<login>'}`"
+    return f"ask the user to run `gh auth login` as {user}"
 
 
 def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:

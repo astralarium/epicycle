@@ -792,7 +792,7 @@ def goes_upstream(session: provider.Session, repo: str) -> bool:
 
 def owned_elsewhere(held: str, branch: str, ws: layout.Workspace, repo: str) -> str:
     return (
-        f"{branch} is owned by {held} (the Owner line of its feature issue); leave the branch, "
+        f"{branch} is owned by {held}; leave the branch, "
         f"or if the user asks, run `{add_command(ws, repo, branch, take=True)}`"
     )
 
@@ -804,7 +804,7 @@ def owned_issue(session: provider.Session, held: str, branch: str, issue: provid
     if found is not None:
         return owned_elsewhere(held, branch, *found)
     return (
-        f"{branch} is owned by {held} (the Owner line of its feature issue), and this folder is not "
+        f"{branch} is owned by {held}, and this folder is not "
         f"in a workspace that lists {issue.repo}; run the command in the workspace that owns the feature"
     )
 
@@ -1617,7 +1617,7 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
                     f"{pull.reference}: cannot read its owner: {error}; run `epc sync` again"
                 )
                 continue
-            done = f"epc: set the base of {pull.reference} to {base}, since its base {pull.base} merged"
+            done = f"epc: set the base of {pull.reference} to {base}"
             write_base(session, pull, base, done)
     return failed
 

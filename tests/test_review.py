@@ -1666,7 +1666,7 @@ class ReviewRecordTest(ReviewCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc review record: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "epc review record: feat/x is owned by other[bot]; "
                 "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
@@ -1688,7 +1688,7 @@ class ReviewRecordTest(ReviewCase):
         path, env = self.file("f", FINDINGS), self.host.app_env()
         run = self.epc("review", "record", "repo#12.2", "--md", path, ok=False, env=env)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owned by agents[bot]/22222222 ", run.stderr)
+        self.assertIn("owned by agents[bot]/22222222;", run.stderr)
         self.assertEqual(self.comments(12), [])
 
 
