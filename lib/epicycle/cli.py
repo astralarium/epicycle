@@ -417,7 +417,8 @@ def environment_table() -> str:
 
 CLOSING = "\n\n".join(
     (
-        """An <issue>, a <pr> or an <epic> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
+        """An <issue>, a <pr> or an <epic> is <n>, <owner>/<repo>#<n> or its URL, on GitHub,
+or <repo>#<n>, <repo> the repo's folder in the workspace.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
 It also reads `<owner>/<repo>#<n>.<k>`, `#<n>.<k>` and `<n>.<k>`;
 without a repo it is of the current checkout's repo, else of the workspace's only one.
@@ -585,8 +586,40 @@ def since_time(text: str) -> str:
         raise argparse.ArgumentTypeError(f"{text!r} is not an ISO 8601 time") from None
 
 
+# The forms of an issue, a PR or an epic that name its repo, as an argument's help gives them.
+ITEM_FORMS = "`<repo>#<n>` or `<owner>/<repo>#<n>`"
+FOLDER_ITEM = re.compile(r"([^/#\s]+)(#[0-9]+)")
+
+
+def full_repo(name: str, tail: str = "") -> str:
+    from epicycle import worktree
+    from epicycle.git import Failure
+
+    try:
+        return worktree.folder_origin(name, Path.cwd(), tail)
+    except Failure as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def item_name(text: str) -> str:
+    """The type of an argument for an issue, a PR or an epic."""
+    match = FOLDER_ITEM.fullmatch(text)
+    return full_repo(match[1], match[2]) + match[2] if match else text
+
+
+def repo_name(text: str) -> str:
+    """The type of -R."""
+    return text if "/" in text else full_repo(text)
+
+
 def repo_option(command: Command, help: str) -> None:
-    command.argument("-R", "--repo", metavar="<owner>/<repo>", help=help)
+    command.argument(
+        "-R",
+        "--repo",
+        type=repo_name,
+        metavar="<repo>|<owner>/<repo>",
+        help=f"{help}: its folder in the workspace, or `<owner>/<repo>`",
+    )
 
 
 def account_login(text: str) -> str:
@@ -748,7 +781,9 @@ def parser() -> Root:
         command.argument(
             "branch",
             metavar="<issue>|<branch>",
-            help="an open feature issue, its title naming the branch in its repo, or a branch",
+            type=item_name,
+            help="an open feature issue, its title naming the branch in its repo, or a branch; "
+            f"an issue reads {ITEM_FORMS} too",
         )
         command.argument(
             "--base",
@@ -774,7 +809,8 @@ def parser() -> Root:
         command.argument(
             "--epic",
             metavar="<epic>",
-            help="with --title: the epic the issue joins last; default: the backlog",
+            type=item_name,
+            help=f"with --title: the epic the issue joins last, {ITEM_FORMS}; default: the backlog",
         )
         command.file(
             "--file", metavar="<section>", help="with --title: a file with the task's section"
@@ -894,7 +930,12 @@ def parser() -> Root:
         TASK_ADD,
         run=lambda a: epicycle.tasks.add(a.feature, a.title, a.file, a.after),
     )
-    command.argument("feature", metavar="<issue>|<branch>", help="the feature issue, or its branch")
+    command.argument(
+        "feature",
+        metavar="<issue>|<branch>",
+        type=item_name,
+        help=f"the feature issue, {ITEM_FORMS}, or its branch",
+    )
     command.argument("--after", metavar="<task>", help="the task the new one follows")
     command.text("--title", required=True, metavar="<title>", help="the task's title")
     command.file("--file", metavar="<section>", help="a file with the task's section")
@@ -916,7 +957,12 @@ def parser() -> Root:
         run=lambda a: epicycle.tasks.block(a.task, a.item),
     )
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("item", metavar="<issue>|<pr>", help="the issue or PR the task waits on")
+    command.argument(
+        "item",
+        metavar="<issue>|<pr>",
+        type=item_name,
+        help=f"the issue or PR the task waits on, {ITEM_FORMS}",
+    )
     add_command(
         actions,
         "unblock",
@@ -1034,7 +1080,12 @@ def parser() -> Root:
             run=lambda a: epicycle.items.view(a.command, a.item, a.repo),
             writes=False,
         )
-        command.argument("item", metavar=f"<{kind.lower()}>", help=f"the {kind}")
+        command.argument(
+            "item",
+            metavar=f"<{kind.lower()}>",
+            type=item_name,
+            help=f"the {kind}, {ITEM_FORMS}",
+        )
         repo_option(command, f"the {kind}'s repo")
     command = add_command(
         issue,
@@ -1043,7 +1094,7 @@ def parser() -> Root:
         NEEDS,
         run=lambda a: epicycle.items.needs(a.item, a.ask, a.done, a.text, a.repo),
     )
-    command.argument("item", metavar="<issue>", help="the issue")
+    command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
     command.text(
         "text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done"
     )
@@ -1057,7 +1108,7 @@ def parser() -> Root:
         DECIDE,
         run=lambda a: epicycle.items.decide(a.item, a.name, a.file, a.repo),
     )
-    command.argument("item", metavar="<issue>", help="the issue")
+    command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
     command.text("name", metavar="<name>", help="the Decision's name")
     command.file("--file", required=True, metavar="<file>", help="a file with the Decision's text")
     repo_option(command, "the issue's repo")
@@ -1068,7 +1119,7 @@ def parser() -> Root:
         EDIT.format(text="an issue's body", read="gh issue view <issue> --json body --jq .body"),
         run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
     )
-    command.argument("item", metavar="<issue>", help="the issue")
+    command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
     passage_options(command, required=True)
     repo_option(command, "the issue's repo")
     command = add_command(
@@ -1078,7 +1129,7 @@ def parser() -> Root:
         EDIT.format(text="a PR's description", read="epc pr view <pr>") + EDIT_PULL,
         run=lambda a: epicycle.items.edit("pr", a.item, a.old, a.new, a.title, a.repo),
     )
-    command.argument("item", metavar="<pr>", help="the PR")
+    command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
     passage_options(command, required=False)
     command.argument(
         "--title",
@@ -1095,7 +1146,7 @@ def parser() -> Root:
         READY,
         run=lambda a: epicycle.items.ready(a.item, a.repo),
     )
-    command.argument("item", metavar="<pr>", help="the PR")
+    command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
     repo_option(command, "the PR's repo")
     command = add_command(
         pr,
@@ -1104,7 +1155,7 @@ def parser() -> Root:
         REPLY,
         run=lambda a: epicycle.items.reply(a.item, a.comment, a.text, a.file, a.repo),
     )
-    command.argument("item", metavar="<pr>", help="the PR")
+    command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
     command.argument("comment", type=int, metavar="<comment-id>", help="the review comment's id")
     command.text("text", nargs="?", metavar="<text>", help="the reply's text")
     command.file("--file", metavar="<file>", help="a file with the reply's text")
@@ -1116,7 +1167,7 @@ def parser() -> Root:
         DRAFT,
         run=lambda a: epicycle.items.draft(a.item, a.repo),
     )
-    command.argument("item", metavar="<pr>", help="the PR")
+    command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
     repo_option(command, "the PR's repo")
     actions = add_group(top, "review", "Review rounds")
     command = add_command(
@@ -1129,7 +1180,10 @@ def parser() -> Root:
         ),
     )
     command.argument(
-        "item", metavar="<issue>|<epic>|<task>", help="the feature issue, the epic, or a task"
+        "item",
+        metavar="<issue>|<epic>|<task>",
+        type=item_name,
+        help=f"the feature issue or the epic, {ITEM_FORMS}, or a task",
     )
     for size in ("xl", "lg", "md"):
         command.file(
@@ -1170,7 +1224,8 @@ def parser() -> Root:
         "items",
         nargs="*",
         metavar="<task>|<issue>|<epic>",
-        help="a task, a feature issue or an epic; with --plan, one or more issues",
+        type=item_name,
+        help=f"a task, a feature issue or an epic, {ITEM_FORMS}; with --plan, one or more issues",
     )
     command.argument("--plan", action="store_true", help="review the issues as a plan")
     command.argument("--code", action="store_true", help="print the rules of a code review alone")
@@ -1182,9 +1237,20 @@ def parser() -> Root:
         PLAN_ADD,
         run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
-    command.file("epic", nargs="?", metavar="<epic>", help="the epic the features join")
+    command.file(
+        "epic",
+        nargs="?",
+        metavar="<epic>",
+        type=item_name,
+        help=f"the epic the features join, {ITEM_FORMS}",
+    )
     command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
-    command.argument("--before", metavar="<issue>", help="the feature the new ones precede")
+    command.argument(
+        "--before",
+        metavar="<issue>",
+        type=item_name,
+        help=f"the feature the new ones precede, {ITEM_FORMS}",
+    )
     command.argument("--backlog", action="store_true", help="post to the backlog")
     command = add_command(
         actions,
@@ -1193,11 +1259,23 @@ def parser() -> Root:
         PLAN_MOVE,
         run=lambda a: epicycle.plan.move(a.item, a.epic, a.before, a.backlog, out=sys.stdout),
     )
-    command.argument("item", metavar="<issue>", help="the feature issue")
+    command.argument(
+        "item", metavar="<issue>", type=item_name, help=f"the feature issue, {ITEM_FORMS}"
+    )
     mode = command.exclusive(required=True)
-    mode.argument("--epic", metavar="<epic>", help="the epic to move the feature to")
+    mode.argument(
+        "--epic",
+        metavar="<epic>",
+        type=item_name,
+        help=f"the epic to move the feature to, {ITEM_FORMS}",
+    )
     mode.argument("--backlog", action="store_true", help="move the feature to the backlog")
-    command.argument("--before", metavar="<issue>", help="the feature the moved one precedes")
+    command.argument(
+        "--before",
+        metavar="<issue>",
+        type=item_name,
+        help=f"the feature the moved one precedes, {ITEM_FORMS}",
+    )
     command = add_command(
         actions,
         "cancel",
@@ -1205,7 +1283,9 @@ def parser() -> Root:
         PLAN_CANCEL,
         run=lambda a: epicycle.plan.cancel(a.item, a.reason, out=sys.stdout),
     )
-    command.argument("item", metavar="<issue>", help="the feature issue")
+    command.argument(
+        "item", metavar="<issue>", type=item_name, help=f"the feature issue, {ITEM_FORMS}"
+    )
     command.text("--reason", required=True, metavar="<text>", help="why the feature is cancelled")
     actions = add_group(top, "agent", "The agents' app")
     add_command(

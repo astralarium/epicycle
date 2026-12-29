@@ -20,6 +20,7 @@ import test_worktree
 from test_epicycle import ROOT
 from test_epicycle import git
 from test_epicycle import run
+from test_tracking import HostCase
 from test_worktree import WorktreeTestCase
 from test_worktree import unannounced
 
@@ -3422,6 +3423,35 @@ class FeatureCheckTest(WorktreeTestCase):
                 refused(),
             )
             kept()
+
+
+class RepoFolderItemTest(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("app", "web")
+        self.host.repo("owner/app")
+        self.host.permission("owner/app", "alice", "write")
+        self.host.issue("owner/app", 3, "alice", title="The epic", body="## Aim\n\nOne.")
+        body = "- Base: `main`\n\n## Tasks\n\n- [ ] `#7.1` First: Planned\n"
+        self.host.issue("owner/app", 7, "alice", title="`feat/x`: a feature", body=body)
+        self.host.set_status("owner/app", 7, "Backlog")
+        self.host.sub_issues("owner/app", 3)
+
+    def test_epc_issue_view_and_pr_view_read_the_item_of_the_repo_folder(self) -> None:
+        self.host.pull("owner/app", 9, "alice", head="feat/x", title="The change")
+        self.assertIn("owner/app#7", self.epc("issue", "view", "app#7").stdout)
+        self.assertIn("owner/app#9", self.epc("pr", "view", "9", "-R", "app").stdout)
+
+    def test_epc_plan_move_of_folder_items_puts_the_feature_under_the_epic(self) -> None:
+        self.epc("plan", "move", "app#7", "--epic", "app#3")
+        self.assertEqual(self.host.subs[("owner/app", 3)], [("owner/app", 7)])
+
+    def test_epc_feature_start_of_an_item_with_repo_naming_another_starts_nothing(self) -> None:
+        refused = self.epc("feature", "start", "app#7", "--repo", "web", ok=False)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("owner/app#7 names an issue of app", refused.stderr)
+        self.assertIn("leave `--repo` out, or name an issue of web", refused.stderr)
+        self.assertFalse((self.ws / "feat/x").exists())
 
 
 if __name__ == "__main__":
