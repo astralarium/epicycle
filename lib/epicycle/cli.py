@@ -255,9 +255,8 @@ READY = """Mark the PR ready to merge and, unless the user opened it, ask for th
 Its issue turns In review. The PR's checks may still be running.
 A draft that builds on another open PR stays a draft:
 its issue gets `Ready once #<n> merges`, and `epc autopilot` marks the PR ready after that merge.
-The full check is check.feature. Where the repo names none, it is GitHub's checks,
-or check.task in a repo that has no workflow file or has an upstream.
-Where it is GitHub's checks and `epc feature check` has not passed,
+Where GitHub's checks are the full check (`epc -h` says when)
+and `epc feature check` has not passed,
 a draft whose checks run gets `Ready once the checks pass`,
 and `epc autopilot` marks it ready once they pass.
 If something is missing, such as a review, a finished task or a passing check,
@@ -338,9 +337,9 @@ AGENT_ENV = """Print the shell exports of an agent session: EPICYCLE_AGENT and, 
 PATH with the folder of the gh shim first.
 The shim runs gh with the token of the agents' login for the command's repo.
 A Claude Code session also gets EPICYCLE_MODELS='<size>=<model> …', smallest size first:
-the built-in table, with the workspace's `models` entries in place of its own.
+the built-in table, with the workspace's `harness.claude.models` entries in place of its own.
 Each model is a name or alias that Claude Code takes at launch.
-If the `models` field is wrong, epc warns on stderr and uses the built-in table."""
+If the models there are wrong, epc warns on stderr and uses the built-in table."""
 AGENT_COMPACTED = """Print the reminder for a session whose context was compacted."""
 AGENT_COMPACTING = """Print what the summary of a compaction is to leave out and to keep."""
 AGENT_SETTINGS = """Print the Claude Code settings that a cloud session needs:

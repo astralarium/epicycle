@@ -48,16 +48,12 @@ for folder in ("config", "cache", "claude"):
     (XDG / folder).mkdir()
 
 
-# What an agent's harness sets, by which a command the user alone runs refuses.
-AGENT_SESSION = ("CLAUDECODE",)
-
-
 def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         k: v
         for k, v in environ.items()
         if not k.startswith(("GIT_", "EPICYCLE_"))
-        and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR", *AGENT_SESSION)
+        and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR", "CLAUDECODE")
     }
     env.update(
         GIT_CONFIG_GLOBAL=str(GITCONFIG),

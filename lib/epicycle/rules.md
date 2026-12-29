@@ -11,7 +11,7 @@ Run git and the project's commands inside a checkout (`cd <folder> && …` or `g
 | task worktree | `.tasks/<branch>/<repo>-<n>.<k>/<repo>` |
 
 - The primary checkout stays on its default branch and only fast-forwards.
-- `.epicycle/` holds the kit's skills and `private-terms`;
+- `.epicycle/` is `epc`'s own: put nothing there but `private-terms`.
   `.notes/` holds local notes, untracked.
 - `epc` works the same from anywhere here.
 - `epc sync` rewrites the text between the two `epicycle:workspace` lines;
@@ -87,9 +87,6 @@ Never force-push, rewrite pushed history or skip hooks.
 ### Checks
 
 A commit, `epc task finish` and `epc feature merge --continue` run the repo's checks.
-A feature's full check is `check.feature`, run on this machine;
-where a repo names none, it is GitHub's checks,
-or `check.task` in a repo that has no workflow file or has an upstream.
 Run one of these checks yourself only to find out why it failed.
 Run directly only the tests of what you changed or doubt, by name:
 `epc task finish` runs the task's check again.
@@ -124,7 +121,7 @@ List commands with `epc`; print usage with `epc <command> -h`.
 
 To plan or deliver work, use the plan and deliver skills.
 Agents come in four sizes, from the fastest to the most capable: `sm`, `md`, `lg`, `xl`.
-Launch each on the model `EPICYCLE_MODELS` gives its size; for a size it leaves out, name no model.
+Launch each on the model `EPICYCLE_MODELS` gives its size; where that is unset, name no model.
 If the harness refuses an `xl` model or replaces it, launch the agent at `lg`.
 An orchestrator is the sessions of one workspace.
 A feature issue's Owner line names the orchestrator that owns the feature.
