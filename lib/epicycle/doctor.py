@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -32,6 +33,11 @@ if TYPE_CHECKING:
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
+
+# What unread_line names.
+LAST_MERGED, REQUIRED = "the last merged PR", "the required checks"
+# What follows where no check is required.
+UNHELD = "so GitHub lets a PR merge while its checks run or after they fail"
 
 # Each recommended setting of a repo: its field in GitHub's answer,
 # the flag of `gh repo edit` that sets it, and what it gives.
@@ -122,6 +128,21 @@ def unchecked_line(
     )
 
 
+def unrequired_line(
+    workspace: layout.Workspace, repo: str, branch: str, page: str, requires: Callable[[], bool]
+) -> str | None:
+    """The warning for a repo whose full check is GitHub's and whose default branch requires none.
+    page: where to require them;
+    requires gives Session.requires_check of branch, and is called only for such a full check."""
+    from epicycle.feature import takes_host_checks
+
+    primary = layout.path(workspace, repo)
+    commands = kit_config.checkout_commands(workspace, repo, primary)
+    if not takes_host_checks(workspace, repo, commands, "HEAD") or requires():
+        return None
+    return f"{branch} requires no check, {UNHELD}; require them at {page}"
+
+
 def repeated_line(
     workspace: layout.Workspace, repo: str, last: Callable[[], tuple[int, bool] | None]
 ) -> str | None:
@@ -142,8 +163,8 @@ def repeated_line(
     )
 
 
-def unread_merge(host: provider.GitHub, name: str, error: Exception) -> str:
-    return style.escaped(f"cannot read the last merged PR of {name}: {host.why(error)}")
+def unread_line(host: provider.GitHub, what: str, name: str, error: Exception) -> str:
+    return style.escaped(f"cannot read {what} of {name}: {host.why(error)}")
 
 
 def remarks(
@@ -179,14 +200,29 @@ def remarks(
             line = style.escaped(host.secrets_note(name, branch, count))
             findings.append(style.Finding(style.NOTE, line, repo))
     if not fork:
+        merged = partial(session.last_merged, name, branch)
+        requires = partial(session.requires_check, name, branch)
+        page = host.rulesets_page(name)
         # An epicycle.json that fails to load is checkout_problems' to name.
         with contextlib.suppress(Failure):
-            try:
-                line = unchecked_line(workspace, repo, lambda: session.last_merged(name, branch))
+            for what, find in (
+                (LAST_MERGED, partial(unchecked_line, workspace, repo, merged)),
+                (REQUIRED, partial(unrequired_line, workspace, repo, branch, page, requires)),
+            ):
+                try:
+                    line = find()
+                except provider.UNREADABLE as error:
+                    lacks = isinstance(error, provider.HostError) and host.plan_lacks(error)
+                    note = (
+                        f"the repo's plan cannot require checks, {UNHELD}"
+                        if lacks
+                        else unread_line(host, what, name, error)
+                    )
+                    findings.append(style.Finding(style.NOTE, note, repo))
+                    continue
                 if line:
                     findings.append(style.Finding(style.NEEDS, style.escaped(line), repo))
-            except provider.UNREADABLE as error:
-                findings.append(style.Finding(style.NOTE, unread_merge(host, name, error), repo))
+                    break
     return findings
 
 
@@ -319,7 +355,7 @@ def tips(directory: Path) -> int:
                 if line:
                     lines.append(style.escaped(f"{full}: {line}"))
             except provider.UNREADABLE as error:
-                style.error("epc doctor", unread_merge(host, full, error))
+                style.error("epc doctor", unread_line(host, LAST_MERGED, full, error))
                 status = 1
     for line in lines:
         style.say(line)

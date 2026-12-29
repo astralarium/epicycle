@@ -850,7 +850,9 @@ class TipsTest(DoctorCase):
 
 
 class CheckLinesTest(KitTest):
-    def test_a_line_names_a_full_check_that_is_missing_or_probably_repeated(self) -> None:
+    def test_a_line_names_a_full_check_that_is_missing_unrequired_or_probably_repeated(
+        self,
+    ) -> None:
         primary = self.consumer()
         ws = primary.parent.parent
         entry: dict[str, dict[str, str]] = {"remotes": {"origin": f"https://github.com/{REPO}.git"}}
@@ -877,10 +879,16 @@ class CheckLinesTest(KitTest):
             ):
                 with self.subTest(workflow=workflow, check=check, last=last, ws=place.repos):
                     self.edit_config(primary, check=check)
+                    requires = mock.Mock(return_value=False)
                     with mock.patch.dict(os.environ, test_epicycle.ENV):
+                        unrequired = doctor.unrequired_line(
+                            place, "consumer", "main", "https://page", requires
+                        )
                         warning = doctor.unchecked_line(place, "consumer", lambda: last)
                         tip = doctor.repeated_line(place, "consumer", lambda: last)
                     self.assertEqual((bool(warning), bool(tip)), (warns, tips))
+                    hosted = workflow and place is listed and check is task
+                    self.assertEqual((bool(unrequired), requires.called), (hosted, hosted))
                     for line in filter(None, (warning, tip)):
                         self.assertIn("#7", line)
                         self.assertIn("check.feature", line)
@@ -904,6 +912,28 @@ class MergedChecksTest(DoctorCase):
 
         self.host.deny(f"/repos/{REPO}/pulls", 404)
         holds([line for line in self.doctor_lines() if "last merged PR" in line], REPO, "404")
+
+    def test_epc_doctor_warns_where_the_default_branch_requires_no_check(self) -> None:
+        self.merge()
+        self.host.status(REPO, f"{7:040x}", "ci", "success")
+        rules, branch = f"/repos/{REPO}/rules/branches/main", f"/repos/{REPO}/branches/main"
+        protection = {"required_status_checks": {"contexts": []}}
+        self.host.answers.update({rules: [], branch: {"protection": protection}})
+        warning = "epc doctor: needs user: main/consumer: main requires no check"
+        (line,) = [line for line in self.doctor_lines() if warning in line]
+        self.assertIn(f"https://github.com/{REPO}/settings/rules", line)
+
+        protection["required_status_checks"]["contexts"] = ["ci"]
+        self.assertNotIn("requires no check", "\n".join(self.doctor_lines()))
+
+        self.host.deny(branch, 403)
+        self.host.answers[rules] = []
+        holds([line for line in self.doctor_lines() if "required checks" in line], REPO, "403")
+
+        self.host.deny(rules, 403, "Upgrade to GitHub Pro or make this repository public")
+        (line,) = [line for line in self.doctor_lines() if "checks run or after they fail" in line]
+        self.assertIn("note: main/consumer: ", line)
+        self.assertNotIn("403", line)
 
     def doctor_lines(self) -> list[str]:
         """The lines of a doctor that finds no failure."""

@@ -158,8 +158,6 @@ class Check:
     result: str  # one of PENDING while it runs, then its conclusion
     time: str  # when it finished; empty while pending
     suite: int = 0  # the check suite of a check run; 0 for a commit status
-    # When it, or else its workflow run, started, while pending; empty where the host gives no time.
-    began: str = ""
 
 
 @dataclass(frozen=True)
@@ -205,10 +203,10 @@ def listed(runs: Iterable[Check]) -> str:
     return style.escaped(", ".join(f"{run.name} {run.result}" for run in runs))
 
 
-# {check suite: (series, run number)} of a head's workflow runs, a series being the
+# {check suite: (series, run number, result)} of a head's workflow runs, a series being the
 # (workflow, event, head branch, head repository) within which a later run replaces an earlier one.
 # Two PRs of one branch share a series: a run does not always name its PR.
-Placed = dict[int, tuple[tuple[int, str, str, int], int]]
+Placed = dict[int, tuple[tuple[int, str, str, int], int, str]]
 
 
 def standing_runs(
@@ -216,26 +214,41 @@ def standing_runs(
 ) -> tuple[Check, ...]:
     """runs less each one that a run of its name in a later run of its series replaces;
     a skipped run replaces none.
-    workflow_runs is read only where a failed run shares its name with a run of another suite."""
+    A cancelled run counts as pending while a later run of its series is pending
+    and has no run of its name so far, as where a workflow cancels its run in progress.
+    workflow_runs is read only where a run was cancelled
+    or a failed run shares its name with a run of another suite."""
     suites: dict[str, set[int]] = {}
     for run in runs:
         suites.setdefault(run.name, set()).add(run.suite)
-    if not any(run.result in FAILED and len(suites[run.name]) > 1 for run in runs):
+    if not any(
+        run.result == "cancelled" or run.result in FAILED and len(suites[run.name]) > 1
+        for run in runs
+    ):
         return runs
     placed = workflow_runs()
     newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
     for run in runs:
         if run.suite in placed and run.result != "skipped":
-            series, number = placed[run.suite]
+            series, number, _ = placed[run.suite]
             newest[run.name, series] = max(number, newest.get((run.name, series), 0))
 
     def stands(run: Check) -> bool:
         if run.suite not in placed:
             return True
-        series, number = placed[run.suite]
+        series, number, _ = placed[run.suite]
         return number >= newest.get((run.name, series), 0)
 
-    return tuple(filter(stands, runs))
+    def awaited(run: Check) -> Check:
+        if run.result != "cancelled" or run.suite not in placed:
+            return run
+        (series, number, _), held = placed[run.suite], suites[run.name]
+        for suite, (other, later, result) in placed.items():
+            if other == series and later > number and result in PENDING and suite not in held:
+                return Check(run.name, result, "", suite)
+        return run
+
+    return tuple(awaited(run) for run in runs if stands(run))
 
 
 def unreported(
@@ -1400,8 +1413,7 @@ class GitHub:
     def check_run(self, data: dict[str, Any]) -> Check:
         name, suite = data.get("name", ""), (data.get("check_suite") or {}).get("id", 0)
         if data.get("status") != "completed":
-            began = data.get("started_at") or ""
-            return Check(name, data.get("status") or "queued", "", suite, began)
+            return Check(name, data.get("status") or "queued", "", suite)
         return Check(
             name, data.get("conclusion") or "neutral", data.get("completed_at") or "", suite
         )
@@ -1412,7 +1424,6 @@ class GitHub:
             dict(
                 data,
                 check_suite={"id": data["check_suite_id"]},
-                started_at=data.get("run_started_at"),
                 completed_at=data.get("updated_at"),
             )
         )
@@ -1427,15 +1438,14 @@ class GitHub:
                     (run.get("head_repository") or {}).get("id", 0),
                 ),
                 run["run_number"],
+                self.workflow_check(run).result,
             )
             for run in data
         }
 
     def status(self, data: dict[str, Any]) -> Check:
         name, state = data.get("context", ""), data.get("state", "pending")
-        if state == "pending":
-            return Check(name, state, "", began=data.get("created_at") or "")
-        return Check(name, state, data.get("updated_at", ""))
+        return Check(name, state, "" if state == "pending" else data.get("updated_at", ""))
 
     def commit_time(self, data: dict[str, Any]) -> str:
         return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
@@ -1849,12 +1859,6 @@ class Session:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
 
-    def pushed(self, pull: Details) -> str:
-        """When the PR's head came to the host, as near as it says:
-        the commit's time, or the PR's opening if that is later."""
-        commit = self.get(self.host.commit_url(pull.repo, pull.sha))[0]
-        return max(self.host.commit_time(commit), pull.created)
-
     def branch_head(self, repo: str, branch: str) -> str | None:
         """The commit the host holds for branch; None where it holds no branch of that name."""
         try:
@@ -1945,17 +1949,10 @@ class Session:
             self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else []
         )
         reported = tuple(self.host.workflow_check(data) for data in listed)
-        starts = {run.suite: run.began for run in reported}
-        found = [
-            self.host.check_run(data)
-            for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
-        ]
         runs = standing_runs(
             tuple(
-                replace(run, began=run.began or starts.get(run.suite, ""))
-                if run.result in PENDING
-                else run
-                for run in found
+                self.host.check_run(data)
+                for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
             ),
             lambda: self.host.workflow_runs(listed) if whole else self.workflow_runs(repo, sha),
         )
@@ -1979,6 +1976,17 @@ class Session:
             return None
         last = max(merged, key=lambda entry: entry["merged_at"])
         return last["number"], bool(self.commit_checks(repo, last["head"]["sha"]))
+
+    def requires_check(self, repo: str, branch: str) -> bool:
+        """Whether a ruleset or the classic protection of branch requires a check or a workflow."""
+        for rule in self.pages(self.host.rules_url(repo, branch)):
+            if rule["type"] == "workflows" or (
+                rule["type"] == "required_status_checks"
+                and rule["parameters"]["required_status_checks"]
+            ):
+                return True
+        protection = self.get(self.host.branch_url(repo, branch))[0]["protection"]
+        return bool(protection["required_status_checks"]["contexts"])
 
     def workflow_runs(self, repo: str, sha: str) -> Placed:
         """GitHub.workflow_runs of sha; none where the host refuses the list."""

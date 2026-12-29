@@ -2257,6 +2257,7 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn(moved[:12], run.stderr)
         self.assertTrue(self.draft())
+        self.assertIn("- Ready once #40 merges", self.body(FEATURE))
 
     def test_epc_pr_ready_refuses_where_an_item_lands_after_its_gates(self) -> None:
         self.pull(8, draft=True, issue={"body": f"{NEEDS}- Ready once #40 merges"})
@@ -4002,14 +4003,14 @@ class StandingRunsTest(unittest.TestCase):
             return provider.Check(name, result, "", suite)
 
         pulls = (7, "pull_request", "feat/x", 1)
-        # check suite: (series, run number)
+        # check suite: (series, run number, result)
         placed = {
-            1: (pulls, 1),
-            2: (pulls, 2),
-            3: ((8, "pull_request", "feat/x", 1), 1),
-            4: ((7, "push", "feat/x", 1), 3),
-            5: ((7, "pull_request", "release/2.x", 1), 4),
-            6: ((7, "pull_request", "feat/x", 2), 5),
+            1: (pulls, 1, "failure"),
+            2: (pulls, 2, "success"),
+            3: ((8, "pull_request", "feat/x", 1), 1, "success"),
+            4: ((7, "push", "feat/x", 1), 3, "in_progress"),
+            5: ((7, "pull_request", "release/2.x", 1), 4, "in_progress"),
+            6: ((7, "pull_request", "feat/x", 2), 5, "in_progress"),
         }
         failed, passed = run(1, "failure"), run(2, "success")
         # (the runs, those kept by index, whether the workflow runs are read)
@@ -4038,6 +4039,35 @@ class StandingRunsTest(unittest.TestCase):
                 found = provider.standing_runs(tuple(runs), reads)
                 self.assertEqual(found, tuple(runs[at] for at in kept))
                 self.assertEqual(reads.called, read)
+        cancelled, lint = run(1, "cancelled"), run(2, "success", "lint")
+        # (the runs, the result of the later run of their series, what stands)
+        for case, (runs, result, stand) in {
+            "cancelled, the later run without checks": (
+                [cancelled],
+                "pending",
+                [run(2, "pending")],
+            ),
+            "cancelled, the later run with another check": (
+                [cancelled, lint],
+                "in_progress",
+                [run(2, "in_progress"), lint],
+            ),
+            "cancelled, the check skipped in the later run": (
+                [cancelled, run(2, "skipped")],
+                "in_progress",
+                [cancelled, run(2, "skipped")],
+            ),
+            "cancelled, the later run over": ([cancelled], "cancelled", [cancelled]),
+            "failed beside a cancelled one": (
+                [failed, run(1, "cancelled", "lint")],
+                "pending",
+                [failed, run(2, "pending", "lint")],
+            ),
+        }.items():
+            with self.subTest(case):
+                later = {**placed, 2: (pulls, 2, result)}
+                found = provider.standing_runs(tuple(runs), lambda: later)
+                self.assertEqual(found, tuple(stand))
 
 
 class PutWaitingTest(unittest.TestCase):
@@ -4050,13 +4080,12 @@ class PutWaitingTest(unittest.TestCase):
             f"{NEEDS}{fenced}\n\n{rest}",
         )
 
-    def test_put_waiting_replaces_the_lines_for_prs_and_for_the_checks(self) -> None:
-        text = items.put_waiting("## Tasks\n", [13], True)
-        self.assertEqual((items.awaited(text), items.awaits_checks(text)), ([13], True))
-        text = items.put_waiting(text, [], True)
-        self.assertEqual((items.awaited(text), items.awaits_checks(text)), ([], True))
-        text = items.put_waiting(text, [])
-        self.assertEqual((items.waits(text), items.awaits_checks(text)), (False, False))
+    def test_put_waiting_replaces_the_lines_it_held(self) -> None:
+        text = items.put_waiting("## Tasks\n", [13, 14])
+        self.assertEqual(items.awaited(text), [13, 14])
+        text = items.put_waiting(text, [15])
+        self.assertEqual(items.awaited(text), [15])
+        self.assertFalse(items.waits(items.put_waiting(text, [])))
 
 
 class GateTest(unittest.TestCase):
