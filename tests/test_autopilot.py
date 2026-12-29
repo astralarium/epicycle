@@ -329,6 +329,25 @@ class StartableTaskTest(PilotCase):
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
         self.assertIn("repo#12.1: can start", run.lines)
 
+    def test_epc_autopilot_ends_once_for_a_wait_that_never_ends_and_not_at_its_next_run(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        self.epic(("repo", 12))
+        self.lines("Blocked by #9")()
+        section = "\n\n## `#12.1` T\n\n- **Waits for**: #33"
+
+        def stuck() -> None:
+            self.lines("Planned")()
+            body = self.host.issues[REPO][12]["body"]
+            self.host.edit(REPO, 12, body=body + section, editor=BOT)
+
+        for change, status in ((stuck, 0), (lambda: None, None)):
+            run = self.pilot(change)
+            self.assertEqual(run.status, status, run.lines)
+            (line,) = run.lines
+            self.assertTrue(line.startswith("repo#12.1: waits for repo#33 "), line)
+
     def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_an_epic_that_is_over(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.host.feature(REPO, 14, "feat/y", owner=NAME)

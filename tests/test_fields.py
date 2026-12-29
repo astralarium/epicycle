@@ -110,6 +110,20 @@ class CollapsedTest(unittest.TestCase):
 
 
 class WaitsForTest(unittest.TestCase):
+    def test_an_entry_names_a_task_or_a_whole_issue(self) -> None:
+        for entry, read in (
+            ("#12.1", (None, "12", ".1")),
+            ("#12", (None, "12", None)),
+            ("owner/lib#14", ("owner/lib", "14", None)),
+            ("repo#12", None),
+            ("#12.", None),
+            ("#0", None),
+            ("12", None),
+        ):
+            with self.subTest(entry=entry):
+                found = fields.WAIT.fullmatch(entry)
+                self.assertEqual(found and found.group("own", "number", "k"), read)
+
     def test_a_waits_for_reads_the_same_in_each_form_a_person_writes(self) -> None:
         for line in (
             "- **Waits for**: #12.1, owner/lib#14.1",

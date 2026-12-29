@@ -1849,6 +1849,53 @@ class StartableTaskTest(StepsCase):
             self.plan(14, "In progress", "Planned")
             self.assertEqual(self.startable(), ["repo#14.2"])
 
+    def test_epc_next_names_a_task_waiting_for_an_epic_only_once_the_epic_is_closed(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        self.host.feature("owner/repo", 41, "feat/e")
+        self.plan(41, "Blocked by #9")
+        self.plan(12, "Planned", waits="#40")
+        self.epic(("repo", 12))
+        self.host.epic("owner/repo", 40, ("owner/repo", 41))
+        self.assertEqual(self.startable(), [])
+        self.host.feature("owner/repo", 42, "feat/f")
+        self.plan(42, "Blocked by #9")
+        self.host.sub_issues("owner/repo", 40, ("owner/repo", 41), ("owner/repo", 42))
+        for number in (41, 42):
+            self.host.edit("owner/repo", number, state="closed", state_reason="completed")
+        with self.subTest("open, its features closed"):
+            self.host.requests.clear()
+            self.assertEqual(self.startable(), [])
+            self.assertNotIn("/repos/owner/repo/issues/40", self.host.requests)
+        self.host.edit("owner/repo", 40, state="closed", state_reason="completed")
+        self.assertEqual(self.startable(), ["repo#12.1"])
+
+    def test_epc_next_names_each_task_whose_wait_never_ends_beside_one_that_can_start(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        for number in (14, 16, 18, 20):
+            self.host.feature("owner/repo", number, f"feat/n{number}")
+        self.plan(12, "Planned", waits="#60")
+        self.plan(14, "Planned", waits="#50.1")
+        self.plan(16, "Planned", waits="#61.1")
+        self.plan(18, "Planned")
+        self.plan(20, "Planned", waits="#33")
+        self.host.pull("owner/repo", 60, "alice", head="feat/p")
+        self.host.feature("owner/repo", 50, "feat/e", author="eve")
+        self.plan(50, "a1b2c3d4e5f6")
+        self.host.feature("owner/repo", 61, "feat/f")
+        self.host.edit("owner/repo", 61, state="closed", state_reason="duplicate")
+        self.epic(*(("repo", number) for number in (12, 14, 16, 18, 20)))
+        *stuck, start = self.next()
+        self.assertEqual(start, "repo#18.1: can start")
+        named = {12: "repo#60", 14: "repo#50.1", 16: "repo#61.1", 20: "repo#33"}
+        self.assertEqual(len(stuck), len(named), stuck)
+        for line, (number, waited) in zip(stuck, named.items()):
+            self.assertTrue(line.startswith(f"repo#{number}.1: waits for {waited} ("), line)
+            self.assertIn(f"run `epc task edit repo#{number}.1 --file <section>`", line)
+
     def test_epc_next_passes_over_a_task_that_cannot_start(self) -> None:
         for number in (12, 14, 16, 18, 20):
             self.host.feature("owner/repo", number, f"feat/n{number}")

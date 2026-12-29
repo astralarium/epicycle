@@ -19,8 +19,9 @@ OPENINGS = f"{STARTED_STATUS}|Review [0-9]+|{BLOCKED}"
 
 NAME_FORM = "#<n>.<k>"
 OWNED_FORM = f"<owner>/<repo>{NAME_FORM}"
-# A Waits for entry: own is None for a task of the entry's repo.
-WAIT = re.compile(rf"(?P<own>{OWNER_REPO})?(?P<name>{NAME})")
+# A Waits for entry: a task, or with k None the whole issue <n>, a feature or an epic.
+# own is None for the entry's repo.
+WAIT = re.compile(rf"(?P<own>{OWNER_REPO})?#(?P<number>[1-9][0-9]*)(?P<k>\.[1-9][0-9]*)?")
 
 # A task line holds its name as code: the name, rest.
 BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(.*)")
