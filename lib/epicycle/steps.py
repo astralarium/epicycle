@@ -890,9 +890,9 @@ def busy(feature: Feature) -> bool:
 def startable(
     ws: layout.Workspace, reading: Reading, epics: list[Epic]
 ) -> tuple[list[tuple[layout.Task, str]], list[Step]]:
-    """((task, its stream) of the first task that can start of each stream,
+    """((task, the words naming its epic) of the first task that can start of each feature,
     a step for each task whose wait never ends as planned).
-    The streams are each epic, in order, then the open features outside all of them.
+    The features are those of each epic, in order, then the open ones outside all of them.
     A task that can start, or never will, is Planned, and its feature is no other orchestrator's,
     has no ready PR and has no unchecked item on its issue.
     An unread wait raises Unread."""
@@ -910,59 +910,49 @@ def startable(
                 repo = worktree.origin_repo(ws, issue.repo)
                 if repo is not None:
                     read[repo, issue.number] = issues.session, issue
-    # Each stream: (session, feature issue, the words that name the stream)
-    streams = [
-        [
-            (
-                held.session,
-                sub,
-                f"epic {tracking.short(held.issue.repo, held.issue.number, sub.repo)}",
-            )
-            for sub in held.subs
-        ]
+    # (session, feature issue, the words that name its epic)
+    features = [
+        (held.session, sub, f"epic {tracking.short(held.issue.repo, held.issue.number, sub.repo)}")
         for held in epics
+        for sub in held.subs
     ]
     placed = {sub.key for held in epics for sub in held.subs}
-    outside = []
     for host in provider.PROVIDERS:
         for own in dict.fromkeys(epic.workspace_repos(ws.root, host)):
             session = reading.session(host)
             for issue in sorted(reading.open_features(session, own), key=lambda i: i.number):
                 if issue.key not in placed:
-                    outside.append((session, issue, "no epic"))
-    for stream in [*streams, outside]:
+                    features.append((session, issue, "no epic"))
+    for session, issue, words in features:
+        repo = worktree.origin_repo(ws, issue.repo)
+        if (
+            issue.state != "open"
+            or repo is None
+            or epic.feature_head(session, issue) is None
+            or body.pending(issue.body)
+            or tracking.other_owner(session, issue.body) is not None
+        ):
+            continue
+        planned = [
+            task
+            for task, (_, line) in tracking.task_lines(body.lines_of(issue.body)[0], repo).items()
+            if task.number == issue.number and line.rank == fields.PLANNED and not line.blocked
+        ]
+        if not planned or any(
+            pull.state == READY
+            for pull in epic.claims(session, issue, reading.pulls(session, issue.repo))
+        ):
+            continue
         named = False
-        for session, issue, words in stream:
-            repo = worktree.origin_repo(ws, issue.repo)
-            if (
-                issue.state != "open"
-                or repo is None
-                or epic.feature_head(session, issue) is None
-                or body.pending(issue.body)
-                or tracking.other_owner(session, issue.body) is not None
-            ):
-                continue
-            planned = [
-                task
-                for task, (_, line) in tracking.task_lines(
-                    body.lines_of(issue.body)[0], repo
-                ).items()
-                if task.number == issue.number and line.rank == fields.PLANNED and not line.blocked
-            ]
-            if not planned or any(
-                pull.state == READY
-                for pull in epic.claims(session, issue, reading.pulls(session, issue.repo))
-            ):
-                continue
-            for task in planned:
-                try:
-                    if not tasks.judge_waits(ws, task, issue, read)[1] and not named:
-                        first.append((task, words))
-                        named = True
-                except tasks.WaitError as error:
-                    if error.unread:
-                        raise Unread(f"{error.why}; run `epc next` again", error.error) from None
-                    stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
+        for task in planned:
+            try:
+                if not tasks.judge_waits(ws, task, issue, read)[1] and not named:
+                    first.append((task, words))
+                    named = True
+            except tasks.WaitError as error:
+                if error.unread:
+                    raise Unread(f"{error.why}; run `epc next` again", error.error) from None
+                stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
     return first, stuck
 
 
@@ -1168,8 +1158,8 @@ def plan(
     steps += stuck
     idle = not any(map(busy, features))
     steps += [
-        Step(START, str(task), f"can start ({stream})", [], True, idle and not at)
-        for at, (task, stream) in enumerate(first)
+        Step(START, str(task), f"can start ({words})", [], True, idle and not at)
+        for at, (task, words) in enumerate(first)
     ]
     steps += [Step(NOTE, found.branch, found.moved, [], True) for found in features if found.moved]
     return sorted(steps, key=lambda step: step.kind)
@@ -1323,7 +1313,12 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     ws = config.load_workspace(root)
     reading = Reading(ws)
     found = due(ws, reading=reading)
-    for line in [*reading.behind, *(step.line() for step in found)]:
+    printed = [*reading.behind, *(step.line() for step in found)]
+    # The steps of the tasks that can start are the last ones.
+    more = sum(step.kind == START for step in found) - 10
+    if more > 0:
+        printed[-more:] = [f"{items.plural(more, 'more feature')} can start"]
+    for line in printed:
         print(line, file=out)
     lines = in_progress(reading)
     if lines:

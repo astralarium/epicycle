@@ -324,7 +324,7 @@ class StartableTaskTest(PilotCase):
             self.assertEqual(run.status, 0)
             self.assertIn("repo#12.3: can start (epic #33)", run.lines)
 
-    def test_epc_autopilot_does_not_end_for_a_task_it_named_that_moves_to_another_stream(
+    def test_epc_autopilot_does_not_end_for_a_task_it_named_whose_line_changes_its_epic(
         self,
     ) -> None:
         self.make("feat/x", 12)
