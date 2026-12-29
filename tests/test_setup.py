@@ -118,6 +118,11 @@ class SetupTest(KitTest):
         run("git", "clone", "-q", source, target, cwd=self.dir)
         return target
 
+    def is_set_up(self, lines: list[str]) -> None:
+        (line,) = lines
+        self.assertTrue(line.startswith("user: the folder is set up"), line)
+        self.assertIn("`epc doctor --tips`", line)
+
 
 class LoginTest(SetupTest):
     def test_the_first_missing_prerequisite_is_the_one_step(self) -> None:
@@ -369,7 +374,7 @@ class WorkspaceTest(SetupTest):
             self.assertIn(f"{name}: without the kit: {reason}\n", out)
         (offer,) = [line for line in out.splitlines() if "`adopt.md`" in line]
         self.assertTrue(offer.startswith("without the kit: app, closed; "), offer)
-        self.assertEqual(steps(out), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(steps(out))
 
     def test_a_merged_adoption_of_a_repo_the_login_cannot_push_to_gets_its_step(self) -> None:
         self.add("read", push=False)
@@ -521,7 +526,7 @@ class AdoptionTest(SetupTest):
         (line,) = self.setup_steps()
         self.assertIn("`epc sync`", line)
         self.command("sync")
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
 
     def test_the_steps_for_a_primary_on_a_work_branch_make_it_a_feature_whatever_its_name(
         self,
@@ -538,7 +543,7 @@ class AdoptionTest(SetupTest):
                 head = git("rev-parse", "HEAD", cwd=main)
                 line, last = self.setup_steps()
                 self.assertTrue(line.startswith("user: app: "), line)
-                self.assertEqual(last, "user: the folder is set up: give an agent work")
+                self.is_set_up([last])
                 values = dict(type="feat", slug="dev", title="Brought")
                 follow([EPC], line, self.outside, self.env, " feature start ", **values)
                 feature = self.ws / branch / "app"
@@ -573,7 +578,7 @@ class AdoptionTest(SetupTest):
         self.command("convert")
         self.on_github()
 
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
         self.adopt()
         (line,) = self.setup_steps()
         self.assertIn("agent: app: go on with its adoption, as `adopt.md`", line)
@@ -583,7 +588,7 @@ class AdoptionTest(SetupTest):
         self.assertIn("`epc sync`", line)
         self.command("sync")
 
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
 
     def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up(self) -> None:
         self.command("convert")
@@ -598,7 +603,7 @@ class AdoptionTest(SetupTest):
         self.assertFalse((self.ws / FEATURE / "app").exists())
         main = self.ws / "main" / "app"
         self.assertEqual(git("branch", "--list", FEATURE, cwd=main), "")
-        self.assertEqual(self.setup_steps(), ["user: the folder is set up: give an agent work"])
+        self.is_set_up(self.setup_steps())
 
 
 if __name__ == "__main__":

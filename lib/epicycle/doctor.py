@@ -1,4 +1,5 @@
-"""epc doctor: the workspace's problems and notices, and --fix for what it can change."""
+"""epc doctor: the workspace's problems and notices, --fix for what it can change,
+and --tips for the recommended settings on GitHub."""
 
 from __future__ import annotations
 
@@ -32,6 +33,21 @@ if TYPE_CHECKING:
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
+
+# Each recommended setting of a repo: its field in GitHub's answer,
+# the flag of `gh repo edit` that sets it, and what it gives.
+TIPS = (
+    (
+        "delete_branch_on_merge",
+        "--delete-branch-on-merge",
+        "GitHub deletes a merged branch, so merged branches do not pile up",
+    ),
+    (
+        "allow_auto_merge",
+        "--enable-auto-merge",
+        "you can set a PR to merge itself once it is approved and its checks pass",
+    ),
+)
 
 
 def kit_name() -> str:
@@ -195,6 +211,55 @@ def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub
         return None
     assert name is not None
     return host, name
+
+
+def missing_tips(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """(flag, gain) of each recommended setting that the repo answer data has off.
+    GitHub leaves the fields out for those who cannot write to the repo."""
+    return [(flag, gain) for field, flag, gain in TIPS if data.get(field) is False]
+
+
+def tip_lines(name: str, data: dict[str, Any]) -> list[str]:
+    """What --tips prints for the repo name, whose answer is data; none where it lacks no tip."""
+    missing = missing_tips(data)
+    if not missing:
+        return []
+    command = " ".join(["gh repo edit", name, *(flag for flag, _ in missing)])
+    lines = [
+        f"with the recommended settings for {name}:",
+        *(f"  - {gain}" for _, gain in missing),
+        f"  run `{command}`",
+    ]
+    return [style.escaped(line) for line in lines]
+
+
+def tips(directory: Path) -> int:
+    """Prints tip_lines of each repo holding epicycle.json that is not a fork.
+    Returns 1 where a repo fails to read."""
+    from epicycle import provider
+
+    place = layout.locate(directory)
+    if place is None:
+        raise Failure(launcher.OUTSIDE)
+    sessions, lines, status = {}, [], 0
+    for repo in place.workspace.repos:
+        found = access_repo(place.workspace, repo)
+        if found is None:
+            continue
+        host, name = found
+        try:
+            data = user_session(host, sessions, place.workspace.root).repo(name)
+        except provider.HostError as error:
+            style.error("epc doctor", style.escaped(f"cannot read {name}: {error}"))
+            status = 1
+            continue
+        if not host.fork(data):
+            lines += tip_lines(host.full_name(data, name), data)
+    for line in lines:
+        style.say(line)
+    if not lines and not status:
+        style.say("no repo lacks a recommended setting")
+    return status
 
 
 def check_account(login: str) -> None:

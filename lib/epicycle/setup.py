@@ -160,7 +160,8 @@ def workspace(root: Path, session: provider.Session) -> None:
     ):
         step(AGENT, "run `epc doctor`, and fix what each line names")
     else:
-        step(USER, "the folder is set up: give an agent work", again=False)
+        tips = "`epc doctor --tips` shows recommended GitHub settings"
+        step(USER, f"the folder is set up: give an agent work; {tips}", again=False)
 
 
 def user_step(root: Path, session: provider.Session) -> str:

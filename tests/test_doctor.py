@@ -30,6 +30,7 @@ from test_provider import REPO
 from test_provider import holds
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -766,6 +767,63 @@ class DoctorAccountTest(DoctorCase):
         for name in ("administration", "statuses"):
             self.assertNotIn(name, installation)
         self.assertIn("https://github.com/settings/installations/100", installation)
+
+
+class TipLinesTest(unittest.TestCase):
+    def test_the_command_has_the_flags_of_the_settings_that_are_off(self) -> None:
+        delete, auto = "--delete-branch-on-merge", "--enable-auto-merge"
+        for data, flags in (
+            ({"delete_branch_on_merge": False, "allow_auto_merge": False}, f"{delete} {auto}"),
+            ({"delete_branch_on_merge": False, "allow_auto_merge": True}, delete),
+            ({"delete_branch_on_merge": True, "allow_auto_merge": False}, auto),
+            ({"delete_branch_on_merge": True, "allow_auto_merge": True}, ""),
+            ({}, ""),
+        ):
+            with self.subTest(data=data):
+                lines = doctor.tip_lines(REPO, data)
+                commands = re.findall("`(.*)`", "\n".join(lines))
+                self.assertEqual(commands, [f"gh repo edit {REPO} {flags}"] if flags else [])
+
+
+class TipsTest(DoctorCase):
+    def test_epc_doctor_tips_prints_one_command_for_each_repo_that_lacks_a_setting(self) -> None:
+        self.second_repo()
+        third, fork = f"{ORG}/third", f"{ORG}/fork"
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        for name in ("third", "fork"):
+            test_epicycle.copy_tree(self.primary, self.ws / "main" / name)
+            remotes = {"origin": f"https://github.com/{ORG}/{name}"}
+            config["repos"][name] = {"remotes": remotes}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.host.repo(third)
+        self.host.repo(fork, fork=True)
+        self.host.settings(REPO, delete_branch_on_merge=False, allow_auto_merge=False)
+        self.host.settings(OTHER, delete_branch_on_merge=True, allow_auto_merge=False)
+        self.host.settings(third, delete_branch_on_merge=True, allow_auto_merge=True)
+        self.host.settings(fork, delete_branch_on_merge=False, allow_auto_merge=False)
+
+        run = self.epc(self.ws, "doctor", "--tips")
+
+        self.assertEqual(
+            re.findall("`(.*)`", run.stdout),
+            [
+                f"gh repo edit {REPO} --delete-branch-on-merge --enable-auto-merge",
+                f"gh repo edit {OTHER} --enable-auto-merge",
+            ],
+        )
+        self.assertNotIn(third, run.stdout)
+        self.assertEqual((run.stderr, self.host.writes), ("", []))
+
+        self.host.settings(REPO, delete_branch_on_merge=True, allow_auto_merge=True)
+        self.host.settings(OTHER, delete_branch_on_merge=True, allow_auto_merge=True)
+        run = self.epc(self.ws, "doctor", "--tips")
+        self.assertEqual(len(run.stdout.splitlines()), 1, run.stdout)
+
+        self.host.deny(f"/repos/{OTHER}", 404)
+        run = self.epc(self.ws, "doctor", "--tips", ok=False)
+        self.assertEqual(run.returncode, 1)
+        holds(run.stderr.splitlines(), OTHER, "404")
+        self.assertEqual(run.stdout, "")
 
 
 class ForkTest(HostCase):

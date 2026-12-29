@@ -380,6 +380,14 @@ Require your CI checks, except those that a path filter can skip.
 The agents' account needs no right to create repos.
 For many repos, use an organization's rulesets.
 
+`epc doctor --tips` reads each repo that has `epicycle.json` and is not a fork,
+and prints the `gh repo edit` command for the settings it lacks:
+
+- `--delete-branch-on-merge`: GitHub deletes a merged branch, so merged branches do not pile up.
+- `--enable-auto-merge`: you can set a PR to merge itself once it is approved and its checks pass.
+
+GitHub shows both settings only to those who can write to the repo.
+
 ## Tests
 
 The checks `epicycle.json` names and `./check --full`:
