@@ -103,6 +103,29 @@ Fixtures and examples use generic names.
 Commands need git, coreutils and python3's standard library,
 Python 3.11 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.
+A part belongs in the kit if the flow from a plan to a PR the user can merge,
+with several agents at once, breaks without it and no common tool does it.
+Private terms and sending a feature upstream belong in the kit, and so do:
+
+- the check turn's three ways to know a request from inside it:
+  build tools defeat each one in some case, and the check would then wait for itself;
+- `epc convert`: the same steps in plain git do not roll back;
+- a feature's peers: the checks of some projects read them;
+- the second read after a write of a body: an edit in the browser takes no lock.
+
+The settings that `epc doctor --recommended` names are the exception to this rule:
+`epc` makes them easy to adopt, and the repo's owner decides.
+
+A setting of a workspace or a repo is a field of its `epicycle.json`, never an environment variable:
+a file shows what is set, and every session reads it.
+A command does its one task, and changes nothing else to get past a refusal: commands stay simple.
+Agents judge, and an `epc` command makes each change of state after it checks the conditions:
+a status that an agent edits can skip a gate.
+So `epc pr ready` trusts only what `epc` recorded and GitHub's checks.
+`cancel` ends work for good, with a reason; after a `remove` of its folder, work can start again.
+`epc` writes no list into an epic: GitHub shows its sub-issues and their PRs.
+Code for GitHub's API goes in `lib/epicycle/provider.py`,
+and code for the agents' app in `lib/epicycle/agent.py`.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
 Security-sensitive code: the guard, the hooks,

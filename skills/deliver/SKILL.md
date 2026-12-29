@@ -208,6 +208,8 @@ One fix review of the feature then covers every fix that needs one.
 Once `epc next` tells you that an epic is over, have the epic reviewed where the line asks for it.
 Its defects become patches or features of the epic.
 Raise an item on each question that is left, or close it.
+Move each Decision that outlives the epic into the docs of the repo it binds,
+through a patch of the epic.
 Close the epic once no sub-issue is open.
 
 ## The user
@@ -261,7 +263,7 @@ With the agents' login, a feature's Owner line names the orchestrator that owns 
   tell the user the feature, its owner and its last change.
 - If `epc next` names a quiet feature, tell the user, and take it over at their word.
 - Any orchestrator adds a feature or a Decision to an epic, changes its order,
-  and removes a Decision once its work has merged.
+  and removes a Decision once its work has merged and no later work needs it.
 - Act on a request that a person writes on an epic if it names your feature;
   else ask the user who takes it.
 

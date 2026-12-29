@@ -306,6 +306,11 @@ and each commit in a checkout that holds an `epicycle.json`.
 Another git older than 2.54, or a client without git, runs none of the hooks:
 commit and push with the git that `epc` uses.
 
+`epc` links the issues, PRs and commits of a private repo as those of any other,
+in the text of a public repo too.
+Leaving the links out would hide work, and the repo's name could still get in elsewhere.
+To keep a name out of the repos, list it in `private-terms`.
+
 A repo's own hooks, `core.hooksPath` and Git LFS's hooks stay the repo's:
 git runs them after the kit's.
 The user's override `git push --no-verify` skips them all, and with them the Git LFS upload.
