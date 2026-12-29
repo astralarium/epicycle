@@ -258,5 +258,21 @@ class ScopeFixTest(unittest.TestCase):
         self.assertIsNone(self.fix(403, "", "admin:org"))
 
 
+class LastMergedTest(SessionCase):
+    def test_the_pr_merged_last_is_read_with_whether_its_head_has_a_check(self) -> None:
+        self.assertIsNone(self.session.last_merged(REPO, "main"))
+        self.host.pull(REPO, 3, "alice", state="closed")
+        self.assertIsNone(self.session.last_merged(REPO, "main"))
+        self.host.pull(REPO, 1, "alice", merged=True)
+        self.host.pull(REPO, 2, "alice", merged=True)
+        self.host.pulls[REPO][1]["updated_at"] = "2026-03-01T00:00:00Z"
+        self.host.pulls[REPO][2]["merged_at"] = "2026-02-01T00:00:00Z"
+        self.assertEqual(self.session.last_merged(REPO, "main"), (2, False))
+        self.host.check_run(REPO, f"{2:040x}", "ci")
+        self.host.pull(REPO, 4, "alice", base="release", merged=True)
+        self.host.pulls[REPO][4]["merged_at"] = "2026-04-01T00:00:00Z"
+        self.assertEqual(self.session.last_merged(REPO, "main"), (2, True))
+
+
 if __name__ == "__main__":
     unittest.main()
