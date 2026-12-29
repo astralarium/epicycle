@@ -166,7 +166,6 @@ class Listed:
 @dataclass
 class Target:
     repo: str  # owner/repo
-    prs: set[int] | None = None  # the PRs to watch; None watches every item
     # number -> Details at the start;
     # a compared item's state and assignees come from the last lists.
     start: dict[int, provider.Details] = field(default_factory=dict)
@@ -188,9 +187,6 @@ class Target:
     # so until the window passes it a start item's events are read too.
     read: str = ""
 
-    def scoped(self, details: provider.Details) -> bool:
-        return self.prs is None or (details.kind == "pr" and details.number in self.prs)
-
 
 @dataclass
 class Upstream:
@@ -205,8 +201,9 @@ class Upstream:
     resume: str = ""  # the host's time before which it is not read again
     refused: bool = False  # whether the last read's refusal is HostError.paced
     pulls: list[provider.Details] = field(default_factory=list)  # as last found
-    # (number, head commit) of each open PR -> whether its checks have finished, as last read
-    settled: dict[tuple[int, str], bool] = field(default_factory=dict)
+    # (number, head commit) of each open PR -> the verdict of its checks, as last read;
+    # pending too where they finished at or after bound
+    verdicts: dict[tuple[int, str], str] = field(default_factory=dict)
     lines: list[str] = field(default_factory=list)  # those no poll has returned yet
 
 
@@ -265,10 +262,10 @@ class Watch:
             upper = max(upstream.bound, window)
             try:
                 upstream.pulls = self.sent(upstream)
-                settled, lines = {}, []
+                verdicts, lines = {}, []
                 for pull in upstream.pulls:
                     whats = self.sent_changes(upstream, pull, upper)
-                    whats += self.sent_checks(upstream, pull, upper, settled)
+                    whats += self.sent_checks(upstream, pull, upper, verdicts)
                     lines += [f"{pull.reference} pr (upstream) {pull.state}: {w}" for w in whats]
             except provider.HostError as error:
                 self.unread.append(
@@ -277,7 +274,7 @@ class Watch:
                 upstream.resume = shifted(now, math.ceil(error.wait))
                 upstream.refused = error.paced
                 continue
-            upstream.bound, upstream.settled, upstream.refused = upper, settled, False
+            upstream.bound, upstream.verdicts, upstream.refused = upper, verdicts, False
             upstream.lines += lines
 
     def sent(self, upstream: Upstream) -> list[provider.Details]:
@@ -299,17 +296,18 @@ class Watch:
 
     def sent_changes(self, upstream: Upstream, pull: provider.Details, upper: str) -> list[str]:
         """The opening of pull, each change of its state,
-        and each comment and review by the user or a maintainer, dated from bound to upper."""
+        and each comment and review by the user or a maintainer, dated from bound to upper,
+        an approval without text left out."""
         lower = upstream.bound
         if pull.updated < lower:
             return []
         whats = []
         if lower <= pull.created < upper:
             whats.append(f"opened by {self.named(pull, pull.author, pull.association)}")
-        made = self.made(pull, lower, upper)
-        merged = any(what == "merged" for what, _, _ in made)
-        for what, actor, _ in made:
-            if what.startswith("assignees") or what == "closed" and merged or self.own(actor):
+        for what, actor, _ in self.made(pull, lower, upper):
+            if what.startswith("assignees") or self.own(actor):
+                continue
+            if what == "closed" and pull.state == "merged":
                 continue
             if self.trusted(pull, actor):
                 whats.append(what)
@@ -320,36 +318,50 @@ class Watch:
                 whats.append(f"{what} by {items.labelled(actor, provider.TEAM)}")
         for part in self.session.parts(pull, lower):
             level = self.session.trust_level(pull.repo, part.author, part.association)
-            if part.time < upper and level != provider.COMMUNITY and not self.own(part.author):
+            if (
+                part.time < upper
+                and level != provider.COMMUNITY
+                and not self.own(part.author)
+                and not self.bare_approval(pull, part)
+            ):
                 whats.append(f"{part.kind} by {items.labelled(part.author, level)}")
         return list(dict.fromkeys(whats))
+
+    def bare_approval(self, pull: provider.Details, part: provider.Part) -> bool:
+        """Whether part approves pull without a word: no text and no inline comment.
+        Reads the review's own comments, as the host dates each by when it was drafted,
+        which can be before any window that holds the review."""
+        if part.kind != "review" or part.note != "approved" or part.body.strip():
+            return False
+        url = self.session.host.inline_comments_url(pull.repo, pull.number, part.review)
+        return not self.session.get(url)[0]
 
     def sent_checks(
         self,
         upstream: Upstream,
         pull: provider.Details,
         upper: str,
-        settled: dict[tuple[int, str], bool],
+        verdicts: dict[tuple[int, str], str],
     ) -> list[str]:
-        """The checks of an open pull that finished since the last read; fills settled.
+        """The checks of an open pull that failed since the last read; fills verdicts.
+        Checks that passed are read again, since one can still fail on the same head.
         A conflict brings no line: epc next names the merge that ends it."""
         if pull.state not in ("open", "draft"):
             return []
         head = pull.number, pull.sha
-        before = upstream.settled.get(head)
-        if before and pull.updated < upstream.bound:
-            settled[head] = True
+        before = upstream.verdicts.get(head)
+        if before in ("failed", "conflicting") and pull.updated < upstream.bound:
+            verdicts[head] = before
             return []
         checks = self.session.checks(pull.repo, pull)
-        settled[head] = checks.verdict != "pending" and checks.finished < upper
+        verdicts[head] = checks.verdict if checks.finished < upper else "pending"
         if (
-            not settled[head]
-            or checks.verdict == "conflicting"
-            or before is not False
+            verdicts[head] != "failed"
+            or before not in ("pending", "passed")
             and checks.finished < upstream.bound
         ):
             return []
-        return [f"checks {checks.verdict} ({checks.described()})"]
+        return [f"checks failed ({checks.described()})"]
 
     def returned(self, lines: list[str]) -> list[str]:
         """lines, then those the upstreams hold, which hold them no longer."""
@@ -393,10 +405,7 @@ class Watch:
 
     def snapshot(self, target: Target) -> None:
         session = self.session
-        if target.prs is None:
-            found = session.open_items(target.repo)
-        else:
-            found = [session.details(target.repo, number) for number in sorted(target.prs)]
+        found = session.open_items(target.repo)
         target.start = {details.number: details for details in found}
         target.bodies = {details.number: details.body for details in found}
         if self.began is None:
@@ -461,8 +470,6 @@ class Watch:
                     )
         for target, stamped, _ in listed:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
-                if not target.scoped(details):
-                    continue
                 details = self.completed(details)
                 if not self.goes_upstream(details):
                     lines += self.examine(target, details, upper, events=True)
@@ -508,7 +515,8 @@ class Watch:
         """The lines of a stamped item's changes dated before upper.
         An item of the start is compared with its start state, unless events is set;
         any other item is read through its events from since on.
-        An `owner <name>` change counts whoever made it."""
+        An `owner <name>` change counts whoever made it.
+        An approval without text gives no line, nor does a closing that a merge explains."""
         assert self.began is not None and self.since is not None  # set by snapshot
         before = None if events else target.start.get(details.number)
         replayed = events or lower is not None
@@ -532,11 +540,30 @@ class Watch:
                 part.time,
             )
             for part in self.session.parts(details, self.since)
-            if part.time < upper and self.trusted(details, part.author)
+            if part.time < upper
+            and self.trusted(details, part.author)
+            and not self.bare_approval(details, part)
         ]
         edited = self.edited(details, lower or self.since, upper, last)
-        whats = self.counting(details, changes + edited) + handed + self.counting(details, parts)
+        counted = self.counting(details, changes + edited)
+        closings = [what for what in counted if what.split(" ", 1)[0] == "closed"]
+        if closings and self.merged(details):
+            counted = [what for what in counted if what not in closings]
+        whats = counted + handed + self.counting(details, parts)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
+
+    def merged(self, details: provider.Details) -> bool:
+        """Whether details is a merged PR, or an issue whose PR merged with no reopening since.
+        The PR's own line reports the merge, which the host can date before the closings,
+        so that they come in a later window."""
+        if details.kind == "pr":
+            return details.state == "merged"
+        listed = cast("provider.Session", self.listing(details.repo))
+        pull = tracking.merged_pull(listed, details)
+        return pull is not None and not any(
+            event.kind == "reopened" and event.time > pull.closed
+            for event in self.session.events(details.repo, details.number)
+        )
 
     def counting(
         self, details: provider.Details, changes: Iterable[tuple[str, str | None, str | None]]
@@ -619,12 +646,9 @@ class Watch:
             if opener and lower <= details.created < upper
             else []
         )
-        made = self.made(details, lower, upper)
-        merged = any(what == "merged" for what, _, _ in made)
         changes += [
             self.by(details, what, writer, time)
-            for what, writer, time in made
-            if not (what == "closed" and merged)
+            for what, writer, time in self.made(details, lower, upper)
         ]
         return changes
 
@@ -823,8 +847,8 @@ class Watch:
     ) -> provider.Checks:
         """checks as kept: a finish, or a turn to ready, dated at or after upper stays pending,
         for the next lists.
-        Appends the line of checks that finished since before, or at or after lower,
-        on a ready PR or, conflicting or failed, on a draft;
+        Appends the line of conflicting or failed checks that finished since before,
+        or at or after lower;
         a PR holding failed checks prints too where it turned ready (at ready).
         A head without runs that the host judged keeps its verdict while the host judges it anew,
         and prints a line where a later judgement differs from it,
@@ -849,11 +873,10 @@ class Watch:
         if judged and self.given and checks.finished < self.given:
             finished = False
         since = lower is not None and checks.finished >= lower
-        shown = details.state == "open" or checks.verdict in ("conflicting", "failed")
         # Without runs, finished dates the head or the PR, no verdict.
         ran = checks.finished if checks.runs else ""
         if (
-            shown
+            checks.verdict != "passed"
             and (finished or ready or since)
             and self.counted(details, checks, max(ran, ready))
         ):
@@ -883,19 +906,15 @@ class Watch:
         trusted = self.trusted(details, details.author) and not details.fork
         if checks.verdict == "conflicting":
             return self.line(details, self.conflict(details, trusted))
-        if not checks.runs or trusted:
-            jobs = checks.described(shown=trusted)
+        if trusted:
+            jobs = checks.described()
         else:
             counts = collections.Counter(run.result for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
         fix = ""
-        if (
-            details.state == "open"
-            and checks.verdict == "failed"
-            and self.trusted(details, details.author)
-        ):
+        if details.state == "open" and self.trusted(details, details.author):
             fix = f"; run `epc pr draft {items.fix_item(details, self.cwd)}`"
-        return self.line(details, f"checks {checks.verdict} ({jobs}){fix}")
+        return self.line(details, f"checks failed ({jobs}){fix}")
 
     def conflict(self, details: provider.Details, named: bool) -> str:
         """named: the line gives the commands; a ready PR returns to draft first."""
@@ -924,8 +943,6 @@ class Watch:
             awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
-                if not target.scoped(details):
-                    continue
                 details = self.completed(details)
                 if self.goes_upstream(details):
                     continue
@@ -959,11 +976,18 @@ class Watch:
                     checks.pop(details.number, None)
                     awaiting.discard(details.number)
             for number, details in latest.items():
+                before = checks[number]
                 if number not in numbers and (
-                    checks[number].verdict == "pending" or number in awaiting
+                    before.verdict == "pending"
+                    or number in awaiting
+                    or before.verdict == "passed"
+                    # A check can still fail on the same head, which does not stamp the PR.
+                    and self.counted(details, replace(before, verdict="failed"), "")
                 ):
                     found = session.checks(target.repo, details)
-                    if found.verdict != "pending":
+                    if found.verdict == before.verdict != "pending":
+                        awaiting.discard(number)
+                    elif found.verdict != "pending":
                         awaiting.discard(number)
                         # A push the lists lag behind leaves the stored head superseded;
                         # judge the current one.
@@ -971,7 +995,7 @@ class Watch:
                         latest[number] = details
                         if details.sha != found.head:
                             found = session.checks(target.repo, details)
-                    checks[number] = self.settle(details, found, checks[number], upper, lines)
+                    checks[number] = self.settle(details, found, before, upper, lines)
             kept.append((target, start, advanced, bodies, latest, checks, awaiting & latest.keys()))
         for target, start, advanced, bodies, latest, checks, awaiting in kept:
             target.start, target.advanced, target.bodies = start, advanced, bodies

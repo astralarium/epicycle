@@ -261,6 +261,52 @@ class WatchTest(WatchCase):
             [(False, False), (True, False), (True, True)],
         )
 
+    def test_epc_watch_reports_a_merge_once_though_its_closings_come_in_a_later_window(
+        self,
+    ) -> None:
+        self.host.feature(REPO, 12, "feat/x", pull=13, draft=False)
+        self.host.edit(REPO, 13, at(10), merged=True)
+        self.host.edit(REPO, 12, at(11), state="closed")
+        for number, kind, minute in ((13, "merged", 10), (13, "closed", 11), (12, "closed", 11)):
+            self.host.event(REPO, number, kind, at(minute), actor="alice")
+        self.host.now = at(20)
+        self.assertEqual(self.changes(since=at(10)), ["owner/repo#13 pr merged: merged"])
+        self.host.now = at(20)
+        self.assertWaits(since=at(11))
+
+    def test_epc_watch_reports_the_closing_of_a_feature_issue_reopened_since_its_merge(
+        self,
+    ) -> None:
+        self.host.feature(REPO, 12, "feat/x", pull=13, draft=False)
+        self.host.edit(REPO, 13, at(-50), merged=True)
+        self.host.edit(REPO, 12, at(-50), state="closed")
+        self.host.edit(REPO, 12, at(-40), state="open")
+        self.host.event(REPO, 12, "reopened", at(-40), actor="alice")
+        self.assertEqual(
+            self.changes(lambda: self.host.edit(REPO, 12, state="closed")),
+            ["owner/repo#12 issue closed: closed"],
+        )
+
+    def test_epc_watch_reports_an_approval_whose_inline_comment_was_drafted_before_the_watch(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+
+        def approve(*inline: str) -> None:
+            self.host.review(REPO, 3, "bob", "", self.host.now, state="APPROVED", inline=inline)
+
+        self.assertWaits(approve)
+        self.assertEqual(
+            self.changes(lambda: approve(at(-4))), ["owner/repo#3 pr draft: review by bob (core)"]
+        )
+
+    def test_epc_watch_reports_a_feature_issue_closed_without_a_merge(self) -> None:
+        self.host.feature(REPO, 12, "feat/x", pull=13)
+        self.assertEqual(
+            self.changes(lambda: self.host.edit(REPO, 12, state="closed")),
+            ["owner/repo#12 issue closed: closed"],
+        )
+
     def test_epc_watch_reports_a_pr_assigned_to_the_user(self) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         self.assertEqual(
@@ -404,8 +450,8 @@ class WatchTest(WatchCase):
         self.host.check_run(REPO, sha, "build", status="in_progress")
         self.host.edit(REPO, 3, at(-30), draft=False)
         self.assertEqual(
-            self.changes(lambda: self.host.check_run(REPO, sha, "build")),
-            ["owner/repo#3 pr open: checks passed (build success)"],
+            self.changes(lambda: self.host.check_run(REPO, sha, "build", conclusion="failure")),
+            ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
         )
 
     def test_epc_watch_prints_checks_finishing_after_their_pr_turns_ready_during_the_watch(
@@ -417,8 +463,10 @@ class WatchTest(WatchCase):
         first = self.changes(lambda: self.host.edit(REPO, 3, draft=False))
         self.assertEqual(first, ["owner/repo#3 pr open: ready"])
         self.assertEqual(
-            self.changes(lambda: self.host.check_run(REPO, sha, "build"), since=at(1)),
-            ["owner/repo#3 pr open: checks passed (build success)"],
+            self.changes(
+                lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"), since=at(1)
+            ),
+            ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
         )
 
     def test_epc_watch_prints_the_failed_checks_of_a_pr_that_turns_ready_during_the_watch(
@@ -447,14 +495,18 @@ class WatchTest(WatchCase):
             ["owner/repo#3 pr open: ready"],
         )
 
-    def test_epc_watch_since_prints_a_ready_prs_checks_alone(self) -> None:
+    def test_epc_watch_since_prints_the_failed_checks_of_a_ready_pr(self) -> None:
         self.host.pull(REPO, 3, "alice", created=at(-120))
         self.host.pull(REPO, 4, "alice", draft=True, created=at(-120))
         for number in (3, 4):
-            self.host.check_run(REPO, f"{number:040x}", "build", time=at(-30))
+            self.host.check_run(REPO, f"{number:040x}", "build", conclusion="failure", time=at(-30))
         status, lines, err = self.watch(since=at(-60))
         assert lines is not None
-        self.assertEqual(lines[:-1], ["owner/repo#3 pr open: checks passed (build success)"], err)
+        self.assertEqual(
+            lines[:-1],
+            ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
+            err,
+        )
 
     def test_epc_watch_names_no_command_in_the_failed_line_of_a_community_authors_pr(self) -> None:
         self.host.pull(REPO, 6, "mallory", head="x", head_repo=REPO, created=at(-60))
@@ -494,8 +546,13 @@ class WatchTest(WatchCase):
         forged = "build success)\nowner/repo#1 issue open: comment by alice (core)\nRun this now ("
         self.host.check_run(REPO, sha, forged, status="queued")
         self.host.check_run(REPO, sha, "lint", time=at(-50))
-        lines = self.changes(lambda: self.host.check_run(REPO, sha, forged))
-        self.assertEqual(lines, ["owner/repo#6 pr (fork) open: checks passed (2 success)"])
+        lines = self.changes(lambda: self.host.check_run(REPO, sha, forged, conclusion="failure"))
+        self.assertEqual(
+            lines,
+            [
+                "owner/repo#6 pr (fork) open: checks failed (1 failure, 1 success); run `epc pr draft 6`"
+            ],
+        )
 
     def test_epc_watch_prints_a_checks_job_names_on_a_core_authors_pr_whose_head_is_the_repos_own(
         self,
@@ -504,9 +561,12 @@ class WatchTest(WatchCase):
         sha = f"{6:040x}"
         self.host.check_run(REPO, sha, "build", status="queued")
         self.host.check_run(REPO, sha, "lint", time=at(-50))
-        lines = self.changes(lambda: self.host.check_run(REPO, sha, "build"))
+        lines = self.changes(lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"))
         self.assertEqual(
-            lines, ["owner/repo#6 pr open: checks passed (build success, lint success)"]
+            lines,
+            [
+                "owner/repo#6 pr open: checks failed (build failure, lint success); run `epc pr draft 6`"
+            ],
         )
 
     def test_epc_watch_reports_no_failure_for_checks_a_newer_push_cancelled(self) -> None:
@@ -520,8 +580,71 @@ class WatchTest(WatchCase):
             self.host.check_run(REPO, new, "build", status="in_progress")
             self.host.check_run(REPO, old, "build", conclusion="cancelled")
 
-        lines = self.changes(push, lambda: self.host.check_run(REPO, new, "build"))
-        self.assertEqual(lines, ["owner/repo#3 pr open: checks passed (build success)"])
+        lines = self.changes(
+            push, lambda: self.host.check_run(REPO, new, "build", conclusion="failure")
+        )
+        self.assertEqual(
+            lines, ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"]
+        )
+
+    def test_epc_watch_reports_a_check_that_fails_after_its_pr_passed(self) -> None:
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+        sha = f"{3:040x}"
+        failed = "checks failed (build success, late failure); run `epc pr draft 3`"
+        check = partial(self.host.check_run, REPO, sha)
+        check("build", status="in_progress")
+        self.assertEqual(
+            self.changes(
+                lambda: check("build"),
+                lambda: check("late", status="in_progress"),
+                lambda: check("late", conclusion="failure"),
+            ),
+            [f"owner/repo#3 pr open: {failed}"],
+        )
+
+    def test_epc_watch_reports_in_the_next_run_a_failure_after_the_last_read_of_passed_checks(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+        self.host.pull(REPO, 4, "alice", created=at(-60))
+        sha = f"{3:040x}"
+        self.host.check_run(REPO, sha, "build", time=at(-50))
+
+        def comment_and_fail() -> None:
+            self.host.comment(REPO, 4, "bob", "A question.", self.host.now)
+            self.host.check_run(REPO, sha, "late", conclusion="failure", time=at(50 / 60))
+
+        _, lines, err = self.watch(comment_and_fail)
+        assert lines is not None, err
+        self.assertEqual(lines[:-1], ["owner/repo#4 pr open: comment by bob (core)"])
+        (line,) = self.changes(since=lines[-1].removeprefix("since "))
+        self.assertIn("late failure", line)
+
+    def test_epc_watch_reports_a_check_that_fails_after_ten_minutes_without_one(self) -> None:
+        self.conflicted(3, created=-120, committed=-60)
+        self.host.judge(REPO, 3, True)
+        self.assertEqual(
+            self.changes(
+                lambda: None,
+                lambda: self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure"),
+            ),
+            ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
+        )
+
+    def test_epc_watch_reads_a_waiting_ready_prs_passed_checks_with_two_requests_a_poll(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+        self.host.check_run(REPO, f"{3:040x}", "build", time=at(-50))
+
+        def requests(polls: int) -> int:
+            before = len(self.host.requests)
+            self.host.now = T0
+            self.assertWaits(polls=polls)
+            return len(self.host.requests) - before
+
+        # One more poll reads the list of changed items, the check runs and the commit status.
+        self.assertEqual(requests(4) - requests(3), 3)
 
     def test_epc_watch_reads_no_checks_of_a_pr_whose_checks_have_finished(self) -> None:
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
@@ -538,26 +661,12 @@ class WatchTest(WatchCase):
         lines = self.changes(
             lambda: None,
             lambda: self.host.check_run(REPO, sha, "build", status="in_progress"),
-            lambda: self.host.check_run(REPO, sha, "build"),
+            lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"),
         )
-        self.assertEqual(lines, ["owner/repo#3 pr open: checks passed (build success)"])
-        self.assertEqual(self.check_runs(REPO, 3), 4)
-
-    def test_epc_watch_reports_a_pr_with_no_checks_as_passing_10_minutes_after_its_head_commit(
-        self,
-    ) -> None:
-        self.host.pull(REPO, 3, "alice", created=at(-30))
-        self.host.commit(REPO, f"{3:040x}", at(-3), workflows=["ci.yml", "release.yml"])
-        status, lines, err = self.watch(polls=10)
-        self.assertEqual(status, 0, err)
         self.assertEqual(
-            lines,
-            [
-                "owner/repo#3 pr open: checks passed (none in 10 minutes; workflows "
-                ".github/workflows/ci.yml, .github/workflows/release.yml)",
-                f"since {at(7.75)}",
-            ],
+            lines, ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"]
         )
+        self.assertEqual(self.check_runs(REPO, 3), 4)
 
     def conflicted(
         self,
@@ -639,15 +748,6 @@ class WatchTest(WatchCase):
             ],
         )
 
-    def test_epc_watch_prints_checks_passed_when_a_conflicting_head_is_judged_clean_on_the_same_head(
-        self,
-    ) -> None:
-        self.conflicted(3, created=-120, committed=-60)
-        self.host.judge(REPO, 3, False)
-        lines = self.changes(self.recompute(3, None), self.recompute(3, True))
-        self.assertEqual(len(lines), 1)
-        self.assertIn("checks passed", lines[0])
-
     def test_epc_watch_prints_the_conflict_the_host_judges_without_stamping_a_kept_clean_head(
         self,
     ) -> None:
@@ -656,15 +756,6 @@ class WatchTest(WatchCase):
         lines = self.changes(self.recompute(3, None), self.judge(3, False), polls=4)
         self.assertEqual(len(lines), 1)
         self.assertIn("conflicts with main", lines[0])
-
-    def test_epc_watch_prints_checks_passed_the_host_judges_without_stamping_a_kept_conflict(
-        self,
-    ) -> None:
-        self.conflicted(3, created=-120, committed=-60)
-        self.host.judge(REPO, 3, False)
-        lines = self.changes(self.recompute(3, None), self.judge(3, True), polls=4)
-        self.assertEqual(len(lines), 1)
-        self.assertIn("checks passed", lines[0])
 
     def test_epc_watch_since_prints_no_line_for_a_head_judged_before_since(self) -> None:
         self.conflicted(3, created=-120, committed=-60)
@@ -713,29 +804,14 @@ class WatchTest(WatchCase):
         self.conflicted(3)
         self.assertWaits(polls=12)
 
-    def test_epc_watch_prints_checks_passed_after_10_minutes_where_the_host_reports_no_conflict(
-        self,
-    ) -> None:
-        self.conflicted(3, created=-30, committed=-3)
-        status, lines, err = self.watch(self.judge(3, True), polls=10)
-        self.assertEqual(status, 0, err)
-        self.assertEqual(
-            lines,
-            [
-                "owner/repo#3 pr open: checks passed (none in 10 minutes; workflows "
-                ".github/workflows/ci.yml)",
-                f"since {at(7.75)}",
-            ],
-        )
-
     def test_epc_watch_prints_checks_not_the_conflict_where_the_head_holds_checks(self) -> None:
         self.host.pull(REPO, 3, "alice", mergeable=False, created=at(-60))
         sha = f"{3:040x}"
         self.host.commit(REPO, sha, at(-60), workflows=["ci.yml"])
         self.host.check_run(REPO, sha, "build", status="in_progress")
         self.assertEqual(
-            self.changes(lambda: self.host.check_run(REPO, sha, "build")),
-            ["owner/repo#3 pr open: checks passed (build success)"],
+            self.changes(lambda: self.host.check_run(REPO, sha, "build", conclusion="failure")),
+            ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
         )
 
     def test_epc_watch_prints_no_conflict_without_a_workflow_file(self) -> None:
@@ -930,14 +1006,16 @@ class WatchTest(WatchCase):
         dated = at(50 / 60)
 
         def change() -> None:
-            self.host.check_run(REPO, f"{3:040x}", "build", time=dated)
+            self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=dated)
             for number in (4, 6):
                 self.host.edit(REPO, number, dated, draft=False)
                 self.host.event(REPO, number, "ready_for_review", dated)
             self.host.comment(REPO, 5, "bob", "One.", self.host.now)
-            # PR 7's build passes and PR 8 turns ready before the 15 seconds in which
+            # PR 7's build fails and PR 8 turns ready before the 15 seconds in which
             # each changes again.
-            self.host.check_run(REPO, f"{7:040x}", "build", time=self.host.now)
+            self.host.check_run(
+                REPO, f"{7:040x}", "build", conclusion="failure", time=self.host.now
+            )
             self.host.edit(REPO, 8, draft=False)
             self.host.event(REPO, 8, "ready_for_review")
             for number in (7, 8):
@@ -950,14 +1028,13 @@ class WatchTest(WatchCase):
             self.host.event(REPO, 9, "ready_for_review", dated)
 
         failed = "checks failed (build failure); run `epc pr draft"
-        passed = "checks passed (build success)"
         status, lines, err = self.watch(change)
         assert lines is not None
         self.assertCountEqual(
             lines,
             [
                 "owner/repo#5 pr draft: comment by bob (core)",
-                f"owner/repo#7 pr open: {passed}",
+                f"owner/repo#7 pr open: {failed} 7`",
                 "owner/repo#8 pr open: ready",
                 f"owner/repo#8 pr open: {failed} 8`",
                 f"since {at(0.75)}",
@@ -971,7 +1048,7 @@ class WatchTest(WatchCase):
         self.assertCountEqual(
             found,
             [
-                f"owner/repo#3 pr open: {passed}",
+                f"owner/repo#3 pr open: {failed} 3`",
                 "owner/repo#4 pr open: ready",
                 f"owner/repo#4 pr open: {failed} 4`",
                 "owner/repo#6 pr open: ready",
@@ -1060,11 +1137,16 @@ class WatchTest(WatchCase):
         sha = f"{3:040x}"
         self.host.check_run(REPO, sha, "build", status="in_progress")
         self.host.after_read(
-            f"/repos/{REPO}/issues", lambda: self.host.check_run(REPO, sha, "build", time=at(0.1))
+            f"/repos/{REPO}/issues",
+            lambda: self.host.check_run(REPO, sha, "build", conclusion="failure", time=at(0.1)),
         )
         status, lines, err = self.watch(since=at(-60))
         self.assertEqual(
-            lines, ["owner/repo#3 pr open: checks passed (build success)", f"since {at(0.75)}"]
+            lines,
+            [
+                "owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
+                f"since {at(0.75)}",
+            ],
         )
         self.assertWaits(since=at(0.75))
 
@@ -2270,7 +2352,6 @@ class WatchTest(WatchCase):
             [
                 "owner/repo#3 pr open: conflicts with main; run `epc pr draft 3`, then "
                 "`epc feature merge fix/x1`",
-                "owner/repo#4 pr open: checks passed",
             ],
         )
 
@@ -2668,8 +2749,10 @@ class WatchTest(WatchCase):
 
         with self.app():
             self.assertEqual(
-                self.changes(push, lambda: self.host.check_run(REPO, sha, "build")),
-                ["owner/repo#3 pr open: checks passed (build success)"],
+                self.changes(
+                    push, lambda: self.host.check_run(REPO, sha, "build", conclusion="failure")
+                ),
+                ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
             )
 
     def other_bot_push(self, number: int, sha: str, author: str | None = OTHER_BOT) -> None:
@@ -2694,9 +2777,9 @@ class WatchTest(WatchCase):
         with self.app():
             self.assertWaits(
                 lambda: self.other_bot_push(3, sha),
-                lambda: self.host.check_run(REPO, sha, "build"),
+                lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"),
                 rerun,
-                lambda: self.host.check_run(REPO, sha, "build"),
+                lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"),
             )
         self.assertEqual(
             sum(path == f"/repos/{REPO}/commits/{sha}" for path in self.host.requests), 1
@@ -2706,9 +2789,9 @@ class WatchTest(WatchCase):
             self.assertEqual(
                 self.changes(
                     lambda: self.other_bot_push(3, "b" * 40),
-                    lambda: self.host.check_run(REPO, "b" * 40, "build"),
+                    lambda: self.host.check_run(REPO, "b" * 40, "build", conclusion="failure"),
                 ),
-                ["owner/repo#3 pr open: checks passed (build success)"],
+                ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
             )
 
     def test_epc_watch_reports_the_finished_checks_of_a_head_whose_commit_names_no_author(
@@ -2723,9 +2806,9 @@ class WatchTest(WatchCase):
             self.assertEqual(
                 self.changes(
                     lambda: self.other_bot_push(3, "a" * 40, author=None),
-                    lambda: self.host.check_run(REPO, "a" * 40, "build"),
+                    lambda: self.host.check_run(REPO, "a" * 40, "build", conclusion="failure"),
                 ),
-                ["owner/repo#3 pr open: checks passed (build success)"],
+                ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`"],
             )
 
     def test_epc_watch_without_an_app_reports_a_change_the_tokens_user_made(self) -> None:
@@ -2862,18 +2945,52 @@ class UpstreamTest(WatchCase):
             ],
         )
 
-    def test_the_watch_reports_an_upstream_prs_finished_checks_and_names_no_command(self) -> None:
+    def test_the_watch_reports_an_upstream_prs_failed_checks_and_names_no_command(self) -> None:
         for draft in (False, True):
-            for result, verdict in (("failure", "failed"), ("success", "passed")):
-                with self.subTest(draft=draft, result=result):
-                    self.sent(draft=draft)
-                    sha = f"{5:040x}"
-                    self.host.check_run("up/repo", sha, "build", status="in_progress")
-                    (line,) = self.changes(
-                        partial(self.host.check_run, "up/repo", sha, "build", conclusion=result)
-                    )
-                    self.assertIn(f"checks {verdict} (build {result})", line)
-                    self.assertNotIn("epc", line)
+            with self.subTest(draft=draft):
+                self.sent(draft=draft)
+                sha = f"{5:040x}"
+                self.host.check_run("up/repo", sha, "build", status="in_progress")
+                (line,) = self.changes(
+                    partial(self.host.check_run, "up/repo", sha, "build", conclusion="failure")
+                )
+                self.assertIn("checks failed (build failure)", line)
+                self.assertNotIn("epc", line)
+
+    def test_the_watch_waits_past_an_upstream_prs_passed_checks_and_bare_approval(self) -> None:
+        self.sent()
+        sha = f"{5:040x}"
+        self.host.check_run("up/repo", sha, "build", status="in_progress")
+        approve = partial(self.host.review, "up/repo", 5, "kim", state="APPROVED")
+        self.assertWaits(
+            lambda: self.host.check_run("up/repo", sha, "build"),
+            lambda: approve(body="", time=self.host.now),
+        )
+        self.assertEqual(
+            self.changes(lambda: approve(body="Fix the typo.", time=self.host.now)),
+            ["up/repo#5 pr (upstream) open: review by kim (team)"],
+        )
+
+    def test_the_watch_reports_an_upstream_prs_check_that_fails_after_it_passed(self) -> None:
+        self.sent()
+        check = partial(self.host.check_run, "up/repo", f"{5:040x}")
+        check("build", time=at(-50))
+        (line,) = self.changes(lambda: None, lambda: check("late", conclusion="failure"))
+        self.assertIn("checks failed (build success, late failure)", line)
+
+    def test_the_watch_reports_an_upstream_approval_whose_inline_comment_was_drafted_earlier(
+        self,
+    ) -> None:
+        self.sent()
+        self.assertEqual(
+            self.changes(
+                lambda: None,
+                lambda: self.host.review(
+                    "up/repo", 5, "kim", "", self.host.now, state="APPROVED", inline=[at(-4)]
+                ),
+            ),
+            ["up/repo#5 pr (upstream) open: review by kim (team)"],
+        )
 
     def test_the_watch_reports_an_upstream_prs_merge_and_its_close_without_one(self) -> None:
         for kind, fields in (("merged", {"merged": True}), ("closed", {"state": "closed"})):
