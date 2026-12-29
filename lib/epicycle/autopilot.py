@@ -133,8 +133,8 @@ class Autopilot:
     held_failure       the last step and its `failed` line, held until the plan after it says
                        whether the step is still due for the same reason; else None
     branch_tips        what read_branch_tips gave at the last plan; None where it went unread
-    unpassed_branches  the default branches and the heads of waiting drafts whose checks
-                       the last plan read as pending or failed (steps.broken, steps.waits)
+    unpassed_branches  the default branches and the heads of ready PRs and waiting drafts whose
+                       checks the last plan read as pending or failed (steps.broken, steps.judged)
     plan_times         the host's times at which to plan again though nothing changed (steps.due)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
     unread_plans       how many plans an unread origin stopped since the last one that succeeded
@@ -375,6 +375,9 @@ class Autopilot:
         print(stderr, end="", file=self.err)
         if code == 0:
             self.say(f"ran `{step.command()}`: {step.reason}")
+            # The watch can have no line for what the full check says.
+            if step.args[:2] == ["pr", "draft"]:
+                self.has_news = self.has_news or self.caught_up
         else:
             self.held_failure = step, f"failed `{step.command()}`: {error_of(stderr, code)}"
 
@@ -394,7 +397,7 @@ class Autopilot:
         return self.branch_tips is None or self.read_branch_tips() != self.branch_tips
 
     def checks_changed(self) -> bool:
-        """Whether an unpassed branch has a new head or verdict; no watch reports one."""
+        """Whether an unpassed branch has a new head or verdict, which the watch can miss."""
         for read, was in self.unpassed_branches:
             found = self.waiter.attempt(read)
             if found is None or (found.head, found.verdict) != (was.head, was.verdict):

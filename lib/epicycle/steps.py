@@ -58,9 +58,6 @@ READY = "open"
 IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
-# Seconds that a draft waits for its checks before they are a step,
-# from the latest of the push of its head and the start of each pending check.
-CHECKS_WAIT = 2 * 60 * 60
 NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
 Unread = worktree.Unread
 
@@ -601,14 +598,34 @@ def merge_args(
     ]
 
 
-def drafts(ws: layout.Workspace, reading: Reading, feature: Feature) -> list[Step]:
-    """The step returning a ready PR to draft, where epc pr ready would refuse the PR."""
+def judged(
+    ws: layout.Workspace,
+    reading: Reading,
+    feature: Feature,
+    pull: provider.Details,
+    unpassed: list[Unpassed],
+) -> list[str]:
+    """The gates that epc pr ready refuses pull on.
+    unpassed gets the PR's head where its counted checks are pending or failed."""
+    session = feature.session
+    gates, checks, *_ = items.held(reading.issues(session, feature.own), pull, ws.root)
+    if checks.counted and not checks.unread and checks.verdict in ("pending", "failed"):
+        # The watch reads no workflow runs, which the full check has.
+        read = functools.partial(session.checks, feature.own, pull, whole=True)
+        unpassed.append((read, checks))
+    return gates
+
+
+def drafts(
+    ws: layout.Workspace, reading: Reading, feature: Feature, unpassed: list[Unpassed]
+) -> list[Step]:
+    """The step returning a ready PR to draft, where epc pr ready would refuse the PR.
+    unpassed: as for judged."""
     session = feature.session
     with unread(session.host):
         pull = session.details(feature.own, feature.opened_pull.number)
         # The user may have merged the PR since the plan listed it.
-        issues = reading.issues(session, feature.own)
-        reasons = items.held(issues, pull, ws.root)[0] if pull.state == "open" else []
+        reasons = judged(ws, reading, feature, pull, unpassed) if pull.state == "open" else []
     if not reasons:
         return []
     held = "; ".join(reasons).replace("`", "'")
@@ -724,15 +741,12 @@ def waits(
     reading: Reading,
     feature: Feature,
     issue: provider.Details,
-    unpassed_branches: list[Unpassed],
-    plan_times: list[str],
+    unpassed: list[Unpassed],
 ) -> list[Step]:
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
-    judged on what holds now; none while it holds another open PR or waits for its checks.
-    The orchestrator takes one whose gate refuses, whose named PR closed unmerged
-    or whose checks have kept it waiting for CHECKS_WAIT, the last without args.
-    unpassed_branches gets the PR's head where its counted checks are pending or failed,
-    plan_times the end of CHECKS_WAIT.
+    judged on what holds now; none while it holds another open PR.
+    The orchestrator takes one whose gate refuses or whose named PR closed unmerged.
+    unpassed: as for judged.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
@@ -741,29 +755,7 @@ def waits(
         closed = [
             f"{found.reference} closed unmerged" for found in named if found.state == "closed"
         ]
-        gates, checks, *_ = items.held(reading.issues(session, own), pull, ws.root)
-        reasons = closed + gates
-        if checks.counted and not checks.unread and checks.verdict in ("pending", "failed"):
-            read = functools.partial(session.checks, own, pull, whole=True)
-            unpassed_branches.append((read, checks))
-        if not reasons and review.waits_for_checks(pull, checks, ws.root):
-            running = [run for run in checks.runs if run.result in provider.PENDING]
-            began = max([session.pushed(pull), *(run.began for run in running)])
-            late = shifted(began, CHECKS_WAIT)
-            if (session.now or "") < late:
-                plan_times.append(late)
-                return []
-            if checks.local:
-                # Without GitHub's checks, the gate left is that of the local check.
-                gate = "; ".join(review.ready_gates(session, pull, None, ws.root))
-                fix = f"{gate}, then `epc pr ready {tracking.fix_item(ws, pull)}`"
-            else:
-                fix = f"if they cannot finish, name a check.task in {layout.CONFIG}"
-            why = (
-                f"it has waited for its checks since {began} "
-                f"({provider.listed(running) or checks.described()}); {fix}"
-            )
-            return [Step(MARK, pull.reference, why, [], True)]
+        reasons = closed + judged(ws, reading, feature, pull, unpassed)
         if not reasons and items.holders(session, pull, ws.root):
             return []
         # A base whose PR merged needs a retarget, and pr draft would drop the waiting line.
@@ -775,8 +767,7 @@ def waits(
         held = "; ".join(reasons).replace("`", "'")
         args = ["pr", "view" if closed or unopened else "draft", item]
         return [Step(MARK, pull.reference, held, args, True)]
-    why = f"it no longer waits for {items.waits_words(issue.body)}"
-    return [Step(MARK, pull.reference, why, ["pr", "ready", item])]
+    return [Step(MARK, pull.reference, "it no longer waits for another PR", ["pr", "ready", item])]
 
 
 def merges(
@@ -932,10 +923,9 @@ def due(
     """The Steps the workspace's state calls for, in the order of their kinds.
     Reads the host and origin, fetching the PR heads a grafted parent needs;
     a host or an origin left unread raises Failure.
-    unpassed_branches is that of broken and waits.
+    unpassed_branches is that of broken, drafts and waits.
     plan_times gets the host's times at which to plan again though nothing changed:
-    the quiet_times of notes, that of waits, and when to read again an upstream PR
-    that went unread.
+    the quiet_times of notes, and when to read again an upstream PR that went unread.
     reading: one of ws for the caller to use again.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
@@ -1051,7 +1041,7 @@ def plan(
             and feature not in rebased
             and has_commit(feature.primary, feature.opened_pull.sha)
         ):
-            found = drafts(ws, reading, feature)
+            found = drafts(ws, reading, feature, unpassed_branches)
         steps += found
         if found:
             named.add(feature.branch)
@@ -1069,10 +1059,9 @@ def plan(
         if current and takes_base(ws, feature):
             behind.add(feature.branch + feature.repo)
             continue
-        found = waits(ws, reading, feature, issue, unpassed_branches, plan_times) if current else []
+        found = waits(ws, reading, feature, issue, unpassed_branches) if current else []
         steps += found
-        # A step without args names unfinished checks, no refusal.
-        if not any(step.for_orchestrator and step.args for step in found):
+        if not any(step.for_orchestrator for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
         if not feature.ready() and not feature.doubled and feature not in merged:

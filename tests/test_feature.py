@@ -968,7 +968,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.epc("feature", "check", "feat/x", cwd=ws)
         self.assertIn("feature", self.log.read_text().splitlines())
 
-    def test_a_finish_records_its_pass_unless_the_pr_waits_for_the_hosts_checks(self) -> None:
+    def test_a_finish_records_its_pass_unless_the_hosts_checks_are_the_full_check(self) -> None:
         ws, feature, checkout = self.task()
         key, primary = "branch.feat/x.epc-checked", ws / "main" / "app"
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")

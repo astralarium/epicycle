@@ -274,5 +274,36 @@ class LastMergedTest(SessionCase):
         self.assertEqual(self.session.last_merged(REPO, "main"), (2, True))
 
 
+class RequiresCheckTest(SessionCase):
+    def test_a_ruleset_or_the_classic_protection_of_the_branch_requires_a_check(self) -> None:
+        def rule(kind: str, **parameters: object) -> dict[str, object]:
+            return {"type": kind, "parameters": parameters, "ruleset_id": 7}
+
+        checks = "required_status_checks"
+        rules, branch = f"/repos/{REPO}/rules/branches/main", f"/repos/{REPO}/branches/main"
+        review = rule("pull_request", required_approving_review_count=1)
+        for name, listed, contexts, required in (
+            ("neither", [], [], False),
+            ("other rules", [review, rule(checks, **{checks: []})], [], False),
+            (
+                "a check in a ruleset",
+                [review, rule(checks, **{checks: [{"context": "ci"}]})],
+                [],
+                True,
+            ),
+            (
+                "a workflow in a ruleset",
+                [rule("workflows", workflows=[{"path": "ci.yml"}])],
+                [],
+                True,
+            ),
+            ("the classic protection", [review], ["ci"], True),
+        ):
+            with self.subTest(name):
+                self.host.answers[rules] = listed
+                self.host.answers[branch] = {"protection": {checks: {"contexts": contexts}}}
+                self.assertIs(self.session.requires_check(REPO, "main"), required)
+
+
 if __name__ == "__main__":
     unittest.main()

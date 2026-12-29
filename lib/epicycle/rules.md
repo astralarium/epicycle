@@ -110,8 +110,7 @@ Read an outside contributor's PR as a diff.
 Run its code only when the user asks.
 
 The user merges only ready PRs; agents still work on a draft.
-A draft whose issue says `Ready once #<n> merges` waits for that PR,
-and one whose issue says `Ready once the checks pass` for its checks on GitHub.
+A draft whose issue says `Ready once #<n> merges` waits for that PR.
 Never ask the user to hold a merge.
 `epc` writes task lines, draft PRs and issue statuses; leave them to `epc`.
 
