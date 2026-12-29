@@ -163,8 +163,10 @@ def workspace(root: Path, session: provider.Session) -> None:
     ):
         step(AGENT, "run `epc doctor`, and fix what each line names")
     elif not waits:
-        tips = "`epc doctor --tips` shows recommended GitHub settings"
-        step(USER, f"the folder is set up: give an agent work; {tips}", again=False)
+        done = "the folder is set up: give an agent work"
+        if any(finding.command == doctor.SEE_RECOMMENDED for finding in findings):
+            done += f"; `{doctor.SEE_RECOMMENDED}` shows recommendations"
+        step(USER, done, again=False)
 
 
 def limit_steps(findings: list[style.Finding]) -> bool:

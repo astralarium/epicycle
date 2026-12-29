@@ -95,8 +95,9 @@ the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
 In an organization it first asks which team approves the agents' PRs, one there or a new one,
 and gives it the role Write.
 --account also checks whether a machine account could merge.
---tips prints only the recommended GitHub settings each repo lacks, the command that sets them,
-and a check.feature that GitHub's checks probably repeat."""
+--recommended prints only the recommendations: the GitHub settings each repo lacks,
+the command that sets them, and a check.feature that GitHub's checks probably repeat.
+Without it, doctor says how many there are."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.
@@ -214,8 +215,10 @@ NEXT = """Print what to do next in the workspace, one step a line, in the order 
 Fix a failed check of a default branch first; its line does not name a command.
 Notes name an epic to review and close, a feature with no worktree here
 and a feature of another orchestrator that has gone quiet.
-`<repo>#<n>.<k>: can start` names the next task of an epic.
+`<repo>#<n>.<k>: can start` names the next task of each open epic,
+and the next one of the features outside any epic.
 Under `In progress:` follows a line for each feature of this workspace: its tasks, reviews and PR.
+A line below them names the open issues that are not planned.
 The last line says if no autopilot runs in the workspace.
 Next writes nothing."""
 WATCH = """Wait for a change on the workspace's PRs and issues, made by the user, CI or others.
@@ -236,7 +239,8 @@ AUTOPILOT = """Run the steps of `epc next` that need no judgement,
 and exit 0 once the orchestrator has something to do.
 It waits as `epc watch` does and prints `ran <command>: <reason>`,
 `failed <command>: <error>` for a failure that is left to you, the other steps
-and the watch's lines. It prints a `can start` line only while no task is in progress.
+and the watch's lines.
+It prints only the first `can start` line, and only while no task is in progress.
 A step that is left to you at the start does not end it: run `epc next` first and act on it.
 A new one ends it, and so does a PR that it returned to draft
 and any line of the watch, one at the start included.
@@ -637,8 +641,8 @@ def passage_options(command: Command, required: bool) -> None:
 
 def run_doctor(args: argparse.Namespace) -> int:
     doctor = epicycle.doctor
-    if args.tips:
-        return doctor.tips(Path.cwd())
+    if args.recommended:
+        return doctor.recommended(Path.cwd())
     if args.account:
         doctor.check_account(args.account)
     if args.fix:
@@ -745,9 +749,9 @@ def parser() -> Root:
         help="run the local fixes, set the limits on GitHub, then report",
     )
     mode.argument(
-        "--tips",
+        "--recommended",
         action="store_true",
-        help="print the command for the recommended settings on GitHub",
+        help="print the recommendations for the repos",
     )
     command.argument(
         "--account",
