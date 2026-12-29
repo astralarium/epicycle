@@ -206,8 +206,8 @@ It covers the open features of all the workspace's repos, whichever orchestrator
 Needs attention: the issues with open items for the workspace's user.
 Ready to merge: the ready PRs without failed checks or a conflict.
 Ready next: the finished features whose PR waits for another PR.
-In progress: the other features that have started,
-and each PR, ready or waiting, that has failed checks or conflicts with its base.
+In progress: the other features that have started, and each ready PR,
+or draft of a finished feature, that has failed checks or conflicts with its base.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
 It writes nothing."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
@@ -1118,7 +1118,7 @@ def parser() -> Root:
         issue,
         "edit",
         "Replace a passage of an issue's body",
-        EDIT.format(text="an issue's body", read="gh issue view <issue> --json body --jq .body"),
+        EDIT.format(text="an issue's body", read="epc issue view <issue>"),
         run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
     )
     command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")

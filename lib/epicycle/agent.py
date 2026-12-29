@@ -218,8 +218,9 @@ def workspace_agent(cwd: str | Path) -> tuple[Path | None, dict[str, Any]]:
     return root, data
 
 
-def no_app() -> str:
-    return provider.login_fix(f"no agents' app; {SETUP}")
+def no_app(to_user: bool = False) -> str:
+    setup = style.ask("run `epc agent setup`", to_user)
+    return provider.login_fix(f"no agents' app; {setup}", to_user=to_user)
 
 
 def or_setup(fix: str, way: str = "run `epc agent setup` for a new app") -> str:
@@ -320,11 +321,15 @@ def read_account_user(host: provider.GitHub, login: str) -> AccountUser | NoLogi
         if not isinstance(number, int):
             raise Failure(f"cannot read the ID of the user {login}: malformed answer")
         return AccountUser(token, number)
+    return NoLogin(no_login(login))
+
+
+def no_login(login: str, to_user: bool = False) -> str:
     fix = (
         f"gh has no login for the agents' account {login}; run `gh auth login` as that account, "
         "and spell `agent.account` as GitHub spells the login"
     )
-    return NoLogin(provider.login_fix(fix, login))
+    return provider.login_fix(fix, login, to_user)
 
 
 def read_token(host: provider.GitHub, cwd: str | Path) -> environment.Secret | None:
@@ -357,16 +362,16 @@ def switch_command(host: provider.GitHub, user: str | None) -> str:
     return "gh auth login"
 
 
-def switch_fix(host: provider.GitHub, user: str | None, at_terminal: bool = False) -> str:
+def switch_fix(host: provider.GitHub, user: str | None, to_user: bool = False) -> str:
     """The fix where host.token() gives the token of the agents' account, not the user's.
-    at_terminal: the reader is the user, not an agent."""
+    to_user: the reader is the user, not an agent."""
     variable = host.token_variable()
     if variable:
         return f"unset {variable}"
     command = switch_command(host, user)
     named = f" as {user}" if command == "gh auth login" else ""
     run = f"run `{command}`{named}"
-    return run if at_terminal else f"ask the user to {run}"
+    return style.ask(run, to_user)
 
 
 def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
@@ -1056,10 +1061,12 @@ def find_account(cwd: str | Path) -> Account | None:
     return found if isinstance(found, Account) else None
 
 
-def app_problem(cwd: str | Path) -> str | None:
+def app_problem(cwd: str | Path, to_user: bool = False) -> str | None:
     """The failure of the config of the agents' identity with its fix; None for a sound one."""
     try:
         check_key(find_identity(*workspace_agent(cwd)))
+    except NoApp:
+        return no_app(to_user)
     except Failure as error:
         return str(error)
     return None
@@ -1132,7 +1139,7 @@ def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> list[style.Find
         app = find_identity(root, data)
     except NoApp:
         command = None if cloud else "epc agent setup"
-        text = f"{no_app()}; until then, only the guard keeps agents from merging"
+        text = f"{no_app(to_user=True)}; until then, only the guard keeps agents from merging"
         return [style.Finding(style.NEEDS, text, command=command)]
     except Failure as error:
         return [failure(error)]
@@ -1142,15 +1149,17 @@ def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> list[style.Find
             own = account_user(app.login).token
             if own != host.token() or host.token_variable():
                 return []
-        except NoLogin as error:
+        except NoLogin:
             command = None if cloud else "gh auth login"
-            return [style.Finding(style.NEEDS, str(error), command=command)]
+            text = no_login(app.login, to_user=True)
+            return [style.Finding(style.NEEDS, text, command=command, stops=True)]
         except (Failure, provider.HostError) as error:
             unread = f"cannot read the login of the agents' account {app.login}: {error}"
             return [style.Finding(style.NOTE, unread)]
         user = None if config.user_problems(data) else data.get(config.USER.name)
-        active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user)}"
-        return [style.Finding(style.NEEDS, active, command=switch_command(host, user))]
+        active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user, to_user=True)}"
+        command = switch_command(host, user)
+        return [style.Finding(style.NEEDS, active, command=command, stops=True)]
     problems = list(filter(None, [key_problem(app)]))
     folder = user_config().parent
     with contextlib.suppress(OSError):

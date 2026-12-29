@@ -2362,7 +2362,7 @@ class WorkInProgressTest(StepsCase):
         def requests() -> int:
             del self.host.requests[:]
             self.printed_next()
-            return len(self.host.requests)
+            return sum("/comments" in str(request) for request in self.host.requests)
 
         with mock.patch.object(steps, "in_progress", return_value=[]):
             without = requests()

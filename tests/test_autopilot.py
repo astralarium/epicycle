@@ -1911,16 +1911,26 @@ class HostChecksTest(WaitingCase):
     def test_the_refusal_of_a_draft_names_epc_feature_check_only_where_it_has_a_check_to_run(
         self,
     ) -> None:
-        local, named = "`epc feature check feat/b`", "check.task in epicycle.json"
+        local, named = "`epc feature check feat/b`", "check.feature in epicycle.json"
         # (the head's epicycle.json, what the refusal names, what it does not)
-        cases: tuple[tuple[dict[str, object], str, str], ...] = (
+        entry = "check.feature in the entry for repo in the workspace's epicycle.json"
+        cases: tuple[tuple[dict[str, object] | None, str, str], ...] = (
             ({"check": "true"}, local, named),
             ({"check": {"commit": "true"}}, named, "epc feature check"),
             ({}, named, "epc feature check"),
+            (None, entry, "epc feature check"),
         )
         for number, (held, has, lacks) in enumerate(cases):
             with self.subTest(held):
-                (self.checkout / "epicycle.json").write_text(json.dumps(held))
+                path = self.checkout / "epicycle.json"
+                if held is None:
+                    path.unlink()
+                    listed = self.ws / "epicycle.json"
+                    data = json.loads(listed.read_text())
+                    data["repos"]["repo"].pop("check", None)
+                    listed.write_text(json.dumps(data))
+                else:
+                    path.write_text(json.dumps(held))
                 sha = self.commit(self.checkout, "chore: set the check", name=f"{number}.txt")
                 git("push", "-q", "origin", "feat/b", cwd=self.checkout)
                 self.judged(sha, T0)

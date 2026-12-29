@@ -11,6 +11,7 @@ import shlex
 import shutil
 import sys
 import unittest
+from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Mapping
 from pathlib import Path
@@ -414,9 +415,59 @@ class WorkspaceTest(SetupTest):
         self.assertTrue(line.startswith("agent: "), line)
         self.assertIn("`epc doctor`", line)
 
-    def test_a_setting_doctor_needs_changed_is_the_last_step(self) -> None:
-        self.host.answers["/repos/alice/consumer"]["has_issues"] = False
-        self.assertIn("`epc doctor`", self.step(self.laid_out()))
+    def test_what_doctor_needs_of_the_user_is_the_users_step_and_the_folder_is_set_up(
+        self,
+    ) -> None:
+        primary = self.laid_out() / "main" / "consumer"
+        workflows = primary / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: pull_request\n")
+        commit(primary, "ci: add a workflow")
+        self.host.answers["/repos/alice/consumer/branches/main"] = {
+            "protection": {"required_status_checks": {"contexts": []}}
+        }
+        user, last = steps(self.printed(self.ws))
+        self.assertTrue(user.startswith("user: consumer: main requires no check"), user)
+        self.assertIn("https://github.com/alice/consumer/settings/rules", user)
+        self.is_set_up([last])
+
+    def test_a_finding_that_setup_gives_the_user_speaks_to_the_user(self) -> None:
+        ws = self.laid_out()
+        account = {**self.env, **self.host.account_env()}
+        session = {"GH_TOKEN": "", "CLAUDECODE": "1", "EPICYCLE_AGENT": "1"}
+        self.host.gh_users["alice"] = "gho_stored"
+        no_check = ws / "main" / "consumer" / "epicycle.json"
+
+        def switched() -> None:
+            self.host.stored = self.host.account()
+
+        def unchecked() -> None:
+            self.host.stored = None
+            no_check.write_text("{}\n")
+            commit(no_check.parent, "ci: drop the check")
+
+        # (the finding, what sets it up, its environment, what its line names)
+        rows: tuple[tuple[str, Callable[[], None] | None, dict[str, str], str], ...] = (
+            ("no login of the account", None, account, "run `gh auth login`"),
+            ("the active login", switched, {**account, **session}, "`gh auth switch --user alice`"),
+            ("no app", None, {**self.env, **self.host.env(), **session}, "`epc agent setup`"),
+            ("no check", unchecked, self.env, "add check.task to its epicycle.json"),
+            ("a cloud session's login", None, {}, provider.CLOUD_SESSIONS),
+        )
+        for name, arrange, env, named in rows:
+            with self.subTest(name):
+                agent.ACCOUNT_USERS.clear()
+                if arrange:
+                    arrange()
+                env = env or {**self.env, **self.host.cloud_env("cse_first"), "GH_TOKEN": "gho_x"}
+                out = self.printed(ws, env)
+                users = [line for line in steps(out) if line.startswith("user: ")]
+                # A login that is not in order is the one step.
+                if "login" in name and name != "a cloud session's login":
+                    self.assertEqual(len(steps(out)), 1, out)
+                self.assertTrue(any(named in line for line in users), out)
+                for line in users:
+                    self.assertNotIn("ask the user", line)
 
     def test_a_missing_limit_is_the_users_step_until_the_four_hold(self) -> None:
         ws = self.laid_out()

@@ -168,6 +168,14 @@ def check_feature_name(branch: str) -> None:
         )
 
 
+def deep_name(branch: str) -> str | None:
+    """The refusal of a branch of more than one `/`, for the caller to raise
+    where origin has no branch of that name."""
+    if branch.count("/") <= 1:
+        return None
+    return f"{branch} has more than one `/`; name it <type>/<slug>"
+
+
 def check_startable(branch: str, hosted: bool) -> None:
     """Refuses a name `epc feature start` reads as an issue, one that takes no folder,
     and where hosted, in a repo whose origin a provider serves, one check_feature_name refuses."""
@@ -284,6 +292,8 @@ def feature_plan(
             },
         )
     check_feature_name(branch)
+    if refusal := deep_name(branch):
+        raise Failure(refusal)
     listed = listed_base(ws, repo, *found, fetch=True)
     start = git("rev-parse", listed[1], cwd=primary)
     return Plan(
