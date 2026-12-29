@@ -338,9 +338,9 @@ AGENT_ENV = """Print the shell exports of an agent session: EPICYCLE_AGENT and, 
 PATH with the folder of the gh shim first.
 The shim runs gh with the token of the agents' login for the command's repo.
 A Claude Code session also gets EPICYCLE_MODELS='<size>=<model> …', smallest size first:
-the built-in table, with the workspace's `models` entries in place of its own.
+the built-in table, with the workspace's `harness.claude.models` entries in place of its own.
 Each model is a name or alias that Claude Code takes at launch.
-If the `models` field is wrong, epc warns on stderr and uses the built-in table."""
+If the models there are wrong, epc warns on stderr and uses the built-in table."""
 AGENT_COMPACTED = """Print the reminder for a session whose context was compacted."""
 AGENT_COMPACTING = """Print what the summary of a compaction is to leave out and to keep."""
 AGENT_SETTINGS = """Print the Claude Code settings that a cloud session needs:

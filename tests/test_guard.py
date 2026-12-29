@@ -473,8 +473,8 @@ def git(*args: object, cwd: str | Path) -> str:
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
-def payload(shape: Mapping[str, object], command: str, cwd: str | Path) -> str:
-    data = json.loads(json.dumps(shape))
+def payload(command: str, cwd: str | Path) -> str:
+    data = json.loads(json.dumps(CLAUDE_PAYLOAD))
     data["cwd"] = str(cwd)
     data["tool_input"]["command"] = command
     return json.dumps(data)
@@ -482,7 +482,7 @@ def payload(shape: Mapping[str, object], command: str, cwd: str | Path) -> str:
 
 def claude_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
     """(arguments, stdin) of the Claude Code hook."""
-    return [], payload(CLAUDE_PAYLOAD, command, cwd)
+    return [], payload(command, cwd)
 
 
 def bash_lc_form(command: str, cwd: str | Path) -> tuple[list[str], str]:

@@ -25,6 +25,7 @@ from test_epicycle import git
 from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import tree
+from test_epicycle import workspace
 from test_epicycle import write_harness
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -602,6 +603,103 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse((ws / ".epicycle/kit").exists())
         with self.subTest("the gh shim where the checkout holds no code"):
             self.assert_no_gh(ws)
+
+    def kit_workspace(self) -> Path:
+        """A workspace that runs its checkout of a kit with the agents planner and reviewer."""
+        files = {
+            f"agents/{name}.md": f"---\nname: {name}\neffort: high\n---\n\nDo.\neffort: mine\n"
+            for name in ("planner", "reviewer")
+        }
+        ws = workspace(self.outside / "ws", "kit").parent.parent
+        for path, text in {
+            **files,
+            "bin/epc": "#!/bin/sh\n",
+            "epicycle.json": "{}",
+            harness.RULES: "The kit's rules.\n",
+        }.items():
+            (ws / "main/kit" / path).parent.mkdir(parents=True, exist_ok=True)
+            (ws / "main/kit" / path).write_text(text)
+        self.set_efforts(ws)
+        return ws
+
+    def set_efforts(self, ws: Path, **efforts: str) -> None:
+        """Sets the workspace's effort of each agent, and of no other."""
+        data = json.loads((ws / "epicycle.json").read_text())
+        agents = {name: {"effort": effort} for name, effort in efforts.items()}
+        data.update(version="main", harness={"claude": {"agents": agents}})
+        (ws / "epicycle.json").write_text(json.dumps(data))
+
+    def test_an_agent_with_an_effort_in_the_config_has_a_file_that_follows_the_config_and_the_kit(
+        self,
+    ) -> None:
+        ws = self.kit_workspace()
+        source = ws / "main/kit/agents/reviewer.md"
+        link, own = ws / ".claude/agents/reviewer.md", ws / ".epicycle/agents"
+        self.write(ws)
+
+        def check(effort: str) -> None:
+            self.assertNotEqual(self.written(ws, dry=True).stale, [])
+            self.write(ws)
+            self.assertEqual(self.link(link), "../../.epicycle/agents/reviewer.md")
+            wanted = source.read_text().replace("effort: high", f"effort: {effort}")
+            self.assertEqual(link.read_text(), wanted)
+            self.assertEqual([path.name for path in own.iterdir()], ["reviewer.md"])
+            planner = ws / ".claude/agents/planner.md"
+            self.assertEqual(self.link(planner), "../../main/kit/agents/planner.md")
+            again = self.written(ws)
+            self.assertEqual((again.changed, again.notes), ([], []))
+
+        def relink() -> None:
+            link.unlink()
+            link.symlink_to("../../main/kit/agents/reviewer.md")
+
+        for effort in ("medium", "low"):
+            with self.subTest(effort):
+                self.set_efforts(ws, reviewer=effort)
+                check(effort)
+        for name, change in {
+            "another text of the kit": lambda: source.write_text(source.read_text() + "More.\n"),
+            "an edited file": lambda: (own / "reviewer.md").write_text("Edited.\n"),
+            "another file in the folder": lambda: (own / "gone.md").write_text(""),
+            "no folder": lambda: shutil.rmtree(own),
+            "the link to the kit": relink,
+        }.items():
+            with self.subTest(name):
+                change()
+                check("low")
+        with self.subTest("the agent leaves the config"):
+            self.set_efforts(ws)
+            self.assertNotEqual(self.written(ws, dry=True).stale, [])
+            self.write(ws)
+            self.assertEqual(self.link(link), "../../main/kit/agents/reviewer.md")
+            self.assertFalse(own.exists())
+
+    def test_an_effort_is_set_in_the_front_matter_alone(self) -> None:
+        body = "---\n\nDo.\neffort: mine\n---\n"
+        wanted = f"---\nname: a\neffort: low\n{body}"
+        for front in ("name: a\neffort: high\n", "effort: high\nname: a\n", "name: a\n"):
+            with self.subTest(front):
+                self.assertEqual(harness.with_effort(f"---\n{front}{body}", "low"), wanted)
+
+    def test_a_dry_run_names_no_agent_while_the_config_has_a_wrong_effort(self) -> None:
+        ws = self.kit_workspace()
+        self.set_efforts(ws, reviewer="medium")
+        self.write(ws)
+        held = config.load_workspace(ws)
+        self.set_efforts(ws, reviewer="medium", planner="huge")
+        with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
+            dry = harness.Harness(held, harness.kit_tree(held), dry=True).write()
+        self.assertEqual(dry.stale, [])
+
+    def test_an_agents_file_of_the_users_stays_where_the_config_sets_its_effort(self) -> None:
+        ws = self.kit_workspace()
+        mine = ws / ".claude/agents/reviewer.md"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("# Mine\n")
+        self.set_efforts(ws, reviewer="low")
+        self.assertIn("epc: .claude/agents/reviewer.md ", self.write(ws))
+        self.assertFalse(mine.is_symlink())
+        self.assertEqual(mine.read_text(), "# Mine\n")
 
     def test_the_workspaces_agents_md_has_the_rules_then_each_repos_instructions_then_the_notes_of_repos_without_epicycle_json(
         self,

@@ -85,6 +85,8 @@ COMPACTING = (
 # The workspace's copy of what the harness leads to in the kit, and those parts of the kit.
 KIT_COPY = f"{layout.LOCAL}/kit"
 COPIED = ("skills", "agents", "lib")
+# The kit's agents whose effort the workspace sets, <name>.md each.
+OWN_AGENTS = f"{layout.LOCAL}/agents"
 # The file of the copy that names its release, or NO_RELEASE for a kit that is none.
 RELEASE = "release"
 # The folders that replace writes in, beside a folder; one older than an hour lost its process.
@@ -420,6 +422,13 @@ def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bo
                 os.rename(folder, aside / "former")
 
 
+def with_effort(text: str, effort: str) -> str:
+    """The text of an agent's file with that effort in its front matter."""
+    front, end, rest = text.partition("\n---\n")
+    front = re.sub(r"\neffort:.*", "", front)
+    return f"{front}\neffort: {effort}{end}{rest}"
+
+
 class Harness:
     """The harness of the workspace, by the kit at source.
 
@@ -514,14 +523,15 @@ class Harness:
 
     def owned(self, link: Path, rel: str, key: str) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
-        a link to the entry key/<name> of the kit's copy or of a folder of main/,
+        a link to OWN_AGENTS/<name>,
+        to the entry key/<name> of the kit's copy or of a folder of main/,
         or to rel/<name> of such a folder, whether or not the workspace lists its repo."""
         if not link.is_symlink():
             return False
         parts, name = self.target(link) or (), link.name
         if parts[:1] == (layout.PRIMARY,):
             return parts[2:] in ((*rel.split("/"), name), (key, name))
-        return parts == (*Path(KIT_COPY).parts, key, name)
+        return parts in ((*Path(KIT_COPY).parts, key, name), (*Path(OWN_AGENTS).parts, name))
 
     def folder(self, rel: str) -> Path | None:
         """The harness folder rel; None, with a note, where a link or file holds its place."""
@@ -591,37 +601,37 @@ class Harness:
                 continue
             self.link(path, value)
 
-    def kit_copy(self) -> None:
-        """Replaces KIT_COPY whole where it differs from the kit,
-        and removes it where the links lead elsewhere."""
-        copy = self.root / KIT_COPY
+    def whole(self, rel: str, wanted: dict[str, tuple[bytes, bool]]) -> None:
+        """Replaces the folder rel whole where it differs from wanted, as contents gives it,
+        and removes it where wanted is empty."""
+        copy = self.root / rel
         there = os.path.lexists(copy)
-        wanted = self.copied() if self.copies else {}
         paths = differing(copy, wanted)
-        if paths == [] if self.copies else not there:
+        if paths == [] if wanted else not there:
             return
-        self.changed.append(KIT_COPY)
+        self.changed.append(rel)
         if self.dry:
             state = "is no longer needed"
-            if self.copies:
+            if wanted:
                 state = "is a link or a file, not a folder" if there else "is missing"
-            if self.copies and paths:
+            if wanted and paths:
                 more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
-                state = f"differs from the kit in {', '.join(paths[:3])}{more}"
-            self.stale.append(f"{KIT_COPY} {state}")
+                state = f"differs from what epc writes in {', '.join(paths[:3])}{more}"
+            self.stale.append(f"{rel} {state}")
             return
 
         def write(target: Path) -> None:
-            for rel, (data, executable) in wanted.items():
-                path = target / rel
+            for name, (data, executable) in wanted.items():
+                path = target / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
                 if executable:
                     path.chmod(0o755)
-            compile_library(target)
+            if (target / "lib").is_dir():
+                compile_library(target)
 
         try:
-            if self.copies:
+            if wanted:
                 replace(copy, write, lambda: differing(copy, wanted) == [])
             else:
                 with beside(copy) as aside:
@@ -641,8 +651,18 @@ class Harness:
         return {**found, RELEASE: (f"{release}\n".encode(), False)}
 
     def links(self) -> None:
+        efforts = config.agent_efforts("claude", self.root)
         for rel, (key, suffix) in LINKS.items():
             kit = {name: self.rel(self.tree / key / name) for name in self.kit_names(key, suffix)}
+            if key == "agents":
+                if efforts is None:
+                    continue
+                own = {}
+                for name in kit.keys() & efforts.keys():
+                    text = (self.source / key / name).read_text(encoding="utf-8")
+                    own[name] = (with_effort(text, efforts[name]).encode(), False)
+                    kit[name] = f"{OWN_AGENTS}/{name}"
+                self.whole(OWN_AGENTS, own)
             wanted = dict(kit)
             self.repo_entries(rel, wanted, kit)
             self.place(rel, key, wanted)
@@ -747,7 +767,7 @@ class Harness:
         self.gh_shim()
         self.settings()
         self.lock_folder()
-        self.kit_copy()
+        self.whole(KIT_COPY, self.copied() if self.copies else {})
         self.links()
         self.ignores()
         for write_instructions in (self.agents_md, self.claude_md):
