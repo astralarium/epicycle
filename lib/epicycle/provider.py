@@ -1968,6 +1968,18 @@ class Session:
             status = self.get(self.host.statuses_url(repo, sha))[0]
         return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
 
+    def last_merged(self, repo: str, branch: str) -> tuple[int, bool] | None:
+        """(number, whether its head has a check) of the PR merged last into branch
+        among the closed PRs of the list's first page; None where none there is."""
+        entries = self.get(self.host.closed_pulls_url(repo))[0]
+        merged = [
+            entry for entry in entries if entry.get("merged_at") and entry["base"]["ref"] == branch
+        ]
+        if not merged:
+            return None
+        last = max(merged, key=lambda entry: entry["merged_at"])
+        return last["number"], bool(self.commit_checks(repo, last["head"]["sha"]))
+
     def workflow_runs(self, repo: str, sha: str) -> Placed:
         """GitHub.workflow_runs of sha; none where the host refuses the list."""
         try:

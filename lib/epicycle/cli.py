@@ -86,6 +86,7 @@ DOCTOR = """Check the workspace, the agents' login and the repos on GitHub,
 and name what is missing, out of date or wrong.
 It exits with status 1 where something is broken or the agents' login could merge its own PRs.
 A failed read of whether that login could merge gives status 1 too.
+It also says where GitHub's checks are the full check and none ran on the last merged PR.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
 --fix repairs the worktrees and writes the harness.
 Then, for the user at a terminal, it lists what it would change on GitHub and asks once:
@@ -93,7 +94,8 @@ the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
 In an organization it first asks which team approves the agents' PRs, one there or a new one,
 and gives it the role Write.
 --account also checks whether a machine account could merge.
---tips only prints the recommended GitHub settings each repo lacks and the command that sets them."""
+--tips prints only the recommended GitHub settings each repo lacks, the command that sets them,
+and a check.feature that GitHub's checks probably repeat."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.

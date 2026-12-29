@@ -2353,7 +2353,12 @@ def takes_host_checks(
     """Whether the host's checks are the full check of a PR of repo at commit,
     whose config is commands.
     False for a commit that the primary checkout lacks."""
-    if commands.names_feature_check or tracking.upstream_of(ws, repo) is not None:
+    return not commands.names_feature_check and host_checks_usable(ws, repo, commit)
+
+
+def host_checks_usable(ws: layout.Workspace, repo: str, commit: str) -> bool:
+    """Whether the host's checks would be that full check without a named check.feature."""
+    if tracking.upstream_of(ws, repo) is not None:
         return False
     listed = read_git(
         *("ls-tree", "-z", "--name-only", commit, ".github/workflows/"), cwd=layout.path(ws, repo)
