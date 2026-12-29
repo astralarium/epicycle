@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from copy import deepcopy
 from pathlib import Path
 
 from . import body
@@ -21,7 +22,6 @@ from . import hooks
 from . import launcher
 from . import layout
 from . import lock
-from . import style
 from .launcher import KIT
 
 TYPE_CHECKING = False
@@ -47,7 +47,7 @@ IMPORT = re.compile(r"^(?:[^\s>].*[ \t])?@(?:\./)?AGENTS\.md(?!\S)", re.MULTILIN
 UNREAD = re.compile(r"(`+)[^\n]*?\1|<!--.*?(?:-->|\Z)", re.DOTALL)
 AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
-# How the kit's guard hook opens in each release: `epc sync` finds a hook of another form by it.
+# How the kit's guard hook opens in each release.
 GUARD_START = 'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
 # The guard hook: `epc guard`; exit 2 blocks the command. It also holds while `epc` is upgraded.
 GUARD = f'{GUARD_START}install it: {hooks.INSTALL}" >&2; exit 2; }}; epc guard || exit 2'
@@ -60,6 +60,10 @@ def user_only(command: str) -> None:
 
 
 CLAUDE_SETTINGS = ".claude/settings.json"
+# The user's own settings for the workspace, which epc does not write.
+LOCAL_SETTINGS = ".claude/settings.local.json"
+# Claude Code's switch for every hook.
+HOOKS_OFF = "disableAllHooks"
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 # The SessionStart hook of the matcher compact: its output joins the compacted session's context.
@@ -112,7 +116,7 @@ sys.exit(agent.gh(sys.argv[1:], __file__))
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
 # CLAUDE.md, which hold the rules, the kit config, each repo's config in every checkout,
 # the agent settings and the gh shim. An Edit rule covers every edit tool.
-# And before the command that adds a repo, whose setup, hooks and agent instructions run here.
+# And before the commands that add a repo, whose setup, hooks and agent instructions run here.
 ASK = (
     *(
         f"Edit({path})"
@@ -122,11 +126,12 @@ ASK = (
             f"/{CLAUDE_MD}",
             "/epicycle.json",
             "/**/epicycle.json",
-            "/.claude/settings.json",
-            "/.claude/settings.local.json",
+            f"/{CLAUDE_SETTINGS}",
+            f"/{LOCAL_SETTINGS}",
             f"/{GH_SHIM}",
         )
     ),
+    "Bash(epc clone:*)",
     "Bash(epc repo add:*)",
 )
 # Link folder -> (kit folder, suffix of an entry).
@@ -136,9 +141,6 @@ LINKS = {
 }
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
-VSCODE_SETTINGS = ".vscode/settings.json"
-# The depth below the workspace root of a feature worktree: <type>/<slug>/<repo>.
-SCAN_DEPTH = 3
 # The folder of conventions notes, <repo>.md each: what deliver learned of a repo without
 # epicycle.json beyond its own AGENTS.md or CLAUDE.md.
 CONVENTIONS_NOTES = ".notes/conventions"
@@ -208,42 +210,24 @@ def task_excludes(root: Path) -> list[str]:
     return [f"{escaped}/{layout.TASKS}/*/*/*/*/{name}" for name in (CLAUDE_MD, AGENTS_MD)]
 
 
-def command_hooks(
-    settings: object, event: str, matcher: str | None = None
-) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
-    """(entry, hook) of each command hook of the event; matcher None takes any matcher."""
-    hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    entries = hooks.get(event) if isinstance(hooks, dict) else None
-    for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict) or matcher not in (None, entry.get("matcher")):
-            continue
-        commands = entry.get("hooks")
-        for hook in commands if isinstance(commands, list) else []:
-            if isinstance(hook, dict) and hook.get("type") == "command":
-                yield entry, hook
-
-
-def has_hook(settings: object, event: str, command: str, matcher: str | None = None) -> bool:
-    return any(
-        hook.get("command") == command for _, hook in command_hooks(settings, event, matcher)
-    )
-
-
-def other_guards(settings: object) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """(entry, hook) of each guard hook the kit wrote in another form than GUARD."""
-    return [
-        (entry, hook)
-        for entry, hook in command_hooks(settings, "PreToolUse", "Bash")
-        if str(hook.get("command")).startswith(GUARD_START) and hook["command"] != GUARD
-    ]
-
-
-# (event, command, matcher) of Claude's session hooks.
-SESSION_HOOKS = (
-    ("SessionStart", ENV_HOOK, None),
-    ("SessionStart", COMPACT_HOOK, "compact"),
-    ("PreCompact", COMPACTING_HOOK, None),
+# (event, matcher, fields) of each hook of the kit; the guard reads Bash payloads alone.
+# onFailure: a guard that fails or runs longer than timeout, in seconds, blocks the command.
+HOOKS = (
+    ("PreToolUse", "Bash", {"command": GUARD, "timeout": 60, "onFailure": "block"}),
+    ("SessionStart", None, {"command": ENV_HOOK}),
+    ("SessionStart", "compact", {"command": COMPACT_HOOK}),
+    ("PreCompact", None, {"command": COMPACTING_HOOK}),
 )
+
+
+def kits_hook(event: str, hook: object) -> bool:
+    """Whether hook, an entry of the event, is one that a release of the kit wrote."""
+    if not isinstance(hook, dict) or hook.get("type") != "command":
+        return False
+    start = GUARD_START if event == "PreToolUse" else "epc agent "
+    return str(hook.get("command")).startswith(start)
+
+
 # Claude Code's setting that keeps its own lines out of commits and PRs.
 NO_ATTRIBUTION = {"commit": "", "pr": "", "sessionUrl": False}
 
@@ -257,26 +241,27 @@ def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) 
 
 
 def with_hooks(data: dict[str, Any]) -> dict[str, Any]:
-    """data, Claude's settings object, with the guard hook beside the user's hooks,
-    in place of the kit's guard hooks of another form, and with the session hooks."""
-    hooks = member(data, "hooks", dict, CLAUDE_SETTINGS, {})
-    entries = member(hooks, "PreToolUse", list, f"{CLAUDE_SETTINGS}: hooks", [])
-    # Bash matcher only: the guard reads Bash payloads.
-    others = other_guards(data)
-    guarded = has_hook(data, "PreToolUse", GUARD, "Bash")
-    if others and not guarded:
-        others.pop(0)[1]["command"] = GUARD
-    elif not guarded:
-        entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
-    for entry, hook in others:
-        entry["hooks"].remove(hook)
-        if not entry["hooks"]:
-            entries.remove(entry)
-    for event, command, matcher in SESSION_HOOKS:
-        if not has_hook(data, event, command, matcher):
-            entry: dict[str, Any] = {} if matcher is None else {"matcher": matcher}
-            entry["hooks"] = [{"type": "command", "command": command}]
-            member(hooks, event, list, f"{CLAUDE_SETTINGS}: hooks", []).append(entry)
+    """data, Claude's settings object, with each hook of the kit once, beside the user's hooks,
+    and no other hook that a release of the kit wrote."""
+    events = member(data, "hooks", dict, CLAUDE_SETTINGS, {})
+    for event in dict.fromkeys(event for event, _, _ in HOOKS):
+        entries = member(events, event, list, f"{CLAUDE_SETTINGS}: hooks", [])
+        missing = [
+            (matcher, {"type": "command", **fields}) for of, matcher, fields in HOOKS if of == event
+        ]
+        for entry in list(entries):
+            held = entry.get("hooks") if isinstance(entry, dict) else None
+            for hook in list(held) if isinstance(held, list) else []:
+                if not kits_hook(event, hook):
+                    continue
+                if (entry.get("matcher"), hook) in missing:
+                    missing.remove((entry.get("matcher"), hook))
+                    continue
+                entry["hooks"] = [other for other in entry["hooks"] if other is not hook]
+                if not entry["hooks"]:
+                    entries.remove(entry)
+        for matcher, hook in missing:
+            entries.append({**({"matcher": matcher} if matcher else {}), "hooks": [hook]})
     return data
 
 
@@ -287,45 +272,50 @@ def user_settings() -> int:
     return 0
 
 
-def with_guard(data: dict[str, Any], excludes: list[str]) -> dict[str, Any]:
-    """with_hooks(data), with the ask entries and the claudeMdExcludes of excludes."""
+def with_entries(data: dict[str, Any], root: Path) -> dict[str, Any]:
+    """data, Claude's settings object, with every entry of the kit for the workspace at root;
+    the user's entries stay."""
     with_hooks(data)
-    allowed = member(data, "permissions", dict, CLAUDE_SETTINGS, {})
-    present = member(allowed, "ask", list, f"{CLAUDE_SETTINGS}: permissions", [])
-    present += [entry for entry in ASK if entry not in present]
-    excluded = member(data, "claudeMdExcludes", list, CLAUDE_SETTINGS, [])
-    excluded += [entry for entry in excludes if entry not in excluded]
+    permissions = member(data, "permissions", dict, CLAUDE_SETTINGS, {})
+    sandbox = member(data, "sandbox", dict, CLAUDE_SETTINGS, {})
+    filesystem = member(sandbox, "filesystem", dict, f"{CLAUDE_SETTINGS}: sandbox", {})
+    for holder, key, place, entries in (
+        (permissions, "ask", ": permissions", ASK),
+        (data, "claudeMdExcludes", "", task_excludes(root)),
+        (filesystem, "allowWrite", ": sandbox.filesystem", [str(lock_folder())]),
+    ):
+        held = member(holder, key, list, f"{CLAUDE_SETTINGS}{place}", [])
+        held += [entry for entry in entries if entry not in held]
     return data
 
 
-def settings_gaps(data: dict[str, Any], excludes: list[str]) -> list[str]:
-    """Each thing with_guard would add to the settings data or change in them."""
-    gaps = []
-    if other_guards(data):
-        gaps.append("has another version of the guard hook `epc guard`")
-    elif not has_hook(data, "PreToolUse", GUARD, "Bash"):
-        gaps.append("has no guard hook `epc guard` for Bash")
-    gaps += [
-        f"has no {event} hook `{command}`"
-        for event, command, matcher in SESSION_HOOKS
-        if not has_hook(data, event, command, matcher)
-    ]
-    allowed = data["permissions"] if isinstance(data.get("permissions"), dict) else {}
-    present = allowed["ask"] if isinstance(allowed.get("ask"), list) else []
-    gaps += [f"has no permissions.ask entry {entry}" for entry in ASK if entry not in present]
-    held = data["claudeMdExcludes"] if isinstance(data.get("claudeMdExcludes"), list) else []
-    gaps += [f"has no claudeMdExcludes entry {entry}" for entry in excludes if entry not in held]
-    return gaps
+def hooks_problem(root: Path) -> str | None:
+    """The settings file that turns off every hook in the workspace at root, if one does.
+    Claude Code takes HOOKS_OFF from the first of these files that states it."""
+    user = environment.CLAUDE_CONFIG_DIR.read() or os.path.join(os.path.expanduser("~"), ".claude")
+    for path in (root / LOCAL_SETTINGS, Path(user) / "settings.json", root / CLAUDE_SETTINGS):
+        held = read_json(path, str(path))[1]
+        if HOOKS_OFF in held:
+            off = held[HOOKS_OFF] is True
+            return f"{path} sets {HOOKS_OFF} to true; delete the key there" if off else None
+    return None
+
+
+def differing_keys(held: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
+    """The dotted name of each key of wanted that held lacks or has with another value."""
+    found = []
+    for key, value in wanted.items():
+        if isinstance(value, dict):
+            inner = held.get(key)
+            below = differing_keys(inner if isinstance(inner, dict) else {}, value)
+            found += [f"{key}.{name}" for name in below]
+        elif key not in held or held[key] != value:
+            found.append(key)
+    return found
 
 
 def lock_folder() -> Path:
     return lock.lock_paths()[0]
-
-
-def allow_writes(data: dict[str, Any]) -> list[Any]:
-    sandbox = member(data, "sandbox", dict, CLAUDE_SETTINGS, {})
-    filesystem = member(sandbox, "filesystem", dict, f"{CLAUDE_SETTINGS}: sandbox", {})
-    return member(filesystem, "allowWrite", list, f"{CLAUDE_SETTINGS}: sandbox.filesystem", [])
 
 
 def json_text(data: object, before: str | None) -> str:
@@ -522,20 +512,14 @@ class Harness:
 
     def owned(self, link: Path, rel: str, key: str) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
-        a link to the entry key/<name> of the kit's copy or of a primary checkout,
-        or to a primary's own rel/<name>."""
+        a link to the entry key/<name> of the kit's copy or of a folder of main/,
+        or to rel/<name> of such a folder, whether or not the workspace lists its repo."""
         if not link.is_symlink():
             return False
-        parts, name = self.target(link), link.name
-        if parts is None:
-            return False
-        if parts == (*Path(KIT_COPY).parts, key, name):
-            return True
-        for _, primary in self.primaries():
-            base = Path(os.path.relpath(primary, self.root)).parts
-            if parts in (base + tuple(rel.split("/")) + (name,), base + (key, name)):
-                return True
-        return False
+        parts, name = self.target(link) or (), link.name
+        if parts[:1] == (layout.PRIMARY,):
+            return parts[2:] in ((*rel.split("/"), name), (key, name))
+        return parts == (*Path(KIT_COPY).parts, key, name)
 
     def folder(self, rel: str) -> Path | None:
         """The harness folder rel; None, with a note, where a link or file holds its place."""
@@ -723,16 +707,17 @@ class Harness:
         path = self.root / CLAUDE_SETTINGS
         if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is None or not self.writable(path):
             return
-        text, data = read_json(path, CLAUDE_SETTINGS)
-        excludes = task_excludes(self.root)
-        data = with_guard(data, excludes)
-        if self.dry and text:
-            gaps = settings_gaps(json.loads(text), excludes)
-            self.stale += [f"{CLAUDE_SETTINGS} {gap}" for gap in gaps]
-        elif not text or json.loads(text) != data:
+        text, held = read_json(path, CLAUDE_SETTINGS)
+        data = with_entries(deepcopy(held), self.root)
+        keys = differing_keys(held, data)
+        if self.dry and text and keys:
+            self.stale.append(
+                f"{CLAUDE_SETTINGS} differs from what epc writes in {', '.join(keys)}"
+            )
+        elif keys:
             self.write_file(path, json_text(data, text))
 
-    def sandbox(self) -> None:
+    def lock_folder(self) -> None:
         folder = lock_folder()
         if not self.dry:
             try:
@@ -741,26 +726,13 @@ class Harness:
                 self.note(
                     f"cannot create the lock folder {folder}: {error.strerror or error}; run `mkdir -p {shlex.quote(str(folder))}`"
                 )
-        path = self.root / CLAUDE_SETTINGS
-        if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is not None and self.writable(path):
-            text, data = read_json(path, CLAUDE_SETTINGS)
-            allowed = allow_writes(data)
-            if str(folder) not in allowed:
-                allowed.append(str(folder))
-                if self.dry:
-                    if text:
-                        self.stale.append(
-                            f"{CLAUDE_SETTINGS} has no sandbox.filesystem.allowWrite entry {folder}"
-                        )
-                else:
-                    self.write_file(path, json_text(data, text))
 
     def ignores(self) -> None:
         for rel in IGNORES:
             path = self.root / rel
             if not self.writable(path):
                 continue
-            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            text = "".join(read_lines(path)) if path.is_file() else ""
             if any(
                 line.strip() in (".tasks", ".tasks/", "/.tasks", "/.tasks/")
                 for line in text.splitlines()
@@ -770,36 +742,14 @@ class Harness:
                 path, text + ("\n" if text and not text.endswith("\n") else "") + IGNORED + "\n"
             )
 
-    def vscode(self) -> None:
-        path = self.root / VSCODE_SETTINGS
-        if self.folder(".vscode") is None or not self.writable(path):
-            return
-        try:
-            text, data = read_json(path, VSCODE_SETTINGS)
-        except Failure as error:
-            fix = f"{error}; add .tasks to git.repositoryScanIgnoredFolders there"
-            self.notes.append(style.Marked(style.NEEDS, fix))
-            return
-        data.setdefault("git.autoRepositoryDetection", "subFolders")
-        if (
-            not isinstance(data.get("git.repositoryScanMaxDepth"), int)
-            or data["git.repositoryScanMaxDepth"] < SCAN_DEPTH
-        ):
-            data["git.repositoryScanMaxDepth"] = SCAN_DEPTH
-        ignored = data.setdefault("git.repositoryScanIgnoredFolders", ["node_modules"])
-        if isinstance(ignored, list) and ".tasks" not in ignored:
-            ignored.append(".tasks")
-        if not text or json.loads(text) != data:
-            self.write_file(path, json_text(data, text))
-
     def write(self) -> Harness:
+        # First, so that a file of the user's that cannot be read leaves the guard in place.
+        self.gh_shim()
+        self.settings()
+        self.lock_folder()
         self.kit_copy()
         self.links()
-        self.settings()
-        self.sandbox()
-        self.gh_shim()
         self.ignores()
-        self.vscode()
         for write_instructions in (self.agents_md, self.claude_md):
             try:
                 write_instructions()

@@ -46,7 +46,6 @@ HARNESS = [
     ".claude",
     ".gitignore",
     ".ignore",
-    ".vscode",
     "AGENTS.md",
     "CLAUDE.md",
 ]
