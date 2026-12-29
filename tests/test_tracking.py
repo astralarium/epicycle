@@ -2631,6 +2631,22 @@ class BaseRuleTest(HostCase):
         self.assertIn("run `epc sync` again", failure)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_sync_names_a_pr_whose_authors_permission_it_cannot_read_and_sets_the_next_base(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.stacked_pulls()
+        self.host.pull(REPO, 43, "bob", base="feat/x", head="feat/z")
+        self.host.permission(REPO, "alice", "write")
+        self.host.deny(f"/repos/{REPO}/collaborators/bob/permission", 500)
+        self.host.pull(REPO, 44, "alice", base="feat/x", head="feat/v")
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertRegex(run.stderr, r"owner/repo#43: .*bob.*run `epc sync` again")
+        written = {path for path, _ in self.host.writes}
+        self.assertLessEqual({f"/repos/{REPO}/pulls/{n}" for n in (42, 44)}, written)
+
     def test_check_bases_leaves_the_base_of_a_pr_whose_head_is_the_branch_its_base_settles_on(
         self,
     ) -> None:

@@ -1601,7 +1601,15 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
                 continue
             if base is None:
                 continue
-            if not membership.ours(session, pull):
+            try:
+                ours = membership.ours(session, pull)
+            except provider.HostError as error:
+                failed.append(
+                    f"{pull.reference}: cannot read the permission of {pull.author}: {error}; "
+                    "run `epc sync` again"
+                )
+                continue
+            if not ours:
                 kind = "pr (fork)" if pull.fork else "pr"
                 print(
                     f"{pull.reference} {kind} {pull.state} {pull.author}: "
