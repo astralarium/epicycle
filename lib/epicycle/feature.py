@@ -1462,7 +1462,7 @@ def finish_steps(
                 f"{stayed}: merge {feature} into {branch} in {checkout} and fix the failure there; "
                 "if you resolve a conflict, have a `reviewer` check your resolution and record that "
                 f"round; then run `{rerun}` again; to see whether the failure is the feature's, run "
-                f"`epc check --pr` in {feature_at}"
+                f"what failed in {feature_at}"
             ) from None
         report.note(commit=commit)
         git(

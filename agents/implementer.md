@@ -26,8 +26,10 @@ Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
   never claim them.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch.
-  Before the commit, run the verify skill's Quick runs, else the tests the change touches,
-  and any check of the task that `epc task finish` does not run.
+  Before the commit, run the verify skill's Quick runs for what this step changed,
+  else its tests and any that you doubt, by name;
+  run a whole module only where the step adds it or changes what all its tests use.
+  Leave the task's check to `epc task finish`; run any check of the task that it does not run.
 - Return with each step committed and the runs above passed.
 - Answer your own brief's round as a numbered list, its numbers the findings'.
   Name a finding of another review by its item, round and number, as `#12 R1F3` or `#12.2 R1F3`,

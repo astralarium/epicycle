@@ -913,7 +913,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         head = self.head("HEAD", feature)
         stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn(f"merge feat/x into task/feat/x/plain-1.1 in {checkout}", stderr)
-        self.assertIn(f"`epc check --pr` in {feature}", stderr)
+        self.assertIn(f" in {feature}", stderr)
         self.assertIn("run `epc task finish plain#1.1 feat/x -m <message>` again", stderr)
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")

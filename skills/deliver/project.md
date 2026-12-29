@@ -32,7 +32,7 @@ Agents that plan, implement or review read it, and look for these sections:
 | Section | What follows | Without it |
 | -- | -- | -- |
 | Check per change kind | A task's plan takes its check from here. | `check.feature`, else the tests that the change touches |
-| Quick runs | The implementer runs them before each commit, a reviewer to prove a finding. | the tests that the change touches |
+| Quick runs | The implementer runs them before each commit for what the step changed. A reviewer runs only the one test or command that proves a finding. | the tests of what changed, by name |
 | User checks | The implementer lists those that the change needs, and claims none. | the implementer judges which checks only the user can make |
 | Golden file at a revision | A reviewer views accepted screens this way, to compare new ones with them. | `git show <revision>:<path>` |
 | Review scratch folder | Reviewers put their scratch files there. | a folder from `mktemp -d` |

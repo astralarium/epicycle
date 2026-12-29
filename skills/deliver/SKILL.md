@@ -6,7 +6,8 @@ description: Deliver code as features planned in issues, each task implemented, 
 # Deliver
 
 You orchestrate: you brief subagents, finish tasks and keep the issues current.
-Trust a result only after you, or `epc task finish`, ran its check again.
+Take an implementer's report of its runs, and run no check of a task yourself:
+`epc task finish` runs it, and the implementer runs one that the finish leaves out.
 Where `epc` refuses, do what the refusal says.
 In a cloud session, `gh pr` and `gh issue` fail:
 use `epc`, else `gh api repos/<owner>/<repo>/…`, never the session's own GitHub tools.
@@ -138,8 +139,7 @@ Write a task's section, a fix task's too, from `templates/feature.md.tmpl` of th
 Start the task with `epc task start <task>`; The loop takes it to its finish.
 A feature's first finish opens its draft PR:
 write its title then, by the repo's commit style, with `epc pr edit`.
-Run any check of the task that `epc task finish` leaves out.
-If its Verified by is `user`, raise an item that says what to test.
+If a task's Verified by is `user`, raise an item that says what to test.
 
 - A brief names the task, `<repo>#<n>.<k>`.
 - A review brief gives the goal, the scope, the range in shas that `epc review view` prints

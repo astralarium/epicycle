@@ -88,7 +88,8 @@ Never force-push, rewrite pushed history or skip hooks.
 
 A commit, `epc task finish` and `epc feature merge --continue` run the repo's checks.
 Run one of these checks yourself only to find out why it failed.
-Run the tests your change touches directly.
+Run directly only the tests of what you changed or doubt, by name:
+`epc task finish` runs the task's check again.
 Run a whole suite through `epc check` or `epc lock -- <command>`, which take turns on this machine.
 Run a command that may outlast its timeout in the background.
 Wait for its completion notice; never poll for it.

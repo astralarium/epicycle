@@ -16,7 +16,8 @@ Run from the checkout root; `./check -h` prints what each does.
   It runs the test modules the change adds or edits,
   and those named after the `lib` modules it changes;
   a change to what every test uses runs the whole suite.
-  Run the other tests the change touches as Quick runs.
+  It leaves out tests of the change that are in other modules:
+  run those as Quick runs, by class or test.
 - `./check`, `check.pr`: the whole suite, runs at each feature's end;
   run it alone through `epc check --pr`, in the background.
 - `./check --full`: CI runs it on each PR;
@@ -31,9 +32,10 @@ A missing lint tool, or one at another version, is the user's to install.
 
 ## Quick runs
 
-The tests the change touches,
+The tests of what changed,
 through `tests/run-tests <module | module.Class | module.Class.test>...` at `KIT_TEST_JOBS=4`,
 and `tests/lint <path>...` on the files changed.
+Run a whole module only where the step adds it or changes what all its tests use.
 
 ## Check per change kind
 
