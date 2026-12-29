@@ -206,8 +206,8 @@ class WatchTest(WatchCase):
         self.assertEqual((status, lines[0]), (0, "owner/repo#1 issue closed: closed"))
         self.assertEqual(
             err,
-            "epc watch: skipped other: its origin, https://gitlab.com/owner/other.git, is on "
-            "a host epc has no provider for\n",
+            "epc watch: skipped other: its origin, https://gitlab.com/owner/other.git, is not "
+            "on GitHub\n",
         )
         self.workspace(other="https://gitlab.com/owner/other.git")
         status, lines, err = self.watch()
@@ -2760,9 +2760,7 @@ class WatchTest(WatchCase):
         self.host.dateless = True
         status, lines, err = self.watch()
         self.assertEqual(status, 1)
-        self.assertEqual(
-            err, "epc watch: the host's answer has no Date header; check EPICYCLE_GITHUB_API\n"
-        )
+        self.assertEqual(err, "epc watch: the host's answer has no Date header\n")
 
     def test_epc_watch_exits_1_on_a_malformed_permission_answer(self) -> None:
         self.host.issue(REPO, 1, "alice", created=at(-60))

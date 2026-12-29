@@ -63,7 +63,6 @@ UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
 # Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
 REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
-NO_PROVIDER = "`epc task` works only with a repo whose origin is on GitHub"
 
 
 def summary(message: str) -> str:
@@ -262,7 +261,7 @@ def note_unread(repo: str, branch: str, error: Exception, now: str | None = None
     """Prints once that the upstream PR of branch stays unknown."""
     if (repo, branch) in UNREAD:
         return
-    line = f"{repo}: cannot read the upstream PR of {branch}: {' '.join(str(error).split())}"
+    line = f"{repo}: cannot read the upstream PR of {branch}: {error}"
     if not REPORTED:
         print(f"epc: {line}", file=sys.stderr, flush=True)
     UNREAD[repo, branch] = line, error, now
@@ -415,10 +414,9 @@ def feature_issue(
     naming = naming or (lambda item: f"epc {command} {item}")
     host, own = served(ws, repo)
     if host is None:
-        reason = f"the origin of {repo} is on a host epc has no provider for"
+        reason = f"the origin of {repo} is not on GitHub"
         raise Unread(
-            f"{reason}; "
-            + (f"run `{naming(BRANCH)}`" if command == "feature start" else NO_PROVIDER),
+            f"{reason}; run `{naming(BRANCH)}`" if command == "feature start" else reason,
             f"{repo}#{number}",
             reason,
             host=False,
@@ -1197,9 +1195,7 @@ class Based:
             host, own = served(ws, repo)
             if host is None:
                 if titled is not None:
-                    raise Failure(
-                        f"the origin of {repo} is on a host epc has no provider for; drop --title"
-                    )
+                    raise Failure(f"the origin of {repo} is not on GitHub; drop --title")
                 continue
             try:
                 if named is not None:
@@ -1537,7 +1533,7 @@ def write_base(
             agent.REFUSED.remove(str(error))
         print(
             f"{pull.reference}: {session.host.name} did not set the base {base}{again}: "
-            f"{agent.answer(error)}; run `{base_command(pull, base)}`",
+            f"{error}; run `{base_command(pull, base)}`",
             flush=True,
         )
         return

@@ -520,6 +520,7 @@ class AdoptionTest(SetupTest):
         (line,) = self.setup_steps()
         self.assertTrue(line.startswith("user: app: "), line)
         self.assertTrue(line.endswith("`epc setup` again"), line)
+        self.assertNotIn("the user", line)
         follow([EPC], line, self.outside, self.env, " feature start ", title="a fix")
 
         (line,) = self.setup_steps()

@@ -40,6 +40,7 @@ from .git import has_commit
 from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
+from .git import one_line
 from .git import plain_commit
 from .git import read_git
 from .git import run_git
@@ -777,7 +778,7 @@ def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: st
         check_moved(ws, repo, feature)
     if not (at / ".git").exists() or is_peer(at):
         steps = add_steps(ws, repo, feature, args)
-        word = "" if steps == [f"epc feature start {args}"] else "once the user agrees, "
+        word = "" if steps == [f"epc feature start {args}"] else "if the user asks, "
         raise Failure(
             f"{feature} of {repo} has no feature worktree at {at}; {word}run {run_steps(steps)}"
         )
@@ -1159,7 +1160,7 @@ def removal(
             if tracking.upstream_of(ws, repo) is not None:
                 fetch_upstream(primary)
         except Failure as error:
-            print(f"epc: {one_line(error)}; the removal of {target} checks against the local refs")
+            print(f"epc: {error}; the removal of {target} checks against the local refs")
     refs, holders = holding_refs(primary, repo, feature, task, remote_base)
     tip = tip_of(primary, branch)
     if task is not None:
@@ -1194,7 +1195,7 @@ def removal(
             rerun = "epc sync" if remote_base else f"epc worktree remove {shlex.quote(feature)}"
             reason = unmerged(commits_outside(primary, target, found.head, branch, tip, refs))
             raise Failure(
-                f"{reason}; cannot read the merged PRs: {one_line(error)}; run `{rerun}` again"
+                f"{reason}; cannot read the merged PRs: {error}; run `{rerun}` again"
             ) from None
         if "merged" in ended:
             refs += [one.sha for one in (brought, pull if merged else None) if one]
@@ -1346,7 +1347,7 @@ def merged_text(
     try:
         fetch_head(ws, repo, pull)
     except Failure as error:
-        text = f"cannot read the head of {pull.reference}: {one_line(error)}; run {rerun} again"
+        text = f"cannot read the head of {pull.reference}: {error}; run {rerun} again"
         raise Failure(text) from None
     late: Sequence[str] = [at for at in heads if not is_ancestor(primary, at, pull.sha)]
     if task and (commit := landed_commit(ws, repo, pull.head, task, pull)):
@@ -1603,12 +1604,8 @@ def ending(
     holding another branch than its own, a branch another worktree uses,
     and commits only a submodule's repo in a worktree holds.
     rerun: the command to run again."""
-    primaries = {
-        name: layout.path(ws, name)
-        for name in ws.repos
-        if (layout.path(ws, name) / ".git").is_dir()
-    }
-    listed = {name: worktrees(primary) for name, primary in primaries.items()}
+    listed = all_worktrees(ws)
+    primaries = {name: layout.path(ws, name) for name in listed}
     refusals = []
 
     def held(name: str, task: str | None) -> Removal | None:
@@ -2051,9 +2048,7 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
     if task != MERGE_TASK:
         repo = chosen_repos(ws, [layout.Task(task).repo], ws.root)[0]
         if not (layout.path(ws, repo, feature, task) / ".git").exists():
-            raise Failure(
-                f"{layout.path(ws, repo, feature, task).parent} has no task worktree of {repo}"
-            )
+            raise Failure(f"{task} has no worktree")
         return repo
     found = [
         repo
@@ -2063,7 +2058,7 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
     ]
     if len(found) != 1:
         raise Failure(
-            f"{layout.path(ws, next(iter(ws.repos)), feature, task).parent} has no task worktree"
+            f"the merge into {feature} has no worktree"
             if not found
             else f"the task folder of {task} has several task worktrees: {', '.join(found)}"
         )
@@ -2090,7 +2085,7 @@ def raw(*args: str, cwd: str | Path) -> bytes:
     """git's stdout, the bytes git wrote; a failing git raises Failure with its stderr."""
     run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=config.project_env())
     if run.returncode != 0:
-        raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+        raise Failure(f"git {' '.join(args)}: {one_line(run.stderr.decode(errors='replace'))}")
     return run.stdout
 
 
@@ -2289,10 +2284,6 @@ def unlock_step(primary: str | Path, target: str | Path, admin: Path | None) -> 
         f"the worktree {target} is locked{said}; wait until it is unlocked, or ask the user to run "
         f"`git -C {shlex.quote(str(primary))} worktree unlock {shlex.quote(str(target))}`"
     )
-
-
-def one_line(text: object) -> str:
-    return "; ".join(line.strip() for line in str(text).splitlines() if line.strip())
 
 
 def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> str | None:
@@ -2498,7 +2489,7 @@ def fetch_heads(
         try:
             git("fetch", "-q", "--no-write-fetch-head", remote, *missing, cwd=primary)
         except Failure as error:
-            raise Unread(f"cannot read {remote} of {repo}: {one_line(error)}") from None
+            raise Unread(f"cannot read {remote} of {repo}: {error}") from None
 
 
 def fetch_head(ws: layout.Workspace, repo: str, pull: provider.Details) -> None:

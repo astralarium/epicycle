@@ -233,7 +233,7 @@ def chosen(
         raise Failure(f"{repo} has no upstream, so its features have a PR: {fix}")
     host, own = tracking.served(ws, repo)
     if host is None:
-        raise Failure(f"the origin of {repo} is on a host epc has no provider for")
+        raise Failure(f"the origin of {repo} is not on GitHub")
     return ws, repo, host, own
 
 
@@ -271,14 +271,13 @@ def ready(
                 worktree.fetch_upstream(primary)
             except Failure as error:
                 # The copy last fetched can still fail a gate, which takes the item away.
-                unread = [worktree.one_line(error)]
+                unread = [str(error)]
             change = feature.change(ws, repo, issue)
         except tracking.BASE_FAULTS as error:
             change, found = issue, [f"{error}; name another as its base: {edit_fix(ws, issue)}"]
         except Failure as error:
             raise Failure(
-                f"{issue.reference} stays as it is: {' '.join(str(error).split())}; "
-                f"fix that, then run `{again}` again"
+                f"{issue.reference} stays as it is: {error}; fix that, then run `{again}` again"
             ) from None
         else:
             message = next(iter(body.fenced(issue.body, SECTION)), "")
@@ -291,7 +290,7 @@ def ready(
                 if error.lasting:
                     tracking.note_unread(repo, branch, error)
                 else:
-                    unread.append(worktree.one_line(error))
+                    unread.append(str(error))
             sent = holds_files(primary, pull, change.sha)
             found, together = gates(issues, ws, repo, issue, change, pull)
             found += message_gates(ws, repo, issue, change, message)
@@ -487,8 +486,6 @@ def send(
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None
-    except Failure as error:
-        raise Failure(worktree.one_line(error)) from None
     if pull and pull.state != "closed":
         print(f"the PR of {branch}: {host.pull_page(pull.repo, pull.number)}", file=out)
         return 0

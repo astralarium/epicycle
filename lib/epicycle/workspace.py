@@ -316,7 +316,8 @@ def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
     root = (cwd / (path or ".")).resolve()
     held = layout.find_workspace(root)
     if held:
-        raise Failure(f"{root} is inside the workspace {held}; run `epc repo add <url>` there")
+        said = "already a workspace" if held == root else f"inside the workspace {held}"
+        raise Failure(f"{root} is {said}; run `epc repo add <url>` there")
     top = layout.checkout_root(root)
     if top:
         raise Failure(
@@ -475,7 +476,6 @@ def listed_fork(
     "fork" where it lists no upstream and the host calls its origin a fork of the URL.
     A repo the host refuses to show prints a line and is passed over.
     Another host failure names rerun."""
-    from . import agent
     from . import provider
 
     host, upstream = fork_target(found)
@@ -508,7 +508,7 @@ def listed_fork(
                 )
                 continue
             raise Failure(
-                f"cannot read {repo} on {host.name}: {agent.answer(error)}; run `{rerun}` again"
+                f"cannot read {repo} on {host.name}: {error}; run `{rerun}` again"
             ) from None
         if (parent or "").lower() == upstream.lower():
             return name, "fork"
@@ -684,13 +684,19 @@ def switch_steps(checkout: str | Path, primary: Path, default: str) -> list[str]
 
 
 def work_branch_line(
-    checkout: str | Path, primary: Path, repo: str | None, default: str | None
+    checkout: str | Path,
+    primary: Path,
+    repo: str | None,
+    default: str | None,
+    *,
+    to_user: bool = False,
 ) -> str | None:
     """The user's steps that move the work branch of the primary checkout at primary,
     read in checkout, to its own folder; None for no work branch,
     and for main, which may be a former default branch or hold releases.
     repo: what --repo names, in a workspace of several repos.
-    default: origin's default branch."""
+    default: origin's default branch.
+    to_user: the line speaks to the user, not to an agent."""
     from . import feature  # feature imports this module
     from . import tracking
 
@@ -715,7 +721,12 @@ def work_branch_line(
     commands += switch_steps(checkout, primary, default)
     commands += feature_starts(primary.parent.parent, held, {repo or "": checkout}, named)
     steps = ", then ".join(f"`{command}`" for command in commands)
-    return f"{primary} is on {held}, not {default}; the user commits any changes, then runs {steps}"
+    asked = (
+        "commit any changes, then run"
+        if to_user
+        else "ask the user to commit any changes, then to run"
+    )
+    return f"{primary} is on {held}, not {default}; {asked} {steps}"
 
 
 def drop_folder(folder: Path) -> bool:
@@ -837,7 +848,6 @@ def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], 
     where its installation leaves one out.
     A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun.
     Refuses ahead of a fork a repo that checked_clone refuses."""
-    from . import agent
     from . import provider
 
     targets = [fork_target(found) for found in specs]
@@ -894,9 +904,7 @@ def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], 
             upstreams[found.name] = found.value
             served.append(fork)
     except provider.HostError as error:
-        raise Failure(
-            f"{step} failed on {host.name}: {agent.answer(error)}; run `{rerun}` again"
-        ) from None
+        raise Failure(f"{step} failed on {host.name}: {error}; run `{rerun}` again") from None
     install = install_note(cwd, served)
     if install:
         print(install)
@@ -931,10 +939,7 @@ def install_note(cwd: str | Path, forks: list[str]) -> str | None:
     except agent.Failure as error:
         return f"epc: cannot read the agents' app: {error}"
     except provider.HostError as error:
-        return (
-            f"epc: cannot read the agents' app's installation on {', '.join(forks)}: "
-            f"{agent.answer(error)}"
-        )
+        return f"epc: cannot read the agents' app's installation on {', '.join(forks)}: {error}"
     return f"epc: {agent.not_installed(slug, ', '.join(left))}" if left else None
 
 
@@ -1061,7 +1066,7 @@ def repo_add(
     root = layout.find_workspace(cwd)
     if root is None:
         clone_command = rerun.replace("epc repo add", "epc clone", 1)
-        raise Failure(f"not inside a workspace; run `{clone_command}`")
+        raise Failure(f"not in a workspace; run `{clone_command}`")
     if fork:
         harness.user_only(rerun)
     twin = twin_specs(specs)

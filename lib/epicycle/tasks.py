@@ -340,9 +340,7 @@ def add(
     else:
         host, own = tracking.served(ws, repo)
         if host is None:
-            raise Failure(
-                f"the origin of {repo} is on a host epc has no provider for; {tracking.NO_PROVIDER}"
-            )
+            raise Failure(f"the origin of {repo} is not on GitHub")
         try:
             session = provider.session_of(host, ws.root)
             issues = tracking.Issues(session, [own])
@@ -690,16 +688,12 @@ def hold_waits(
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
         except Failure as error:
-            raise Failure(
-                f"{str(error).splitlines()[0]}; run `{rerun}` again once origin is reachable"
-            ) from None
+            raise Failure(f"{error}; run `{rerun}` again once origin is reachable") from None
         if upstream:
             try:
                 worktree.fetch_upstream(primary)
             except Failure as error:
-                raise Failure(
-                    f"{str(error).splitlines()[0]}; run `{rerun}` again once upstream is reachable"
-                ) from None
+                raise Failure(f"{error}; run `{rerun}` again once upstream is reachable") from None
     lacking = []
     for waited, (held_session, held_issue, held_branch), line in waits:
         if waited.repo != repo:
@@ -967,7 +961,7 @@ def finish(
         say(unread_note(unread, task, then, tracking.finish_command(task, branch)))
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
-        raise Failure(f"{task} on {branch} has no task folder; {start_fix}")
+        raise Failure(f"{task} has no worktree on {branch}; {start_fix}")
     if commit is None:
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
         if message is None:
@@ -1041,7 +1035,7 @@ def cancel(
         try:
             commit = worktree.landed_commit(ws, repo, titled, task, merged)
         except Failure as error:
-            raise Failure(f"{worktree.one_line(error)}; run `{rerun}` again") from None
+            raise Failure(f"{error}; run `{rerun}` again") from None
         if commit is not None:
             finish = f"; to write its line, run `{tracking.finish_command(task, titled)}`"
             raise Failure(finished_refusal(task, commit[:12]) + ("" if merged else finish))

@@ -338,8 +338,8 @@ def no_check(repo: str, root: str | Path) -> str:
     """The warning for the checkout of repo at root, which holds no check;
     it names what brings the checkout one."""
     lacks = (
-        f"{repo} has no check; propose one with `epc issue needs <issue> --ask check <text>`, "
-        "and once the user agrees, declare it as check.feature in"
+        f"{repo} has no check; ask the user to approve one with "
+        "`epc issue needs <issue> --ask check <text>`, then declare it as check.feature in"
     )
     if (Path(root) / CONFIG).is_file():
         return f"{lacks} its {CONFIG}"

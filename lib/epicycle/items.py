@@ -52,7 +52,7 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
         host, repo = provider.provider(url)
         if host is None:
             raise Failure(
-                f"the origin of {root}, {url or 'unset'}, is on a host epc has no provider for; "
+                f"the origin of {root}, {url or 'unset'}, is not on GitHub; "
                 "name the issue or PR as <owner>/<repo>#<n>"
             )
         assert repo is not None
@@ -71,8 +71,7 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
         name, (host, repo) = origins[0]
         if host is None:
             raise Failure(
-                f"the origin of the repo {name} is on a host epc has no provider for; "
-                "name the issue or PR as <owner>/<repo>#<n>"
+                f"the origin of {name} is not on GitHub; name the issue or PR as <owner>/<repo>#<n>"
             )
         assert repo is not None
         return host, repo
@@ -1173,7 +1172,7 @@ def ready(
                 git("fetch", "-q", "origin", cwd=layout.path(*held_in))
             except WorkspaceRefusal as error:
                 raise Failure(
-                    f"{details.reference} stays as it is: {' '.join(str(error).split())}; "
+                    f"{details.reference} stays as it is: {error}; "
                     f"run `{again}` again once origin is reachable"
                 ) from None
             if worktree.stale(*held_in, details):
