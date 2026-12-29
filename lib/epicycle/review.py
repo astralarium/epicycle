@@ -1591,7 +1591,7 @@ def message_gates(
     closes = {index for index in body.unfenced(held_lines) if fields.closes_in(held_lines[index])}
     rest = "\n".join("" if index in closes else line for index, line in enumerate(held_lines))
     for place, text, fix in (
-        ("title", pull.title.removeprefix(provider.DRAFT_PREFIX), title),
+        ("title", pull.title, title),
         ("description", rest, description),
     ):
         if words := closing_words(text):

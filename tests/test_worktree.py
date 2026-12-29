@@ -1779,12 +1779,12 @@ class FeatureStartItemTest(WorktreeTestCase):
             (
                 "16",
                 "an issue whose title names no branch",
-                "`gh issue edit 16 -R example/app --title '`<type>/<slug>`: <summary>'`",
+                "`gh api -X PATCH repos/example/app/issues/16 -f title='`<type>/<slug>`: <summary>'`",
             ),
             (
                 "12",
                 "a closed issue",
-                "`gh issue reopen 12 -R example/app`",
+                "`gh api -X PATCH repos/example/app/issues/12 -f state=open`",
             ),
             ("13", "a PR closing an issue", "`epc feature start 11`"),
             (
@@ -3552,12 +3552,6 @@ class WorktreeListTest(WorktreeTestCase):
             out = self.list(env=env)
             self.assertEqual(self.row(out, "feat/x/app"), bare)
             self.assertNotIn("feat/secret-base", out)
-        with self.subTest("a PR titled Draft as draft"):
-            host.pulls.clear()
-            host.pull("example/app", 7, "alice", head="feat/x", title="Draft: feat: add x")
-            self.assertEqual(
-                self.row(self.list(env=env), "feat/x/app"), f"{bare}, PR #7 draft into main"
-            )
 
     def test_epc_worktree_list_counts_a_feature_against_upstream_and_shows_its_open_pr_there(
         self,

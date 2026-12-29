@@ -995,18 +995,14 @@ def open_head(session: provider.Session, repo: str, branch: str) -> provider.Det
     return next(filter(session.trusted_open, reversed(pulls)), None)
 
 
-def reopen_command(issue: provider.Details) -> str:
-    return f"gh issue reopen {issue.number} -R {issue.repo}"
-
-
 def retitle_command(issue: provider.Details, branch: str = "<type>/<slug>") -> str:
     title = shlex.quote(f"`{branch}`: <summary>")
-    return f"gh issue edit {issue.number} -R {issue.repo} --title {title}"
+    return f"gh api -X PATCH repos/{issue.repo}/issues/{issue.number} -f title={title}"
 
 
 def work_fix(issue: provider.Details, branch: str) -> str:
     """The command that makes issue, one of work_issues, the open feature issue of branch."""
-    return retitle_command(issue, branch) if issue.state == "open" else reopen_command(issue)
+    return retitle_command(issue, branch) if issue.state == "open" else state_command(issue, "open")
 
 
 def issue_fix(issues: Issues, repo: str, branch: str, pull: provider.Details | None = None) -> str:
@@ -1519,6 +1515,13 @@ def base_command(pull: provider.Details, base: str) -> str:
     return f"gh api -X PATCH repos/{pull.repo}/pulls/{pull.number} -f base={shlex.quote(base)}"
 
 
+def state_command(item: provider.Details, state: str) -> str:
+    """The command that closes or reopens the issue or PR item: state is closed or open.
+    `gh issue` and `gh pr` need GraphQL."""
+    path = "pulls" if item.kind == "pr" else "issues"
+    return f"gh api -X PATCH repos/{item.repo}/{path}/{item.number} -f state={state}"
+
+
 def write_base(
     session: provider.Session, pull: provider.Details, base: str, done: str, again: str = ""
 ) -> None:
@@ -1710,12 +1713,12 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
                 f"{pull.reference}, the PR of {branch}, merged without "
                 f"{', '.join(commit[:12] for commit in left)}; put the work on a new branch: run "
                 "`epc feature start <branch> --title <title>`, then "
-                f"`gh issue close {issue.number} -R {issue.repo}`",
+                f"`{state_command(issue, 'closed')}`",
                 flush=True,
             )
             continue
         print(
-            f"{issue.reference} is open and its PR merged; run `gh issue close {issue.number} -R {issue.repo}`",
+            f"{issue.reference} is open and its PR merged; run `{state_command(issue, 'closed')}`",
             flush=True,
         )
     return failed
@@ -2020,7 +2023,7 @@ def check_closed(
     item = fix_item(ws, issue)
     print(
         f"{pull.reference}, the PR of {branch}, closed unmerged, and its worktree is "
-        f"{layout.path(ws, repo, branch)}; run `gh pr reopen {pull.number} -R {own}`; or run `epc worktree remove {shlex.quote(branch)}`, "
+        f"{layout.path(ws, repo, branch)}; run `{state_command(pull, 'open')}`; or run `epc worktree remove {shlex.quote(branch)}`, "
         f"then `epc plan move {item} --backlog`; or run `epc plan cancel {item} --reason <text>`",
         flush=True,
     )
