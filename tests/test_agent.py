@@ -47,6 +47,7 @@ from epicycle import provider  # noqa: E402
 from epicycle import style  # noqa: E402
 
 REPO = "owner/repo"
+AGENT = "octo-agent"
 MINT = "/app/installations/{}/access_tokens"
 CONVERSION = "/app-manifests/code1/conversions"
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nstub\n-----END RSA PRIVATE KEY-----\n"
@@ -380,14 +381,10 @@ class OpenedTest(AgentCase):
         said = self.refused(old, ws)
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env, clear=True):
-            problems, notices, installed = agent.doctor(
-                ws, [("main/one", self.ONE), ("main/old", old)]
-            )
+            findings = agent.doctor(ws, [("one", self.ONE), ("old", old)])
             with self.assertRaises(provider.HostError) as caught:
                 agent.uninstalled(ws, [self.ONE, old])
-        self.assertEqual((problems, notices), ([], [(style.NEEDS, f"main/old: {said}")]))
-        assert installed is not None
-        self.assertEqual(installed.repos, {self.ONE})
+        self.assertEqual(findings, [style.Finding(style.NEEDS, said, "old")])
         self.assertEqual(str(caught.exception), said)
 
     def test_a_redirected_write_to_a_listed_repo_names_the_workspaces_config(self) -> None:
@@ -1082,12 +1079,13 @@ class AccountTest(AgentCase):
                 with self.subTest(active=active, user=user):
                     path.write_text(json.dumps({**data, "user": user}))
                     self.host.stored = active
-                    notices = agent.doctor(ws, [("main/one", "owner/one")])[1]
-                    self.assertEqual(len(notices), lines)
-                    for kind, line in notices:
-                        self.assertEqual(kind, style.NEEDS)
-                        switch = f"`gh auth switch --user {user or '<login>'}`"
-                        self.assertIn(switch, line)
+                    findings = agent.doctor(ws, [("one", "owner/one")])
+                    self.assertEqual(len(findings), lines)
+                    for finding in findings:
+                        self.assertEqual(finding.kind, style.NEEDS)
+                        switch = f"gh auth switch --user {user or '<login>'}"
+                        self.assertEqual(finding.command, switch)
+                        self.assertIn(f"`{switch}`", finding.text)
 
     def test_a_terminal_whose_variable_holds_the_accounts_token_names_the_variable(self) -> None:
         ws = self.upstream_workspace()
@@ -1101,7 +1099,7 @@ class AccountTest(AgentCase):
                     self.assertIn(f"unset {name}", line)
                     self.assertNotIn("gh auth switch", line)
                 with mock.patch.dict(os.environ, {**self.env, **env}):
-                    self.assertEqual(agent.doctor(ws, [("main/one", "owner/one")])[1], [])
+                    self.assertEqual(agent.doctor(ws, [("one", "owner/one")]), [])
 
     def test_without_a_login_of_the_account_a_read_takes_the_users_token_and_a_write_is_refused(
         self,
@@ -1132,14 +1130,13 @@ class AccountTest(AgentCase):
                 agent.ACCOUNT_USERS.clear()
                 if held:
                     self.host.account()
-                problems, notices, app = agent.doctor(ws, [("main/one", "owner/one")])
-                self.assertEqual((problems, app), ([], None))
-                self.assertEqual(len(notices), 0 if held else 1)
+                findings = agent.doctor(ws, [("one", "owner/one")])
+                self.assertEqual(len(findings), 0 if held else 1)
                 if not held:
-                    [(kind, line)] = notices
-                    self.assertEqual(kind, style.NEEDS)
-                    self.assertIn(self.ACCOUNT, line)
-                    self.assertIn(self.LOGIN, line)
+                    [finding] = findings
+                    self.assertEqual(finding.kind, style.NEEDS)
+                    self.assertIn(self.ACCOUNT, finding.text)
+                    self.assertIn(self.LOGIN, finding.text)
 
     def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_account(self) -> None:
         run = subprocess.run(
@@ -1216,11 +1213,10 @@ class MissingAppTest(AgentCase):
         self.configure()
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env):
-            problems, notices, _ = agent.doctor(self.scratch, [("repo", REPO)])
-        self.assertEqual(notices, [])
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn("GitHub has no app 1, ", problems[0])
-        self.assertIn("epc agent setup", problems[0])
+            [finding] = agent.doctor(self.scratch, [("repo", REPO)])
+        self.assertEqual(finding.kind, style.FAILED)
+        self.assertIn("GitHub has no app 1, ", finding.text)
+        self.assertIn("epc agent setup", finding.text)
 
 
 class ListedTest(AgentCase):
@@ -2632,6 +2628,46 @@ class SetupTest(AgentCase):
         install = "https://github.com/apps/carol-epicycle/installations/new"
         self.assertEqual(self.opened_urls(), [self.page, install])
         self.assertIn(f"Install the app on the workspace's repos: {install}\n", out)
+
+
+class AgentFieldTest(unittest.TestCase):
+    def test_an_agent_field_holds_an_app_and_its_key_or_an_account_never_both(self) -> None:
+        app = {"app": 2, "key": "app.pem"}
+        for value, named in (
+            ({"account": "Octo-Agent2"}, ()),
+            (app, ()),
+            ({**app, "account": AGENT}, ("remove account", "remove app and key")),
+            ({"key": "app.pem", "account": AGENT}, ("remove account", "remove key")),
+            ({"account": AGENT, "other": 1}, ("agent.other",)),
+            ({"account": "agents[bot]"}, ("agent.account", config.ACCOUNT_SHAPE)),
+            ({"account": [AGENT]}, ("agent.account", config.ACCOUNT_SHAPE)),
+            ({"account": None}, ("agent.account", config.ACCOUNT_SHAPE)),
+            (AGENT, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+            ({}, (config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+            ({"acount": AGENT}, ("agent.acount", config.AGENT_SHAPE, config.ACCOUNT_SHAPE)),
+        ):
+            with self.subTest(value=value):
+                found = config.workspace_problems({"repos": {}, "agent": value})
+                self.assertEqual(len(found), 1 if named else 0, found)
+                for word in named:
+                    self.assertIn(word, found[0])
+
+
+class AppPermissionsTest(unittest.TestCase):
+    def test_a_lacked_and_an_extra_permission_are_each_worded_apart(self) -> None:
+        lacking = {k: v for k, v in agent.PERMISSIONS.items() if k != "checks"}
+        for asked, words in (
+            (lacking, "does not ask for checks: read"),
+            (
+                {**lacking, "administration": "write"},
+                "asks for administration: write; does not ask for checks: read",
+            ),
+        ):
+            with self.subTest(words):
+                [finding] = agent.permission_lines("agents", {"permissions": asked}, "PAGE")
+                line = finding.text
+                self.assertIn(f" agents {words}; ", line)
+                self.assertTrue(line.endswith(" PAGE"), line)
 
 
 if __name__ == "__main__":

@@ -1,19 +1,17 @@
-"""epc doctor: the workspace's problems and notices, and --fix for what it can change."""
+"""`epc doctor`: finds the workspace's problems, fixes some and prints recommended settings."""
 
 from __future__ import annotations
 
 import contextlib
 import os
-import re
 import shlex
 import signal
 import subprocess
 import sys
-from dataclasses import dataclass
-from dataclasses import field
-from functools import partial
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
+from typing import Any
 
 from . import config as kit_config
 from . import environment
@@ -30,11 +28,25 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Sequence
 
-    from . import agent
     from . import provider
 
 CONFIG = kit_config.CONFIG
 Failure = kit_config.ConfigError
+
+# Each recommended setting of a repo: its field in GitHub's answer,
+# the flag of `gh repo edit` that sets it, and what it gives.
+TIPS = (
+    (
+        "delete_branch_on_merge",
+        "--delete-branch-on-merge",
+        "GitHub deletes a merged branch, so merged branches do not pile up",
+    ),
+    (
+        "allow_auto_merge",
+        "--enable-auto-merge",
+        "you can set a PR to merge itself once it is approved and its checks pass",
+    ),
+)
 
 
 def kit_name() -> str:
@@ -50,15 +62,9 @@ def checkout_problems(root: Path) -> list[str]:
         return [str(error)]
 
 
-# A repo's line: (the repo's folder, what holds).
-OF_REPO = re.compile(rf"({layout.PRIMARY}/[^ :]+): (.*)", re.DOTALL)
-# The command a line says to run.
-RUN = re.compile(r"run `([^`]+)`")
-
-
-def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[str]:
+def moved_worktrees(workspace: layout.Workspace, repo: str) -> list[str]:
     return [
-        f"{rel}: git has the worktree {place} at {recorded}, outside the workspace; run `epc sync`"
+        f"git has the worktree {place} at {recorded}, outside the workspace; run `epc sync`"
         for place, recorded in layout.moved_worktrees(workspace, repo)
     ]
 
@@ -71,27 +77,6 @@ def no_note(workspace: layout.Workspace, repo: str) -> str:
         f"no {CONFIG} in the default branch, and its conventions note {note} is missing; "
         "the deliver skill writes the note before the repo's first feature"
     )
-
-
-@dataclass(frozen=True)
-class Checked:
-    session: provider.Session
-    name: str  # the repo's name on the host
-    judge: Callable[[provider.Session], provider.Settings]  # reads found again
-    found: provider.Settings
-
-
-@dataclass(frozen=True)
-class Organization:
-    session: provider.Session
-    login: str
-    agents: tuple[str, ...]  # the machine accounts checked
-    # The teams that approve whose members are at fault, by number.
-    teams: dict[int, provider.Team] = field(default_factory=dict)
-    unruled: list[str] = field(default_factory=list)  # the repos that need a team and ask none
-
-    def judge(self, session: provider.Session) -> provider.Settings:
-        return session.organization_access(self.login, self.agents, tuple(self.teams.values()))
 
 
 def user_session(
@@ -117,60 +102,97 @@ def user_session(
     return session
 
 
-def repo_settings(
+def remarks(
     workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
-) -> Checked | None:
-    """None for an origin no host serves.
-    A repo whose primary checkout lacks epicycle.json takes only a fork's settings.
-    Raises provider.HostError, naming the repo, where its settings fail to read."""
+) -> list[style.Finding]:
+    """The findings on the Issues and the Actions secrets of a repo holding epicycle.json,
+    and on the Issues of any fork.
+    Raises provider.HostError where the repo fails to read."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
-    host, name = (
-        provider.provider(kit_config.origin(entry))
-        if not kit_config.repo_problems(repo, entry)
-        else (None, None)
-    )
+    if kit_config.repo_problems(repo, entry):
+        return []
+    host, name = provider.provider(kit_config.origin(entry))
     if host is None or name is None:
-        return None
-    try:
-        session = user_session(host, sessions, workspace.root)
-        primary = layout.path(workspace, repo)
-        kit = (primary / CONFIG).is_file()
-        judge = partial(provider.Session.settings, repo=name, kit=kit)
-        found = judge(session)
-        return Checked(session, host.full_name(session.repo(name), name), judge, found)
-    except provider.HostError as error:
-        raise provider.HostError(f"cannot read {name}'s settings: {error}") from None
+        return []
+    session = user_session(host, sessions, workspace.root)
+    data = session.repo(name)
+    name, fork = host.full_name(data, name), host.fork(data)
+    if not fork and not (layout.path(workspace, repo) / CONFIG).is_file():
+        return []
+    findings = []
+    if data.get("has_issues") is False:
+        command = f"gh repo edit {name} --enable-issues"
+        line = style.escaped(f"{name} has issues off; run `{command}`")
+        findings.append(style.Finding(style.NEEDS, line, repo, command))
+    branch = host.default_branch(data)
+    if branch and not fork:
+        count = 0
+        with contextlib.suppress(*provider.UNREADABLE):
+            count = session.open_secrets(name, branch)
+        if count:
+            line = style.escaped(host.secrets_note(name, branch, count))
+            findings.append(style.Finding(style.NOTE, line, repo))
+    return findings
 
 
-def unread_lines(name: str, found: provider.Settings) -> list[str]:
-    reasons = {}
-    for setting, reason in found.unread:
-        reasons.setdefault(reason, []).append(setting)
-    unread = "; ".join(f"{', '.join(settings)}: {reason}" for reason, settings in reasons.items())
-    return [f"cannot read some settings of {name}: {unread}"] if unread else []
-
-
-def apply_line(label: str, account: str | None) -> tuple[str, str]:
-    """The notice that epc doctor --fix changes some settings of label."""
-    option = f" --account {account}" if account else ""
-    apply = f"{label}: to apply these settings, ask the user to run `epc doctor --fix{option}`"
-    return style.NEEDS, apply
-
-
-def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[tuple[str, str]]:
-    """The notices of found, the settings of the repo or organization name, under label."""
+def read_limits(
+    workspace: layout.Workspace,
+    account: str | None,
+    sessions: dict[str, provider.Session | str],
+) -> list[tuple[str, provider.Limits | style.Finding]]:
+    """What keeps the agents' login from merging its own PRs, read anew,
+    in each repo that holds epicycle.json, by its name in the workspace;
+    a Finding in place of the limits where there is no session to read them.
+    account: a machine account to check beside the workspace's identity.
+    None where there is no login to check,
+    and where the config of the agents' login fails, which agent.doctor names."""
+    from epicycle import agent
     from epicycle import provider
 
-    lines = [(style.NEEDS, f"{label}{line}") for line in found.differs]
-    # An unread setting is the user's to fix only where their token's access would read it.
-    admin = any(why.startswith(provider.GitHub.ADMIN_READ) for _, why in found.unread)
-    away = admin and environment.REMOTE_SESSION.read()
-    kind = style.NEEDS if admin and not away else style.NOTE
-    then = "; ask the user to run `epc doctor` on their machine" if away else ""
-    lines += [(kind, f"{label}{line}{then}") for line in unread_lines(name, found)]
-    return [(kind, style.escaped(line)) for kind, line in lines]
+    try:
+        who = agent.find_identity(*agent.workspace_agent(workspace.root))
+        agent.check_key(who)
+    except agent.NoApp:
+        who = None
+    except Failure:
+        return []
+    own = who.login if isinstance(who, agent.Account) else None
+    accounts = tuple({login.lower(): login for login in (own, account) if login}.values())
+    if who is None and not accounts:
+        return []
+    found = []
+    for repo in workspace.repos:
+        place = access_repo(workspace, repo)
+        if place is None:
+            continue
+        host, name = place
+        agents = agent.Presence(who, name, Path(workspace.root)) if who else None
+        try:
+            session = user_session(host, sessions, workspace.root)
+        except provider.HostError as error:
+            unread = style.escaped(f"cannot read {name}: {error}")
+            finding = style.Finding(style.FAILED, unread, repo, limit=style.UNREAD)
+            found.append((repo, finding))
+            continue
+        found.append((repo, session.limits(name, accounts, agents)))
+    return found
+
+
+def limits(workspace: layout.Workspace, account: str | None = None) -> list[style.Finding]:
+    """The findings of read_limits, and a note where account can write to none of the repos."""
+    findings, writes = [], []
+    for repo, found in read_limits(workspace, account, {}):
+        if isinstance(found, style.Finding):
+            findings.append(found)
+            continue
+        findings += [replace(finding, repo=repo) for finding in found.findings]
+        writes += [found.writes] if found.writes else []
+    if account and writes and all(held[account] is False for held in writes):
+        note = f"{account} cannot write to any of the repos checked"
+        findings.append(style.Finding(style.NOTE, note))
+    return findings
 
 
 def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
@@ -189,115 +211,111 @@ def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub
     return host, name
 
 
+def missing_tips(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """(flag, gain) of each recommended setting that the repo answer data has off.
+    GitHub leaves the fields out for those who cannot write to the repo."""
+    return [(flag, gain) for field, flag, gain in TIPS if data.get(field) is False]
+
+
+def tip_lines(name: str, data: dict[str, Any]) -> list[str]:
+    """What --tips prints for the repo name, whose answer is data; none where it lacks no tip."""
+    missing = missing_tips(data)
+    if not missing:
+        return []
+    command = " ".join(["gh repo edit", name, *(flag for flag, _ in missing)])
+    lines = [
+        f"with the recommended settings for {name}:",
+        *(f"  - {gain}" for _, gain in missing),
+        f"  run `{command}`",
+    ]
+    return [style.escaped(line) for line in lines]
+
+
+def tips(directory: Path) -> int:
+    """Prints tip_lines of each repo holding epicycle.json that is not a fork.
+    Returns 1 where a repo fails to read."""
+    from epicycle import provider
+
+    place = layout.locate(directory)
+    if place is None:
+        raise Failure(launcher.OUTSIDE)
+    sessions, lines, status = {}, [], 0
+    for repo in place.workspace.repos:
+        found = access_repo(place.workspace, repo)
+        if found is None:
+            continue
+        host, name = found
+        try:
+            data = user_session(host, sessions, place.workspace.root).repo(name)
+        except provider.HostError as error:
+            style.error("epc doctor", style.escaped(f"cannot read {name}: {error}"))
+            status = 1
+            continue
+        if not host.fork(data):
+            lines += tip_lines(host.full_name(data, name), data)
+    for line in lines:
+        style.say(line)
+    if not lines and not status:
+        style.say("no repo lacks a recommended setting")
+    return status
+
+
 def check_account(login: str) -> None:
     """Raises Failure unless GitHub answers that login is a user."""
     from epicycle import provider
 
     host = provider.PROVIDERS[0]
     try:
-        found = user_session(host, {}, Path.cwd()).lookup(host.account_url(login))
+        found = user_session(host, {}, Path.cwd()).get(host.account_url(login))[0]
     except provider.HostError as error:
-        found = provider.Unread(str(error))
-    if isinstance(found, provider.Unread) and not isinstance(found, provider.Absent):
-        raise Failure(f"cannot read --account {login}: {found.reason}")
+        if error.status != 404:
+            raise Failure(f"cannot read --account {login}: {error}") from None
+        found = None
     if not isinstance(found, dict) or found.get("type") != "User":
         raise Failure(f"--account {login} is not a GitHub user")
 
 
-def access_checks(
-    workspace: layout.Workspace,
-    app: agent.Installed | None,
-    sessions: dict[str, provider.Session | str],
-    teams: dict[str, provider.Team],
-    given: str | None,
-) -> tuple[dict[str, Checked], dict[str, Organization]]:
-    """The agent accounts' settings of each repo holding epicycle.json that is no fork,
-    and by its login lowercased each organization owning one, where there is an agent account.
-    teams: the team the user chose to approve, by its organization's login lowercased.
-    given: a machine account to check beside the workspace's identity.
-    Leaves out a repo that fails to read, which its settings' notice names,
-    and every repo where the workspace's agent field does, which its config's problem names."""
-    from epicycle import agent
-    from epicycle import provider
-
-    data, checks, organizations = None, {}, {}
-    with contextlib.suppress(Failure):
-        data = kit_config.read_object(workspace.root)
-    if data is None or "agent" in data and kit_config.agent_problems(data["agent"]):
-        return checks, organizations
-    held = agent.find_account(workspace.root)
-    named = held.login if held else None
-    agents = tuple({login.lower(): login for login in (named, given) if login}.values())
-    for repo in workspace.repos:
-        place = access_repo(workspace, repo)
-        if place is None:
-            continue
-        host, origin = place
-        try:
-            session = user_session(host, sessions, workspace.root)
-            data = session.repo(origin)
-        except provider.HostError:
-            continue
-        if host.fork(data):
-            continue
-        name = host.full_name(data, origin)
-        owner, organization = host.owner_of(data) or (origin.split("/")[0], False)
-        bot = app.bot if app is not None and origin in app.repos else None
-        judge = partial(
-            provider.Session.access,
-            repo=name,
-            agents=agents,
-            app=bot,
-            team=teams.get(owner.lower()),
-        )
-        found = judge(session)
-        checks[repo] = Checked(session, name, judge, found)
-        if organization and (agents or bot):
-            org = organizations.setdefault(owner.lower(), Organization(session, owner, agents))
-            org.teams.update((team.number, team) for team in found.teams)
-            org.unruled.extend([name] if found.unruled else [])
-    return checks, organizations
-
-
 def fork_lines(
-    workspace: layout.Workspace, repo: str, rel: str, sessions: dict[str, provider.Session | str]
-) -> tuple[list[str], list[tuple[str, str]]]:
-    """Returns (problems, notices); a notice where the host's parent fails to read."""
+    workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
+) -> list[style.Finding]:
+    """A note where the host's parent fails to read."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
     if kit_config.repo_problems(repo, entry):
-        return [], []
+        return []
     source = kit_config.upstream(entry)
     if source is None:
-        return [], []
+        return []
     host, name = provider.provider(kit_config.origin(entry))
     if host is None:
-        return [], []
+        return []
     assert name is not None
     upstream = host.repo(source)
     if upstream is None:
-        return [], []
+        return []
     try:
         parent = user_session(host, sessions, workspace.root).parent(name)
     except provider.HostError as error:
-        return [], [(style.NOTE, f"{rel}: cannot read the parent of {name}: {error}")]
+        return [style.Finding(style.NOTE, f"cannot read the parent of {name}: {error}", repo)]
     if parent is not None and parent.lower() == upstream.lower():
-        return [], []
+        return []
     listed = f"remotes.upstream in the workspace's {CONFIG}"
     fix = (
         f"it is a fork of {parent}; list {parent} as {listed}, or rename that remote"
         if parent
         else f"it is not a fork; rename {listed}"
     )
-    problem = f"{rel}: origin {name} is not a fork of upstream {upstream}: {fix}"
-    return [style.escaped(problem)], []
+    problem = f"origin {name} is not a fork of upstream {upstream}: {fix}"
+    return [style.Finding(style.FAILED, style.escaped(problem), repo)]
 
 
-def fix(directory: Path, yes: bool, account: str | None) -> int:
-    """The local fixes, the repositories' settings, then doctor's report.
+def fix(directory: Path, account: str | None) -> int:
+    """The local fixes, the limits on GitHub, then doctor's report.
     A config failing to load runs no fix.
     Returns 1 where a fix failed or a problem remains."""
+    from epicycle import provider
+
     place = layout.locate(directory)
     if place is None:
         raise Failure(launcher.OUTSIDE)
@@ -306,179 +324,200 @@ def fix(directory: Path, yes: bool, account: str | None) -> int:
     except Failure:
         # The report names the problem.
         return report(*doctor(directory, account=account))
-    failed = sync.local_fixes(workspace)
+    failed = [style.Finding(style.FAILED, line) for line in sync.local_fixes(workspace)]
     sys.stdout.flush()
-    changing = not environment.agent_session() and (
-        yes or sys.stdin.isatty() and sys.stdout.isatty()
-    )
+    in_session = environment.agent_session()
+    changing = not in_session and sys.stdin.isatty() and sys.stdout.isatty()
     if changing:
-        failed += fix_settings(workspace, yes, account)
+        fix_limits(workspace, account)
         sys.stdout.flush()
-    problems, notices, ok = doctor(directory, offer=not changing, account=account)
-    return report(failed + problems, notices, ok)
+    findings, ok = doctor(directory, account=account)
+    command = provider.Limits.COMMAND
+    fixable = any(held.command == command and held.admin for held in findings)
+    if fixable and not changing and not in_session:
+        line = f"changing GitHub needs a terminal; ask the user to run `{command}`"
+        findings.append(style.Finding(style.NEEDS, line, command=command))
+    return report(failed + findings, ok)
 
 
-def fix_settings(workspace: layout.Workspace, yes: bool, account: str | None) -> list[str]:
-    """Unless yes, asks each organization change at the terminal first.
-    Then applies the repos' changes once the user answers yes, or unasked where yes.
-    Returns a line per failed read and per repo setting not changed, for the report,
-    whose own lines are the user's steps for the rest."""
+def fix_limits(workspace: layout.Workspace, account: str | None) -> None:
+    """Asks the user at the terminal for the teams, then once for all changes,
+    and makes those that a second reading still finds due.
+    What stays missing or unread is left to doctor's report."""
     from epicycle import provider
 
-    app = app_lines(workspace)[2]
-    teams = {} if yes else fix_organizations(workspace, app, account)
-    # New sessions read the repos again, after the organizations' changes.
-    sessions, planned, failed = {}, [], []
-    access = access_checks(workspace, app, sessions, teams, account)[0]
-    for repo in workspace.repos:
-        rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
-        try:
-            settings = repo_settings(workspace, repo, sessions)
-        except provider.HostError as error:
-            failed.append(f"{rel}: {error}")
-            continue
-        planned.append((rel, settings, access.get(repo)))
-    changes = [
-        change
-        for _, *checked in planned
-        for held in checked
-        if held is not None
-        for change in held.found.changes
-    ]
-    tell(list(dict.fromkeys(line for held in access.values() for line in held.found.barred)))
-    for change in changes:
-        show_change(change)
-    if not changes:
-        return failed
-    if not yes and not agreed("Apply these changes? [y/N] "):
-        style.say("none applied")
-        return failed
-    for rel, settings, held in planned:
-        if settings is not None and settings.found.changes:
-            unmade = settle(settings.session, settings.judge, settings.found.changes)
-            failed += [f"{rel}: {line}" for line in unmade]
-        for change in held.found.changes if held is not None else ():
-            tell(settle(held.session, held.judge, [change]))
-    return failed
-
-
-def fix_organizations(
-    workspace: layout.Workspace, app: agent.Installed | None, account: str | None
-) -> dict[str, provider.Team]:
-    """Asks the user at the terminal which team approves where a repo asks none,
-    then each change of the organizations and the teams that approve, and makes each agreed one.
-    Returns each organization's chosen team, by its login lowercased."""
-    teams = {}
-    for key, org in access_checks(workspace, app, {}, {}, account)[1].items():
-        team = ask_team(org) if org.unruled else None
-        if team:
-            teams[key] = org.teams[team.number] = team
-        for change in org.judge(org.session).changes:
-            show_change(change)
-            if agreed("Apply this change? [y/N] "):
-                tell(settle(org.session, org.judge, [change]))
-            else:
-                style.say("not applied")
-    return teams
-
-
-def ask_team(org: Organization) -> provider.Team | None:
-    """The team the user names to approve, made where the organization has none of that name;
-    None where the user skips or the team cannot serve."""
-    from epicycle import provider
-
-    session, host = org.session, org.session.host
-    shown, repos = style.escaped(org.login), style.escaped(", ".join(org.unruled))
-    teams = session.org_teams(org.login)
-    if isinstance(teams, provider.Unread):
-        style.doctor(style.NOTE, f"cannot read the teams of {shown}: {teams.reason}")
-        return None
-    names = ", ".join(team.name for team in teams)
-    style.say(f"{shown}: no team has to approve PRs in {repos}", style.NEEDS)
-    style.say(f"  teams of {shown}: {names or 'none'}")
-    style.say(
-        "  Name the team of persons that approves their PRs: one of these, or a new name "
-        "to make that team. An empty answer skips this."
-    )
-    name = typed(f"Team of {shown} (empty: skip): ")
-    if not name:
-        style.say("skipped")
-        return None
-    team = host.find_team(teams, name)
-    if team is None:
-        return new_team(org, name)
-    if team.name != name:
-        style.say(f"{name} is the team {team.name} of {shown}.")
-    found = session.team_members(org.login, team, org.agents)
-    if not found.changes and (found.differs or found.unread):
-        tell([*found.differs, *unread_lines(org.login, found)])
-        return None
-    members, own = session.listed(host.team_members_url(org.login, team.slug)), session.own()
-    logins = [] if isinstance(members, provider.Unread) else map(provider.login, members)
-    if own and own not in map(str.lower, logins):
-        you = f"You, {style.escaped(own)},"
-        style.say(f"{you} are not in the team {team.name}: your approval does not count.")
-    return team
-
-
-def new_team(org: Organization, name: str) -> provider.Team | None:
-    """Asks the members of a new team and whether to make it."""
-    from epicycle import provider
-
-    own = org.session.own()
-    you = f"You, {style.escaped(own)}," if own else "You"
-    style.say(f"{style.escaped(org.login)} has no team {name}. {you} would be one of its members.")
-    answer = typed("Other members, logins separated by spaces (empty: only you): ")
-    logins = [member.removeprefix("@") for member in answer.replace(",", " ").split()]
-    members = {login.lower(): login for login in logins if login.lower() != own}
-    judge = partial(
-        provider.Session.new_team,
-        org=org.login,
-        name=name,
-        members=tuple(members.values()),
-        agents=org.agents,
-    )
-    found = judge(org.session)
-    if not found.changes:
-        tell([*found.differs, *unread_lines(org.login, found)])
-        return None
-    for change in found.changes:
-        show_change(change)
-    if not agreed("Make this team? [y/N] "):
-        style.say("not made")
-        return None
-    unmade = settle(org.session, judge, found.changes)
-    if unmade:
-        tell(unmade)
-        return None
-    anew = org.session.anew()
+    found = limits_in_reach(workspace, account, {})
+    if not any(line.kind == style.FAILED for held in found.values() for line in held.findings):
+        return
+    session, accounts = next((held.session, held.accounts) for held in found.values())
     try:
-        found = judge(anew)
+        own = session.token_user.get("login")
+        why = "GitHub does not name it"
     except provider.HostError as error:
-        found = provider.Settings((), (("members", str(error)),))
-    tell([*found.differs, *unread_lines(org.login, found)])
-    for change in found.changes:
-        tell(settle(org.session, judge, [change]))
-    teams = anew.org_teams(org.login)
-    return None if isinstance(teams, provider.Unread) else anew.host.find_team(teams, name)
+        own, why = None, str(error)
+    if own is None:
+        refuse(f"changed nothing on GitHub: cannot read whose login this is: {why}")
+        return
+    if own.lower() in map(str.lower, accounts):
+        fix = switch(workspace, session.host)
+        refuse(f"changed nothing on GitHub: `epc` runs as the agents' account {own}; {fix}")
+        return
+    asked: dict[str, list[provider.Limits]] = {}
+    for held in found.values():
+        if held.teamless and held.admin:
+            asked.setdefault(held.teamless, []).append(held)
+    teams = {org: ask_team(org, repos, own) for org, repos in asked.items()}
+    listed: list[provider.Change] = []
+    # A ruleset may ask less than the user agreed to: without its team, once that is refused.
+    agreed_to: set[str] = set()
+
+    def plan(change: provider.Change) -> bool:
+        listed.append(change)
+        return True
+
+    for org, team in teams.items():
+        if team and not team.number:
+            plan(session.new_team(org, team.name, own))
+    for held in found.values():
+        set_limits(held, teams.get(held.teamless or ""), plan)
+        agreed_to.update(change.line for change in held.changes(None))
+    if not listed:
+        return
+    style.say("Changes on GitHub:")
+    for change in listed:
+        style.say(f"  {change.line}")
+    if not agreed("Make these changes? [y/N] "):
+        style.say("changed nothing on GitHub")
+        return
+    agreed_to.update(change.line for change in listed)
+
+    def make(change: provider.Change) -> bool:
+        return change.line in agreed_to and send(session, change) is not None
+
+    # The same token, whatever login gh has by now.
+    found = limits_in_reach(workspace, account, {session.host.name: session.anew()})
+    due = {held.teamless for held in found.values()}
+    for org, team in teams.items():
+        if team and not team.number and org in due:
+            made = send(session, session.new_team(org, team.name, own))
+            teams[org] = replace(team, number=made["id"], slug=made["slug"]) if made else None
+        elif team and team.number and org in due and unfit(session, org, team, accounts):
+            teams[org] = None
+    for held in found.values():
+        set_limits(held, teams.get(held.teamless or ""), make)
 
 
-def settle(
+def limits_in_reach(
+    workspace: layout.Workspace,
+    account: str | None,
+    sessions: dict[str, provider.Session | str],
+) -> dict[str, provider.Limits]:
+    found = read_limits(workspace, account, sessions)
+    return {repo: held for repo, held in found if not isinstance(held, style.Finding)}
+
+
+def set_limits(
+    held: provider.Limits, team: provider.Team | None, make: Callable[[provider.Change], bool]
+) -> None:
+    """Gives make each change that sets a limit of held.
+    The ruleset asks no team without the role Write, nor one that make did not give it."""
+    from epicycle import provider
+
+    if team and held.teamless and held.admin:
+        try:
+            role = held.team_role(team)
+            if role and not make(role):
+                team = None
+        except provider.UNREADABLE as error:
+            what = f"cannot read the role of the team {team.name} in {held.repo}"
+            refuse(f"{what}: {held.host.why(error)}")
+            team = None
+    for change in held.changes(team):
+        make(change)
+
+
+def send(session: provider.Session, change: provider.Change) -> dict[str, Any] | None:
+    """Makes the change and prints what came of it.
+    Returns GitHub's answer, empty where it has none, and None for a refusal."""
+    from epicycle import provider
+
+    method, url, data = change.request
+    try:
+        answer = session.get(url, method, data)[0]
+    except provider.HostError as error:
+        refuse(f"not made: {change.line}: {session.host.why(error)}")
+        return None
+    style.doctor(style.OK, style.escaped(f"made: {change.line}"))
+    return answer or {}
+
+
+def refuse(line: str) -> None:
+    style.doctor(style.FAILED, style.escaped(line))
+
+
+def switch(workspace: layout.Workspace, host: provider.GitHub) -> str:
+    """The fix of a login of `gh` that is the agents' account."""
+    from epicycle import agent
+
+    data = kit_config.read_object(workspace.root)
+    user = None if kit_config.user_problems(data) else data.get(kit_config.USER.name)
+    return agent.switch_fix(host, user, at_terminal=True)
+
+
+def ask_team(org: str, asked: list[provider.Limits], own: str) -> provider.Team | None:
+    """The team the user names to approve, with the number 0 for a new one;
+    None where the user skips or the team cannot approve.
+    asked: the limits of the repos of org that need it."""
+    from epicycle import provider
+
+    session = asked[0].session
+    try:
+        teams = session.teams(org)
+    except provider.UNREADABLE as error:
+        refuse(f"cannot read the teams of {org}: {session.host.why(error)}")
+        return None
+    repos = ", ".join(held.repo for held in asked)
+    style.say(style.escaped(f"{org}: no team has to approve the PRs of {repos}"), style.NEEDS)
+    names = ", ".join(team.name for team in teams) or "none"
+    style.say(style.escaped(f"  teams of {org}: {names}"))
+    name = typed("Team that approves them, or the name of a new team (empty: none): ")
+    if not name:
+        return None
+    team = session.host.find_team(teams, name)
+    if team is None:
+        return provider.Team(0, "", name)
+    return None if unfit(session, org, team, asked[0].accounts, own) else team
+
+
+def unfit(
     session: provider.Session,
-    judge: Callable[[provider.Session], provider.Settings],
-    changes: Sequence[provider.Change],
-) -> list[str]:
-    """Prints each of changes that the host takes; returns a line per other one."""
-    done, unmade, unread = session.settle(judge, changes)
-    for line in done:
-        style.doctor(style.OK, style.escaped(f"applied: {line}"))
-    tell(unread)
-    return [style.escaped(line) for line in unmade]
+    org: str,
+    team: provider.Team,
+    accounts: Sequence[str],
+    own: str | None = None,
+) -> bool:
+    """Whether the team cannot approve for a person, printed with its page.
+    own: the user's login, for a line where it is not in the team."""
+    from epicycle import provider
 
-
-def tell(lines: list[str]) -> None:
-    for line in lines:
-        style.doctor(style.NEEDS, style.escaped(line))
+    page = session.host.team_page(org, team.slug)
+    try:
+        members = session.team_members(org, team.slug)
+    except provider.UNREADABLE as error:
+        refuse(f"cannot read the members of the team {team.name}: {session.host.why(error)}")
+        return True
+    inside = [account for account in accounts if account.lower() in members]
+    if inside:
+        refuse(
+            f"the team {team.name} cannot approve: the agents' account {inside[0]} is in it; "
+            f"remove it at {page}"
+        )
+    elif not members:
+        refuse(f"the team {team.name} has no members; add one at {page}")
+    elif own and own.lower() not in members:
+        line = f"you, {own}, are not in the team {team.name}, so your approval will not count"
+        style.doctor(style.NEEDS, style.escaped(f"{line}; its page is {page}"))
+    return bool(inside) or not members
 
 
 def typed(question: str) -> str:
@@ -494,20 +533,8 @@ def agreed(question: str) -> bool:
     return typed(question).lower() in ("y", "yes")
 
 
-def show_change(change: provider.Change) -> None:
-    """A change --fix applies: at a terminal its value now and after, and whom it reaches."""
-    if not style.styled(sys.stdout):
-        style.doctor(style.OK, style.escaped(f"to apply: {change.line}"))
-        return
-    arrow = style.symbol("→", "->", sys.stdout)
-    value = style.escaped(f"{change.setting}: {change.now} {arrow} {change.new}")
-    style.say(value, style.NEEDS)
-    reach = style.escaped(f"  reaches {change.reach}")
-    print(style.color(style.render(reach, sys.stdout), style.DIM))
-
-
-def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
-    """The notices of a workspace that names no user, or one who is not core in a listed repo.
+def user_lines(workspace: layout.Workspace) -> list[style.Finding]:
+    """The findings on a workspace that names no user, or one who is not core in a listed repo.
     Trust is read as the agents' commands read it: the user's own token would make its login core.
     A broken field or app is left to its own problem, an unread repo to its settings' notice."""
     from epicycle import provider
@@ -518,16 +545,15 @@ def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
         return []
     if kit_config.user_problems(data):
         return []
-    user, sessions, notices = data.get(kit_config.USER.name), {}, []
+    user, sessions, findings = data.get(kit_config.USER.name), {}, []
     if user is None:
-        return [(style.NEEDS, kit_config.no_user(workspace.root))]
+        return [style.Finding(style.NEEDS, kit_config.no_user(workspace.root))]
     for repo, entry in workspace.repos.items():
         if kit_config.repo_problems(repo, entry):
             continue
         host, name = provider.provider(kit_config.origin(entry))
         if host is None or name is None:
             continue
-        rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
             if host.name not in sessions:
                 sessions[host.name] = provider.session_of(host, workspace.root)
@@ -537,113 +563,78 @@ def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
             continue
         try:
             if not session.trusted(name, user):
-                notices.append(
-                    (
-                        style.NEEDS,
-                        f"{rel}: {user} cannot write to {name}, so agents ignore the answers of {user} "
-                        f"there; give {user} write access, or correct `user` in the workspace's {CONFIG}",
-                    )
+                line = (
+                    f"{user} cannot write to {name}, so agents ignore the answers of {user} "
+                    f"there; give {user} write access, or correct `user` in the workspace's {CONFIG}"
                 )
+                findings.append(style.Finding(style.NEEDS, line, repo))
         except provider.HostError as error:
-            notices.append(
-                (style.NOTE, f"{rel}: cannot read whether {user} can write to {name}: {error}")
-            )
-    return notices
+            line = f"cannot read whether {user} can write to {name}: {error}"
+            findings.append(style.Finding(style.NOTE, line, repo))
+    return findings
 
 
-def workspace_doctor(
-    workspace: layout.Workspace, offer: bool, account: str | None
-) -> tuple[list[str], list[tuple[str, str]]]:
-    """Returns (problems, notices), with offer those naming epc doctor --fix for its changes."""
-    from epicycle import agent
+def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[style.Finding]:
     from epicycle import provider
+
+    findings = []
+
+    def found(kind: str, *lines: str, repo: str | None = None) -> None:
+        findings.extend(style.Finding(kind, line, repo) for line in lines)
 
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version)
     shared = sync.shared_line(workspace)
     if shared is not None:
-        return [shared], []
+        return [style.Finding(style.FAILED, shared)]
     config = kit_config.read_object(workspace.root)
-    problems = [f"the workspace's {CONFIG}: {p}" for p in kit_config.workspace_problems(config)]
-    problems += filter(None, [kit_config.git_problem()])
-    notices = []
+    problems = kit_config.workspace_problems(config)
+    found(style.FAILED, *(f"the workspace's {CONFIG}: {problem}" for problem in problems))
+    found(style.FAILED, *filter(None, [kit_config.git_problem()]))
     try:
         dry = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write()
-        problems += [f"the harness's {stale}; run `epc sync`" for stale in dry.stale]
-        problems += [f"the harness: {refusal}" for refusal in dry.refused]
-        problems += filter(None, [harness.hooks_problem(workspace.root)])
-        notices += [(style.NOTE, f"the harness: {note}") for note in dry.notes]
+        found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
+        found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
+        found(style.FAILED, *filter(None, [harness.hooks_problem(workspace.root)]))
+        found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
     except Failure as error:
-        problems.append(f"the harness: {error}")
+        found(style.FAILED, f"the harness: {error}")
     sessions = {}
-    app_problems, app_notices, app = app_lines(workspace)
-    access, organizations = access_checks(workspace, app, sessions, {}, account)
+    identity = app_lines(workspace)
+    # A login that fails is named alone.
+    broken = any(finding.kind == style.FAILED for finding in identity)
+    limited = [] if broken else limits(workspace, account)
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
-        rel = Path(os.path.relpath(primary, workspace.root)).as_posix()
         if not (primary / ".git").is_dir():
-            missing = f"{rel}: the primary checkout of the repo {repo} is missing"
+            missing = f"the primary checkout of the repo {repo} is missing"
             entry = workspace.repos[repo]
             if not kit_config.repo_problems(repo, entry):
                 missing += f"; run `epc repo add {repo}={shlex.quote(kit_config.origin(entry))}`"
-            problems.append(missing)
+            found(style.FAILED, missing, repo=repo)
             continue
         with contextlib.suppress(Failure):
             if not kit_config.checkout_commands(workspace, repo, primary).holds_check:
-                notices.append((style.NEEDS, f"{rel}: {kit_config.no_check(repo, primary)}"))
+                found(style.NEEDS, kit_config.no_check(repo, primary), repo=repo)
         if (primary / CONFIG).is_file():
-            problems += [f"{rel}: {p}" for p in checkout_problems(primary)]
+            found(style.FAILED, *checkout_problems(primary), repo=repo)
         elif not harness.conventions_note(workspace, repo).is_file():
-            notices.append((style.NOTE, f"{rel}: {no_note(workspace, repo)}"))
-        problems += [f"{rel}: {p}" for p in kit_hooks.problems(primary)]
-        problems += moved_worktrees(workspace, repo, rel)
-        problems += [
-            f"{rel}: {layout.gone_line(primary, record)}"
-            for record in layout.missed_worktrees(workspace, repo)
-        ]
-        gh_default = gh_default_problem(primary)
-        if gh_default:
-            problems.append(f"{rel}: {gh_default}")
+            found(style.NOTE, no_note(workspace, repo), repo=repo)
+        found(style.FAILED, *kit_hooks.problems(primary), repo=repo)
+        found(style.FAILED, *moved_worktrees(workspace, repo), repo=repo)
+        gone = layout.missed_worktrees(workspace, repo)
+        found(style.FAILED, *(layout.gone_line(primary, record) for record in gone), repo=repo)
+        found(style.FAILED, *filter(None, [gh_default_problem(primary)]), repo=repo)
         try:
-            settings = repo_settings(workspace, repo, sessions)
+            findings += remarks(workspace, repo, sessions)
         except provider.HostError as error:
-            notices.append((style.NOTE, f"{rel}: {error}"))
-            settings = None
-        checked = [held for held in (settings, access.get(repo)) if held is not None]
-        for held in checked:
-            notices += judged_lines(held.name, held.found, f"{rel}: ")
-        if offer and any(held.found.changes or held.found.unruled for held in checked):
-            notices.append(apply_line(rel, account))
-        forked = fork_lines(workspace, repo, rel, sessions)
-        problems += forked[0]
-        notices += forked[1]
-    strangers = dict.fromkeys(login for held in access.values() for login in held.found.strangers)
-    held = agent.find_account(workspace.root)
-    where = held.place if held is not None else None
-    notices += [
-        (
-            style.NEEDS,
-            f"{where} names {login} as the agents' account, but {login} is not a GitHub user",
-        )
-        for login in strangers
-    ]
-    notices += user_lines(workspace)
-    if account and all(account in held.found.readers for held in access.values()):
-        notices.append((style.NOTE, f"{account} cannot write to any of the repos checked"))
-    for org in organizations.values():
-        found = org.judge(org.session)
-        notices += judged_lines(org.login, found)
-        if offer and found.changes:
-            notices.append(apply_line(org.login, account))
-    problems += app_problems
-    notices += app_notices
-    return problems, notices
+            if all(finding.repo != repo for finding in limited):
+                found(style.NOTE, f"cannot read the repo's settings: {error}", repo=repo)
+        findings += fork_lines(workspace, repo, sessions)
+    return findings + limited + user_lines(workspace) + identity
 
 
-def app_lines(
-    workspace: layout.Workspace,
-) -> tuple[list[str], list[tuple[str, str]], agent.Installed | None]:
-    """Returns agent.doctor's answer.
-    Applies to a workspace holding a repo whose origin is on GitHub."""
+def app_lines(workspace: layout.Workspace) -> list[style.Finding]:
+    """agent.doctor's findings, in a workspace with a repo whose origin is on GitHub."""
     from epicycle import agent
     from epicycle import provider
 
@@ -656,58 +647,53 @@ def app_lines(
         )
         if host is provider.PROVIDERS[0]:
             assert name is not None
-            repos.append(
-                (
-                    Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix(),
-                    name,
-                )
-            )
-    return agent.doctor(workspace.root, repos) if repos else ([], [], None)
+            repos.append((repo, name))
+    return agent.doctor(workspace.root, repos) if repos else []
 
 
-def report(problems: list[str], notices: list[tuple[str, str]], ok: str) -> int:
-    """Prints doctor's findings, grouped by repo at a terminal, else a line each.
-    A notice is (its kind, its text)."""
+def report(findings: list[style.Finding], ok: str) -> int:
+    """Prints doctor's findings, grouped by repo at a terminal, else a line each."""
+    failed = [finding for finding in findings if finding.kind == style.FAILED]
+    rest = [finding for finding in findings if finding.kind != style.FAILED]
     if style.styled(sys.stdout) and style.styled(sys.stderr):
-        show_report(problems, notices, ok)
+        show_report(failed, rest, ok)
     else:
-        for kind, notice in notices:
-            style.doctor(kind, notice)
-        for problem in problems:
-            style.doctor(style.FAILED, problem)
-        if not problems:
+        for finding in rest + failed:
+            style.doctor(finding.kind, named(finding))
+        if not failed:
             style.doctor(style.OK, ok)
-    return 1 if problems else 0
+    return 1 if failed else 0
 
 
-def show_report(problems: list[str], notices: list[tuple[str, str]], ok: str) -> None:
+def named(finding: style.Finding) -> str:
+    return f"{layout.PRIMARY}/{finding.repo}: {finding.text}" if finding.repo else finding.text
+
+
+def show_report(failed: list[style.Finding], rest: list[style.Finding], ok: str) -> None:
     """The failures and notes under the workspace and each repo,
     then the summary, and last what needs the user, with its count and commands."""
-    needs = [text for kind, text in notices if kind == style.NEEDS]
-    findings = [(style.FAILED, problem) for problem in problems]
-    findings += [(kind, text) for kind, text in notices if kind != style.NEEDS]
+    needs = [finding for finding in rest if finding.kind == style.NEEDS]
     groups = {}
-    for kind, finding in findings:
-        found = OF_REPO.fullmatch(finding)
-        rel, text = found.groups() if found else ("workspace", finding)
-        groups.setdefault(rel, []).append((kind, text))
-    for rel, lines in groups.items():
-        style.say(rel)
-        for kind, text in lines:
-            style.say(f"  {text}", kind)
+    for finding in [*failed, *(finding for finding in rest if finding.kind != style.NEEDS)]:
+        folder = f"{layout.PRIMARY}/{finding.repo}" if finding.repo else "workspace"
+        groups.setdefault(folder, []).append(finding)
+    for folder, held in groups.items():
+        style.say(folder)
+        for finding in held:
+            style.say(f"  {finding.text}", finding.kind)
     if groups:
         print()
-    if problems:
-        style.say(f"{len(problems)} failed", style.FAILED)
+    if failed:
+        style.say(f"{len(failed)} failed", style.FAILED)
     else:
         style.say(f"{ok} ok", style.OK)
     if not needs:
         return
     print()
-    for text in needs:
-        style.say(text, style.NEEDS)
+    for finding in needs:
+        style.say(named(finding), style.NEEDS)
     if len(needs) > 1:
-        commands = dict.fromkeys(command for text in needs for command in RUN.findall(text))
+        commands = dict.fromkeys(finding.command for finding in needs if finding.command)
         run = ", then ".join(f"`{command}`" for command in commands)
         count = f"{len(needs)} need you"
         style.say(f"{count}: run {run}" if run else count, style.NEEDS)
@@ -752,15 +738,12 @@ def lock_problems(directory: Path) -> list[str]:
     ]
 
 
-def doctor(
-    directory: Path, offer: bool = True, account: str | None = None
-) -> tuple[list[str], list[tuple[str, str]], str]:
-    """Returns (problems, notices, what passed), report's arguments.
-    offer names epc doctor --fix for the settings it can change.
+def doctor(directory: Path, account: str | None = None) -> tuple[list[style.Finding], str]:
+    """Returns (the findings, what passed), report's arguments.
     account is a machine account to check beside the workspace's identity."""
     place = layout.locate(directory)
     if place is None:
         raise Failure(launcher.OUTSIDE)
-    problems, notices = workspace_doctor(place.workspace, offer, account)
-    problems += lock_problems(directory)
-    return problems, notices, kit_name()
+    findings = workspace_doctor(place.workspace, account)
+    locked = [style.Finding(style.FAILED, problem) for problem in lock_problems(directory)]
+    return findings + locked, kit_name()
