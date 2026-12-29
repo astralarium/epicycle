@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import pty
@@ -32,7 +30,6 @@ from test_provider import REPO
 from test_provider import holds
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import provider  # noqa: E402
@@ -123,13 +120,6 @@ def on_terminal(
     return process.wait(60), shown.decode().replace("\r\n", "\n"), stderr
 
 
-def drain(main: int) -> None:
-    """Reads the pty at main until its terminal closes: a full pty blocks the command writing it."""
-    with contextlib.suppress(OSError):
-        while os.read(main, 4096):
-            pass
-
-
 class DoctorCase(HostCase):
     def setUp(self) -> None:
         super().setUp()
@@ -145,15 +135,13 @@ class DoctorCase(HostCase):
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
         self.host.app(installed=list(installed))
 
-    def organization(self, ruled: bool = True, **fields: object) -> None:
-        """REPO in an organization, AGENT named; ruled: its rules ask the team captains."""
+    def organization(self) -> None:
+        """REPO in an organization, AGENT named; its rules ask the team captains."""
         self.host.settings(REPO)
-        self.host.organization(ORG, **fields)
-        self.host.member(ORG, AGENT)
+        self.host.organization(ORG)
         self.host.permission(REPO, AGENT, "write")
         self.host.team(REPO, 1, "captains")
-        if ruled:
-            self.host.team_approval(REPO, 1)
+        self.host.team_approval(REPO, 1)
         self.name_account(AGENT)
 
     def name_account(self, login: object) -> None:
@@ -811,24 +799,6 @@ class ForkTest(HostCase):
         run = self.epc(self.ws, "doctor", ok=False)
         (line,) = [line for line in run.stderr.splitlines() if "not a fork" in line]
         self.assertIn(r"list other/c\nx\u202e as remotes.upstream", line)
-
-
-class TeamQuestionTest(unittest.TestCase):
-    def test_the_question_for_a_team_escapes_the_hosts_names(self) -> None:
-        for teams in ([], provider.Unread("why")):
-            session = mock.Mock(**{"org_teams.return_value": teams})
-            org = doctor.Organization(session, "org\nx\u202e", ())
-            org.unruled.append("org/a\u2028b")
-            out = io.StringIO()
-            with self.subTest(teams), contextlib.redirect_stdout(out):
-                with (
-                    mock.patch("builtins.input", return_value=""),
-                    mock.patch.dict(os.environ, NO_COLOR="1"),
-                ):
-                    self.assertIsNone(doctor.ask_team(org))
-                self.assertIn(r"org\nx\u202e", out.getvalue())
-                self.assertTrue(out.getvalue().replace("\n", "").isprintable())
-                self.assertNotIn("\nx", out.getvalue())
 
 
 class GhDefaultProblemTest(KitTest):

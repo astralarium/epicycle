@@ -332,7 +332,8 @@ name another workspace's account there to check both.
 A repo has the name and the owner of GitHub's answer, whatever its origin says.
 
 `epc doctor` fails where a limit is missing or cannot be read, or where it cannot read the repo.
-Its line names the page where the limit is set, and asks for an admin where the user is not one.
+Its line has the command `epc doctor --fix` where that can set the limit,
+else the page on GitHub, and asks for an admin where the user is not one.
 For the permissions of the agents' app it asks for the app's owner.
 It prints one line and does not fail where:
 
@@ -357,15 +358,26 @@ Other lines on GitHub, none of which fails:
   and those of each environment that does not deploy from the default branch alone.
 - The account that `--account` names can write to none of the repos.
 
-`epc doctor --fix` makes the changes it can for the limits, once the user agrees at a terminal,
-and prints the steps left to you.
-In an organization it also offers the base permission Write and that members create no repos,
-which takes an owner's token with the scope `admin:org`.
-It judges each setting again right before its write.
-It never lowers or removes the login running it.
+`epc doctor --fix` sets the first, the third and the fourth limit, at a terminal.
+It lists its changes, asks once, reads GitHub again and makes those that are still due:
+
+- It creates the ruleset `agent limits`, or corrects the active one:
+  the approval on the default branch, no force push, no deletion,
+  and a bypass for admins alone, through a PR.
+  It keeps the ruleset's other rules, targets and teams, and a higher number of approvals.
+- In an organization it first asks which team approves,
+  unless `agent limits` already asks one for every file.
+  A new team has you as its one member.
+  The team gets the role Write where it has less.
+- It stops GitHub Actions from approving PRs.
+
+It leaves alone every other ruleset, an `agent limits` that is not in force
+or excludes the default branch,
+the roles of the agents' account and the permissions of the agents' app.
 
 `epc doctor` does not check this advice.
 Require your CI checks, except those that a path filter can skip.
+The agents' account needs no right to create repos.
 For many repos, use an organization's rulesets.
 
 ## Tests

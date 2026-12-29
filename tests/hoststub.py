@@ -6,6 +6,7 @@ import atexit
 import base64
 import datetime
 import email.utils
+import fnmatch
 import json
 import os
 import re
@@ -18,7 +19,6 @@ import urllib.parse
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
-from functools import partial
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
@@ -1343,8 +1343,6 @@ sys.exit(answer["status"])
         branch: str = "main",
         limits: Sequence[Json] | None = (ADMIN_ROLE,),
         approval: Json | None = APPROVAL,
-        limit_rules: Sequence[str] = (),
-        limit_enforcement: str = "active",
         actions_approve: bool = False,
         workflow_permissions: str = "read",
         **fields: object,
@@ -1355,7 +1353,6 @@ sys.exit(answer["status"])
         limits: the bypass list of ruleset 0, the agent limits (None: no such ruleset);
         a POST's numbering leaves ruleset 0 out.
         approval: parameters of its pull_request rule (None: no such rule).
-        limit_rules: its further rule types, given on the branch while limit_enforcement is active.
         actions_approve: whether its Actions approve pull requests.
         workflow_permissions: its workflows' default token permission, read or write.
         A POST of a ruleset creates it, its rules given on the default branch.
@@ -1381,11 +1378,10 @@ sys.exit(answer["status"])
         self.server.puts[workflow] = lambda data: self.update_workflow(workflow, data)
         quoted = urllib.parse.quote(branch, safe="")
         limit = [] if approval is None else [{"type": "pull_request", "parameters": dict(approval)}]
-        limit += [{"type": kind} for kind in limit_rules]
         self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
             {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": 0}
             for rule in limit
-            if limits is not None and limit_enforcement == "active"
+            if limits is not None
         ]
         self.answers.pop(f"/repos/{repo}/rulesets/0", None)
         if limits is not None:
@@ -1393,7 +1389,7 @@ sys.exit(answer["status"])
                 "id": 0,
                 "name": "agent limits",
                 "source_type": "Repository",
-                "enforcement": limit_enforcement,
+                "enforcement": "active",
                 "target": "branch",
                 "bypass_actors": list(limits),
                 "rules": limit,
@@ -1459,17 +1455,22 @@ sys.exit(answer["status"])
 
     def update_ruleset(self, repo: str, number: int, data: Json, status: int = 200) -> Reply:
         """PUT /repos/<repo>/rulesets/<id>: replaces the ruleset.
-        Its rules apply on the default branch while it is an active branch ruleset including it."""
+        Its rules apply on the default branch while it is an active branch ruleset
+        that includes it and does not exclude it."""
         self.answers[f"/repos/{repo}/rulesets/{number}"] = dict(
             data, id=number, source_type="Repository"
         )
         branch = urllib.parse.quote(self.answers[f"/repos/{repo}"]["default_branch"], safe="")
         path = f"/repos/{repo}/rules/branches/{branch}"
-        include = ((data.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
+        names = (data.get("conditions") or {}).get("ref_name") or {}
+        include, exclude = names.get("include") or (), names.get("exclude") or ()
+        head = f"refs/heads/{self.answers[f'/repos/{repo}']['default_branch']}"
         given = (
             data.get("enforcement") == "active"
             and data.get("target") == "branch"
             and ("~DEFAULT_BRANCH" in include or "~ALL" in include)
+            and not {"~DEFAULT_BRANCH", "~ALL"} & set(exclude)
+            and not any(fnmatch.fnmatchcase(head, pattern) for pattern in exclude)
         )
         self.answers[path] = [
             rule for rule in self.answers[path] if rule.get("ruleset_id") != number
@@ -1673,29 +1674,13 @@ sys.exit(answer["status"])
         if self.everywhere:
             self.install(repo)
 
-    def organization(self, org: str, **fields: object) -> None:
-        """The organization org, its settings right where unnamed; a None leaves one out.
-        It owns each of its repos served so far, and holds no team or member."""
+    def organization(self, org: str) -> None:
+        """The organization org, which owns each of its repos served so far and has no team."""
         for path, answer in list(self.answers.items()):
             if re.fullmatch(rf"/repos/{org}/[^/]+", path):
                 answer["owner"] = {**user(org), "type": "Organization"}
-        answer = {
-            "login": org,
-            "default_repository_permission": "write",
-            "members_can_create_public_repositories": False,
-            "members_can_create_private_repositories": False,
-            "members_can_create_internal_repositories": False,
-        }
-        answer.update(fields)
-        self.answers[f"/orgs/{org}"] = {k: v for k, v in answer.items() if v is not None}
         self.answers[f"/orgs/{org}/teams"] = []
         self.server.posts[f"/orgs/{org}/teams"] = lambda data: self.create_team(org, data)
-
-    def member(self, org: str, login: str, role: str = "member") -> None:
-        """role: member or admin, an owner. A PUT of the membership sets its role."""
-        path = f"/orgs/{org}/memberships/{login}"
-        self.answers[path] = {"role": role, "state": "active"}
-        self.server.puts[path] = lambda data: self.update(path, data)
 
     def team(
         self,
@@ -1711,7 +1696,6 @@ sys.exit(answer["status"])
         self.team_repo(repo, slug, role)
 
     def add_team(self, org: str, number: int, slug: str, name: str, members: Sequence[str]) -> Json:
-        """A DELETE of a member's membership removes them; a PUT of one adds the login."""
         team = {"id": number, "slug": slug, "name": name}
         self.answers[f"/orgs/{org}/teams"].append(team)
         held = f"/orgs/{org}/teams/{slug}/members"
@@ -1720,18 +1704,8 @@ sys.exit(answer["status"])
             self.join_team(org, slug, login)
         return team
 
-    def join_team(self, org: str, slug: str, login: str) -> Reply:
-        held = f"/orgs/{org}/teams/{slug}/members"
-        membership = f"/orgs/{org}/teams/{slug}/memberships/{login}"
-        self.answers[held].append({**user(login), "inherited": False})
-        self.answers[membership] = {"role": "member", "state": "active"}
-        self.server.deletes[membership] = partial(self.leave_team, held, login, membership)
-        return 200, self.answers[membership]
-
-    def child_member(self, org: str, slug: str, login: str) -> None:
-        """A member of a child team, whom GitHub lists for the parent too."""
-        held = self.answers[f"/orgs/{org}/teams/{slug}/members"]
-        held.append({**user(login), "inherited": True})
+    def join_team(self, org: str, slug: str, login: str) -> None:
+        self.answers[f"/orgs/{org}/teams/{slug}/members"].append(user(login))
 
     def team_repo(self, repo: str, slug: str, role: str | None) -> None:
         """The role of the team on repo, which a PUT sets."""
@@ -1743,8 +1717,8 @@ sys.exit(answer["status"])
             self.team_role(repo, path, role)
 
     def create_team(self, org: str, data: Json) -> Reply:
-        """POST /orgs/<org>/teams: the team holds the login, has no role on any repo,
-        and takes each member of org. Its slug holds ASCII alone."""
+        """POST /orgs/<org>/teams: the team holds the login and has no role on any repo.
+        Its slug holds ASCII alone."""
         teams = self.answers[f"/orgs/{org}/teams"]
         number = 1 + max((team["id"] for team in teams), default=0)
         slug = re.sub(r"[^a-z0-9_]+", "-", data["name"].lower()).strip("-") or f"team-{number}"
@@ -1755,12 +1729,6 @@ sys.exit(answer["status"])
             found = re.fullmatch(rf"/repos/({org}/[^/]+)", path)
             if found:
                 self.team_repo(found[1], slug, None)
-            member = re.fullmatch(rf"/orgs/{org}/memberships/(.+)", path)
-            if member:
-                membership = f"/orgs/{org}/teams/{slug}/memberships/{member[1]}"
-                self.server.puts[membership] = lambda data, login=member[1]: self.join_team(
-                    org, slug, login
-                )
         return 201, team
 
     def team_role(self, repo: str, path: str, role: str) -> Reply:
@@ -1776,15 +1744,6 @@ sys.exit(answer["status"])
             },
         }
         return 204, None
-
-    def leave_team(self, members: str, login: str, membership: str, data: Json) -> Reply:
-        del self.answers[membership]
-        self.answers[members] = [m for m in self.answers[members] if m["login"] != login]
-        return 204, None
-
-    def update(self, path: str, data: Json) -> Reply:
-        self.answers[path].update(data)
-        return 200, self.answers[path]
 
     def team_approval(
         self,
@@ -2036,27 +1995,12 @@ sys.exit(answer["status"])
         return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo: str, login: str, role: str) -> None:
-        """role: admin, maintain, write, triage, read or none.
-        A PUT of the collaborator sets it."""
-        self.server.puts[f"/repos/{repo}/collaborators/{login}"] = lambda data: self.set_role(
-            repo, login, pushed(data)
-        )
+        """role: admin, maintain, write, triage, read or none."""
         legacy = {"maintain": "write", "triage": "read"}.get(role, role)
         self.answers[f"/repos/{repo}/collaborators/{login}/permission"] = {
             "permission": legacy,
             "role_name": role,
         }
-
-    def set_role(self, repo: str, login: str, role: str) -> Reply:
-        """422 for a role below the base permission of an organization login is a member of."""
-        org = repo.split("/")[0]
-        base = self.answers.get(f"/orgs/{org}", {}).get("default_repository_permission", "none")
-        roles = ("none", "read", "triage", "write", "maintain", "admin")
-        member = f"/orgs/{org}/memberships/{login}" in self.answers
-        if member and roles.index(role) < roles.index(base):
-            return 422, {"message": f"Cannot assign {login} permission of {role}"}
-        self.permission(repo, login, role)
-        return 204, None
 
     def permission_requests(self, repo: str, login: str) -> int:
         return sum(

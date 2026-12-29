@@ -1,25 +1,36 @@
-"""The limits that keep the agents' login from merging its own PRs, as epc doctor reads them."""
+"""The limits that keep the agents' login from merging its own PRs:
+as epc doctor reads them and as epc doctor --fix sets them."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import hoststub
 import test_epicycle
 from hoststub import Json
+from test_doctor import DoctorCase
+from test_doctor import on_terminal
+from test_epicycle import git
+from test_epicycle import release_epc
 from test_provider import REPO
 from test_provider import SessionCase
 
 from epicycle import agent
 from epicycle import config
 from epicycle import doctor
+from epicycle import hooks
+from epicycle import provider
 from epicycle import style
 
 ORG = "owner"
@@ -35,6 +46,16 @@ ROLE = f"/repos/{REPO}/collaborators/{AGENT}/permission"
 TEAMS = f"/orgs/{ORG}/teams"
 WRITE_ROLE = {"actor_type": "RepositoryRole", "actor_id": 4, "bypass_mode": "always"}
 APP_ACTOR = {"actor_type": "Integration", "actor_id": 9, "bypass_mode": "always"}
+FIX = "`epc doctor --fix`"
+ADMINS = provider.GitHub.ADMIN_ROLE
+
+
+def setUpModule() -> None:
+    test_epicycle.setUpModule()
+
+
+def tearDownModule() -> None:
+    test_epicycle.tearDownModule()
 
 
 class LimitsCase(SessionCase):
@@ -132,11 +153,11 @@ class LimitsTest(LimitsCase):
             self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"] = True
 
         for arrange, values in (
-            (no_approval, ("main", RULES)),
+            (no_approval, ("main", FIX)),
             (lambda: self.as_account("admin"), (AGENT, "admin", ACCESS)),
             (permission, ("administration", APP_PAGE)),
-            (actions, ("GitHub Actions", f"{WEB}/settings/actions")),
-            (self.no_team, ("a team", RULES)),
+            (actions, ("GitHub Actions", FIX)),
+            (self.no_team, ("a team", FIX)),
         ):
             for admin in (True, False):
                 if arrange is actions and not admin:
@@ -149,6 +170,8 @@ class LimitsTest(LimitsCase):
                     found = [line for line in self.found() if line.kind == style.FAILED]
                     self.check(found, style.MISSING, *values)
                     self.assertIs(found[0].admin, admin)
+                    command = "epc doctor --fix" if FIX in values else None
+                    self.assertEqual(found[0].command, command)
                     # Only the app's owner can change its permissions.
                     asks = not admin and arrange is not permission
                     self.assertEqual("ask an admin of" in found[0].text, asks)
@@ -173,7 +196,7 @@ class LimitsTest(LimitsCase):
                 if holds:
                     self.assertEqual(found, [])
                 else:
-                    self.check(found, style.MISSING, RULES)
+                    self.check(found, style.MISSING, FIX)
 
     def test_one_ruleset_of_any_name_or_of_the_organization_is_enough(self) -> None:
         self.host.settings(REPO, limits=[APP_ACTOR])
@@ -322,7 +345,7 @@ class LimitsTest(LimitsCase):
                 self.as_account()
                 self.no_team()
                 self.host.team_approval(REPO, 1, **entry)
-                self.check(self.found(), style.MISSING, "a team", RULES)
+                self.check(self.found(), style.MISSING, "a team", FIX)
 
     def test_a_persons_repo_asks_no_team_and_takes_one_login_that_can_write(self) -> None:
         self.no_team()
@@ -391,7 +414,570 @@ class LimitsTest(LimitsCase):
         self.check(self.found(), style.UNREAD, REPO, "`gh auth login`")
 
 
+class FixTest(LimitsCase):
+    """The missing limits, as the user at a terminal has them set."""
+
+    def fix(self, *answers: str, meanwhile: Callable[[], object] = lambda: None) -> str:
+        """What the user reads, who gives one of answers to each question.
+        meanwhile: what happens on the host before the last one."""
+        left = list(answers)
+
+        def answer() -> str:
+            if len(left) == 1:
+                meanwhile()
+            return left.pop(0)
+
+        agent.ACCOUNT_USERS.clear()
+        out = io.StringIO()
+        os.environ["NO_COLOR"] = "1"
+        with mock.patch("builtins.input", answer), contextlib.redirect_stdout(out):
+            with contextlib.redirect_stderr(out):
+                doctor.fix_limits(config.load_workspace(self.root), None)
+        self.assertEqual(left, [], out.getvalue())
+        return out.getvalue()
+
+    def written(self) -> list[tuple[str, Any]]:
+        """The changes on GitHub since the last call."""
+        writes = [
+            write for write in self.host.writes if not write[0].endswith(("/access_tokens", "/gh"))
+        ]
+        self.host.writes.clear()
+        return writes
+
+    def paths(self) -> list[str]:
+        return [path for path, _ in self.written()]
+
+    def three_missing(self) -> None:
+        for number in (1, 8):  # what a case before made
+            self.host.answers.pop(f"/repos/{REPO}/rulesets/{number}", None)
+        self.host.settings(REPO, limits=None, actions_approve=True, workflow_permissions="write")
+
+    def test_a_new_team_and_one_yes_set_every_missing_limit(self) -> None:
+        self.three_missing()
+        shown = self.fix("Reviewers", "y")
+        self.assertIn("create the team Reviewers with alice", shown)
+        writes = self.written()
+        self.assertEqual(
+            writes,
+            [
+                (TEAMS, {"name": "Reviewers", "privacy": "closed"}),
+                (f"{TEAMS}/reviewers/repos/{REPO}", {"permission": "push"}),
+                (f"/repos/{REPO}/rulesets", provider.GitHub().agent_ruleset(None, 2)),
+                (
+                    WORKFLOW,
+                    {
+                        "default_workflow_permissions": "write",
+                        "can_approve_pull_request_reviews": False,
+                    },
+                ),
+            ],
+        )
+        self.assertEqual(self.found(), [])
+
+    def test_two_repos_of_an_organization_share_the_teams_question(self) -> None:
+        other = f"{ORG}/other"
+        path = self.root / "epicycle.json"
+        data = json.loads(path.read_text())
+        data["repos"]["other"] = {"remotes": {"origin": f"https://github.com/{other}.git"}}
+        path.write_text(json.dumps(data))
+        shutil.copytree(self.kit.parent, self.root / "main" / "other")
+        self.host.repo(other)
+        self.host.settings(other)
+        self.host.organization(ORG)
+        self.host.app(installed=[REPO, other])
+        self.no_team()
+        self.fix("Reviewers", "y")
+        paths = self.paths()
+        self.assertEqual(paths.count(TEAMS), 1)
+        for repo in (REPO, other):
+            self.assertIn(f"/repos/{repo}/rulesets/0", paths)
+            self.assertIn(f"{TEAMS}/reviewers/repos/{repo}", paths)
+        self.assertEqual(self.found(), [])
+
+    def test_a_team_that_exists_gets_write_only_where_it_has_less(self) -> None:
+        role_path = f"{TEAMS}/captains/repos/{REPO}"
+        for role, raised in ((None, True), ("read", True), ("write", False), ("maintain", False)):
+            with self.subTest(role):
+                self.in_place()
+                self.no_team()
+                self.host.team_repo(REPO, "captains", role)
+                shown = self.fix("Captains", "yes")
+                self.assertIn("your approval will not count", shown)
+                self.assertEqual(self.paths(), [role_path] * raised + [RULESET])
+                self.assertEqual(self.found(), [])
+
+    def test_a_team_that_cannot_approve_is_refused_and_the_other_limits_are_set(self) -> None:
+        def joined() -> None:
+            self.host.join_team(ORG, "captains", "Octo-Agent")
+
+        members = f"{TEAMS}/captains/members"
+
+        def empty() -> None:
+            self.host.answers[members] = []
+
+        def on_the_second_page() -> None:
+            self.host.answers[members] = [hoststub.user(f"user-{n}") for n in range(100)]
+            joined()
+
+        def unread() -> None:
+            self.host.deny(members, 500, "the reason")
+
+        page = f"https://github.com/orgs/{ORG}/teams/captains"
+        for arrange, words in (
+            (joined, (AGENT, page)),
+            (on_the_second_page, (AGENT, page)),
+            (empty, ("no members", page)),
+            (unread, ("captains", "the reason")),
+        ):
+            for name, before, meanwhile in (
+                ("before", arrange, lambda: None),
+                ("while the question is open", lambda: None, arrange),
+            ):
+                with self.subTest(arrange.__name__, when=name):
+                    self.host.deny(members, None)
+                    self.in_place()
+                    self.three_missing()
+                    self.as_account()
+                    before()
+                    shown = self.fix("captains", "y", meanwhile=meanwhile)
+                    for word in words:
+                        self.assertIn(word, shown)
+                    writes = self.written()
+                    self.assertEqual(
+                        [path for path, _ in writes], [f"/repos/{REPO}/rulesets", WORKFLOW]
+                    )
+                    self.assertEqual(writes[0][1], provider.GitHub().agent_ruleset(None, None))
+                    self.check(self.found(), style.MISSING, "a team", FIX)
+
+    def test_a_team_that_agent_limits_asks_already_is_kept_without_a_question(self) -> None:
+        def approved_elsewhere() -> None:
+            gate = {**provider.GitHub().agent_ruleset(None, None), "name": "review gate"}
+            self.host.create_ruleset(REPO, gate)
+
+        def joined() -> None:
+            self.as_account()
+            self.host.join_team(ORG, "captains", AGENT)
+
+        whole = provider.GitHub().agent_ruleset(None, 1)
+        release = {"ref_name": {"include": ["refs/heads/release"], "exclude": []}}
+        both = {"ref_name": {"include": ["refs/heads/release", "~DEFAULT_BRANCH"], "exclude": []}}
+        app, admins = {"bypass_actors": [APP_ACTOR]}, {"bypass_actors": [ADMINS]}
+        for name, arrange, held, answers, written in (
+            ("an app bypasses", lambda: None, app, ["y"], admins),
+            ("another branch", lambda: None, {"conditions": release}, ["y"], {"conditions": both}),
+            ("only the team's limit is missing", approved_elsewhere, app, ["y"], admins),
+            ("the agents' account is in the team", joined, app, ["Reviewers", "y"], None),
+        ):
+            with self.subTest(name):
+                self.in_place()
+                self.no_team()
+                self.host.update_ruleset(REPO, 0, {**whole, **held})
+                arrange()
+                self.fix(*answers)
+                writes = self.written()
+                if written is not None:
+                    self.assertEqual(writes, [(RULESET, {**whole, **written})])
+                self.assertEqual(self.found(), [])
+
+    def test_a_repo_that_moved_is_changed_under_its_new_name(self) -> None:
+        self.host.answers["/repos/alice/consumer"] = self.host.answers[f"/repos/{REPO}"]
+        path = self.root / "epicycle.json"
+        path.write_text(path.read_text().replace(REPO, "alice/consumer"))
+        self.no_team()
+        self.fix("captains", "y")
+        self.assertEqual(self.paths(), [RULESET])
+        self.assertEqual(self.found(), [])
+
+    def test_without_a_yes_nothing_changes(self) -> None:
+        self.three_missing()
+        for answers in (("Reviewers", "n"), ("Reviewers", ""), ("", "no")):
+            with self.subTest(answers):
+                self.fix(*answers)
+                self.assertEqual(self.written(), [])
+
+    def test_a_ruleset_of_another_name_or_out_of_force_is_left_alone(self) -> None:
+        self.host.settings(REPO, limits=[APP_ACTOR])
+        self.host.team_approval(REPO, 1)
+        ruleset = self.host.answers[RULESET]
+        whole = {**ruleset, **provider.GitHub().agent_ruleset(None, None)}
+
+        def excluding(pattern: str, include: str = "~ALL") -> Json:
+            return {"conditions": {"ref_name": {"include": [include], "exclude": [pattern]}}}
+
+        # None of them gives the default branch a rule.
+        self.host.answers[BRANCH].pop(0)
+        for name, fields in (
+            ("disabled", {"enforcement": "disabled"}),
+            ("only evaluates", {"enforcement": "evaluate"}),
+            ("of tags", {"target": "tag"}),
+            ("excludes the default branch", excluding("refs/heads/main")),
+            ("excludes it by a pattern", excluding("refs/heads/m*")),
+            ("excludes it by its keyword", excluding("~DEFAULT_BRANCH")),
+            ("excludes and lacks it", excluding("refs/heads/main", "refs/heads/release")),
+            ("its rules are not in the answer", {"rules": None}),
+        ):
+            with self.subTest(name):
+                held = {**whole, **fields}
+                self.host.answers[RULESET] = {
+                    field: value for field, value in held.items() if value is not None
+                }
+                self.assertEqual(self.fix(), "")
+                self.assertEqual(self.written(), [])
+                self.check(self.found(), style.MISSING, f"{RULES}/0")
+        with self.subTest("another name, and an organization's agent limits"):
+            self.host.org_ruleset(REPO, "agent limits")
+            self.host.settings(REPO, limits=[APP_ACTOR])
+            self.host.team_approval(REPO, 1)
+            self.host.answers[RULESET]["name"] = "review gate"
+            self.fix("y")
+            self.assertEqual(self.paths(), [f"/repos/{REPO}/rulesets"])
+            self.assertEqual(self.found(), [])
+
+    def test_the_second_limit_and_a_user_who_is_no_admin_get_no_change(self) -> None:
+        self.as_account("admin")
+        self.assertEqual((self.fix(), self.written()), ("", []))
+        self.check(self.found(), style.MISSING, ACCESS)
+        self.in_place()
+        self.three_missing()
+        self.no_admin()
+        self.assertEqual((self.fix(), self.written()), ("", []))
+
+    def test_a_change_that_is_no_longer_due_or_was_not_listed_is_not_made(self) -> None:
+        self.three_missing()
+
+        def team() -> None:
+            self.host.team_approval(REPO, 1, ruleset=8)
+
+        def workflow() -> None:
+            self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"] = False
+
+        def ruleset() -> None:
+            self.host.create_ruleset(REPO, provider.GitHub().agent_ruleset(None, 1))
+
+        def bypassed_ruleset() -> None:
+            held = provider.GitHub().agent_ruleset(None, 1)
+            self.host.create_ruleset(REPO, {**held, "bypass_actors": [APP_ACTOR]})
+
+        rulesets = f"/repos/{REPO}/rulesets"
+        role = f"{TEAMS}/reviewers/repos/{REPO}"
+        for meanwhile, paths, missing in (
+            (workflow, [TEAMS, role, rulesets], 0),
+            (ruleset, [WORKFLOW], 0),
+            (bypassed_ruleset, [WORKFLOW], 2),
+            (team, [rulesets, WORKFLOW], 0),
+        ):
+            with self.subTest(meanwhile.__name__):
+                self.in_place()
+                self.three_missing()
+                self.fix("Reviewers", "y", meanwhile=meanwhile)
+                self.assertEqual(self.paths(), paths)
+                self.assertEqual(len(self.found()), missing)
+
+    def test_a_refused_change_is_named_with_its_reason_and_the_others_are_made(self) -> None:
+        rulesets, role = f"/repos/{REPO}/rulesets", f"{TEAMS}/reviewers/repos/{REPO}"
+        for path, paths, team in (
+            (TEAMS, [TEAMS, rulesets, WORKFLOW], None),
+            (role, [TEAMS, role, rulesets, WORKFLOW], None),
+            (rulesets, [TEAMS, role, rulesets, WORKFLOW], 2),
+            (WORKFLOW, [TEAMS, role, rulesets, WORKFLOW], 2),
+        ):
+            with self.subTest(path):
+                self.in_place()
+                self.three_missing()
+                self.host.refuse(path, 409)
+                lines = [line for line in self.fix("Reviewers", "y").splitlines() if "409" in line]
+                self.assertEqual(len(lines), 1, lines)
+                self.assertIn("refused", lines[0])
+                writes = self.written()
+                self.assertEqual([written for written, _ in writes], paths)
+                asked = provider.GitHub().agent_ruleset(None, team)
+                self.assertIn((rulesets, asked), writes)
+                self.host.refuse(path, None)
+
+    def test_a_scope_that_the_login_lacks_is_named_by_the_command_that_adds_it(self) -> None:
+        self.three_missing()
+        del os.environ["GH_TOKEN"]
+        self.host.stored = "token"
+        headers = {"X-OAuth-Scopes": "repo", "X-Accepted-OAuth-Scopes": "read:org"}
+        self.host.deny(TEAMS, 403, headers=headers)
+        self.assertIn("`gh auth refresh -h github.com -s read:org`", self.fix("y"))
+        self.assertEqual(self.paths(), [f"/repos/{REPO}/rulesets", WORKFLOW])
+        self.host.deny(TEAMS, None)
+        self.host.refuse(TEAMS, 403, {**headers, "X-Accepted-OAuth-Scopes": "write:org"})
+        self.assertIn("`gh auth refresh -h github.com -s write:org`", self.fix("Reviewers", "y"))
+
+    def test_a_team_whose_role_cannot_be_read_is_not_asked(self) -> None:
+        self.three_missing()
+        self.host.deny(f"{TEAMS}/captains/repos/{REPO}", 500, "the reason")
+        self.assertIn("the reason", self.fix("captains", "y"))
+        written = self.written()
+        self.assertIn(
+            (f"/repos/{REPO}/rulesets", provider.GitHub().agent_ruleset(None, None)), written
+        )
+
+    def test_the_agents_account_changes_nothing_and_is_told_the_login_to_switch_to(self) -> None:
+        self.as_account()
+        path = self.root / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "user": "alice"}))
+        self.host.gh_users["alice"] = "gho_alice"
+        del os.environ["GH_TOKEN"]
+        self.host.stored = self.host.gh_users[AGENT]
+        self.no_admin()
+        with self.subTest("only a note"):
+            self.assertEqual(self.fix(), "")
+        self.three_missing()
+        for admin in (False, True):
+            with self.subTest(admin=admin):
+                self.host.answers[f"/repos/{REPO}"]["permissions"]["admin"] = admin
+                self.assertIn("`gh auth switch --user alice`", self.fix())
+                self.assertEqual(self.written(), [])
+        self.host.deny("/user", 403)
+        self.assertIn("cannot read whose login", self.fix())
+        self.assertEqual(self.written(), [])
+
+    def test_the_questions_escape_what_the_host_and_the_user_name(self) -> None:
+        self.no_team()
+        self.host.add_team(ORG, 2, "leads", "Leads\n\u202e", ["carol"])
+        shown = self.fix("New\u202e", "n")
+        self.assertIn(r"Leads\n\u202e", shown)
+        self.assertIn(r"create the team New\u202e", shown)
+        self.assertTrue(shown.replace("\n", "").isprintable())
+
+
+class RulesetTest(unittest.TestCase):
+    HOST = provider.GitHub()
+
+    def asked(self, team: int, patterns: list[str], approvals: int) -> Json:
+        return {
+            "file_patterns": patterns,
+            "minimum_approvals": approvals,
+            "reviewer": {"id": team, "type": "Team"},
+        }
+
+    def test_a_new_ruleset_asks_all_that_the_limits_need(self) -> None:
+        parameters = {**hoststub.APPROVAL, "required_reviewers": [self.asked(7, ["*"], 1)]}
+        self.assertEqual(
+            self.HOST.agent_ruleset(None, 7),
+            {
+                "name": "agent limits",
+                "target": "branch",
+                "enforcement": "active",
+                "bypass_actors": [
+                    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
+                ],
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": [
+                    {"type": "pull_request", "parameters": parameters},
+                    {"type": "deletion"},
+                    {"type": "non_fast_forward"},
+                ],
+            },
+        )
+
+    def test_a_correction_adds_what_the_ruleset_lacks_and_keeps_the_rest(self) -> None:
+        whole = self.HOST.agent_ruleset(None, None)
+        pull = whole["rules"][0]["parameters"]
+        others = [self.asked(9, ["*"], 1), self.asked(1, ["src/*"], 1)]
+        owners = [{"actor_type": "OrganizationAdmin", "bypass_mode": "always"}]
+        always = [{**ADMINS, "bypass_mode": "always"}]
+        two = {"type": "pull_request", "parameters": {"required_approving_review_count": 2}}
+
+        def names(*include: str) -> Json:
+            return {"ref_name": {"include": list(include), "exclude": ["refs/heads/x"]}}
+
+        def rules(**parameters: object) -> list[Json]:
+            return [{"type": "pull_request", "parameters": {**pull, **parameters}}]
+
+        rest = whole["rules"][1:]
+        # (name, a field, as it is, as it is written)
+        for name, field, held, written in (
+            ("another rule", "rules", [{"type": "update"}], [{"type": "update"}, *whole["rules"]]),
+            (
+                "two approvals, neither of the last push nor dismissed",
+                "rules",
+                [two],
+                [*rules(required_approving_review_count=2), *rest],
+            ),
+            (
+                "a stricter parameter",
+                "rules",
+                rules(require_code_owner_review=True, allowed_merge_methods=["merge"]),
+                [*rules(require_code_owner_review=True, allowed_merge_methods=["merge"]), *rest],
+            ),
+            (
+                "the extra approval",
+                "rules",
+                [*rules(require_extra_approval_for_unattributed_changes=True), *rest],
+                None,
+            ),
+            (
+                "another team",
+                "rules",
+                rules(required_reviewers=others),
+                [*rules(required_reviewers=others), *rest],
+            ),
+            ("the default branch", "conditions", names("~DEFAULT_BRANCH", "refs/heads/r"), None),
+            ("every branch", "conditions", names("~ALL"), None),
+            (
+                "another branch",
+                "conditions",
+                names("refs/heads/r"),
+                names("refs/heads/r", "~DEFAULT_BRANCH"),
+            ),
+            ("nobody bypasses", "bypass_actors", [], None),
+            ("admins bypass", "bypass_actors", always + owners, None),
+            ("the write role", "bypass_actors", [*always, WRITE_ROLE], [ADMINS]),
+            ("an app", "bypass_actors", [APP_ACTOR], [ADMINS]),
+        ):
+            with self.subTest(name):
+                found = self.HOST.agent_ruleset({"id": 3, **whole, field: held}, None)
+                self.assertEqual(found, {**whole, field: held if written is None else written})
+
+    def test_a_team_is_added_beside_the_others_and_asked_once(self) -> None:
+        whole = self.HOST.agent_ruleset(None, None)
+        other = self.asked(9, ["*"], 2)
+        for held, written in (
+            ([other], [other, self.asked(1, ["*"], 1)]),
+            ([self.asked(1, ["src/*"], 1)], [self.asked(1, ["src/*"], 1), self.asked(1, ["*"], 1)]),
+            ([self.asked(1, ["*"], 0), other], [other, self.asked(1, ["*"], 1)]),
+            ([self.asked(1, ["*"], 2)], [self.asked(1, ["*"], 2)]),
+        ):
+            with self.subTest(held):
+                parameters = {**whole["rules"][0]["parameters"], "required_reviewers": held}
+                rules = [{"type": "pull_request", "parameters": parameters}]
+                found = self.HOST.agent_ruleset({**whole, "rules": rules}, 1)
+                self.assertEqual(found["rules"][0]["parameters"]["required_reviewers"], written)
+
+    def test_the_line_names_only_what_a_correction_changes(self) -> None:
+        whole = self.HOST.agent_ruleset(None, None)
+        self.assertEqual(self.HOST.agent_ruleset(whole, None), whole)
+        for field, held, word in (
+            ("bypass_actors", [APP_ACTOR], "bypass"),
+            ("conditions", {}, "default branch"),
+            ("rules", whole["rules"][1:], "approval"),
+            ("rules", whole["rules"][:1], "force push"),
+        ):
+            with self.subTest(word):
+                old = {**whole, field: held}
+                line = self.HOST.ruleset_line(REPO, old, self.HOST.agent_ruleset(old, None), None)
+                for other in ("bypass", "default branch", "approval", "force push"):
+                    self.assertEqual(other in line, other == word, line)
+
+    def test_a_typed_name_is_a_teams_name_without_case_or_the_slug_of_an_ascii_name(self) -> None:
+        teams = [provider.Team(5, "team-5", "開発"), provider.Team(6, "release-captains", "Leads")]
+        for name, number in (
+            ("LEADS", 6),
+            ("Release  Captains", 6),
+            ("開発", 5),
+            ("レビュー", None),
+            ("ö Release Captains", None),
+            ("Lead", None),
+            ("++", None),
+        ):
+            with self.subTest(name):
+                team = self.HOST.find_team(teams, name)
+                self.assertEqual(team.number if team else None, number)
+
+
+class DoctorFixTest(DoctorCase):
+    """epc doctor --fix, run as a command."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.organization()
+        self.host.settings(REPO, limits=None, actions_approve=True)
+        self.command = [
+            str(release_epc(test_epicycle.TMP, self.release)),
+            "doctor",
+            "--fix",
+        ]
+
+    def test_at_a_terminal_it_asks_and_its_exit_status_is_that_of_the_limits(self) -> None:
+        self.host.refuse(WORKFLOW, 409)
+        env = {**self.env, "NO_COLOR": "1"}
+        code, shown, failed = on_terminal(self.command, self.ws, env, ["captains\n", "y\n"])
+        self.assertEqual(code, 1, shown)
+        self.assertIn("409", failed)
+        self.host.refuse(WORKFLOW, None)
+        code, shown, failed = on_terminal(self.command, self.ws, env, ["y\n"])
+        self.assertEqual((code, failed), (0, ""), shown)
+
+    def test_an_agent_session_and_a_missing_terminal_change_nothing_on_github(self) -> None:
+        # An agent session has the user's token from gh alone.
+        self.host.stored = "token"
+        self.env["PATH"] = f"{self.host.cli(self.dir)}:{self.env['PATH']}"
+        primary = self.ws / "main" / "consumer"
+        for name in ("an agent session", "no terminal"):
+            with self.subTest(name):
+                git("config", "--remove-section", "hook.epc-pre-commit", cwd=primary)
+                if name == "no terminal":
+                    run = subprocess.run(
+                        self.command,
+                        cwd=self.ws,
+                        env=self.env,
+                        input="captains\ny\n",
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    code, shown = run.returncode, run.stdout
+                else:
+                    env = {**self.env, "EPICYCLE_AGENT": "1"}
+                    code, shown, _ = on_terminal(self.command, self.ws, env, ["captains\n", "y\n"])
+                self.assertEqual(code, 1, shown)
+                self.assertIn("ask the user to run `epc doctor --fix`", shown)
+                self.assertLessEqual({path for path, _ in self.host.writes}, {"/stub/gh"})
+                self.assertEqual(hooks.problems(primary), [])
+
+    def test_a_repo_that_cannot_be_read_is_named_once(self) -> None:
+        self.host.deny(f"/repos/{REPO}", 500, "the reason")
+        code, shown, failed = on_terminal(self.command, self.ws, self.env)
+        self.assertEqual(code, 1)
+        lines = [line for line in (shown + failed).splitlines() if "the reason" in line]
+        self.assertEqual(len([line for line in lines if "whether" not in line]), 1, lines)
+
+
 class RemarksTest(LimitsCase):
+    def remarks(self) -> list[style.Finding]:
+        return doctor.remarks(config.load_workspace(self.root), "consumer", {})
+
+    def test_issues_off_are_named_with_the_command_that_turns_them_on(self) -> None:
+        self.host.answers[f"/repos/{REPO}"]["has_issues"] = False
+        for name, fork, kit in (
+            ("a repo", False, True),
+            ("a fork", True, True),
+            ("a fork without epicycle.json", True, False),
+        ):
+            with self.subTest(name):
+                self.host.answers[f"/repos/{REPO}"]["fork"] = fork
+                if not kit:
+                    self.kit.unlink()
+                [line] = self.remarks()
+                command = f"gh repo edit {REPO} --enable-issues"
+                self.assertEqual((line.kind, line.command), (style.NEEDS, command))
+                self.assertIn(f"`{command}`", line.text)
+        self.host.answers[f"/repos/{REPO}"]["fork"] = False
+        self.assertEqual(self.remarks(), [])
+
+    def test_the_secrets_of_the_repo_and_of_each_environment_open_to_other_branches_count(
+        self,
+    ) -> None:
+        for name, policies, protected, count in (
+            ("anywhere", None, False, 2),
+            ("protected", None, True, 2),
+            ("branches", [("main", "branch"), ("release/*", "branch")], False, 2),
+            ("tags", [("main", "branch"), ("v*", "tag")], False, 2),
+            ("production", [("main", "branch")], False, 1),
+        ):
+            with self.subTest(name):
+                self.host.repo(REPO)
+                self.host.secret(REPO, "TOKEN")
+                self.host.environment(REPO, name, policies, protected)
+                self.host.secret(REPO, "DEPLOY", name)
+                [line] = self.remarks()
+                self.assertEqual(line.kind, style.NOTE)
+                self.assertIn(f" {count} Actions secret", line.text)
+
     def test_secrets_that_the_host_does_not_show_give_no_line(self) -> None:
         self.host.secret(REPO, "TOKEN")
         self.host.environment(REPO, "release", [("v*", "tag")])

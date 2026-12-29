@@ -381,12 +381,10 @@ class OpenedTest(AgentCase):
         said = self.refused(old, ws)
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env, clear=True):
-            findings, installed = agent.doctor(ws, [("one", self.ONE), ("old", old)])
+            findings = agent.doctor(ws, [("one", self.ONE), ("old", old)])
             with self.assertRaises(provider.HostError) as caught:
                 agent.uninstalled(ws, [self.ONE, old])
         self.assertEqual(findings, [style.Finding(style.NEEDS, said, "old")])
-        assert installed is not None
-        self.assertEqual(installed.repos, {self.ONE})
         self.assertEqual(str(caught.exception), said)
 
     def test_a_redirected_write_to_a_listed_repo_names_the_workspaces_config(self) -> None:
@@ -1081,7 +1079,7 @@ class AccountTest(AgentCase):
                 with self.subTest(active=active, user=user):
                     path.write_text(json.dumps({**data, "user": user}))
                     self.host.stored = active
-                    findings = agent.doctor(ws, [("one", "owner/one")])[0]
+                    findings = agent.doctor(ws, [("one", "owner/one")])
                     self.assertEqual(len(findings), lines)
                     for finding in findings:
                         self.assertEqual(finding.kind, style.NEEDS)
@@ -1101,7 +1099,7 @@ class AccountTest(AgentCase):
                     self.assertIn(f"unset {name}", line)
                     self.assertNotIn("gh auth switch", line)
                 with mock.patch.dict(os.environ, {**self.env, **env}):
-                    self.assertEqual(agent.doctor(ws, [("one", "owner/one")])[0], [])
+                    self.assertEqual(agent.doctor(ws, [("one", "owner/one")]), [])
 
     def test_without_a_login_of_the_account_a_read_takes_the_users_token_and_a_write_is_refused(
         self,
@@ -1132,8 +1130,7 @@ class AccountTest(AgentCase):
                 agent.ACCOUNT_USERS.clear()
                 if held:
                     self.host.account()
-                findings, app = agent.doctor(ws, [("one", "owner/one")])
-                self.assertIsNone(app)
+                findings = agent.doctor(ws, [("one", "owner/one")])
                 self.assertEqual(len(findings), 0 if held else 1)
                 if not held:
                     [finding] = findings
@@ -1216,7 +1213,7 @@ class MissingAppTest(AgentCase):
         self.configure()
         self.user_config.chmod(0o700)
         with mock.patch.dict(os.environ, self.env):
-            [finding], _ = agent.doctor(self.scratch, [("repo", REPO)])
+            [finding] = agent.doctor(self.scratch, [("repo", REPO)])
         self.assertEqual(finding.kind, style.FAILED)
         self.assertIn("GitHub has no app 1, ", finding.text)
         self.assertIn("epc agent setup", finding.text)

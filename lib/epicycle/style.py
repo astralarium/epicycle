@@ -14,7 +14,7 @@ from . import environment
 FAILED, NEEDS, NOTE, OK = "failed", "needs user", "note", "ok"
 # kind -> (mark, the mark where the terminal's encoding lacks it, color); a note has none.
 MARKS = {FAILED: ("✗", "x", "31"), NEEDS: ("!", "!", "33"), OK: ("✓", "+", "32")}
-BOLD, DIM = "1", "2"
+BOLD = "1"
 # A terminal's escape sequences and control characters, newline and tab aside.
 ESCAPES = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)?|[\x00-\x08\x0b-\x1f\x7f-\x9f]"

@@ -47,7 +47,7 @@ Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
 Ask the agent to adopt epicycle in the repos you choose:
 each takes it through a pull request that you merge.
 Then run `epc doctor --fix` in a terminal.
-It asks before it changes a GitHub setting, such as the approval a merge needs.
+It sets on GitHub what keeps agents from merging, and asks before it changes anything there.
 Commit messages and pull request titles follow each repo's own style.
 
 To join a project that uses epicycle, install as above, once a machine,

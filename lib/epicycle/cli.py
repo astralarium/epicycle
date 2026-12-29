@@ -89,12 +89,12 @@ A missing agents' login, Issues that are off, a plan without rulesets,
 and what only an admin or only the user's machine can read do not fail.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
 --fix repairs the worktrees and writes the harness.
-After one question it then sets, in the repos, the approval ruleset, the agents' role Write
-and that GitHub Actions cannot approve PRs.
-It can also make an approving team and change an organization, asking about each change.
---account also checks whether a machine account could merge, and --fix changes its roles too.
---fix is for the user: in an agent session, or without a terminal,
-it changes nothing on GitHub. An agent runs `epc sync` for the local fixes."""
+Then, for the user at a terminal, it lists what it would change on GitHub and asks once:
+the ruleset `agent limits`, and that GitHub Actions cannot approve PRs.
+In an organization it first asks which team approves the agents' PRs, one there or a new one,
+and gives it the role Write.
+In an agent session, or without a terminal, it changes nothing on GitHub.
+--account also checks whether a machine account could merge."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.
@@ -688,7 +688,7 @@ def parser() -> Root:
     command.argument(
         "--fix",
         action="store_true",
-        help="run the local fixes and apply the host settings, then report",
+        help="run the local fixes, set the limits on GitHub, then report",
     )
     command.argument(
         "--account",

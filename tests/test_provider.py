@@ -11,14 +11,12 @@ import urllib.parse
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 import hoststub
 from hoststub import HostStub
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from epicycle import doctor  # noqa: E402
 from epicycle import environment  # noqa: E402
 from epicycle import provider  # noqa: E402
 
@@ -27,12 +25,11 @@ TOKEN = environment.Secret("token", "the test")
 REPO = "owner/consumer"
 
 
-def holds(lines: Sequence[Any], *values: str) -> None:
-    """Asserts lines is one line, or one unread setting with its reason, holding each value."""
+def holds(lines: Sequence[str], *values: str) -> None:
+    """Asserts lines is one line, holding each value."""
     assert len(lines) == 1, lines
-    text = lines[0] if isinstance(lines[0], str) else ": ".join(lines[0])
-    missing = [value for value in values if value not in text]
-    assert not missing, f"{missing} not in {text}"
+    missing = [value for value in values if value not in lines[0]]
+    assert not missing, f"{missing} not in {lines[0]}"
 
 
 class SessionCase(unittest.TestCase):
@@ -50,12 +47,6 @@ class SessionCase(unittest.TestCase):
     def session(self) -> provider.Session:
         """A Session that has read nothing."""
         return provider.Session(provider.GitHub(), TOKEN)
-
-    def differs(self) -> list[str]:
-        """The settings that differ, then the line naming the unread ones; asserts no write."""
-        found = self.session.settings(REPO)
-        self.assertEqual(self.host.writes, [])
-        return [*found.differs, *doctor.unread_lines(REPO, found)]
 
 
 class RefusalTest(SessionCase):
@@ -250,8 +241,8 @@ class ScopeFixTest(unittest.TestCase):
         ):
             with self.subTest(status=status, held=held, accepted=accepted):
                 found = self.fix(status, held, accepted)
-                if scope is None:
-                    self.assertIsNone(found)
+                if scope is None or found is None:
+                    self.assertIs(found, scope)
                 else:
                     command = f"`gh auth refresh -h github.com -s {scope}`"
                     holds([found], command, "`epc doctor --fix`")

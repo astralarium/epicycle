@@ -358,14 +358,16 @@ def switch_command(host: provider.GitHub, user: str | None) -> str:
     return "gh auth login"
 
 
-def switch_fix(host: provider.GitHub, user: str | None) -> str:
-    """The fix where host.token() gives the token of the agents' account, not the user's."""
+def switch_fix(host: provider.GitHub, user: str | None, at_terminal: bool = False) -> str:
+    """The fix where host.token() gives the token of the agents' account, not the user's.
+    at_terminal: the reader is the user, not an agent."""
     variable = host.token_variable()
     if variable:
         return f"unset {variable}"
     command = switch_command(host, user)
     named = f" as {user}" if command == "gh auth login" else ""
-    return f"ask the user to run `{command}`{named} in a terminal"
+    run = f"run `{command}`{named}"
+    return run if at_terminal else f"ask the user to {run} in a terminal"
 
 
 def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
@@ -1064,12 +1066,6 @@ def app_problem(cwd: str | Path) -> str | None:
     return None
 
 
-@dataclass(frozen=True)
-class Installed:
-    bot: str  # the app's bot login
-    repos: frozenset[str]  # the repos the installations hold
-
-
 def level(permission: object) -> int:
     return (
         ("read", "write", "admin").index(permission) + 1
@@ -1119,11 +1115,8 @@ def installation_lines(
     return [style.Finding(style.NEEDS, style.escaped(line))]
 
 
-def doctor(
-    cwd: str | Path, repos: Iterable[tuple[str, str]]
-) -> tuple[list[style.Finding], Installed | None]:
-    """(the findings, where the app is installed) of the agents' identity of the workspace
-    holding cwd; the last is None where the app is unread, and for an account.
+def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> list[style.Finding]:
+    """The findings on the agents' identity of the workspace holding cwd.
     repos: (the name in the workspace, the name on the host) of each repo.
     Failed: a failing config, key, mode, openssl or signing; an app the host lacks.
     The rest: no app; an account without a login here, or whose login is gh's active one;
@@ -1141,24 +1134,24 @@ def doctor(
     except NoApp:
         command = None if cloud else "epc agent setup"
         text = f"{no_app()}; until then, only the guard keeps agents from merging"
-        return [style.Finding(style.NEEDS, text, command=command)], None
+        return [style.Finding(style.NEEDS, text, command=command)]
     except Failure as error:
-        return [failure(error)], None
+        return [failure(error)]
     if isinstance(app, Account):
         host = provider.PROVIDERS[0]
         try:
             own = account_user(app.login).token
             if own != host.token() or host.token_variable():
-                return [], None
+                return []
         except NoLogin as error:
             command = None if cloud else "gh auth login"
-            return [style.Finding(style.NEEDS, str(error), command=command)], None
+            return [style.Finding(style.NEEDS, str(error), command=command)]
         except (Failure, provider.HostError) as error:
             unread = f"cannot read the login of the agents' account {app.login}: {error}"
-            return [style.Finding(style.NOTE, unread)], None
+            return [style.Finding(style.NOTE, unread)]
         user = None if config.user_problems(data) else data.get(config.USER.name)
         active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user)}"
-        return [style.Finding(style.NEEDS, active, command=switch_command(host, user))], None
+        return [style.Finding(style.NEEDS, active, command=switch_command(host, user))]
     problems = list(filter(None, [key_problem(app)]))
     folder = user_config().parent
     with contextlib.suppress(OSError):
@@ -1171,21 +1164,21 @@ def doctor(
     if shutil.which("openssl") is None:
         problems.append(OPENSSL)
     if problems:
-        return [failure(problem) for problem in problems], None
+        return [failure(problem) for problem in problems]
     try:
         session = app_session(app)
     except Failure as error:
-        return [failure(error)], None
+        return [failure(error)]
     try:
         entry = app_entry(app, session)
     except Missing as error:
-        return [failure(error)], None
+        return [failure(error)]
     except Failure as error:
         unread = f"cannot read the installations of the agents' app: {error}"
-        return [style.Finding(style.NOTE, unread)], None
+        return [style.Finding(style.NOTE, unread)]
     slug, host = entry["slug"], session.host
     findings = permission_lines(slug, entry, host.app_page(entry))
-    held, installations = set(), {}
+    installations = {}
     for name, repo in repos:
         try:
             found, moved = covering(session, repo, cwd)
@@ -1197,12 +1190,11 @@ def doctor(
             left = style.escaped(moved or not_installed(slug, repo))
             findings.append(style.Finding(style.NEEDS, left, name))
             continue
-        held.add(repo)
         installations[found.get("id")] = found
     for found in installations.values():
         page = host.installation_page(found)
         findings += installation_lines(slug, entry.get("permissions"), found, page)
-    return findings, Installed(f"{slug}[bot]", frozenset(held))
+    return findings
 
 
 def not_installed(slug: str, repos: str) -> str:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import fnmatch
 import functools
 import json
 import os
@@ -180,56 +181,17 @@ class Checks:
 
 @dataclass(frozen=True)
 class Team:
-    number: int
+    number: int  # 0 until the host makes the team
     slug: str
     name: str
 
 
 @dataclass(frozen=True)
-class Settings:
-    differs: tuple[str, ...]  # each setting that differs, as its line with its fix
-    unread: tuple[tuple[str, str], ...]  # (name, why) of each setting the token cannot read
-    changes: tuple[Change, ...] = ()  # each Change bringing a differing setting to the kit's
-    # The teams a repo's rules ask whose members keep them from approving for a person;
-    # organization_access names what is wrong, once for all repos.
-    teams: tuple[Team, ...] = ()
-    unruled: bool = False  # the repo needs a team's approval, asks none and can take one
-    # (Change.setting, why) of each setting unread, or at fault with no change to offer, why None.
-    # A name ending in * is that of each setting beginning so.
-    standing: tuple[tuple[str, str | None], ...] = ()
-    barred: tuple[str, ...] = ()  # why the team the user chose is not asked, each with its fix
-
-
-@dataclass(frozen=True)
 class Change:
-    """A write of epc doctor --fix. Two are equal where their questions are the same."""
+    """A write of `epc doctor --fix`, which makes only those whose line the user agreed to."""
 
-    line: str  # the change as epc doctor --fix prints it
-    # What epc doctor --fix asks of it at a terminal: the setting, its value now and after,
-    # and whom the change reaches.
-    setting: str
-    now: str
-    new: str
-    reach: str
-    request: tuple[str, str, dict[str, Any] | None] = field(compare=False)  # (method, URL, body)
-    waits: bool = field(default=False, compare=False)  # due only once the change before it is made
-
-
-@dataclass(frozen=True)
-class Unread:
-    reason: str
-
-
-@dataclass(frozen=True)
-class Absent(Unread):
-    """A 404; detail: the answer's body."""
-
-    detail: str = ""
-
-
-def unread_entry(setting: str, why: str, page: str) -> tuple[str, str]:
-    """An entry of Settings.unread; setting names the value it needs."""
-    return setting, f"{why}; check it at {page}"
+    line: str
+    request: tuple[str, str, dict[str, Any]]  # (method, URL, body)
 
 
 def listed(runs: Iterable[Check]) -> str:
@@ -691,18 +653,8 @@ class GitHub:
     def branch_url(self, repo: str, branch: str) -> str:
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
 
-    RULESETS = "Settings > Rules > Rulesets"
-    ADMIN_READ = "only a token with admin access can read these settings"
-    OWNER_READ = (
-        "only an organization owner's token with the scope admin:org can read these settings"
-    )
     # The media type under which a team's repo answers the team's role.
     REPOSITORY_TYPE = "application/vnd.github.v3.repository+json"
-    # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API
-    # the repo's plan lacks.
-    PLAN_LACKS = (
-        "the repository's plan lacks the API; upgrade the plan or make the repository public"
-    )
 
     NO_RULESETS = (
         "the repo's plan has no rulesets, so only the guard keeps agents from merging; "
@@ -713,128 +665,109 @@ class GitHub:
     def plan_lacks(error: HostError) -> bool:
         return error.status == 403 and "upgrade to" in error.detail.lower()
 
-    PULL_REQUEST = {
-        "required_approving_review_count": 0,
-        "dismiss_stale_reviews_on_push": False,
-        "require_code_owner_review": False,
-        "require_last_push_approval": False,
-        "required_review_thread_resolution": False,
-        "require_extra_approval_for_unattributed_changes": False,
-    }
-    # The pull_request parameters of the approval rule: one approval, of the last push too,
-    # dismissed by a new push; no extra approval, whatever the host attributes.
+    AGENT_RULESET = "agent limits"
+    # The one actor on its bypass list: the repository's admin role, which is 5 on GitHub.
+    ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
+    RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
+    # The approval of the last push, where 1 is the least count.
     APPROVAL = {
         "required_approving_review_count": 1,
         "require_last_push_approval": True,
         "dismiss_stale_reviews_on_push": True,
+    }
+    # The other parameters of a pull_request rule, where it does not state them.
+    PULL_REQUEST = {
+        # GitHub turns it on where a rule leaves it out.
         "require_extra_approval_for_unattributed_changes": False,
+        "require_code_owner_review": False,
+        "required_review_thread_resolution": False,
     }
 
     def rulesets_url(self, repo: str) -> str:
         return f"{self.api(repo)}/rulesets"
 
-    AGENT_RULESET = "agent limits"
-    # The agent limits ruleset's one bypass actor: the repository admin role, id 5 on GitHub.
-    ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
-    # The line of a default branch without an approval rule;
-    # {bypass} words the bypass list it asks for.
-    AGENT_LIMITS = (
-        "has no rule requiring an approval of a PR's last push that only the repository admin role "
-        "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
-        "unattributed changes off, by a ruleset "
-        "{bypass} in " + RULESETS
-    )
-    RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
-
-    def ruleset(
-        self, name: str, rules: list[dict[str, Any]], bypass: Iterable[dict[str, Any]]
-    ) -> dict[str, Any]:
-        return {
-            "name": name,
-            "target": "branch",
-            "enforcement": "active",
-            "bypass_actors": list(bypass),
-            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-            "rules": rules,
-        }
-
-    def rulesets_list_url(self, repo: str) -> str:
+    def ruleset_list_url(self, repo: str) -> str:
         return f"{self.rulesets_url(repo)}?includes_parents=false&per_page=100"
 
-    def own_ruleset(self, entry: object) -> bool:
-        return (
-            isinstance(entry, dict)
-            and isinstance(entry.get("id"), int)
-            and entry.get("source_type", "Repository") == "Repository"
+    def agent_ruleset(self, held: dict[str, Any] | None, team: int | None) -> dict[str, Any]:
+        """The whole `agent limits` to write: held, the active one, with what it lacks.
+        team: the team whose approval it then asks for every file."""
+        start = held or {
+            "name": self.AGENT_RULESET,
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [self.ADMIN_ROLE],
+        }
+        written = {field: start[field] for field in self.RULESET_FIELDS if field in start}
+        if not self.only_admins(start):
+            written["bypass_actors"] = [self.ADMIN_ROLE]
+        conditions = start.get("conditions") or {}
+        names = {"include": [], "exclude": [], **(conditions.get("ref_name") or {})}
+        if not {"~DEFAULT_BRANCH", "~ALL"} & set(names["include"]):
+            names["include"] = [*names["include"], "~DEFAULT_BRANCH"]
+        written["conditions"] = {**conditions, "ref_name": names}
+        rules = [dict(rule) for rule in start.get("rules") or ()]
+        kinds = {rule["type"] for rule in rules}
+        needed = ("pull_request", "deletion", "non_fast_forward")
+        rules += [{"type": kind} for kind in needed if kind not in kinds]
+        pull = next(rule for rule in rules if rule["type"] == "pull_request")
+        asked = pull.get("parameters") or {}
+        count = max(asked.get("required_approving_review_count") or 0, 1)
+        pull["parameters"] = {
+            **self.PULL_REQUEST,
+            **asked,
+            **self.APPROVAL,
+            "required_approving_review_count": count,
+        }
+        if team is not None:
+            entry = {"file_patterns": ["*"], "reviewer": {"id": team, "type": "Team"}}
+            entries = asked.get("required_reviewers") or []
+            same = [
+                other for other in entries if all(other.get(key) == entry[key] for key in entry)
+            ]
+            least = max([1, *(other["minimum_approvals"] for other in same)])
+            pull["parameters"]["required_reviewers"] = [
+                *(other for other in entries if other not in same),
+                {**entry, "minimum_approvals": least},
+            ]
+        written["rules"] = rules
+        return written
+
+    def excludes(self, ruleset: dict[str, Any], branch: str) -> bool:
+        """Whether the ruleset leaves out branch, the default one, whatever it includes."""
+        names = (ruleset.get("conditions") or {}).get("ref_name") or {}
+        return any(
+            pattern in ("~DEFAULT_BRANCH", "~ALL")
+            or fnmatch.fnmatchcase(f"refs/heads/{branch}", pattern)
+            for pattern in names.get("exclude") or ()
         )
 
-    def includes_default(self, ruleset: dict[str, Any]) -> bool:
-        include = ((ruleset.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
-        return "~DEFAULT_BRANCH" in include or "~ALL" in include
+    def ruleset_line(
+        self, repo: str, held: dict[str, Any] | None, written: dict[str, Any], team: str | None
+    ) -> str:
+        """What the write of agent_ruleset's answer changes in held.
+        team: the name of the team it asks."""
 
-    def ruleset_fixes(self, ruleset: dict[str, Any]) -> list[str]:
-        fixes = [] if ruleset.get("enforcement") == "active" else ["enable the ruleset"]
-        if (
-            ruleset.get("target", "branch") != "branch"
-            or "conditions" in ruleset
-            and not self.includes_default(ruleset)
-        ):
-            fixes.append("add the default branch to the ruleset's targets")
-        return fixes
+        def rules(ruleset: dict[str, Any], pull: bool) -> list[dict[str, Any]]:
+            found = ruleset.get("rules") or ()
+            return [rule for rule in found if (rule["type"] == "pull_request") is pull]
 
-    def ruleset_holds(self, ruleset: dict[str, Any]) -> str:
-        """The enforcement and rule types of ruleset, in words."""
-        rules = ", ".join(
-            str(rule.get("type")).replace("_", " ") for rule in ruleset.get("rules") or ()
+        old = held or {}
+        approval = "a PR needs an approval of its last push"
+        if team:
+            approval += f" and one of the team {team}"
+        parts = (
+            ("it covers the default branch", old.get("conditions") != written["conditions"]),
+            (approval, rules(old, True) != rules(written, True)),
+            ("it refuses a force push and a deletion", rules(old, False) != rules(written, False)),
+            (
+                "only admins can bypass it, through a PR",
+                old.get("bypass_actors") != written["bypass_actors"],
+            ),
         )
-        return f"{ruleset.get('enforcement')}, with {rules or 'no rules'}"
-
-    def ruleset_change(
-        self,
-        repo: str,
-        branch: str,
-        wanted: dict[str, Any],
-        existing: dict[str, Any] | None,
-        gives: str,
-    ) -> list[Change]:
-        """None where existing, the ruleset to update, lacks its rules: a write would drop them."""
-        if existing and "rules" not in existing:
-            return []
-        written = self.merged_ruleset(existing, wanted) if existing else wanted
-        but = ", but its admins" if written["bypass_actors"] else ", admins included"
-        setting = f"{repo}'s {branch} ruleset {wanted['name']}"
-        reach = f"everyone who pushes to {repo}'s {branch}{but}"
-        if existing is None:
-            create = Change(
-                f"{repo}'s {branch}: create a ruleset requiring {gives}",
-                setting,
-                "none",
-                f"requiring {gives}",
-                reach,
-                ("POST", self.rulesets_url(repo), written),
-            )
-            return [create]
-        fixes = "".join(f"; {fix}" for fix in self.ruleset_fixes(existing))
-        update = Change(
-            f"{repo}'s {branch}: update ruleset {existing['id']}, {wanted['name']}, to require {gives}"
-            f"{fixes}",
-            setting,
-            self.ruleset_holds(existing),
-            f"requiring {gives}{fixes}",
-            reach,
-            ("PUT", self.ruleset_url(repo, existing["id"]), written),
-        )
-        return [update]
-
-    def approvals(self, parameters: dict[str, Any]) -> int:
-        count = parameters.get("required_approving_review_count")
-        return max(count, 1) if isinstance(count, int) and not isinstance(count, bool) else 1
-
-    def approved(self, parameters: dict[str, Any]) -> dict[str, Any]:
-        return dict(
-            parameters,
-            **dict(self.APPROVAL, required_approving_review_count=self.approvals(parameters)),
-        )
+        said = "; ".join(text for text, differs in parts if differs)
+        verb = "correct" if held else "create"
+        return f"{repo}: {verb} the ruleset `{self.AGENT_RULESET}`: {said}"
 
     def approves(self, rule: dict[str, Any]) -> bool:
         parameters = rule.get("parameters") if rule.get("type") == "pull_request" else None
@@ -848,80 +781,6 @@ class GitHub:
             and parameters.get("require_last_push_approval") is True
             and parameters.get("dismiss_stale_reviews_on_push") is True
         )
-
-    def merged_ruleset(self, existing: dict[str, Any], wanted: dict[str, Any]) -> dict[str, Any]:
-        """The bypass list stays where only admins are on it, else it is wanted's."""
-        merged = {field: existing[field] for field in self.RULESET_FIELDS if field in existing}
-        merged.update(enforcement="active", target="branch")
-        if not self.includes_default(existing):
-            conditions = dict(existing.get("conditions") or {})
-            ref_name = dict(conditions.get("ref_name") or {})
-            ref_name.update(
-                include=[*(ref_name.get("include") or ()), "~DEFAULT_BRANCH"],
-                exclude=ref_name.get("exclude") or [],
-            )
-            merged["conditions"] = dict(conditions, ref_name=ref_name)
-        rules = [dict(rule) for rule in existing.get("rules") or ()]
-        for rule in wanted["rules"]:
-            held = next((found for found in rules if found.get("type") == rule["type"]), None)
-            if held is None:
-                rules.append(rule)
-            else:
-                held["parameters"] = self.approved(held.get("parameters") or {})
-                asked = rule["parameters"].get("required_reviewers")
-                if asked:
-                    held["parameters"]["required_reviewers"] = self.reviewers(
-                        held["parameters"].get("required_reviewers") or (), asked
-                    )
-        merged["rules"] = rules
-        if not self.only_admins(existing):
-            merged["bypass_actors"] = list(wanted["bypass_actors"])
-        return merged
-
-    def reviewers(
-        self, held: Iterable[dict[str, Any]], asked: Iterable[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """held's required_reviewers entries, with each entry of asked, which covers every file:
-        an entry of held for the same team and every file takes one approval or more."""
-        entries = [dict(entry) for entry in held]
-        for wanted in asked:
-            for entry in entries:
-                if all(entry.get(key) == wanted[key] for key in ("reviewer", "file_patterns")):
-                    count = max(entry.get("minimum_approvals") or 0, wanted["minimum_approvals"])
-                    entry["minimum_approvals"] = count
-                    break
-            else:
-                entries.append(dict(wanted))
-        return entries
-
-    def approval_ruleset(self, team: int | None = None) -> dict[str, Any]:
-        """The agent limits' ruleset, asking also one approval of team, where given,
-        for every file."""
-        parameters: dict[str, Any] = dict(self.PULL_REQUEST, **self.APPROVAL)
-        if team is not None:
-            entry = {
-                "file_patterns": ["*"],
-                "minimum_approvals": 1,
-                "reviewer": {"id": team, "type": "Team"},
-            }
-            parameters["required_reviewers"] = [entry]
-        return self.ruleset(
-            self.AGENT_RULESET,
-            [{"type": "pull_request", "parameters": parameters}],
-            [self.ADMIN_ROLE],
-        )
-
-    def unfit(self, ruleset: dict[str, Any]) -> list[str]:
-        """What the user first does to the agent limits' ruleset before it takes a team's entry.
-        Without it the write would do more than add the entry, or the approval would not count."""
-        needed = [] if self.only_admins(ruleset) else ["let only admins bypass it"]
-        needed += self.ruleset_fixes(ruleset)
-        if any(
-            rule.get("type") == "pull_request" and not self.approves(rule)
-            for rule in ruleset.get("rules") or ()
-        ):
-            needed.append("correct its approval settings")
-        return needed
 
     # The permissions with which an app can change the limits on it.
     ADMINISTERS = ("administration", "organization_administration", "members")
@@ -937,112 +796,8 @@ class GitHub:
     def ruleset_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/rulesets/{number}"
 
-    def rule_types(self, rules: object) -> set[str] | None:
-        """None for a malformed list."""
-        if not isinstance(rules, list) or not all(
-            isinstance(rule, dict) and isinstance(rule.get("type"), str) for rule in rules
-        ):
-            return None
-        return {rule["type"] for rule in rules}
-
-    def unbypassed(self, data: object) -> bool:
-        """False where the answer leaves the list out."""
-        return isinstance(data, dict) and data.get("bypass_actors") == []
-
-    def approval_settings(
-        self, repo: str, branch: str, existing: dict[str, Any] | None, limited: bool | Unread
-    ) -> Settings:
-        """existing: the repo's ruleset agent limits.
-        limited: whether a ruleset that only admins bypass gives an approval rule."""
-        setting = f"{repo}'s {branch} ruleset {self.AGENT_RULESET}"
-        if isinstance(limited, Unread):
-            why = limited.reason
-            return Settings((), ((self.AGENT_RULESET, why),), standing=((setting, why),))
-        if limited:
-            return Settings((), ())
-        bypass = (
-            "whose bypass list is empty"
-            if self.unbypassed(existing)
-            else "only the repository admin role bypasses"
-        )
-        wanted = self.approval_ruleset()
-        words = self.approval_words(existing)
-        return Settings(
-            (f"{repo}'s {branch} {self.AGENT_LIMITS.format(bypass=bypass)}",),
-            (),
-            tuple(self.ruleset_change(repo, branch, wanted, existing, words)),
-            standing=((setting, None),),
-        )
-
-    def approval_words(self, existing: dict[str, Any] | None) -> str:
-        rules = (existing or {}).get("rules")
-        held = (
-            next(
-                (
-                    rule.get("parameters")
-                    for rule in rules
-                    if isinstance(rule, dict) and rule.get("type") == "pull_request"
-                ),
-                None,
-            )
-            if isinstance(rules, list)
-            else None
-        )
-        count = self.approvals(held if isinstance(held, dict) else {})
-        bypass = (
-            "its bypass list empty" if self.unbypassed(existing) else "only admins bypassing it"
-        )
-        return (
-            f"{'one approval' if count == 1 else f'{count} approvals'}, of the last push too and dismissed by "
-            f"a new push, {bypass}"
-        )
-
-    ACTIONS_APPROVALS = "Actions approvals"
-    APPROVING_ACTIONS = (
-        "Actions approve pull requests; turn off Allow GitHub Actions to create and approve pull "
-        "requests in Settings > Actions > General"
-    )
-
     def workflow_url(self, repo: str) -> str:
         return f"{self.api(repo)}/actions/permissions/workflow"
-
-    def actions_approvals(
-        self, repo: str, data: object
-    ) -> tuple[list[str], list[tuple[str, str]], list[Change]]:
-        """(differs, unread, changes) of the repo's Actions workflow permissions answer data."""
-        if isinstance(data, Unread):
-            return [], [(self.ACTIONS_APPROVALS, data.reason)], []
-        approves = data.get("can_approve_pull_request_reviews") if isinstance(data, dict) else None
-        default = data.get("default_workflow_permissions") if isinstance(data, dict) else None
-        if not isinstance(approves, bool) or not isinstance(default, str):
-            return (
-                [],
-                [(self.ACTIONS_APPROVALS, f"{self.workflow_url(repo)}: malformed answer")],
-                [],
-            )
-        if not approves:
-            return [], [], []
-        return (
-            [f"{repo}'s {self.APPROVING_ACTIONS}"],
-            [],
-            [
-                Change(
-                    f"{repo}: turn {self.ACTIONS_APPROVALS} off",
-                    f"{repo} {self.ACTIONS_APPROVALS}",
-                    "on",
-                    "off",
-                    f"every workflow of {repo}",
-                    (
-                        "PUT",
-                        self.workflow_url(repo),
-                        {
-                            "default_workflow_permissions": default,
-                            "can_approve_pull_request_reviews": False,
-                        },
-                    ),
-                )
-            ],
-        )
 
     def secrets_url(self, repo: str, environment: str | None = None) -> str:
         place = (
@@ -1111,29 +866,17 @@ class GitHub:
     def permission_url(self, repo: str, login: str) -> str:
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
-    def organization_url(self, org: str) -> str:
-        return f"{self.base()}/orgs/{org}"
-
-    def membership_url(self, org: str, login: str) -> str:
-        return f"{self.organization_url(org)}/memberships/{login}"
+    def new_team_url(self, org: str) -> str:
+        return f"{self.base()}/orgs/{org}/teams"
 
     def teams_url(self, org: str) -> str:
-        return f"{self.organization_url(org)}/teams?per_page=100"
+        return f"{self.new_team_url(org)}?per_page=100"
 
     def team_members_url(self, org: str, slug: str) -> str:
-        return f"{self.organization_url(org)}/teams/{slug}/members?per_page=100"
+        return f"{self.new_team_url(org)}/{slug}/members?per_page=100"
 
     def team_repo_url(self, org: str, slug: str, repo: str) -> str:
-        return f"{self.organization_url(org)}/teams/{slug}/repos/{repo}"
-
-    def new_team_url(self, org: str) -> str:
-        return f"{self.organization_url(org)}/teams"
-
-    def team_membership_url(self, org: str, slug: str, login: str) -> str:
-        return f"{self.organization_url(org)}/teams/{slug}/memberships/{login}"
-
-    def collaborator_url(self, repo: str, login: str) -> str:
-        return f"{self.api(repo)}/collaborators/{login}"
+        return f"{self.new_team_url(org)}/{slug}/repos/{repo}"
 
     def team_page(self, org: str, slug: str) -> str:
         return f"https://github.com/orgs/{org}/teams/{slug}"
@@ -1180,10 +923,7 @@ class GitHub:
     def installations_page(self, repo: str) -> str:
         return f"https://github.com/{repo}/settings/installations"
 
-    def ruleset_page(self, repo: str, ruleset: dict[str, Any], number: int) -> str:
-        if ruleset.get("source_type") == "Organization":
-            org = repo.split("/")[0]
-            return f"https://github.com/organizations/{org}/settings/rules/{number}"
+    def ruleset_page(self, repo: str, number: int) -> str:
         return f"https://github.com/{repo}/settings/rules/{number}"
 
     def settings_page(self, account: str, organization: bool, page: str) -> str:
@@ -1218,63 +958,12 @@ class GitHub:
         name = data.get("full_name")
         return name if isinstance(name, str) and name else repo
 
-    def role(self, data: object) -> tuple[str, bool] | None:
-        """(the role, whether it can write) of a collaborator's permission answer,
-        whose permission field holds a custom role's base."""
-        base = data.get("permission") if isinstance(data, dict) else None
-        if not isinstance(data, dict) or not isinstance(base, str):
-            return None
-        name = data.get("role_name")
-        return name if isinstance(name, str) else base, self.writes(data)
-
     def find_team(self, teams: Iterable[Team], name: str) -> Team | None:
         """The team of a typed name, or one whose slug GitHub would give an ASCII name."""
         slug = re.sub(r"[^a-z0-9_]+", "-", name.lower()).strip("-") if name.isascii() else ""
         teams = list(teams)
         named = [team for team in teams if team.name.lower() == name.lower()]
         return next(iter(named or [team for team in teams if slug and team.slug == slug]), None)
-
-    def approval_change(
-        self, repo: str, branch: str, team: Team, existing: dict[str, Any] | None, waits: bool
-    ) -> Change:
-        """Asks team's approval of every file by the agent limits' ruleset, existing."""
-        wanted = self.approval_ruleset(team.number)
-        written = self.merged_ruleset(existing, wanted) if existing else wanted
-        return Change(
-            f"{repo}'s {branch}: require one approval of the team {team.name} for every file, "
-            f"by the ruleset {self.AGENT_RULESET}",
-            f"{repo}'s {branch} required team",
-            "none",
-            team.name,
-            f"every PR into {repo}'s {self.covered(written, branch)}, but its admins",
-            ("PUT", self.ruleset_url(repo, existing["id"]), written)
-            if existing
-            else ("POST", self.rulesets_url(repo), written),
-            waits,
-        )
-
-    def covered(self, ruleset: dict[str, Any], branch: str) -> str:
-        """The branches of ruleset, in words, branch being the default one."""
-        names = {"~DEFAULT_BRANCH": branch, "~ALL": "every branch"}
-        ref_name = (ruleset.get("conditions") or {}).get("ref_name") or {}
-        included, excluded = (
-            dict.fromkeys(names.get(ref, ref.removeprefix("refs/heads/")) for ref in refs)
-            for refs in (
-                ref_name.get("include") or ["~DEFAULT_BRANCH"],
-                ref_name.get("exclude") or (),
-            )
-        )
-        but = f" without {' and '.join(excluded)}" if excluded else ""
-        return " and ".join(included) + but
-
-    def team_writes(self, data: object) -> bool | None:
-        """Whether a team's repository answer gives push; None where it names no role."""
-        if not isinstance(data, dict):
-            return None
-        if isinstance(data.get("permissions"), dict):
-            return self.pushes(data)
-        role = data.get("role_name")
-        return role in self.WRITE_ROLES if isinstance(role, str) else None
 
     def team_entries(self, rules: list[dict[str, Any]]) -> list[tuple[int, int]]:
         """(ruleset id, team id) of each required_reviewers entry of the rules
@@ -1480,6 +1169,12 @@ class GitHub:
             f"run `gh auth refresh -h github.com -s {accepted[0]}`, "
             "then run `epc doctor --fix` again"
         )
+
+    def why(self, error: Exception) -> str:
+        """The reason of a failed request, one of UNREADABLE, or the command that ends it."""
+        if not isinstance(error, HostError):
+            return "malformed answer"
+        return self.scope_fix(error) or str(error)
 
     def gh_env(self, stored: bool = False) -> dict[str, str]:
         """The environment gh gives a token in, without its blank token variables;
@@ -1806,7 +1501,6 @@ class Session:
             {},
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
-        self.lookups = {}
 
     def get(
         self,
@@ -2145,34 +1839,17 @@ class Session:
         young = bool(workflows) and self.now is not None and self.now < quiet_until(committed)
         return Checks(sha, (), "pending" if young else "passed", workflows, "")
 
-    def settings(self, repo: str, kit: bool = True) -> Settings:
-        """Reads only.
-        kit: whether the repo holds epicycle.json; without that file, and in a fork, all is right.
-        Raises HostError where the repo itself fails to read."""
-        data = self.repo(repo)
-        repo = self.host.full_name(data, repo)
-        if not kit or self.host.fork(data):
-            return Settings((), ())
-        branch = data.get("default_branch")
-        if isinstance(branch, str) and branch:
-            found = self.approval_settings(repo, branch)
-        else:
-            found = Settings((), ((self.host.AGENT_RULESET, "the repo has no default branch"),))
-        url = self.host.workflow_url(repo)
-        workflow, _ = self.read(lambda: self.get(url)[0], url, admin=True)
-        differs, unread, changes = self.host.actions_approvals(repo, workflow)
-        return Settings(
-            (*found.differs, *differs),
-            (*found.unread, *unread),
-            (*found.changes, *changes),
-            standing=(*found.standing, *((f"{repo} {name}", why) for name, why in unread)),
-        )
+    def teams(self, org: str) -> list[Team]:
+        """The organization's teams that the token's login can see."""
+        return [
+            Team(entry["id"], entry["slug"], style.escaped(entry["name"]))
+            for entry in self.pages(self.host.teams_url(org))
+        ]
 
-    def approval_settings(self, repo: str, branch: str) -> Settings:
-        url = self.host.rules_url(repo, branch)
-        rules, failed = self.read(lambda: self.pages(url), url)
-        limited = failed or self.limited(repo, url, rules)
-        return self.host.approval_settings(repo, branch, self.agent_ruleset(repo), limited)
+    def team_members(self, org: str, slug: str) -> set[str]:
+        """The logins in lower case, those of child teams too."""
+        members = self.pages(self.host.team_members_url(org, slug))
+        return {member["login"].lower() for member in members}
 
     def limits(self, repo: str, accounts: Sequence[str], agents: agent.Presence | None) -> Limits:
         """Reads only: the limits that keep the agents' login from merging its own PRs in repo.
@@ -2182,477 +1859,15 @@ class Session:
         found.read()
         return found
 
-    def lookup(self, url: str, accept: str | None = None) -> object:
-        """The answer of url, an Absent for a 404 or an Unread for another failure."""
-        found, failed = self.read(partial(self.get, url, accept=accept), url)
-        return failed or found[0]
-
-    def listed(self, url: str) -> list[dict[str, Any]] | Unread:
-        found, failed = self.read(partial(self.pages, url), url)
-        if not failed and not all(isinstance(entry, dict) for entry in found):
-            return Unread(f"{url}: malformed answer")
-        return found
-
-    def membership(self, org: str, account: str) -> str | None | Unread:
-        """ "owner" or "member", None for no member of org."""
-        url = self.host.membership_url(org, account)
-        found = self.lookup(url)
-        if isinstance(found, Unread):
-            return None if isinstance(found, Absent) else found
-        role = found.get("role") if isinstance(found, dict) else None
-        if not isinstance(role, str):
-            return Unread(f"{url}: malformed answer")
-        return "owner" if role == "admin" else "member"
-
-    def own(self) -> str:
-        """The token's login in lower case, empty where unread."""
-        try:
-            return self.own_login() or ""
-        except HostError:
-            return ""
-
-    def kept(self, account: str) -> str:
-        """Why no change lowers or removes account, as the end of its line; empty where one may."""
-        own = self.own()
-        if not own:
-            return "; `epc` cannot read your own login, so it leaves this to you"
-        if own == account.lower():
-            return "; it is your own login, so another owner or admin has to do this"
-        return ""
-
-    def access(
-        self,
-        repo: str,
-        agents: Sequence[str],
-        app: str | None,
-        team: Team | None = None,
-    ) -> Settings:
-        """Reads only: the agent accounts' roles on repo, and for an organization's repo
-        the team approval its default branch asks.
-        agents: the machine accounts to check.
-        app: the agents' app's bot login where the app is installed on repo.
-        team: the team the user chose to approve where repo asks none."""
-        data = self.repo(repo)
-        repo = self.host.full_name(data, repo)
-        owner = self.host.owner_of(data)
-        if owner is None:
-            why = "the answer for the repo does not name the owner's type"
-            unread = (("agent accounts", why),) if app or agents else ()
-            return Settings((), unread, standing=(("*", why),))
-        org, organization = owner
-        differs, unreads, changes, standing = [], [], [], []
-        page = self.host.access_page(repo)
-        writes = app is not None
-        writers = [app] if app else []
-        for account in agents:
-            if organization and self.membership(org, account) == "owner":
-                standing.append((f"{repo} role of {account}", None))
-                writes = True
-                continue
-            url = self.host.permission_url(repo, account)
-            found = self.lookup(url)
-            role = self.host.role(found)
-            if role is None:
-                why = found.reason if isinstance(found, Unread) else f"{url}: malformed answer"
-                unreads.append(unread_entry(f"{account}'s role (Write)", why, page))
-                standing.append((f"{repo} role of {account}", why))
-                writes = True
-                continue
-            name, can_write = role
-            if not can_write:
-                continue
-            writes = True
-            writers.append(account)
-            if name == "write":
-                continue
-            kept = self.kept(account) if organization else ""
-            differs.append(
-                f"{repo} gives the agent account {account} the role {name}; give it Write in "
-                f"{page}{kept}"
-            )
-            standing.append((f"{repo} role of {account}", None))
-            if organization and not kept:
-                changes.append(
-                    Change(
-                        f"{repo}: lower the agent account {account}'s role from {name} to Write",
-                        f"{repo} role of {account}",
-                        name,
-                        "write",
-                        f"{account}, in {repo}",
-                        ("PUT", self.host.collaborator_url(repo, account), {"permission": "push"}),
-                    )
-                )
-        if not organization and len(writers) > 1:
-            other = ", or take the repo from the app" if app else ""
-            differs.append(
-                f"{repo} is a person's repo that {' and '.join(writers)} can write to; "
-                f"let one of them write: remove an account in {page}{other}"
-            )
-        found = Settings((), ())
-        if organization and writes:
-            found = self.team_approval(repo, data.get("default_branch"), org, agents, team)
-        return replace(
-            found,
-            differs=(*differs, *found.differs),
-            unread=(*unreads, *found.unread),
-            changes=(*found.changes, *changes),
-            standing=(*standing, *found.standing),
-        )
-
-    def team_approval(
-        self, repo: str, branch: object, org: str, agents: Sequence[str], chosen: Team | None
-    ) -> Settings:
-        """One sound team passes; else each team asked gives its lines.
-        Where none is asked, the changes make chosen the one."""
-        name = "team approval (one approval of a team for the pattern *)"
-        page = f"https://github.com/{repo}/settings/rules"
-        entry, roles = f"{repo}'s {branch} required team", f"{repo} role of the team *"
-
-        def unread(why: str) -> Settings:
-            standing = ((entry, why), (roles, why))
-            return Settings((), (unread_entry(name, why, page),), standing=standing)
-
-        if not isinstance(branch, str) or not branch:
-            return unread("the repo has no default branch")
-        rules_url = self.host.rules_url(repo, branch)
-        rules, failed = self.read(partial(self.pages, rules_url), rules_url)
-        if failed or self.host.rule_types(rules) is None:
-            return unread(failed.reason if failed else f"{rules_url}: malformed answer")
-        differs, unreads, changes, teams, judged = [], [], [], [], set()
-        standing, barred = [], ()
-        for ruleset, number in self.host.team_entries(rules):
-            if number in judged:
-                continue
-            url = self.host.ruleset_url(repo, ruleset)
-            answer, failed = self.read(partial(self.get, url), url, admin=True)
-            only = None if failed else self.host.only_admins(answer[0])
-            if only is None:
-                why = failed.reason if failed else self.host.ADMIN_READ
-                unreads.append(unread_entry(name, why, page))
-                standing += unread(why).standing
-            if not only:
-                continue
-            judged.add(number)
-            held = self.org_teams(org)
-            if isinstance(held, Unread):
-                unreads.append(unread_entry(name, held.reason, page))
-                standing.append((roles, held.reason))
-                continue
-            team = next((team for team in held if team.number == number), None)
-            if team is None:
-                differs.append(
-                    f"{repo}'s {branch} requires the approval of team {number}, which is not among "
-                    f"{org}'s teams you see: it is deleted or hidden; name a team of persons in "
-                    f"{self.host.ruleset_page(repo, answer[0], ruleset)}"
-                )
-                continue
-            found = self.team_access(repo, org, team, agents)
-            if found == Settings((), ()):
-                return found
-            differs += found.differs
-            unreads += found.unread
-            changes += found.changes
-            teams += found.teams
-            standing += found.standing
-        unruled = not judged and not unreads
-        if unruled:
-            limits = self.agent_ruleset(repo)
-            url = self.host.rulesets_list_url(repo)
-            if self.read(partial(self.pages, url), url)[1] or (
-                limits and not {"rules", "bypass_actors"} <= limits.keys()
-            ):
-                name = f"ruleset {self.host.AGENT_RULESET} (one approval of a team too)"
-                unreads.append(unread_entry(name, self.host.ADMIN_READ, page))
-            needed = self.host.unfit(limits) if limits and not unreads else []
-            # While no ruleset gives an approval, the repo's own changes correct this one.
-            left = needed and self.limited(repo, rules_url, rules) is not False
-            first = f"; first, in its ruleset {self.host.AGENT_RULESET}, {' and '.join(needed)}"
-            differs.append(
-                f"{repo}'s {branch} does not require a team's approval for every file; require one approval of a "
-                f"team for the pattern * by a ruleset that only admins bypass, {page}"
-                f"{first if left else ''}"
-            )
-            unruled = not left and not unreads
-            standing.append((entry, None))
-        if chosen and not judged:
-            found = self.team_access(repo, org, chosen, agents)
-            standing += found.standing
-            if unruled and not found.teams and not found.unread:
-                waits = bool(found.changes or needed)
-                asked = self.host.approval_change(repo, branch, chosen, limits, waits)
-                changes = [*found.changes, asked]
-            else:
-                members = self.team_members(org, chosen, agents)
-                hidden = (f"{name}: {why}" for name, why in (*found.unread, *members.unread))
-                barred = (*found.differs, *members.differs, *hidden)
-        return Settings(
-            tuple(differs),
-            tuple(dict.fromkeys(unreads)),
-            tuple(changes),
-            tuple(teams),
-            unruled,
-            tuple(standing),
-            barred,
-        )
-
-    def team_access(self, repo: str, org: str, team: Team, agents: Sequence[str]) -> Settings:
-        """Of a team that approves on repo: its role there, and the team itself in teams where
-        its members keep it from approving, which also keep its role from being raised."""
-        page = self.host.access_page(repo)
-        setting = f"{repo} role of the team {team.name}"
-        url = self.host.team_repo_url(org, team.slug, repo)
-        held = self.lookup(url, self.host.REPOSITORY_TYPE)
-        members = self.team_members(org, team, agents)
-        teams = (team,) if members.differs or members.unread else ()
-        writes = False if isinstance(held, Absent) else self.host.team_writes(held)
-        if writes is None:
-            why = held.reason if isinstance(held, Unread) else f"{url}: malformed answer"
-            role = unread_entry(f"the role of the team {team.name} (Write)", why, page)
-            return Settings((), (role,), teams=teams, standing=((setting, why),))
-        if writes:
-            return Settings((), (), teams=teams)
-        role = str(held.get("role_name") or "below write") if isinstance(held, dict) else "none"
-        change = Change(
-            f"{repo}: give the team {team.name} the role Write",
-            setting,
-            role,
-            "write",
-            f"the members of the team {team.name}, in {repo}",
-            ("PUT", url, {"permission": "push"}),
-        )
-        return Settings(
-            (
-                f"{repo} gives the team {team.name}, which approves, the role {role}; "
-                f"give it Write in {page}",
-            ),
-            (),
-            () if teams else (change,),
-            teams,
-            standing=((setting, None),),
-        )
-
-    def team_members(self, org: str, team: Team, agents: Sequence[str]) -> Settings:
-        """Of a team that approves: that it holds a person and none of agents."""
-        page = self.host.team_page(org, team.slug)
-        members = self.listed(self.host.team_members_url(org, team.slug))
-        if isinstance(members, Unread):
-            name = f"members of the team {team.name} (a person, and no agent account)"
-            standing = ((f"{org} team {team.name}, *", members.reason),)
-            return Settings((), (unread_entry(name, members.reason, page),), standing=standing)
-        lowered = {agent.lower() for agent in agents}
-        held = [member for member in members if login(member).lower() in lowered]
-        differs, changes, standing = [], [], []
-        if len(held) == len(members):
-            differs.append(
-                f"{org}'s team {team.name}, which approves, has no person; add one at {page}"
-            )
-        for member in held:
-            account = login(member)
-            line = f"{org}'s team {team.name}, which approves, has the agent account {account} as a member"
-            standing.append((f"{org} team {team.name}, {account}", None))
-            if member.get("inherited") is True:
-                differs.append(f"{line} through a child team; remove it there, from {page}/teams")
-                continue
-            kept = self.kept(account)
-            differs.append(f"{line}; remove it at {page}{kept}")
-            if not kept:
-                changes.append(
-                    Change(
-                        f"{org}: remove the agent account {account} from the team {team.name}",
-                        f"{org} team {team.name}, {account}",
-                        "member",
-                        "no member",
-                        f"{account}, in each repo of the team {team.name}",
-                        ("DELETE", self.host.team_membership_url(org, team.slug, account), None),
-                    )
-                )
-        return Settings(tuple(differs), (), tuple(changes), standing=tuple(standing))
-
-    def org_teams(self, org: str) -> list[Team] | Unread:
-        url = self.host.teams_url(org)
-        found = self.listed(url)
-        if isinstance(found, Unread):
-            return found
-        teams = []
-        for entry in found:
-            number, slug = entry.get("id"), entry.get("slug")
-            if not isinstance(number, int) or not isinstance(slug, str):
-                return Unread(f"{url}: malformed answer")
-            teams.append(Team(number, slug, style.escaped(entry.get("name") or slug)))
-        return teams
-
-    def new_team(
-        self, org: str, name: str, members: Sequence[str], agents: Sequence[str]
-    ) -> Settings:
-        """What makes the team, visible to the organization's members, of members and the
-        token's login, which GitHub makes its maintainer: the team itself, and once it stands
-        each member it lacks. Only members of org join: GitHub invites another login."""
-        teams = self.org_teams(org)
-        if isinstance(teams, Unread):
-            return Settings(
-                (), ((f"{org}'s teams", teams.reason),), standing=(("*", teams.reason),)
-            )
-        team, lowered = self.host.find_team(teams, name), {agent.lower() for agent in agents}
-        held = self.listed(self.host.team_members_url(org, team.slug)) if team else []
-        if isinstance(held, Unread):
-            standing = ((f"{org} team {name}, *", held.reason),)
-            return Settings((), ((f"members of the team {name}", held.reason),), standing=standing)
-        differs, changes = [], []
-        joined = {login(user).lower() for user in held}
-        lacks = [member for member in members if member.lower() not in joined]
-        standing = [(f"{org} team {name}, {member}", None) for member in lacks]
-        if not team:
-            standing.append((f"{org} team {name}", None))
-        own = self.own()
-        if not own:
-            differs.append(f"cannot read your own login, so the team {name} is not made")
-        elif own in lowered:
-            differs.append(f"the team {name} would include you, {own}, an agent account")
-        for member in members:
-            found = self.lookup(self.host.membership_url(org, member))
-            if member.lower() in lowered:
-                differs.append(f"{member} is an agent account")
-            elif isinstance(found, Unread) and not isinstance(found, Absent):
-                differs.append(f"cannot read {member}'s membership of {org}: {found.reason}")
-            elif not isinstance(found, dict) or found.get("state") != "active":
-                differs.append(f"{member} is not a member of {org}")
-            elif team and member in lacks:
-                changes.append(
-                    Change(
-                        f"{org}: add {member} to the team {name}",
-                        f"{org} team {name}, {member}",
-                        "no member",
-                        "member",
-                        member,
-                        (
-                            "PUT",
-                            self.host.team_membership_url(org, team.slug, member),
-                            {"role": "member"},
-                        ),
-                    )
-                )
-        if not team and not differs:
-            holds = ", ".join([own, *members])
-            changes.append(
-                Change(
-                    f"{org}: make the team {name}",
-                    f"{org} team {name}",
-                    "none",
-                    holds,
-                    f"every member of {org}, who can see it",
-                    ("POST", self.host.new_team_url(org), {"name": name, "privacy": "closed"}),
-                )
-            )
-        return Settings(tuple(differs), (), tuple(changes), standing=tuple(standing))
-
-    def organization_access(
-        self, org: str, accounts: Sequence[str], teams: Sequence[Team] = ()
-    ) -> Settings:
-        """Reads only: the members of teams, which approve,
-        and the organization's settings that reach the accounts that are members."""
-        differs, unreads, changes, owners, member = [], [], [], [], False
-        standing, privileges = [], (f"{org} base permission", f"{org} members create repos")
-        for team in teams:
-            found = self.team_members(org, team, accounts)
-            differs += found.differs
-            unreads += found.unread
-            changes += found.changes
-            standing += found.standing
-        page = self.host.settings_page(org, True, "member_privileges")
-        people = self.host.people_page(org)
-        for account in accounts:
-            found = self.membership(org, account)
-            if isinstance(found, Unread):
-                name = f"{account}'s membership (not an owner)"
-                unreads.append(unread_entry(name, found.reason, people))
-                names = (f"{org} role of {account}", *privileges)
-                standing += [(setting, found.reason) for setting in names]
-                continue
-            member = member or found is not None
-            if found == "owner":
-                kept = self.kept(account)
-                differs.append(
-                    f"{org} counts the agent account {account} as an owner; make it a member at "
-                    f"{people}{kept}"
-                )
-                standing.append((f"{org} role of {account}", None))
-                if not kept:
-                    owners.append(
-                        Change(
-                            f"{org}: make the agent account {account} a member, not an owner",
-                            f"{org} role of {account}",
-                            "owner",
-                            "member",
-                            f"{account}, in the whole organization",
-                            ("PUT", self.host.membership_url(org, account), {"role": "member"}),
-                        )
-                    )
-        if not member:
-            return Settings(
-                tuple(differs), tuple(unreads), tuple(changes), standing=tuple(standing)
-            )
-        standing = [entry for entry in standing if entry[0] not in privileges]
-        url = self.host.organization_url(org)
-        data = self.lookup(url)
-        why = data.reason if isinstance(data, Unread) else self.host.OWNER_READ
-        data = data if isinstance(data, dict) else {}
-        base = data.get("default_repository_permission")
-        if not isinstance(base, str):
-            unreads.append(unread_entry("base permission (Write or less)", why, page))
-            standing.append((privileges[0], why))
-        elif base == "admin":
-            differs.append(
-                f"{org} gives its members the base permission admin; set Write or less in {page}"
-            )
-            changes.append(
-                Change(
-                    f"{org}: set the base permission to Write",
-                    privileges[0],
-                    "admin",
-                    "write",
-                    f"every member, in each repo of {org}",
-                    ("PATCH", url, {"default_repository_permission": "write"}),
-                )
-            )
-        fields = {
-            kind: data.get(f"members_can_create_{kind}_repositories")
-            for kind in ("public", "private", "internal")
-        }
-        if fields["internal"] is None and None not in (fields["public"], fields["private"]):
-            # An organization without internal repos answers no field for them.
-            del fields["internal"]
-        hidden = [kind for kind, on in fields.items() if not isinstance(on, bool)]
-        unreads += [unread_entry(f"{kind} repository creation (off)", why, page) for kind in hidden]
-        standing += [(privileges[1], why)] * bool(hidden)
-        created = [kind for kind, on in fields.items() if on is True]
-        if created:
-            kinds = " and ".join(created)
-            differs.append(f"{org} lets its members create {kinds} repos; allow none in {page}")
-            changes.append(
-                Change(
-                    f"{org}: stop members from creating {kinds} repos",
-                    privileges[1],
-                    kinds,
-                    "none",
-                    f"every member of {org}",
-                    (
-                        "PATCH",
-                        url,
-                        {f"members_can_create_{kind}_repositories": False for kind in created},
-                    ),
-                )
-            )
-        return Settings(
-            tuple(differs), tuple(unreads), tuple(changes + owners), standing=tuple(standing)
-        )
-
     def open_secrets(self, repo: str, branch: str) -> int:
         """How many Actions secrets a workflow on a branch besides branch can read,
         of those the host shows."""
 
         def shown(url: str, key: str) -> list[Any]:
-            found, failed = self.read(partial(self.pages, url, key), url)
-            return [] if failed else found
+            try:
+                return self.pages(url, key)
+            except UNREADABLE:
+                return []
 
         count = len(shown(self.host.secrets_url(repo), "secrets"))
         for place in shown(self.host.environments_url(repo), "environments"):
@@ -2664,127 +1879,15 @@ class Session:
             count += len(shown(self.host.secrets_url(repo, name), "secrets"))
         return count
 
-    def agent_ruleset(self, repo: str) -> dict[str, Any] | None:
-        """The repo's own ruleset agent limits; its list entry alone where it fails to read."""
-        url = self.host.rulesets_list_url(repo)
-        listed, failed = self.read(lambda: self.pages(url), url)
-        for entry in () if failed else listed:
-            if self.host.own_ruleset(entry) and entry.get("name") == self.host.AGENT_RULESET:
-                found = self.lookup(self.host.ruleset_url(repo, entry["id"]))
-                return dict(entry, **found) if isinstance(found, dict) else entry
-        return None
+    def new_team(self, org: str, name: str, own: str) -> Change:
+        """own: the token's login, which GitHub makes the team's one member."""
+        line = f"{org}: create the team {name} with {own} as its one member"
+        body = {"name": name, "privacy": "closed"}
+        return Change(style.escaped(line), ("POST", self.host.new_team_url(org), body))
 
     def anew(self) -> Session:
         """A Session of the same token that has read nothing."""
         return Session(self.host, self.token)
-
-    def settle(
-        self, judge: Callable[[Session], Settings], changes: Sequence[Change]
-    ) -> tuple[list[str], list[str], list[str]]:
-        """Judges anew, makes each of changes that is still due, and judges again.
-        judge: gives the Settings that changes come from.
-        Returns lines, one per change: (made, not made with the reason,
-        accepted by the host and unread since with the reason)."""
-        try:
-            before = judge(self.anew())
-        except HostError as error:
-            why = f"cannot read it again: {error}"
-            return [], [f"not applied: {change.line}: {why}" for change in changes], []
-        found = {change: change for change in before.changes}
-        due = [found[change] for change in changes if change in found and not found[change].waits]
-        done, unread = [], []
-        unmade = [
-            f"not applied: {change.line}: "
-            + (
-                "the change it needs was not made"
-                if change in found
-                else "it changed since it was read"
-            )
-            for change in changes
-            if change not in due
-        ]
-        if not due:
-            return done, unmade, unread
-        refused = self.send(due)
-        try:
-            after = judge(self.anew())
-        except HostError as error:
-            after = Settings((), (), standing=(("*", str(error)),))
-        left = {change.setting: change for change in after.changes}
-        for change in due:
-            setting, held = change.setting, left.get(change.setting)
-            stands = [
-                why
-                for name, why in after.standing
-                if name == setting or name.endswith("*") and setting.startswith(name[:-1])
-            ]
-            if change in refused:
-                unmade.append(f"refused: {change.line}: {refused[change]}")
-            elif held or None in stands:
-                now = f"it is now {held.now}" if held and held != change else "it did not change"
-                unmade.append(f"refused: {change.line}: {now}")
-            elif stands:
-                unread.append(
-                    f"cannot read the setting after the change: {change.line}: {stands[0]}"
-                )
-            else:
-                done.append(change.line)
-        return done, unmade, unread
-
-    def send(self, changes: Sequence[Change]) -> dict[Change, str]:
-        """Makes the requests of changes.
-        Returns the host's reason per refused change,
-        or the command that adds the scope it lacks."""
-        refused = {}
-        for change in changes:
-            method, url, data = change.request
-            try:
-                self.get(url, method, data)
-            except HostError as error:
-                refused[change] = self.host.scope_fix(error) or str(error)
-        return refused
-
-    def read(
-        self, call: Callable[[], object], url: str, admin: bool = False
-    ) -> tuple[Any, Unread | None]:
-        """(call's answer, None), or (an Unread, the Unread) where it fails:
-        a 403 or 404 asks for admin access where admin.
-        Each url is called once."""
-        if url not in self.lookups:
-            try:
-                self.lookups[url] = call()
-            except UNREADABLE as error:
-                self.lookups[url] = error
-        found = self.lookups[url]
-        if not isinstance(found, Exception):
-            return found, None
-        if not isinstance(found, HostError):
-            failure = Unread(f"{url}: malformed answer")
-        elif self.host.plan_lacks(found):
-            failure = Unread(self.host.PLAN_LACKS)
-        elif admin and found.status in (403, 404):
-            failure = Unread(self.host.ADMIN_READ)
-        elif found.status == 404:
-            failure = Absent(str(found), found.detail)
-        else:
-            failure = Unread(str(found))
-        return failure, failure
-
-    def limited(self, repo: str, rules_url: str, rules: list[dict[str, Any]]) -> bool | Unread:
-        """Whether a ruleset that only admins bypass gives an approval rule,
-        by rules, the branch's rules that rules_url answers."""
-        malformed = Unread(f"{rules_url}: malformed answer")
-        if self.host.rule_types(rules) is None:
-            return malformed
-        approving = [rule for rule in rules if self.host.approves(rule)]
-        if not all(isinstance(rule.get("ruleset_id"), int) for rule in approving):
-            return malformed
-        only = set()
-        for rule in approving:
-            url = self.host.ruleset_url(repo, rule["ruleset_id"])
-            answer, failed = self.read(partial(self.get, url), url, admin=True)
-            only.add(None if failed else self.host.only_admins(answer[0]))
-        return True in only or (Unread(self.host.ADMIN_READ) if None in only else False)
 
     def commit_checks(
         self, repo: str, sha: str, status: dict[str, Any] | None = None
@@ -3435,11 +2538,14 @@ class Limits:
     """The limits that keep the agents' login from merging its own PRs in a repo.
     approval, role and permissions, actions, and second_login each read one.
     findings: a line for each one that is missing or unread.
-    writes: whether each login of agents can write to the repo; None where that is unread."""
+    writes: whether each login of agents can write to the repo; None where that is unread.
+    teamless: the organization whose team `epc doctor --fix` has to make a ruleset ask."""
 
     APP = "the agents' app"
     # The roles of a machine account with which it cannot change or bypass a ruleset.
     ROLES = ("write", "triage", "read", "none")
+    COMMAND = "epc doctor --fix"
+    FIX = f"run `{COMMAND}`"
 
     def __init__(
         self,
@@ -3456,6 +2562,11 @@ class Limits:
         self.rules: list[dict[str, Any]] | None = None
         self.has_rulesets = True
         self.admin = True
+        self.teamless: str | None = None
+        # Whether a write of `agent limits` sets a limit without a further team.
+        self.correctable = False
+        # GitHub's answer where Actions can approve PRs.
+        self.workflow: dict[str, Any] | None = None
         self.unbypassed = functools.cache(self.holds_agents)
 
     def read(self) -> None:
@@ -3479,9 +2590,13 @@ class Limits:
         if self.rules is not None and any(can is not False for can in self.writes.values()):
             self.judge("whose approval a PR needs", rulesets, self.second_login)
 
-    def add(self, limit: str, text: str, kind: str = style.FAILED) -> None:
+    def add(
+        self, limit: str, text: str, kind: str = style.FAILED, command: str | None = None
+    ) -> None:
         text = style.escaped(text)
-        self.findings.append(style.Finding(kind, text, limit=limit, admin=self.admin))
+        self.findings.append(
+            style.Finding(kind, text, command=command, limit=limit, admin=self.admin)
+        )
 
     def judge(
         self, what: str, page: str, read: Callable[[], Missing], hidden: bool = False
@@ -3505,7 +2620,8 @@ class Limits:
         if missing:
             wrong, *fix = missing
             line = "; ".join([wrong, *(f"{ask}{step}" for step in fix)])
-            self.add(style.MISSING, f"agents could merge: {line}")
+            command = self.COMMAND if self.FIX in fix else None
+            self.add(style.MISSING, f"agents could merge: {line}", command=command)
 
     def load(self) -> None:
         self.data = self.session.repo(self.repo)
@@ -3558,11 +2674,43 @@ class Limits:
         self.rules = rules
         if self.one_holds(partial(self.unbypassed, number) for number in numbers):
             return None
+        self.correctable = self.own_ruleset[0]
         return (
             f"no ruleset that only admins can bypass asks an approval of a PR's last push to "
             f"{branch}, dismissed by a new push",
-            f"add one at {self.host.rulesets_page(self.repo)}",
+            self.ruleset_fix(f"add one at {self.host.rulesets_page(self.repo)}"),
         )
+
+    @functools.cached_property
+    def own_ruleset(self) -> tuple[bool, dict[str, Any] | None]:
+        """(whether `epc doctor --fix` can set a limit by the repo's own `agent limits`,
+        that ruleset, None where there is none)."""
+        host, session = self.host, self.session
+        try:
+            listed = session.pages(host.ruleset_list_url(self.repo))
+            number = next((e["id"] for e in listed if e.get("name") == host.AGENT_RULESET), None)
+            if number is None:
+                return True, None
+            held = session.get(host.ruleset_url(self.repo, number))[0]
+            settable = (
+                held["enforcement"] == "active"
+                and held["target"] == "branch"
+                and not host.excludes(held, self.data["default_branch"])
+                and (not self.admin or {"rules", "bypass_actors"} <= held.keys())
+            )
+        except UNREADABLE:
+            return False, None
+        return settable, held
+
+    def ruleset_fix(self, other: str) -> str:
+        """FIX, else the page of `agent limits`; other where there is none that can be read."""
+        settable, held = self.own_ruleset
+        if settable:
+            return self.FIX
+        if held is None:
+            return other
+        page = self.host.ruleset_page(self.repo, held["id"])
+        return f"correct the ruleset `{self.host.AGENT_RULESET}` at {page}"
 
     def role(self, account: str) -> Missing:
         self.writes[account] = None
@@ -3600,8 +2748,8 @@ class Limits:
         found = self.session.get(self.host.workflow_url(self.repo))[0]
         if found["can_approve_pull_request_reviews"] is False:
             return None
-        page = self.host.actions_settings_page(self.repo)
-        return "GitHub Actions can approve PRs", f"turn that off at {page}"
+        self.workflow = found
+        return "GitHub Actions can approve PRs", self.FIX
 
     def second_login(self) -> Missing:
         """That no login of agents can approve for another: by a team in an organization,
@@ -3630,28 +2778,84 @@ class Limits:
                 f"the agents' account {account} is in the team {team}, whose approval counts",
                 f"remove it at {self.host.team_page(org, team)}",
             )
+        if self.own_ruleset[0]:
+            if self.has_team(org):
+                self.correctable = True
+            else:
+                self.teamless = org
         return (
             "no ruleset that only admins can bypass asks the approval of a team for every file",
-            f"add a team to one at {self.host.rulesets_page(self.repo)}",
+            self.ruleset_fix(f"add a team to one at {self.host.rulesets_page(self.repo)}"),
         )
 
     def asks_people(
         self, org: str, inside: list[tuple[str, str]], ruleset: int, number: int
     ) -> bool:
-        """Whether the ruleset counts and the team that it asks has none of the accounts;
+        """Whether the ruleset counts and the team that it asks is one of people."""
+        return self.unbypassed(ruleset) and self.of_people(org, inside, number)
+
+    def has_team(self, org: str) -> bool:
+        """Whether `agent limits` asks a team of people for every file, whatever its branches."""
+        held = self.own_ruleset[1] or {}
+        rules = [{**rule, "ruleset_id": held["id"]} for rule in held.get("rules") or ()]
+        teams = [team for _, team in self.host.team_entries(rules)]
+        try:
+            return self.one_holds(partial(self.of_people, org, [], team) for team in teams)
+        except UNREADABLE:
+            # The report after the correction says what cannot be read.
+            return True
+
+    def of_people(self, org: str, inside: list[tuple[str, str]], number: int) -> bool:
+        """Whether the team has none of the accounts;
         adds each (account, team) that is a member to inside."""
-        if not self.unbypassed(ruleset):
-            return False
         if not self.accounts:
             return True
-        teams = {team["id"]: team["slug"] for team in self.session.pages(self.host.teams_url(org))}
+        teams = {team.number: team.slug for team in self.session.teams(org)}
         if number not in teams:
             raise HostError(f"{org} does not list the team {number}, which a ruleset asks")
-        members = self.session.pages(self.host.team_members_url(org, teams[number]))
-        logins = {member["login"].lower() for member in members}
+        logins = self.session.team_members(org, teams[number])
         held = [account for account in self.accounts if account.lower() in logins]
         inside += [(account, teams[number]) for account in held]
         return not held
+
+    def team_role(self, team: Team) -> Change | None:
+        """What gives the team of teamless the role Write; None where it has that or a higher one.
+        Raises one of UNREADABLE."""
+        assert self.teamless is not None
+        url = self.host.team_repo_url(self.teamless, team.slug, self.repo)
+        if team.number:
+            try:
+                data = self.session.get(url, accept=self.host.REPOSITORY_TYPE)[0]
+                if data["permissions"]["push"]:
+                    return None
+            except HostError as error:
+                if error.status != 404:
+                    raise
+        line = f"{self.repo}: give the team {team.name} the role Write"
+        return Change(style.escaped(line), ("PUT", url, {"permission": "push"}))
+
+    def changes(self, team: Team | None) -> list[Change]:
+        """What sets the missing limits, none where the user does not administer the repo.
+        team: the one a ruleset then asks, if none does."""
+        if not self.admin:
+            return []
+        host, changes = self.host, []
+        team = team if self.teamless else None
+        if team or self.correctable:
+            held = self.own_ruleset[1]
+            written = host.agent_ruleset(held, team.number if team else None)
+            line = host.ruleset_line(self.repo, held, written, team.name if team else None)
+            request = (
+                ("PUT", host.ruleset_url(self.repo, held["id"]), written)
+                if held
+                else ("POST", host.rulesets_url(self.repo), written)
+            )
+            changes.append(Change(style.escaped(line), request))
+        if self.workflow is not None:
+            line = f"{self.repo}: stop GitHub Actions from approving PRs"
+            body = {**self.workflow, "can_approve_pull_request_reviews": False}
+            changes.append(Change(style.escaped(line), ("PUT", host.workflow_url(self.repo), body)))
+        return changes
 
 
 PROVIDERS = (GitHub(),)
