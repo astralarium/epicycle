@@ -35,6 +35,7 @@ from test_bootstrap import INSTALLED  # noqa: E402
 from test_epicycle import release_epc  # noqa: E402
 from test_send import add_upstream  # noqa: E402
 from test_steps import StepsCase  # noqa: E402
+from test_steps import starts  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
@@ -195,11 +196,7 @@ class PilotCase(StepsCase):
 
     def said(self, run: Run) -> list[str]:
         """The run's lines beside those of the steps it ran and of a task that can start."""
-        return [
-            line
-            for line in run.lines
-            if not line.startswith("ran `") and not line.endswith(": can start")
-        ]
+        return [line for line in run.lines if not line.startswith("ran `") and not starts(line)]
 
     def contains(self, branch: str, sha: str, repo: str = "repo") -> bool:
         run = subprocess.run(
@@ -310,7 +307,7 @@ class StartableTaskTest(PilotCase):
 
         with self.subTest("a task that can start at the start"):
             run = self.pilot()
-            self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start"]))
+            self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start (epic #33)"]))
         with self.subTest("none beside the running task of a feature outside the epic"):
             self.make("fix/p", 20)
             self.epc("task", "start", "repo#20.1")
@@ -319,13 +316,48 @@ class StartableTaskTest(PilotCase):
         with self.subTest("once the running task ends"):
             tree = str(self.ws / ".tasks/fix/p/repo-20.1/repo")
             run = self.pilot(lambda: git("worktree", "remove", tree, cwd=self.primary))
-            self.assertEqual((run.status, run.lines[0]), (0, "repo#12.2: can start"))
+            self.assertEqual((run.status, run.lines[0]), (0, "repo#12.2: can start (epic #33)"))
         with self.subTest("a new line with none in progress, a blocked task's worktree aside"):
             self.lines("Planned", "Planned")()
             self.epc("task", "start", "repo#12.1", "feat/x")
             run = self.pilot(self.lines("Blocked by #9", "a1b2c3d4e5f6", "Planned"))
             self.assertEqual(run.status, 0)
-            self.assertIn("repo#12.3: can start", run.lines)
+            self.assertIn("repo#12.3: can start (epic #33)", run.lines)
+
+    def test_epc_autopilot_does_not_end_for_a_task_it_named_that_moves_to_another_stream(
+        self,
+    ) -> None:
+        self.make("feat/x", 12)
+        self.make("feat/y", 14)
+        body = self.host.issues[REPO][14]["body"].replace("Planned", "Blocked by #9")
+        self.host.edit(REPO, 14, body=body, editor=BOT)
+        self.epic(("repo", 14))
+
+        def moved() -> None:
+            self.host.sub_issues(REPO, 33, (REPO, 14), (REPO, 12))
+            git("branch", "-f", "moved", "main", cwd=self.primary)
+
+        run = self.pilot(moved)
+        self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start (no epic)"]))
+        self.assertEqual(self.starting(), ["repo#12.1: can start (epic #33)"])
+
+    def test_epc_autopilot_takes_the_first_task_that_can_start_alone(self) -> None:
+        self.make("feat/x", 12)
+        self.make("feat/y", 14)
+        self.epic(("repo", 12))
+
+        def changed() -> None:
+            body = self.host.issues[REPO][14]["body"].replace("First", "Other")
+            self.host.edit(REPO, 14, body=body.replace("#14.1", "#14.3"), editor=BOT)
+            git("branch", "-f", "moved", "main", cwd=self.primary)
+
+        with self.subTest("the epic's task, and no end for the one outside"):
+            run = self.pilot(changed)
+            self.assertEqual((run.status, run.lines), (None, ["repo#12.1: can start (epic #33)"]))
+        with self.subTest("the one outside once no epic has one"):
+            run = self.pilot(self.lines("Blocked by #9"))
+            self.assertEqual(run.status, 0)
+            self.assertIn("repo#14.3: can start (no epic)", run.lines)
 
     def test_epc_autopilot_runs_a_clean_merge_beside_the_line_of_a_task_that_can_start(
         self,
@@ -336,7 +368,7 @@ class StartableTaskTest(PilotCase):
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
-        self.assertIn("repo#12.1: can start", run.lines)
+        self.assertIn("repo#12.1: can start (epic #33)", run.lines)
 
     def test_epc_autopilot_ends_once_for_a_wait_that_never_ends_and_not_at_its_next_run(
         self,
@@ -498,7 +530,9 @@ class ExitTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13)
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
-        self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
+        self.assertEqual(
+            (run.status, self.said(run)[0]), (0, "owner/repo#13 pr draft: assignees alice")
+        )
 
     def test_epc_autopilot_waits_past_a_bare_approval_and_passed_checks_not_past_text_or_a_failure(
         self,
@@ -605,7 +639,7 @@ class ExitTest(PilotCase):
 
         run = self.pilot(merged)
         self.assertEqual(run.status, 0)
-        self.assertEqual(run.lines[0], "owner/repo#13 pr merged: merged")
+        self.assertEqual(self.said(run)[0], "owner/repo#13 pr merged: merged")
         self.assertEqual(run.ran(), ["epc sync"])
         self.assertFalse((self.ws / "feat/x").exists())
 
@@ -705,7 +739,7 @@ class ExitTest(PilotCase):
         self.advance(name="feat-x.txt")
         run = self.pilot(polls=4)
         self.assertEqual(run.status, None)
-        self.assertEqual(run.lines, self.next())
+        self.assertEqual(self.said(run), self.next())
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), before)
 
     def test_epc_autopilot_prints_a_mismatch_its_epc_sync_names_once_and_exits(self) -> None:
@@ -960,7 +994,7 @@ class LinesTest(PilotCase):
         run = self.pilot(epc=epc)
         self.assertTrue(self.contains("feat/x", sha), run.err)
         self.assertEqual(
-            run.lines,
+            self.said(run),
             ["failed `epc feature merge --clean-only feat/x`: epc: feat/x stays unpushed"],
         )
 
@@ -1385,7 +1419,7 @@ class StateTest(PilotCase):
 
         with mock.patch.object(watch.Watch, "poll", interrupted):
             run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
-        self.assertEqual((run.status, run.lines), (0, []))
+        self.assertEqual((run.status, self.said(run)), (0, []))
         self.assertLess(self.kept(), at(0.5))
 
     def test_epc_autopilot_ended_by_an_error_prints_the_steps_lines_and_its_failure(
