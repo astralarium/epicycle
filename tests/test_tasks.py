@@ -184,10 +184,7 @@ class TaskAddTest(TaskCase):
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["repo"]["remotes"]["origin"] = "https://git.example.invalid/owner/repo.git"
         (self.ws / "epicycle.json").write_text(json.dumps(data))
-        said = (
-            "the origin of repo is not on GitHub; `epc task` works only with a repo "
-            "whose origin is on GitHub"
-        )
+        said = "the origin of repo is not on GitHub"
         for args in (
             ("add", "12", "--title", "Fix x"),
             ("add", "feat/x", "--title", "Fix x"),
