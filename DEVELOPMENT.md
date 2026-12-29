@@ -463,8 +463,11 @@ its `epc` runs the working tree's `bin/epc`.
 
 ```sh
 python3 -m venv <build venv>
-<build venv>/bin/pip install build 'setuptools>=77' 'setuptools-scm>=8'
+<build venv>/bin/pip install --only-binary :all: --require-hashes -r .github/build-requirements.txt
 ```
+
+To make that file again after a change to `.github/build-requirements.in`,
+go to `.github/` and run the command that its header names.
 
 ## Releases
 

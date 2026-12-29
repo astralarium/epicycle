@@ -1,0 +1,4 @@
+# The tools that build the wheel; build-requirements.txt is made from this file.
+build==1.6.1
+setuptools==84.2.1
+setuptools-scm==10.3.4
