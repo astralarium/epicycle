@@ -340,7 +340,7 @@ def add(
     else:
         host, own = tracking.served(ws, repo)
         if host is None:
-            raise Failure(f"the origin of {repo} is not on GitHub; {tracking.NO_PROVIDER}")
+            raise Failure(f"the origin of {repo} is not on GitHub")
         try:
             session = provider.session_of(host, ws.root)
             issues = tracking.Issues(session, [own])
@@ -688,16 +688,12 @@ def hold_waits(
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
         except Failure as error:
-            raise Failure(
-                f"{str(error).split('; ')[0]}; run `{rerun}` again once origin is reachable"
-            ) from None
+            raise Failure(f"{error}; run `{rerun}` again once origin is reachable") from None
         if upstream:
             try:
                 worktree.fetch_upstream(primary)
             except Failure as error:
-                raise Failure(
-                    f"{str(error).split('; ')[0]}; run `{rerun}` again once upstream is reachable"
-                ) from None
+                raise Failure(f"{error}; run `{rerun}` again once upstream is reachable") from None
     lacking = []
     for waited, (held_session, held_issue, held_branch), line in waits:
         if waited.repo != repo:
