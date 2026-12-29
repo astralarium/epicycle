@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     import epicycle.review
     import epicycle.send
     import epicycle.setup
+    import epicycle.status
     import epicycle.steps
     import epicycle.sync
     import epicycle.tasks
@@ -67,7 +68,7 @@ it makes the user's fork if there is none, adds both remotes, also to a repo lis
 waits up to five minutes for GitHub to serve each fork, and turns on the fork's issues.
 A new fork starts with its Actions off: epc prints where to turn them on.
 If the installation of the agents' app leaves a fork out, epc prints the app's install page.
-Only the user can run --fork, outside an agent session."""
+Only the user can run --fork."""
 SYNC = """Bring the workspace up to date: clone missing repos, sync each fork's default branch
 with its upstream's on GitHub, fast-forward each primary checkout,
 write the kit's git hooks and the harness, and remove the folders of merged features.
@@ -135,7 +136,7 @@ Its title must differ from that of each earlier send, and it must have no Task: 
 Ready fetches origin and upstream first.
 If something is missing, epc names each thing to do; an issue that had the item then loses it
 and the assignment, and goes back to In progress, exit 0."""
-FEATURE_SEND = """For the user, in a terminal outside an agent session:
+FEATURE_SEND = """For the user, in a terminal:
 send the feature that the issue's item `Send` names.
 Send makes one commit of the feature's files on upstream's default branch,
 or for a later send on `send/<branch>`, with the message under `## Upstream` of the issue,
@@ -192,13 +193,20 @@ Then list the checkouts that have problems.
 With the agents' login, print first the name that this workspace has in Owner lines,
 and last each open feature that another orchestrator owns,
 with its owner and the date of its last change."""
+STATUS = """Show what needs attention, what comes next, what is in progress and how far each open epic is.
+It covers the open features of all the workspace's repos, whichever orchestrator owns them.
+Needs attention: the ready PRs to merge, and the issues with open items for the workspace's user.
+Up next: the finished features whose PR waits for another PR.
+In progress: the other features that have started.
+It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
+It writes nothing."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
 `<issue, PR, branch or repo>: <state>; run `<command>``.
 Fix a failed check of a default branch first; its line does not name a command.
 Notes name an epic to review and close, a feature with no worktree here
 and a feature of another orchestrator that has gone quiet.
 `<repo>#<n>.<k>: can start` names the next task of an epic.
-Under `Under way:` follows a line for each feature of this workspace: its tasks, reviews and PR.
+Under `In progress:` follows a line for each feature of this workspace: its tasks, reviews and PR.
 The last line says if no autopilot runs in the workspace.
 Next writes nothing."""
 WATCH = """Wait for a change on the workspace's PRs and issues, made by the user, CI or others.
@@ -225,7 +233,7 @@ It prints what is missing for the user to set, and ends if that is new since the
 After each exit, once you have done what it printed, start it again.
 It goes on where the last run stopped, so it does not show again the lines that a session
 ended without reading, or what changed in a repo that a run skipped.
-One runs in a workspace; run it from the workspace's root or below."""
+A workspace has one at a time."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (who can write to the repo, and the bots of their apps),
 team (the repo's other members and collaborators) or community (everyone else).
@@ -246,7 +254,7 @@ its issue gets `Ready once #<n> merges`, and `epc autopilot` marks the PR ready 
 If something is missing, such as a review, a finished task or a passing check,
 the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""
-DRAFT = """Turn an open PR back into a draft, so that agents can work on it.
+DRAFT = """Turn an open PR back into a draft.
 epc removes the request for the user's review, where GitHub allows it,
 sets the feature issue to In progress and removes its `Ready once` lines.
 Where GitHub does not allow drafts, epc puts `Draft: ` at the start of the title."""
@@ -316,32 +324,29 @@ Its key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of m
 If there is no agent.json, setup writes one that names the app;
 else setup prints the app's ID and key path for a workspace's agent field.
 Last, setup opens the app's install page: install the app on the workspace's repos.
-Only the user can run it, outside an agent session."""
-AGENT_ENV = """Print the shell exports of an agent session, which the workspace's Claude settings load
-when a session starts: EPICYCLE_AGENT and, in a workspace,
+Only the user can run it."""
+AGENT_ENV = """Print the shell exports of an agent session: EPICYCLE_AGENT and, in a workspace,
 PATH with the folder of the gh shim first.
 The shim runs gh with the token of the agents' login for the command's repo.
 A Claude Code session also gets EPICYCLE_MODELS='<size>=<model> …', smallest size first:
 the built-in table, with the workspace's `models` entries in place of its own.
 Each model is a name or alias that Claude Code takes at launch.
 If the `models` field is wrong, epc warns on stderr and uses the built-in table."""
-AGENT_COMPACTED = """Print the reminder for a session whose context was compacted.
-The workspace's Claude settings run this after each compaction."""
-AGENT_COMPACTING = """Print what the summary of a compaction is to leave out and to keep.
-The workspace's Claude settings run this before each compaction."""
+AGENT_COMPACTED = """Print the reminder for a session whose context was compacted."""
+AGENT_COMPACTING = """Print what the summary of a compaction is to leave out and to keep."""
 AGENT_SETTINGS = """Print the Claude Code settings that a cloud session needs:
 the kit's hooks, and no attribution lines in commits and PRs.
 Save them in the setup script of the session's environment:
 epc agent settings > ~/.claude/settings.json"""
 CHECK = """Run check.feature, or with --pr check.pr, of the checkout that you are in, from its root.
-It waits for the machine's check turn, so that one check runs at a time.
+It waits for the machine's check turn.
 The command comes from the checkout's own epicycle.json,
 or else from the workspace's entry for its repo.
 The check can read EPICYCLE_CHECK_KIND, feature or pr, and EPICYCLE_CHECK_BASE,
 the commit to measure its change from.
 It exits 1 if the check fails or the lock refuses.
 If the checkout has no check, or lacks the one asked for, epc says so and exits 0."""
-HOOK = """Run one of the kit's git hooks; the entries in each clone's git config call it."""
+HOOK = """Run one of the kit's git hooks."""
 GUARD = """Judge a command that an agent is about to run:
 exit 0 allows it, 2 blocks it and prints the reason on stderr.
 The command comes from a PreToolUse payload on stdin,
@@ -404,7 +409,7 @@ CLOSING = "\n\n".join(
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
 It also reads `<owner>/<repo>#<n>.<k>`, `#<n>.<k>` and `<n>.<k>`;
 without a repo it is of the current checkout's repo, else of the workspace's only one.
-Quote a `'#<n>.<k>'`: a shell drops a word that opens with `#`.
+Quote a `'#<n>.<k>'`.
 In issues, PRs, comments and commit messages write `#<n>.<k>`, from another repo
 `<owner>/<repo>#<n>.<k>`; `<repo>#<n>.<k>`, with the repo's folder, is for `epc` commands.
 Commands that change a workspace need git @git@+.""",
@@ -957,6 +962,14 @@ def parser() -> Root:
         writes=False,
     )
     command.argument("task", metavar="<task>", help=task_help)
+    add_command(
+        top,
+        "status",
+        "Show what needs attention and how far the work is",
+        STATUS,
+        run=lambda a: epicycle.status.main(),
+        writes=False,
+    )
     add_command(
         top,
         "next",

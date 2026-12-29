@@ -210,7 +210,7 @@ def orchestrator_line(ws: layout.Workspace) -> str | None:
     except items.Failure as error:
         return f"orchestrator: {error}"
     if held is None:
-        return "orchestrator: none; the first claim of a feature names one"
+        return "orchestrator: none"
     try:
         session = provider.session_of(provider.PROVIDERS[0], ws.root)
         return f"orchestrator: {tracking.own_name(session)}"

@@ -64,8 +64,7 @@ def checkout_problems(root: Path) -> list[str]:
 
 def moved_worktrees(workspace: layout.Workspace, repo: str) -> list[str]:
     return [
-        f"git has the worktree {place} at {recorded}, outside the workspace, as happens when "
-        "the workspace moves; run `epc sync`"
+        f"git has the worktree {place} at {recorded}, outside the workspace; run `epc sync`"
         for place, recorded in layout.moved_worktrees(workspace, repo)
     ]
 
@@ -595,8 +594,8 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
         dry = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write()
         found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
         found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
-        for note in dry.notes:
-            found(getattr(note, "kind", style.NOTE), f"the harness: {note}")
+        found(style.FAILED, *filter(None, [harness.hooks_problem(workspace.root)]))
+        found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
     except Failure as error:
         found(style.FAILED, f"the harness: {error}")
     sessions = {}

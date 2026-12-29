@@ -70,6 +70,7 @@ Fix the typo on the login page
 - Agents implement, check and review one task at a time, on a draft pull request.
 - The issues assigned to you are what needs you,
   and the ready pull requests are what you can merge.
+  `epc status` shows both in a terminal, with what comes next and how far each epic is.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
@@ -240,6 +241,15 @@ The field takes effect in the next session.
 A project may tell the agents its commit style, its spec, its checks and more:
 [project.md](https://github.com/astralarium/epicycle/blob/main/skills/deliver/project.md)
 lists what they look for, and what follows from each.
+
+In VS Code, put these lines into the workspace's `.vscode/settings.json`,
+and its source control view shows the repos and feature worktrees, without those of tasks:
+
+```json
+"git.autoRepositoryDetection": "subFolders",
+"git.repositoryScanMaxDepth": 3,
+"git.repositoryScanIgnoredFolders": ["node_modules", ".tasks"]
+```
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.

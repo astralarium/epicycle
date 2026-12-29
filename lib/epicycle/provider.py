@@ -1220,7 +1220,7 @@ class GitHub:
         return environment.Secret(
             run.stdout,
             "`gh auth token`",
-            "run `gh auth login`, or correct GITHUB_TOKEN where it is set",
+            "run `gh auth login`, or correct GITHUB_TOKEN",
         )
 
     def headers(self, token: environment.Secret | None) -> dict[str, str]:

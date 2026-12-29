@@ -1007,6 +1007,26 @@ def check_clone(
         raise cannot_join(name, url, error) from None
 
 
+def own_settings_line(name: str, checkout: Path, root: Path | None) -> str | None:
+    """The line on the agent settings of the repo name, in checkout,
+    that a session in the workspace at root does not load; None where it has none."""
+    found = [".mcp.json"] if (checkout / ".mcp.json").is_file() else []
+    folder = checkout / ".claude"
+    if folder.is_dir():
+        found += [
+            f".claude/{entry.name}"
+            for entry in sorted(folder.iterdir())
+            if entry.name not in ("skills", "agents") and not entry.name.startswith(".")
+        ]
+    if not found:
+        return None
+    named = " and ".join([", ".join(found[:-1]), found[-1]] if found[1:] else found)
+    return (
+        f"move what the workspace needs from {name}'s {named} to {root}: "
+        f"sessions in the workspace do not load {'them' if found[1:] else 'it'}"
+    )
+
+
 def clone_all(
     specs: Sequence[Named],
     root: Path,
@@ -1039,6 +1059,9 @@ def clone_all(
                 )
             held[origin] = found.name
             print(f"epc: cloned {found.value} into {target}")
+            line = own_settings_line(found.name, target, root)
+            if line:
+                print(f"epc: {line}")
     except BaseException:
         for target in made.values():
             shutil.rmtree(target, ignore_errors=True)

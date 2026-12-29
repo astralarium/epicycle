@@ -1085,7 +1085,7 @@ class AccountTest(AgentCase):
                         self.assertEqual(finding.kind, style.NEEDS)
                         switch = f"gh auth switch --user {user or '<login>'}"
                         self.assertEqual(finding.command, switch)
-                        self.assertIn(f"`{switch}` in a terminal", finding.text)
+                        self.assertIn(f"`{switch}`", finding.text)
 
     def test_a_terminal_whose_variable_holds_the_accounts_token_names_the_variable(self) -> None:
         ws = self.upstream_workspace()

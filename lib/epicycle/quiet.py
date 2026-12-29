@@ -162,11 +162,7 @@ def free_since(feature: Feature, find: Find) -> str | None:
 
 def blocker(issue: provider.Details, line: fields.TaskLine) -> tuple[str, int] | None:
     """(owner/repo, number) of the item that blocks the task of line, a line of issue."""
-    if not line.blocked:
-        return None
-    # A note may follow the item.
-    named, _, _ = line.status.removeprefix(fields.BLOCKED).partition(" ")
-    return membership.reference(named.rstrip(",:;."), issue.repo)
+    return membership.reference(line.blocker, issue.repo) if line.blocked else None
 
 
 def waits_of(

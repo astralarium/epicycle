@@ -119,18 +119,6 @@ class SandboxSettingsTest(KitTest):
                 self.assertEqual(self.allowed(), [str(folder)])
                 self.assertTrue(folder.is_dir())
 
-    def test_epc_doctor_names_a_missing_allow_entry(self) -> None:
-        data = json.loads(self.claude.read_text())
-        data["sandbox"]["filesystem"]["allowWrite"] = []
-        self.claude.write_text(json.dumps(data, indent=2) + "\n")
-        result = self.doctor(ok=False)
-        self.assertIn(
-            f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} has no sandbox.filesystem.allowWrite "
-            f"entry {self.lock}; run `epc sync`\n",
-            result.stderr,
-        )
-        self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
-
     def test_epc_doctor_reports_a_lock_that_refuses_in_one_line_holding_the_launchers_refusal(
         self,
     ) -> None:

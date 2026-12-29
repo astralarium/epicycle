@@ -60,10 +60,7 @@ def alone(root: str | Path) -> Generator[None]:
     with open(folder / LOCK, "a") as handle:
         while not try_flock(handle, fcntl.LOCK_EX):
             if not try_flock(handle, fcntl.LOCK_SH):
-                raise Failure(
-                    "an autopilot runs in this workspace already; "
-                    "run `epc watch` to wait on the host"
-                )
+                raise Failure("an autopilot runs in this workspace already; run `epc watch`")
             # Only running() holds it shared, for a moment.
             fcntl.flock(handle, fcntl.LOCK_UN)
             time.sleep(0.01)

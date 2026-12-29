@@ -1,4 +1,4 @@
-"""`epc next`: the steps the workspace's state calls for, in order, and the work under way."""
+"""`epc next`: the steps the workspace's state calls for, in order, and the work in progress."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 # A NOTE is a line for the orchestrator that holds no clean merge back.
 SYNC, BROKEN, NOTE, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
 READY = "open"
-UNDER_WAY = "Under way:"
+IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
 NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
@@ -1167,7 +1167,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
     return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"
 
 
-def under_way(reading: Reading) -> list[str]:
+def in_progress(reading: Reading) -> list[str]:
     """The feature_line of each feature of this workspace with an open issue.
     A host left unread raises Unread."""
     out = []
@@ -1190,9 +1190,9 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     found = due(ws, reading=reading)
     for line in [*reading.behind, *(step.line() for step in found)]:
         print(line, file=out)
-    lines = under_way(reading)
+    lines = in_progress(reading)
     if lines:
-        print(UNDER_WAY, *lines, sep="\n", file=out)
+        print(IN_PROGRESS, *lines, sep="\n", file=out)
     if not autopilot.running(root):
         print(NO_AUTOPILOT, file=out)
     return 0
