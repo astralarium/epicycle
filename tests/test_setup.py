@@ -419,6 +419,45 @@ class WorkspaceTest(SetupTest):
         self.host.answers["/repos/alice/consumer"]["has_issues"] = False
         self.assertIn("`epc doctor`", self.step(self.laid_out()))
 
+    def test_a_missing_limit_is_the_users_step_until_the_four_hold(self) -> None:
+        ws = self.laid_out()
+        self.host.settings("alice/consumer", limits=None, actions_approve=True)
+        line = self.step(ws)
+        self.assertTrue(line.startswith("user: "), line)
+        for value in ("consumer", "`epc doctor --fix`", "`epc setup` again"):
+            self.assertIn(value, line)
+        self.host.settings("alice/consumer")
+        self.is_set_up([self.step(ws)])
+
+    def test_a_limit_epc_cannot_set_gives_its_page_as_the_users_step(self) -> None:
+        ws = self.laid_out()
+        self.host.settings("alice/consumer", approval=None)
+        self.host.answers["/repos/alice/consumer/rulesets/0"]["enforcement"] = "disabled"
+        line = self.step(ws)
+        self.assertTrue(line.startswith("user: consumer: "), line)
+        self.assertIn("https://github.com/alice/consumer/", line)
+        self.assertNotIn("doctor", line)
+
+    def test_limits_that_only_an_admin_can_set_or_read_are_notes(self) -> None:
+        ws = self.laid_out()
+        self.host.settings("alice/consumer", limits=None)
+        self.host.answers["/repos/alice/consumer"]["permissions"]["admin"] = False
+        out = self.printed(ws)
+        *notes, last = out.splitlines()
+        self.is_set_up([last])
+        self.assertEqual(steps(out), [last])
+        asked = [line for line in notes if "ask an admin of alice/consumer" in line]
+        self.assertEqual(len(asked), 2, out)
+
+    def test_a_missing_limit_and_another_failure_give_the_user_and_the_agent_a_step(self) -> None:
+        self.edit_config(self.laid_out() / "main" / "consumer", extra=True)
+        self.host.settings("alice/consumer", actions_approve=True)
+        user, agents = steps(self.printed(self.ws))
+        self.assertTrue(user.startswith("user: "), user)
+        self.assertIn("`epc doctor --fix`", user)
+        self.assertTrue(agents.startswith("agent: "), agents)
+        self.assertIn("`epc doctor`", agents)
+
     def test_each_adoption_under_way_gets_its_step(self) -> None:
         self.add("app")
         self.add("lib")

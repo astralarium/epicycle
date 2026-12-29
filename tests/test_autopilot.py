@@ -132,6 +132,7 @@ class PilotCase(StepsCase):
         polls: int = 2,
         since: str | None = None,
         start: str = T0,
+        minutes: float = 1,
         cwd: str | Path | None = None,
         epc: list[str] | None = None,
         patched: Sequence[object] = (),
@@ -139,7 +140,8 @@ class PilotCase(StepsCase):
     ) -> Run:
         """Runs the autopilot in the workspace, calling moves[i] during its i-th wait,
         then polls more waits.
-        since: the time the last run kept; start: the host's time as the run begins."""
+        since: the time the last run kept; start: the host's time as the run begins;
+        minutes: how long each wait lasts there."""
         out, err, waits = io.StringIO(), io.StringIO(), []
         self.host.now = start
         if since:
@@ -148,11 +150,11 @@ class PilotCase(StepsCase):
         def sleep(seconds: float) -> None:
             if len(waits) >= len(moves) + polls:
                 raise Quiet(out.getvalue())
-            self.host.now = at(len(waits) + 0.5, start)
+            self.host.now = at((len(waits) + 0.5) * minutes, start)
             if len(waits) < len(moves):
                 moves[len(waits)]()
             waits.append(seconds)
-            self.host.now = at(len(waits), start)
+            self.host.now = at(len(waits) * minutes, start)
 
         made = keep if keep is not None else []
         held = os.getcwd()
@@ -705,6 +707,82 @@ class ExitTest(PilotCase):
         run = self.pilot(since=at(-30))
         self.assertEqual(run.lines.count("owner/repo#13 pr draft: assignees alice"), 1, run.lines)
         self.assertEqual(run.status, 0)
+
+
+class LimitsTest(PilotCase):
+    """The limits on the agents' login, in a repo that holds epicycle.json."""
+
+    WORKFLOW = f"/repos/{REPO}/actions/permissions/workflow"
+    BRANCH = f"/repos/{REPO}/rules/branches/main"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.primary / "epicycle.json").write_text("{}")
+        self.host.settings(REPO)
+
+    def allow(self, approve: bool = True) -> None:
+        """Lets GitHub Actions approve PRs, which misses a limit."""
+        self.host.answers[self.WORKFLOW]["can_approve_pull_request_reviews"] = approve
+
+    def reads(self) -> int:
+        return sum(self.WORKFLOW in str(request) for request in self.host.requests)
+
+    def test_a_limit_missing_at_the_start_is_printed_once_beside_a_clean_merge(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.advance()
+        self.allow()
+        run = self.pilot(polls=3, minutes=40)
+        self.assertEqual(run.status, None, run.err)
+        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/x"])
+        (line,) = self.said(run)
+        self.assertIn("main/repo", line)
+        self.assertIn("`epc doctor --fix`", line)
+        self.assertEqual(self.reads(), 2)
+        self.assertEqual([path for path, _ in self.host.writes if path == self.WORKFLOW], [])
+
+    def test_a_limit_that_goes_missing_ends_the_run_at_the_next_hourly_read(self) -> None:
+        run = self.pilot(self.allow, lambda: None, minutes=40)
+        self.assertEqual((run.status, len(run.waits)), (0, 2), run.err)
+        (line,) = self.said(run)
+        self.assertIn("main/repo", line)
+        self.assertIn("`epc doctor --fix`", line)
+        with self.subTest("one set meanwhile is new when it goes missing again"):
+            run = self.pilot(lambda: self.allow(False), self.allow, minutes=61)
+            self.assertEqual((run.status, len(run.waits)), (0, 2), run.err)
+            self.assertEqual(self.said(run), [line, line])
+
+    def test_a_limit_that_cannot_be_read_leaves_the_run_as_it_was(self) -> None:
+        self.allow()
+
+        def fail() -> None:
+            self.host.deny(self.WORKFLOW, 500, "the reason")
+
+        run = self.pilot(fail, lambda: self.host.deny(self.WORKFLOW, None), minutes=61)
+        self.assertEqual((run.status, len(self.said(run))), (None, 1), run.err)
+        (line,) = [line for line in run.err.splitlines() if "the reason" in line]
+        self.assertIn("main/repo", line)
+
+    def test_a_missing_limit_whose_line_changes_does_not_end_the_run(self) -> None:
+        self.host.settings(REPO, limits=None)
+        run = self.pilot(
+            lambda: self.host.deny(f"/repos/{REPO}/rulesets", 503), lambda: None, minutes=61
+        )
+        self.assertEqual((run.status, len(self.said(run))), (None, 1), run.err)
+
+    def test_a_note_about_a_limit_is_not_printed(self) -> None:
+        self.host.answers[f"/repos/{REPO}"].setdefault("permissions", {})["admin"] = False
+        self.host.deny(self.WORKFLOW, 403)
+        run = self.pilot(minutes=61)
+        self.assertEqual((run.status, self.said(run)), (None, []), run.err)
+        self.assertNotIn("main/repo", run.err)
+        self.assertGreater(self.reads(), 0)
+
+    def test_no_limit_is_read_where_agents_have_no_login_of_their_own(self) -> None:
+        self.allow()
+        with mock.patch.object(self, "pushing", return_value={}):
+            run = self.pilot(minutes=61)
+        self.assertEqual((run.status, self.said(run)), (None, []), run.err)
+        self.assertFalse([held for held in self.host.requests if self.BRANCH in str(held)])
 
 
 class KeptTimeTest(PilotCase):

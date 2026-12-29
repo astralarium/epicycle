@@ -2591,11 +2591,18 @@ class Limits:
             self.judge("whose approval a PR needs", rulesets, self.second_login)
 
     def add(
-        self, limit: str, text: str, kind: str = style.FAILED, command: str | None = None
+        self,
+        limit: str,
+        text: str,
+        kind: str = style.FAILED,
+        command: str | None = None,
+        subject: str | None = None,
     ) -> None:
         text = style.escaped(text)
         self.findings.append(
-            style.Finding(kind, text, command=command, limit=limit, admin=self.admin)
+            style.Finding(
+                kind, text, command=command, limit=limit, subject=subject, admin=self.admin
+            )
         )
 
     def judge(
@@ -2621,7 +2628,7 @@ class Limits:
             wrong, *fix = missing
             line = "; ".join([wrong, *(f"{ask}{step}" for step in fix)])
             command = self.COMMAND if self.FIX in fix else None
-            self.add(style.MISSING, f"agents could merge: {line}", command=command)
+            self.add(style.MISSING, f"agents could merge: {line}", command=command, subject=what)
 
     def load(self) -> None:
         self.data = self.session.repo(self.repo)

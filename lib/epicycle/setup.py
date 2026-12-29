@@ -108,8 +108,8 @@ def folder(cwd: Path) -> None:
 def workspace(root: Path, session: provider.Session) -> None:
     """The user's step where the workspace names no user;
     else the step of each adoption under way, then a line on the repos without the kit,
-    then, where no adoption is under way, the steps of each primary checkout on a work branch
-    and the last step."""
+    then, where no adoption is under way, the steps of each primary checkout on a work branch,
+    the limits on the agents' login that are not in place and the last step."""
     held = config.load_workspace(root)
     if config.read_object(root).get(config.USER.name) is None:
         step(USER, user_step(root, session))
@@ -154,14 +154,33 @@ def workspace(root: Path, session: provider.Session) -> None:
         default = origin_default(primary)
         if move := work_branch_line(primary, primary, several, default, to_user=True):
             step(USER, f"{name}: {move}", again=False)
+    findings = doctor.doctor(root)[0]
+    waits = limit_steps([finding for finding in findings if finding.limit])
     if any(
         finding.kind == style.FAILED or finding.kind == style.NEEDS and finding.repo not in kitless
-        for finding in doctor.doctor(root)[0]
+        for finding in findings
+        if not finding.limit
     ):
         step(AGENT, "run `epc doctor`, and fix what each line names")
-    else:
+    elif not waits:
         tips = "`epc doctor --tips` shows recommended GitHub settings"
         step(USER, f"the folder is set up: give an agent work; {tips}", again=False)
+
+
+def limit_steps(findings: list[style.Finding]) -> bool:
+    """Prints the findings about the limits on the agents' login: notes, then the user's steps.
+    A failure that only an admin of the repo can mend is a note.
+    Returns whether the user has a step."""
+    failed = [finding for finding in findings if finding.kind == style.FAILED and finding.admin]
+    for finding in findings:
+        if finding not in failed:
+            style.say(f"{finding.repo}: {finding.text}", style.NOTE)
+    if repos := dict.fromkeys(str(finding.repo) for finding in failed if finding.command):
+        step(USER, f"agents could merge in {', '.join(repos)}; run `{provider.Limits.COMMAND}`")
+    for finding in failed:
+        if not finding.command:
+            step(USER, f"{finding.repo}: {finding.text}")
+    return bool(failed)
 
 
 def user_step(root: Path, session: provider.Session) -> str:
