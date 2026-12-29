@@ -255,9 +255,8 @@ READY = """Mark the PR ready to merge and, unless the user opened it, ask for th
 Its issue turns In review. The PR's checks may still be running.
 A draft that builds on another open PR stays a draft:
 its issue gets `Ready once #<n> merges`, and `epc autopilot` marks the PR ready after that merge.
-The full check is check.feature. Where the repo names none, it is GitHub's checks,
-or check.task in a repo that has no workflow file or has an upstream.
-Where it is GitHub's checks and `epc feature check` has not passed,
+Where GitHub's checks are the full check (`epc -h` says when)
+and `epc feature check` has not passed,
 a draft whose checks run gets `Ready once the checks pass`,
 and `epc autopilot` marks it ready once they pass.
 If something is missing, such as a review, a finished task or a passing check,

@@ -415,8 +415,8 @@ GitHub shows both settings only to those who can write to the repo.
 
 ## Tests
 
-The checks `epicycle.json` names and `./check --full`:
-the `verify` skill (`docs/skills/verify/SKILL.md`).
+The checks to run on your machine: the `verify` skill (`docs/skills/verify/SKILL.md`).
+The full check of a pull request is GitHub's checks, `check.yml` and `title.yml`.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
 a lint job runs `tests/lint` and the lint's tests with the pinned tools,
