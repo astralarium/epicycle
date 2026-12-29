@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from . import config
+from . import environment
 from . import layout
 from .layout import task_folder
 
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The seconds before each further run of a git command that met another process's lock.
 LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
+# Ends a transfer over HTTP that moves under a byte a second for a minute;
+# a command that asks no remote ignores them.
+LIMITS = ("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60")
 # git's words for a lock another process holds, with the path of the lock or of the config.
 HELD = re.compile(r"(?:Unable to create '(.*\.lock)'|could not lock config file (.*)): File exists")
 
@@ -73,9 +77,12 @@ def run_git(
     A run that fails otherwise after a lock may only refuse what the run before it half did,
     so its stderr starts with that run's.
     The URLs of its stderr, and one git was asked for, come without their user part.
-    An interrupt waits for git, which clears a half-made worktree before it ends."""
-    command, met = ["git", *args], ""
+    An interrupt waits for git, which clears a half-made worktree before it ends.
+    In an agent's session git fails where it would ask for a password."""
+    command, met = ["git", *LIMITS, *args], ""
     env = english(dict(config.project_env(), **(env or {})))
+    if environment.agent_session():
+        env["GIT_TERMINAL_PROMPT"] = "0"
     for wait in (*LOCK_WAITS, None):
         run = subprocess.Popen(
             command,

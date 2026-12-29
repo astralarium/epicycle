@@ -272,6 +272,22 @@ class CloneTest(CloneCase):
                 self.log.touch()
                 run(sys.executable, "-B", EPC, *shlex.split(named)[1:], cwd=cwd, env=self.env)
 
+    def test_the_commands_a_clone_into_a_workspace_names_quote_a_path_with_a_space(self) -> None:
+        folder = self.dir / "a folder"
+        folder.mkdir()
+        for name in ("app", "lib"):
+            shutil.copytree(self.remote(name=name), folder / f"{name}.git")
+        app, lib = (str(folder / f"{name}.git") for name in ("app", "lib"))
+        self.clone(app, "--dir", "ws")
+        for case, args, words in (
+            ("a repo it does not list", (lib,), [lib]),
+            ("a repo listed with no upstream", ("--fork", app), ["--fork", app]),
+        ):
+            with self.subTest(case):
+                refused = self.refused(*args, "--dir", "ws")
+                command = refused.split("`")[1]
+                self.assertEqual(shlex.split(command), ["epc", "repo", "add", *words])
+
     def test_epc_in_a_workspace_refuses_another_one_and_another_origin(self) -> None:
         remote = self.configured()
         self.clone(remote)

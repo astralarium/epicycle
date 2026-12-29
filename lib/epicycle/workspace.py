@@ -123,6 +123,12 @@ def run_checkout(
         commands = config.checkout_commands(workspace, repo, root)
     except config.ConfigError as error:
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
+    run_command(commands, root, key)
+    return commands
+
+
+def run_command(commands: config.Config, root: str | Path, key: str) -> None:
+    """Runs checkout.<key> of commands from root, as run_checkout does."""
     command = commands.checkout.get(key)
     if command:
         assert not lock.holds_any(), f"{command} would run under the locks {lock.HELD}"
@@ -132,7 +138,6 @@ def run_checkout(
         run = subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
         if run.returncode != 0:
             raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {said}")
-    return commands
 
 
 def setup(workspace: layout.Workspace, repo: str, root: str | Path) -> config.Config:
@@ -141,9 +146,20 @@ def setup(workspace: layout.Workspace, repo: str, root: str | Path) -> config.Co
 
 def teardown(workspace: layout.Workspace, repo: str, root: str | Path) -> None:
     """Runs the checkout.teardown of the checkout of repo at root, from root;
-    a folder gone skips it."""
-    if Path(root).is_dir():
-        run_checkout(workspace, repo, root, "teardown")
+    a folder gone skips it, and so does a config the kit refuses, which a line on stderr names.
+    A config that needs a newer epc, which can run the teardown, raises Failure."""
+    if not Path(root).is_dir():
+        return
+    refused = config.checkout_too_new(root)
+    if refused:
+        raise Failure(refused)
+    try:
+        commands = config.checkout_commands(workspace, repo, root)
+    except config.ConfigError as error:
+        said = f"epc: did not run checkout.teardown in {root}: {error}"
+        print(said, file=sys.stderr, flush=True)
+        return
+    run_command(commands, root, "teardown")
 
 
 # gh's default repo: the remote whose remote.<name>.gh-resolved is set;
@@ -345,6 +361,12 @@ def add_command(specs: list[Named], fork: bool) -> str:
     return shlex.join(["epc", "repo", "add", *flags, *(found.given for found in specs)])
 
 
+def rename_hint(found: Named, fork: bool) -> str:
+    """The way out, "; <fix>", where the workspace has another repo of found's name."""
+    name = other_name(found.value, found.name)
+    return f"; run `{add_command([Named(f'{name}={found.value}', name, found.value)], fork)}`"
+
+
 def clone(
     urls: Sequence[str],
     path: str | Path | None = None,
@@ -383,16 +405,14 @@ def clone(
         raise Failure(f"{root} is inside the workspace {held}; run `{add}` there")
     if held:
         workspace = config.load_workspace(root)
-        unlisted = [found.given for found in specs if found.name not in workspace.repos]
+        unlisted = [found for found in specs if found.name not in workspace.repos]
         if unlisted:
             raise Failure(
-                f"the workspace {root} does not list {', '.join(s.name for s in specs if s.name not in workspace.repos)}; "
-                f"run `epc repo add {'--fork ' if fork else ''}{' '.join(unlisted)}` there"
+                f"the workspace {root} does not list {', '.join(found.name for found in unlisted)}; "
+                f"run `{add_command(unlisted, fork)}` there"
             )
         for found in specs:
-            rename = (
-                f"; run `epc repo add --fork {other_name(found.value, found.name)}={found.value}`"
-            )
+            rename = rename_hint(found, fork)
             url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
             listed_repo(workspace, found.name, url, cwd, root)
         return finish(root, workspace.repos, rerun)
@@ -458,7 +478,7 @@ def listed_origin(
     if upstream is None:
         raise Failure(
             f"{holder} lists {found.name} with origin {config.origin(entry)} and no upstream; "
-            f"run `epc repo add --fork {found.value}` there"
+            f"run `epc repo add --fork {shlex.quote(found.value)}` there"
         )
     if not same_origin(found.value, upstream, cwd):
         raise Failure(
@@ -1084,7 +1104,6 @@ def repo_add(
     a listed repo of that URL or of a fork of it (listed_fork) gets the two remotes."""
     cwd = Path(cwd or Path.cwd())
     specs = [spec(url) for url in urls]
-    flag = "--fork " if fork else ""
     rerun = add_command(specs, fork)
     root = layout.find_workspace(cwd)
     if root is None:
@@ -1101,7 +1120,7 @@ def repo_add(
     # With fork, the listed repos to give an upstream, and those that need a fork as origin too.
     forked, unforked = {}, []
     for found in specs:
-        rename = f"; run `epc repo add {flag}{other_name(found.value, found.name)}={found.value}`"
+        rename = rename_hint(found, fork)
         match = listed_fork(workspace, found, cwd, rerun) if fork else None
         if match:
             name, kind = match
