@@ -22,7 +22,6 @@ sys.path.insert(0, str(HERE.parent / "lib"))
 from hoststub import METHODS  # noqa: E402
 from hoststub import land  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
-from test_epicycle import AGENT_SESSION  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import GITCONFIG  # noqa: E402
 from test_tracking import REPO  # noqa: E402
@@ -579,7 +578,7 @@ class SendCase(ReadyCase):
         """What epc feature send prints, or its refusal, run in this process.
         env: variables to set, or to drop where None. answer: what the user types.
         opened gets each page it opens, status its exit status."""
-        given = {**ENV, **self.host.env(), **dict.fromkeys(AGENT_SESSION), **(env or {})}
+        given = {**ENV, **self.host.env(), "CLAUDECODE": None, **(env or {})}
         kept = {name: value for name, value in given.items() if value is not None}
         out = io.StringIO()
         with (
@@ -788,7 +787,7 @@ class SendTest(SendCase):
         self.assert_unsent("run `epc sync`")
 
     def test_an_agents_session_refuses_with_the_users_command(self) -> None:
-        for name in ("EPICYCLE_AGENT", *AGENT_SESSION):
+        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
             with self.subTest(name):
                 run = self.epc("feature", "send", "feat/x", ok=False, env={name: "1"})
                 self.assertEqual(run.returncode, 1)

@@ -111,7 +111,7 @@ class AgentCase(unittest.TestCase):
         self,
         *repos: str,
         agent: dict[str, object] | None = None,
-        models: dict[str, dict[str, str]] | None = None,
+        models: dict[str, str] | None = None,
         folder: str = "ws",
     ) -> Path:
         """A workspace of repos, each an owner/repo, or a name of owner's."""
@@ -128,7 +128,7 @@ class AgentCase(unittest.TestCase):
         if agent is not None:
             data["agent"] = agent
         if models is not None:
-            data["models"] = models
+            data["harness"] = {"claude": {"models": models}}
         (self.scratch / folder).mkdir(exist_ok=True)
         (self.scratch / folder / "epicycle.json").write_text(json.dumps(data))
         return self.scratch / folder
@@ -1489,7 +1489,7 @@ class EnvTest(AgentCase):
     def test_epc_agent_env_in_a_claude_code_session_applies_the_models_overrides_over_the_built_in_table(
         self,
     ) -> None:
-        ws = self.workspace("one", models={"claude": {"lg": "fable"}})
+        ws = self.workspace("one", models={"lg": "fable"})
         self.assertEqual(
             self.models_line(ws, self.CLAUDE),
             ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=fable xl=fable'"],
@@ -1504,7 +1504,7 @@ class EnvTest(AgentCase):
         )
 
     def test_epc_agent_env_in_a_session_of_no_known_harness_prints_no_models_line(self) -> None:
-        ws = self.workspace("one", models={"claude": {"lg": "fable"}})
+        ws = self.workspace("one", models={"lg": "fable"})
         folder = ws.resolve() / ".claude" / "shims"
         self.assertEqual(
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
@@ -1525,7 +1525,7 @@ class EnvTest(AgentCase):
         self.assertEqual(read, "sm=haiku md=sonnet lg=opus xl=fable")
 
     def test_the_models_line_quotes_a_model_name_holding_a_single_quote_for_sh(self) -> None:
-        ws = self.workspace("one", models={"claude": {"lg": "a'b"}})
+        ws = self.workspace("one", models={"lg": "a'b"})
         (self.scratch / "session.env").write_text("\n".join(self.agent_env(ws, self.CLAUDE)) + "\n")
         read = subprocess.run(
             ["sh", "-c", '. ./session.env; printf "%s" "$EPICYCLE_MODELS"'],
@@ -1550,50 +1550,79 @@ class EnvTest(AgentCase):
         ):
             self.assertEqual(agent.env(ws), 0)
         self.assertIn("fix the file", err.getvalue())
-        self.assertNotIn("models field", err.getvalue())
+        self.assertNotIn("harness field", err.getvalue())
         self.assertIn(
             "export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'",
             out.getvalue().splitlines(),
         )
 
-    def test_epc_agent_env_with_a_models_field_breaking_its_schema_prints_the_built_in_table_and_warns_on_stderr(
+    def test_epc_agent_env_with_a_harness_field_breaking_its_schema_prints_the_built_in_table_and_warns_on_stderr(
         self,
     ) -> None:
-        ws = self.workspace("one", models={"claude": {"xs": "haiku"}})
+        ws = self.workspace("one", models={"xs": "haiku"})
         run = self.agent_run(ws, self.CLAUDE)
         self.assertIn(
             "export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'", run.stdout.splitlines()
         )
         self.assertIn("export EPICYCLE_AGENT=1", run.stdout.splitlines())
-        self.assertIn("models.claude.xs", run.stderr)
-        self.assertIn("fix the models field", run.stderr)
+        self.assertIn("harness.claude.models.xs", run.stderr)
+        self.assertIn("fix the harness field", run.stderr)
         self.assertEqual(len(run.stderr.strip().splitlines()), 1)
 
-    def test_the_workspace_config_refuses_a_models_field_breaking_its_shape_naming_the_field(
+    def test_epc_agent_env_keeps_the_workspaces_models_where_an_agents_effort_is_wrong(
         self,
     ) -> None:
-        for models, field in (
-            ([], "models must be an object"),
-            ({"other": {}}, "models.other"),
-            ({"claude": []}, "models.claude must be an object"),
-            ({"claude": {"xs": "m"}}, "models.claude.xs"),
-            ({"claude": {"lg": ""}}, "models.claude.lg"),
-            ({"claude": {"lg": "a b"}}, "models.claude.lg"),
-            ({"claude": {"lg": 3}}, "models.claude.lg"),
-        ):
-            with self.subTest(models=models):
-                self.assertIn(field, "; ".join(config.models_problems(models)))
-                self.assertIn(
-                    field, "; ".join(config.workspace_problems({"repos": {}, "models": models}))
-                )
-        self.assertEqual(config.models_problems({"claude": {"lg": "opus"}}), [])
+        ws = self.workspace("one", models={"xl": "opus"})
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["harness"]["claude"]["agents"] = {"reviewer": {"effort": "huge"}}
+        (ws / "epicycle.json").write_text(json.dumps(data))
         self.assertEqual(
-            config.workspace_problems({"repos": {}, "models": {"claude": {"lg": "opus"}}}), []
+            self.models_line(ws, self.CLAUDE),
+            ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=opus'"],
         )
 
-    def test_the_workspace_config_names_models_among_the_fields_it_holds(self) -> None:
+    def test_the_workspace_config_refuses_a_harness_field_breaking_its_shape_naming_the_field(
+        self,
+    ) -> None:
+        sizes, agents, levels = (
+            ", ".join(names) for names in (config.SIZES, config.KIT_AGENTS, config.EFFORTS)
+        )
+        for entry, field, known in (
+            ([], "harness", "claude"),
+            ({"other": {}}, "harness.other", "claude"),
+            ({"claude": []}, "harness.claude", "models, agents"),
+            ({"claude": {"size": {}}}, "harness.claude.size", "models, agents"),
+            ({"claude": {"models": []}}, "harness.claude.models", sizes),
+            ({"claude": {"models": {"xs": "m"}}}, "harness.claude.models.xs", sizes),
+            ({"claude": {"models": {"lg": ""}}}, "harness.claude.models.lg", ""),
+            ({"claude": {"models": {"lg": "a b"}}}, "harness.claude.models.lg", ""),
+            ({"claude": {"models": {"lg": 3}}}, "harness.claude.models.lg", ""),
+            ({"claude": {"agents": []}}, "harness.claude.agents", agents),
+            ({"claude": {"agents": {"critic": {}}}}, "harness.claude.agents.critic", agents),
+            ({"claude": {"agents": {"planner": "low"}}}, "harness.claude.agents.planner", "effort"),
+            (
+                {"claude": {"agents": {"planner": {"model": "m"}}}},
+                "harness.claude.agents.planner.model",
+                "effort",
+            ),
+            (
+                {"claude": {"agents": {"planner": {"effort": "huge"}}}},
+                "harness.claude.agents.planner.effort",
+                levels,
+            ),
+        ):
+            with self.subTest(entry=entry):
+                (found,) = config.workspace_problems({"repos": {}, "harness": entry})
+                self.assertRegex(found, rf"(?<![\w.]){re.escape(field)}(?![\w.])")
+                self.assertIn(known, found)
+        settings = {"models": {"lg": "opus"}, "agents": {"planner": {"effort": "max"}}}
+        for entry in ({}, {"claude": {}}, {"claude": settings}):
+            with self.subTest(entry=entry):
+                self.assertEqual(config.workspace_problems({"repos": {}, "harness": entry}), [])
+
+    def test_the_workspace_config_names_harness_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, user, agent, models", found)
+        self.assertIn("repos, version, user, agent, harness", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,

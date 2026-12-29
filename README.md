@@ -230,14 +230,21 @@ the work goes to an lg-size agent.
 The `xl` model may bill as usage credits.
 Accounts under zero data retention lack the model,
 and a cloud provider needs its own setting for the model.
-To run xl-size agents on another model, add this field to the workspace's `epicycle.json`,
-with an alias that Claude Code takes:
+To run xl-size agents on another model, name an alias that Claude Code takes
+in the workspace's `epicycle.json`, under `models`.
+Under `agents`, set the effort of a kind of agent: `implementer`, `planner` or `reviewer`,
+at `low`, `medium`, `high`, `xhigh` or `max`:
 
 ```json
-"models": {"claude": {"xl": "<alias>"}}
+"harness": {
+  "claude": {
+    "models": {"xl": "<alias>"},
+    "agents": {"reviewer": {"effort": "medium"}}
+  }
+}
 ```
 
-The field takes effect in the next session.
+Run `epc sync` after a change; the field takes effect in the next session.
 
 A project may tell the agents its commit style, its spec, its checks and more:
 [project.md](https://github.com/astralarium/epicycle/blob/main/skills/deliver/project.md)
