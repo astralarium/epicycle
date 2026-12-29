@@ -99,7 +99,7 @@ def lines_of(reading: steps.Reading) -> list[str]:
         else:
             repos.setdefault(own.lower(), (name, own, host))
     # Each row is (number, title, state).
-    merge, asked, done, under = [], [], [], []
+    merge, asked, done, started = [], [], [], []
     for name, own, host in repos.values():
         session = reading.session(host)
         prefix = name if len(ws.repos) > 1 else ""
@@ -139,9 +139,9 @@ def lines_of(reading: steps.Reading) -> list[str]:
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
                 done.append((number, title, f"done, after {named}"))
             elif said := progress(issue.body, upstream):
-                under.append((number, title, said))
+                started.append((number, title, said))
     lines = laid_out(
-        [("Needs you", merge + asked), ("Up next", done), ("Under way", under)],
+        [("Needs attention", merge + asked), ("Up next", done), ("In progress", started)],
         epic_rows(reading),
         "running" if autopilot.running(ws.root) else "not running here",
     )
@@ -178,8 +178,8 @@ def laid_out(
     for heading, rows in headed:
         if rows:
             out += [heading, *(f"{head:<{width}}{state}" for head, state in rows), ""]
-        elif heading == "Needs you":
-            out += ["Nothing needs you now.", ""]
+        elif heading == "Needs attention":
+            out += ["Nothing needs attention.", ""]
     out += [f"{head:<{width}}{state}" for head, state in epics]
     return [*out, f"Autopilot: {autopilot_state}"]
 

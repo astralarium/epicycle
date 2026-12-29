@@ -50,8 +50,8 @@ CHECKED = "epc-checked"
 
 
 def step_lines(lines: list[str]) -> list[str]:
-    """The lines of `epc next` ahead of the work under way and the one on the autopilot."""
-    ends = (steps.UNDER_WAY, steps.NO_AUTOPILOT)
+    """The lines of `epc next` ahead of the work in progress and the one on the autopilot."""
+    ends = (steps.IN_PROGRESS, steps.NO_AUTOPILOT)
     return lines[: next((at for at, line in enumerate(lines) if line in ends), len(lines))]
 
 
@@ -2068,11 +2068,11 @@ class FeatureLineTest(StepsCase):
                 self.assertEqual(self.line(statuses, pull=pull), line)
 
 
-class WorkUnderWayTest(StepsCase):
+class WorkInProgressTest(StepsCase):
     def next_env(self) -> dict[str, str]:
         return self.host.app_env()
 
-    def test_epc_next_states_the_work_under_way_after_its_steps_with_one_read_for_each_feature(
+    def test_epc_next_states_the_work_in_progress_after_its_steps_with_one_read_for_each_feature(
         self,
     ) -> None:
         self.host.app(installed=True)
@@ -2099,12 +2099,12 @@ class WorkUnderWayTest(StepsCase):
             self.printed_next()
             return len(self.host.requests)
 
-        with mock.patch.object(steps, "under_way", return_value=[]):
+        with mock.patch.object(steps, "in_progress", return_value=[]):
             without = requests()
         self.assertEqual(requests() - without, 2)
         self.assertIn("run `epc sync`", lines[0])
         self.assertEqual(
-            lines[lines.index(steps.UNDER_WAY) + 1 :],
+            lines[lines.index(steps.IN_PROGRESS) + 1 :],
             [
                 "feat/x (repo#12): 2 finished; no feature review; draft PR #13",
                 "feat/y (repo#14): #14.1 round 1, finding 1 unruled, no worktree here; "

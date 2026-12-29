@@ -102,14 +102,14 @@ class StatusCommandTest(StatusCase):
         self.assertEqual(
             self.epc("status").stdout.splitlines(),
             [
-                "Needs you",
+                "Needs attention",
                 "  #12  merge: Show the invoice total  ready, no checks",
                 "  #18  Choose a currency              2 open items",
                 "",
                 "Up next",
                 "  #15  Export an invoice              done, after #12",
                 "",
-                "Under way",
+                "In progress",
                 "  #20  Import invoices                1 task open, in fixes after review",
                 "",
                 "Epic: Invoices                        1 of 5 features merged",
@@ -132,8 +132,8 @@ class StatusCommandTest(StatusCase):
 
 
 class OverviewTest(StatusCase):
-    def test_nothing_to_show_says_that_nothing_needs_you_and_the_autopilot(self) -> None:
-        self.assertEqual(self.overview(), ["Nothing needs you now.", "", STOPPED])
+    def test_nothing_to_show_says_that_nothing_needs_attention_and_the_autopilot(self) -> None:
+        self.assertEqual(self.overview(), ["Nothing needs attention.", "", STOPPED])
         with autopilot.alone(self.ws):
             self.assertEqual(self.overview()[-1], "Autopilot: running")
 
@@ -165,7 +165,9 @@ class OverviewTest(StatusCase):
     def test_an_issue_with_an_open_item_of_the_user_stands_in_place_of_its_ready_pr(self) -> None:
         self.ready(11, 12, "Total")
         self.host.edit(REPO, 11, body=attention("- [ ] Pick a color") + tasks(11, COMMIT))
-        self.assertEqual(self.overview(), ["Needs you", "  #11  Total  1 open item", "", STOPPED])
+        self.assertEqual(
+            self.overview(), ["Needs attention", "  #11  Total  1 open item", "", STOPPED]
+        )
 
     def test_an_open_item_is_shown_to_its_assignee_and_without_a_user_to_anyone(self) -> None:
         self.issue(18, "Mine", attention("- [ ] One"), assignees=("alice",))
@@ -182,7 +184,7 @@ class OverviewTest(StatusCase):
 
     def test_an_issue_by_an_author_who_cannot_write_to_the_repo_is_left_out(self) -> None:
         self.host.issue(REPO, 18, "mallory", title="Ask", body=attention("- [ ] One"))
-        self.assertEqual(self.overview()[0], "Nothing needs you now.")
+        self.assertEqual(self.overview()[0], "Nothing needs attention.")
 
     def test_a_pr_without_an_issue_and_another_orchestrators_feature_are_shown(self) -> None:
         self.host.pull(REPO, 12, "alice", title="A lone change")
