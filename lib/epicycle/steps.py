@@ -48,6 +48,9 @@ if TYPE_CHECKING:
     from collections.abc import Container
     from collections.abc import Generator
 
+    # (a read of a head's checks as the plan made it, what the plan read)
+    Unpassed = tuple[Callable[[], provider.Checks | None], provider.Checks]
+
 
 # A NOTE is a line for the orchestrator that holds no clean merge back.
 SYNC, BROKEN, NOTE, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
@@ -55,6 +58,8 @@ READY = "open"
 IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
+# Seconds after the push of a draft's head from which its pending checks are a step.
+CHECKS_WAIT = 2 * 60 * 60
 NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
 Unread = worktree.Unread
 
@@ -534,7 +539,7 @@ def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
     if held is None:
         return True
     waiting = {
-        pull.key for sub in held.subs if items.awaited(sub.body) for pull in held.pulls[sub.key]
+        pull.key for sub in held.subs if items.waits(sub.body) for pull in held.pulls[sub.key]
     }
     drafts = [
         pull
@@ -646,12 +651,11 @@ def unsent(
 def broken(
     ws: layout.Workspace,
     reading: Reading,
-    unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]],
+    unpassed_branches: list[Unpassed],
 ) -> list[Step]:
     """A step for each repo of the workspace whose default branch's head failed a check.
     A repo whose checks the token may not read is left out.
-    unpassed_branches gets (session, repo, branch, checks) of each head
-    with pending or failed checks."""
+    unpassed_branches gets each head with pending or failed checks."""
     out = []
     for host in provider.PROVIDERS:
         for repo in dict.fromkeys(epic.workspace_repos(ws.root, host)):
@@ -671,7 +675,9 @@ def broken(
                     continue
             if found is None or found.verdict == "passed":
                 continue
-            unpassed_branches.append((session, repo, branch, found))
+            unpassed_branches.append(
+                (functools.partial(session.branch_checks, repo, branch), found)
+            )
             if found.verdict == "failed":
                 failed = [run for run in found.runs if run.result in provider.FAILED]
                 held = f"checks failed on {branch} at {found.head[:12]}: {provider.listed(failed)}"
@@ -713,11 +719,19 @@ def untitled(reading: Reading, feature: Feature) -> Step | None:
 
 
 def waits(
-    ws: layout.Workspace, reading: Reading, feature: Feature, issue: provider.Details
+    ws: layout.Workspace,
+    reading: Reading,
+    feature: Feature,
+    issue: provider.Details,
+    unpassed_branches: list[Unpassed],
+    plan_times: list[str],
 ) -> list[Step]:
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
-    judged on what holds now; none while it holds another open PR.
-    The orchestrator takes one whose gate refuses or whose named PR closed unmerged.
+    judged on what holds now; none while it holds another open PR or waits for its checks.
+    The orchestrator takes one whose gate refuses, whose named PR closed unmerged
+    or whose checks still run CHECKS_WAIT after the push, the last without args.
+    unpassed_branches gets the PR's head where its counted checks are pending or failed,
+    plan_times the end of CHECKS_WAIT.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
@@ -726,7 +740,24 @@ def waits(
         closed = [
             f"{found.reference} closed unmerged" for found in named if found.state == "closed"
         ]
-        reasons = closed + items.held(reading.issues(session, own), pull, ws.root)[0]
+        gates, checks, *_ = items.held(reading.issues(session, own), pull, ws.root)
+        reasons = closed + gates
+        if checks.counted and not checks.unread and checks.verdict in ("pending", "failed"):
+            read = functools.partial(session.checks, own, pull, whole=True)
+            unpassed_branches.append((read, checks))
+        if not reasons and review.waits_for_checks(pull, checks, ws.root):
+            late = shifted(session.pushed(pull), CHECKS_WAIT)
+            if (session.now or "") < late:
+                plan_times.append(late)
+                return []
+            running = [run for run in checks.runs if run.result in provider.PENDING]
+            why = (
+                "its checks have not finished two hours after the push "
+                f"({provider.listed(running) or checks.described()}); "
+                f"run `epc feature check {shlex.quote(pull.head)}`, "
+                f"then `epc pr ready {tracking.fix_item(ws, pull)}`"
+            )
+            return [Step(MARK, pull.reference, why, [], True)]
         if not reasons and items.holders(session, pull, ws.root):
             return []
         # A base whose PR merged needs a retarget, and pr draft would drop the waiting line.
@@ -738,7 +769,8 @@ def waits(
         held = "; ".join(reasons).replace("`", "'")
         args = ["pr", "view" if closed or unopened else "draft", item]
         return [Step(MARK, pull.reference, held, args, True)]
-    return [Step(MARK, pull.reference, "it waits for no other open PR", ["pr", "ready", item])]
+    why = f"it no longer waits for {items.waits_words(issue.body)}"
+    return [Step(MARK, pull.reference, why, ["pr", "ready", item])]
 
 
 def merges(
@@ -887,16 +919,17 @@ def startable(
 
 def due(
     ws: layout.Workspace,
-    unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]] | None = None,
+    unpassed_branches: list[Unpassed] | None = None,
     plan_times: list[str] | None = None,
     reading: Reading | None = None,
 ) -> list[Step]:
     """The Steps the workspace's state calls for, in the order of their kinds.
     Reads the host and origin, fetching the PR heads a grafted parent needs;
     a host or an origin left unread raises Failure.
-    unpassed_branches is broken's.
+    unpassed_branches is that of broken and waits.
     plan_times gets the host's times at which to plan again though nothing changed:
-    the quiet_times of notes, and when to read again an upstream PR that went unread.
+    the quiet_times of notes, that of waits, and when to read again an upstream PR
+    that went unread.
     reading: one of ws for the caller to use again.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
     no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
@@ -922,8 +955,8 @@ def due(
 
 def plan(
     reading: Reading,
-    unpassed_branches: list[tuple[provider.Session, str, str, provider.Checks]],
-    quiet_times: list[str],
+    unpassed_branches: list[Unpassed],
+    plan_times: list[str],
 ) -> list[Step]:
     ws, features = reading.ws, reading.features
     epics = reading.epics()
@@ -951,7 +984,7 @@ def plan(
         if feature.pull is not None
         and feature.issue is not None
         and not feature.ready()
-        and items.awaited(feature.issue.body)
+        and items.waits(feature.issue.body)
     ]
     heads += [(feature.repo, feature.branch) for feature in owned if feature.ready()]
     heads += [
@@ -1000,7 +1033,7 @@ def plan(
                 merged.add(feature)
                 steps.append(Step(BROKEN, layout.task(name) or branch, why, [], True))
     steps += broken(ws, reading, unpassed_branches)
-    steps += notes(ws, reading, epics, quiet_times)
+    steps += notes(ws, reading, epics, plan_times)
     # The gates of a PR whose head the primary lacks, or whose base epc sync sets, wait for it.
     named = set()
     for feature in owned:
@@ -1030,9 +1063,10 @@ def plan(
         if current and takes_base(ws, feature):
             behind.add(feature.branch + feature.repo)
             continue
-        found = waits(ws, reading, feature, issue) if current else []
+        found = waits(ws, reading, feature, issue, unpassed_branches, plan_times) if current else []
         steps += found
-        if not any(step.for_orchestrator for step in found):
+        # A step without args names unfinished checks, no refusal.
+        if not any(step.for_orchestrator and step.args for step in found):
             kept.add(feature.branch + feature.repo)
     for feature in owned:
         if not feature.ready() and not feature.doubled and feature not in merged:

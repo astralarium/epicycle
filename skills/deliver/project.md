@@ -47,10 +47,16 @@ Without any, `epc` warns and goes on.
 | `check.commit` | the change alone, fast | each commit |
 | `check.feature` | the full local check | `epc task finish`, `epc feature merge --continue`, `epc check` |
 | `check.pr`, by default `check.feature` | the whole project | `epc feature check`, `epc check --pr` |
+| `check.host`, `true` or `false` | no command: GitHub's checks on a pull request count as `check.pr` | each push, on GitHub |
 
 - `"check": "<command>"` names `check.feature`.
 - Name a `check.pr` if `check.feature` runs only some of the tests or reads `EPICYCLE_CHECK_KIND`:
-  where both are one command, a finish's pass counts for the pull request too.
+  where both are one command, a finish's pass counts for the pull request too,
+  unless `check.host` is true.
+- Set `check.host` to `true` beside a `check.feature` or `check.pr`
+  if GitHub's checks cover the whole project, run on draft pull requests
+  and each finish without a person.
+  It does not count in a repo with an upstream.
 - `check.feature` and `check.pr` run one at a time on a machine; `check.commit` never waits.
 - `check.feature` and `check.pr` leave no uncommitted file, and neither does `checkout.setup`:
   `epc task finish`, `epc feature merge --continue` and `epc feature check` fail

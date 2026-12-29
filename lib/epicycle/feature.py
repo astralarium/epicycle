@@ -2348,13 +2348,20 @@ def own_pr_check(ws: layout.Workspace, repo: str, checkout: Path) -> str | None:
     return commands_at(ws, repo, checkout).check_pr
 
 
+def takes_host_checks(ws: layout.Workspace, repo: str, commands: config.Config) -> bool:
+    """Whether the host's checks count as check.pr in the checkout of repo with commands."""
+    return commands.check_host and tracking.upstream_of(ws, repo) is None
+
+
 def record_passed(
     ws: layout.Workspace, repo: str, feature: str, checkout: Path, commit: str
 ) -> None:
     """Records commit, whose files passed checkout's check.feature,
-    where that is the check.pr they hold."""
-    command = own_pr_check(ws, repo, checkout)
-    if command and command == commands_at(ws, repo, checkout).check_feature:
+    where that is the check.pr they hold and the host's checks do not count as it."""
+    commands, command = commands_at(ws, repo, checkout), own_pr_check(ws, repo, checkout)
+    if takes_host_checks(ws, repo, commands):
+        return
+    if command and command == commands.check_feature:
         record_checked(ws, repo, feature, commit)
 
 

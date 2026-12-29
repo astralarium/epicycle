@@ -4060,6 +4060,14 @@ class PutWaitingTest(unittest.TestCase):
             f"{NEEDS}{fenced}\n\n{rest}",
         )
 
+    def test_put_waiting_replaces_the_lines_for_prs_and_for_the_checks(self) -> None:
+        text = items.put_waiting("## Tasks\n", [13], True)
+        self.assertEqual((items.awaited(text), items.awaits_checks(text)), ([13], True))
+        text = items.put_waiting(text, [], True)
+        self.assertEqual((items.awaited(text), items.awaits_checks(text)), ([], True))
+        text = items.put_waiting(text, [])
+        self.assertEqual((items.waits(text), items.awaits_checks(text)), (False, False))
+
 
 class GateTest(unittest.TestCase):
     def test_a_suggestion_left_unruled_is_no_defect_left(self) -> None:

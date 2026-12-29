@@ -33,9 +33,13 @@ if TYPE_CHECKING:
     from epicycle import tracking
 
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-# The Needs attention line of a feature whose draft waits for another PR, which epc autopilot reads.
+# The Needs attention lines of a feature whose draft waits for another PR or for its checks,
+# which epc autopilot reads.
 WAITS = "- Ready once #{} merges"
-WAITING = re.compile(r"\d+".join(map(re.escape, WAITS.split("{}"))))
+WAITS_CHECKS = "- Ready once the checks pass"
+WAITING = re.compile(
+    r"(\d+)".join(map(re.escape, WAITS.split("{}"))) + "|" + re.escape(WAITS_CHECKS)
+)
 # The item that asks the user to send a feature upstream, which only epc feature ready puts.
 SEND = "Send"
 
@@ -877,31 +881,52 @@ def holders(
         return [other for other in others if waits_for(other)]
 
 
-def waiting(lines: list[str]) -> list[int]:
-    """The indexes of the waiting lines under Needs attention."""
+def waiting(lines: list[str]) -> dict[int, int | None]:
+    """The waiting lines under Needs attention:
+    index -> the number of the PR it names, None for the checks."""
     start, end = body.section(lines, body.NEEDS_ATTENTION) or (0, 0)
-    return [
-        index
+    found = {
+        index: WAITING.fullmatch(lines[index].rstrip())
         for index in body.unfenced(lines)
-        if start <= index < end and WAITING.fullmatch(lines[index].rstrip())
-    ]
+        if start <= index < end
+    }
+    return {index: int(held[1]) if held[1] else None for index, held in found.items() if held}
+
+
+def waits(body_text: str) -> bool:
+    """Whether an issue's Needs attention has a waiting line."""
+    return bool(waiting(body.lines_of(body_text)[0]))
+
+
+def awaits_checks(body_text: str) -> bool:
+    return None in waiting(body.lines_of(body_text)[0]).values()
 
 
 def awaited(body_text: str) -> list[int]:
     """The PR numbers the waiting lines of an issue's Needs attention name."""
-    lines = body.lines_of(body_text)[0]
-    return [int(lines[index].split("#")[1].split()[0]) for index in waiting(lines)]
+    held = waiting(body.lines_of(body_text)[0]).values()
+    return [number for number in held if number is not None]
 
 
-def put_waiting(text: str, numbers: Sequence[int]) -> str:
-    """text with one waiting line for each of numbers closing Needs attention,
-    in place of those it held."""
+def waits_words(body_text: str) -> str:
+    """What the waiting lines of an issue name: other PRs, its checks or both."""
+    kinds = [
+        *(["another PR"] if awaited(body_text) else []),
+        *(["its checks"] if awaits_checks(body_text) else []),
+    ]
+    return " or ".join(kinds)
+
+
+def put_waiting(text: str, numbers: Sequence[int], checks: bool = False) -> str:
+    """text with one waiting line for each of numbers, then where checks one for the checks,
+    closing Needs attention, in place of those it held."""
     lines, newline = body.lines_of(text)
     dropped = waiting(lines)
-    if not numbers and not dropped:
+    put = [WAITS.format(number) for number in numbers] + ([WAITS_CHECKS] if checks else [])
+    if not put and not dropped:
         return text
     rest = newline.join(line for index, line in enumerate(lines) if index not in dropped)
-    return body.put_first(rest, [], [WAITS.format(number) for number in numbers])
+    return body.put_first(rest, [], put)
 
 
 def unchecked(text: str) -> list[str]:
@@ -1020,7 +1045,7 @@ def gates(
     """(gates, together): the gates that refuse pull, each naming its fix.
     pull: a PR, or a feature without one (feature.change); issue: its feature issue.
     together: as feature_waits gives it.
-    own: the gates of a PR beside these; checks: a PR's head checks.
+    own: the gates of a PR beside these; checks: a PR's, as review.head_checks gives them.
     The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
     each task of the issue finished or cancelled;
     no gate that feature_waits names;
@@ -1048,7 +1073,7 @@ def gates(
         )
     waited, together = feature_waits(session, issue) if issue else ([], [])
     out += waited
-    out += review.ready_gates(session, pull, issue, cwd) + task_gates(pull, cwd)
+    out += review.ready_gates(session, pull, issue, cwd, checks) + task_gates(pull, cwd)
     if issue is not None and (found := unchecked(issue.body)):
         out.append(
             f"unchecked under {body.NEEDS_ATTENTION} of {issue.reference}: {'; '.join(found)}"
@@ -1071,10 +1096,11 @@ def held(
     else those that gates names, and the PR's own:
     one open feature issue (tracking.pull_feature);
     an open PR for a base branch other than the default."""
+    from epicycle import review
     from epicycle import tracking
 
     session = issues.session
-    checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
+    checks, default = review.head_checks(session, pull, cwd), session.default_branch(pull.repo)
     # A host failure raises: an issue left unread never passes.
     issue = tracking.pull_feature(session, pull, issues)
     if tracking.moves_base(issues, pull):
@@ -1137,8 +1163,8 @@ def ready(
     Fetches origin first.
     Needs: a body passing tracking.owned_body, a recorded base that is current
     and the gates held names.
-    A draft that holders names a PR for stays a draft: its issue gets a waiting line for each,
-    and nothing else changes.
+    A draft that holders names a PR for, or that waits for its checks (review.pr_check),
+    stays a draft: its issue gets a waiting line for each, and nothing else changes.
     Then, outside a cloud session, the PR's description loses the footers of such a session;
     the issue loses its waiting lines, as settled does;
     a draft or DRAFT_PREFIX title becomes ready where its head is still the one judged;
@@ -1160,6 +1186,7 @@ def ready(
                 f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                 "outside the core trust level; epc writes nothing there"
             )
+        from epicycle import review
         from epicycle import tracking
 
         issues = tracking.Issues(session, [repo])
@@ -1209,13 +1236,20 @@ def ready(
             )
         else:
             print(f"{details.reference} checks passed ({checks.described()})", file=out)
-        if details.state == "draft" and (waits := holders(session, details, cwd)):
-            numbers = [found.number for found in waits]
-            session.edit_body(repo, issue.number, Edit(issue.reference, put_waiting, numbers))
+        drafted = details.state == "draft"
+        others = holders(session, details, cwd) if drafted else []
+        checking = drafted and review.waits_for_checks(details, checks, cwd)
+        if others or checking:
+            numbers = [found.number for found in others]
+            edit = Edit(issue.reference, put_waiting, numbers, checking)
+            session.edit_body(repo, issue.number, edit)
+            names = ", ".join(found.reference for found in others)
+            held_by = f": it has the commits of {names}" if others else ""
+            after = ["after the merge"] if others else []
+            after += ["once its checks pass"] if checking else []
             print(
-                f"{details.reference} stays a draft: it has the commits of "
-                f"{', '.join(found.reference for found in waits)}; "
-                "epc autopilot marks it ready after the merge",
+                f"{details.reference} stays a draft{held_by}; "
+                f"epc autopilot marks it ready {' and '.join(after)}",
                 file=out,
             )
             return 0
@@ -1232,8 +1266,10 @@ def ready(
             unprefixed = session.ready(repo, number, details.sha)
         except provider.HostError:
             # epc next names the rerun of a waiting PR by these lines.
-            if numbers := awaited(issue.body):
-                session.edit_body(repo, issue.number, Edit(issue.reference, put_waiting, numbers))
+            if waits(issue.body):
+                numbers, checking = awaited(issue.body), awaits_checks(issue.body)
+                edit = Edit(issue.reference, put_waiting, numbers, checking)
+                session.edit_body(repo, issue.number, edit)
             raise
         print(
             f"{details.reference} ready"
@@ -1356,9 +1392,9 @@ def draft(
         tracking.check_owner(session, details, issues)
         drafted = details.state == "draft"
         feature = tracking.pull_feature(session, details, issues)
-        if feature is not None and awaited(feature.body):
+        if feature is not None and waits(feature.body):
             session.edit_body(repo, feature.number, Edit(feature.reference, put_waiting, []))
-            print(f"{feature.reference} waits for no PR", file=out)
+            print(f"{feature.reference} no longer waits for {waits_words(feature.body)}", file=out)
         if drafted:
             print(f"{details.reference} is a draft already", file=out)
             return 0

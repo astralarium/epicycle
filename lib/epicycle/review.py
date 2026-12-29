@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Literal
 from typing import NamedTuple
 from typing import TextIO
 
@@ -33,6 +34,8 @@ from . import worktree
 from .feature import CHECKED_KEY
 from .feature import change
 from .feature import change_id
+from .feature import diverged
+from .feature import takes_host_checks
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
@@ -1676,6 +1679,56 @@ def config_gate(primary: Path, pull: provider.Details) -> list[str]:
     return [f"the head {short(pull.sha)}: {problem}" for problem in found]
 
 
+def head_checks(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> provider.Checks:
+    """The Checks of pull's head, counted where the workspace holding cwd
+    takes the host's checks as check.pr there: by the config of the head, else the repo's entry.
+    A config with problems, which config_gate names, counts none."""
+    place = items.placed(pull, cwd)
+    if place is None:
+        return session.checks(pull.repo, pull)
+    ws, repo = place
+    primary = layout.path(ws, repo)
+    try:
+        held = head_config(primary, pull) if primary.is_dir() else None
+        commands = config.entry_commands(ws, repo) if held is None else config.Config(held)
+    except config.ConfigError:
+        return session.checks(pull.repo, pull)
+    if not takes_host_checks(ws, repo, commands):
+        return session.checks(pull.repo, pull)
+    try:
+        return replace(session.checks(pull.repo, pull, whole=True), counted=True)
+    except provider.HostError as error:
+        if error.limited or error.status not in (403, 404):
+            raise
+        # A refusal of another read repeats here and raises.
+        return replace(session.checks(pull.repo, pull), counted=True, unread=str(error))
+
+
+def pr_check(passed: bool, checks: provider.Checks | None) -> Literal["passed", "waits", "missing"]:
+    """What stands of check.pr on a PR's head.
+    passed: whether epc recorded a pass of the head's files;
+    checks: the head's, as head_checks gives them; None for a feature without a PR."""
+    if passed:
+        return "passed"
+    if checks is None or not checks.counted or checks.unread:
+        return "missing"
+    if checks.verdict == "pending":
+        return "waits"
+    succeeded = any(run.result == "success" for run in checks.runs)
+    return "missing" if checks.verdict == "passed" and not succeeded else "passed"
+
+
+def waits_for_checks(pull: provider.Details, checks: provider.Checks, cwd: str | Path) -> bool:
+    """Whether pull, a PR that no gate refuses, still waits for checks, those of its head."""
+    place = items.placed(pull, cwd)
+    assert place is not None  # a gate refuses a PR outside a workspace
+    primary = layout.path(*place)
+    checked = branch_config(primary, pull.head, CHECKED_KEY)
+    return pr_check(same_files(primary, checked, pull.sha), checks) == "waits"
+
+
 def closing_words(text: str) -> list[str]:
     """Each closing word with the issue after it in text,
     code included: GitHub's docs do not say that it is left out."""
@@ -1717,14 +1770,17 @@ def ready_gates(
     pull: provider.Details,
     issue: provider.Details | None,
     cwd: str | Path,
+    checks: provider.Checks | None = None,
 ) -> list[str]:
     """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
+    checks: as pr_check takes them.
     The gates read epc's records and pull's head commit:
     an epicycle.json without problems;
     a draft's title and description (message_gates),
     which the user may edit once it is ready;
-    check.pr passed on the head's files;
+    check.pr passed on the head's files, or as pr_check says by the host's checks;
+    where those count, no commit of the local branch that the head lacks;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed,
     or past the base where feature_due asks for no feature review."""
@@ -1741,15 +1797,15 @@ def ready_gates(
     if pull.kind == "pr" and pull.state == "draft":
         held += message_gates(ws, pull, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
-    local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
+    branch = f"refs/heads/{pull.head}"
+    local = rev(primary, branch) if has_ref(primary, branch) else ""
     fetched = pull.sha and local and has_commit(primary, pull.sha)
-    pushable = (
-        checked
-        and checked == local
-        and checked != pull.sha
-        and fetched
-        and is_ancestor(primary, pull.sha, local)
+    counted = checks is not None and checks.counted
+    # GitHub's checks say nothing of a local commit, so any that origin lacks holds the PR there.
+    unpushed = (
+        (counted or checked == local) and fetched and not is_ancestor(primary, local, pull.sha)
     )
+    pushable = unpushed and is_ancestor(primary, pull.sha, local)
     behind = (
         checked != pull.sha
         and fetched
@@ -1759,11 +1815,17 @@ def ready_gates(
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
     named = shlex.quote(pull.head)
+    stands = pr_check(same_files(primary, checked, pull.sha), checks)
     if pushable:
-        held.append(
+        ahead = (
             f"check.pr passed on {short(checked)}, the head of {pull.head} here, not origin's "
-            f"{short(pull.sha or '')}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`"
+            f"{short(pull.sha)}"
+            if checked == local
+            else f"{short(local)}, the head of {pull.head} here, is ahead of origin's {short(pull.sha)}"
         )
+        held.append(f"{ahead}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`")
+    elif unpushed and counted:
+        held.append(diverged(primary, pull.head, at))
     elif behind:
         tracked = f"origin/{pull.head}"
         source = (
@@ -1780,17 +1842,24 @@ def ready_gates(
                 *worktree.add_steps(ws, repo, pull.head, f"{named} --repo {repo}"),
             ]
         )
+        if stands == "missing":
+            forward.append(f"epc feature check {named}")
         held.append(
             f"origin's {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
-            "run "
-            + ", then ".join(f"`{command}`" for command in [*forward, f"epc feature check {named}"])
+            "run " + ", then ".join(f"`{command}`" for command in forward)
         )
-    elif not same_files(primary, checked, pull.sha):
+    elif stands == "missing":
         passed = (
             f"on {short(checked)}, not the head {short(pull.sha or '')}"
             if checked
             else f"on no head of {pull.head}"
         )
+        if checks and counted:
+            passed += (
+                f", and the checks on GitHub do not count: cannot read their workflow runs: {checks.unread}"
+                if checks.unread
+                else f", and GitHub has no passed check on {short(pull.sha)}"
+            )
         held.append(f"check.pr passed {passed}: run `epc feature check {shlex.quote(pull.head)}`")
     if lacked := worktree.lacked_grafts(ws, repo, pull):
         held.append(

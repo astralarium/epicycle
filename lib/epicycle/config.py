@@ -87,7 +87,8 @@ UPSTREAM = "upstream"
 class Field:
     """One config field: its need (required or optional) and its nested fields.
     A map level is named by its placeholder, `names` the names it takes, any name where None.
-    `command`: the field takes one command string in place of its nested fields."""
+    `command`: the field takes one command string in place of its nested fields.
+    `flag`: the field takes true or false in place of a string."""
 
     def __init__(
         self,
@@ -97,6 +98,7 @@ class Field:
         fields: tuple[Field, ...] = (),
         names: tuple[str, ...] | None = None,
         command: bool = False,
+        flag: bool = False,
     ) -> None:
         self.name = name
         self.help = help
@@ -104,6 +106,7 @@ class Field:
         self.fields = fields
         self.names = names
         self.command = command
+        self.flag = flag
 
 
 # The model sizes from the fastest, lowest-cost model to the most capable.
@@ -123,10 +126,23 @@ CHECK = Field(
         Field("commit", "run on every commit", OPTIONAL),
         Field(
             "feature",
-            "run before a task or a resolved merge of the base goes onto a feature",
+            "run before a task or a resolved merge of the base goes onto a feature, "
+            "also where host is true",
             OPTIONAL,
         ),
-        Field("pr", "run before a PR is marked ready; default: feature", OPTIONAL),
+        Field(
+            "pr",
+            "run before a PR is marked ready, or where host is true, only when you run "
+            "`epc feature check`; default: feature",
+            OPTIONAL,
+        ),
+        Field(
+            "host",
+            "true: the checks that pass on GitHub on a PR's head count as check.pr; "
+            "needs feature or pr, and does not count in a repo with an upstream",
+            OPTIONAL,
+            flag=True,
+        ),
     ),
     command=True,
 )
@@ -245,7 +261,9 @@ def holding(fields: tuple[Field, ...]) -> str:
     return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
 
 
-def field_problems(label: str, value: object, required: bool) -> list[str]:
+def field_problems(label: str, value: object, required: bool, flag: bool = False) -> list[str]:
+    if flag and value is not None:
+        return [] if isinstance(value, bool) else [f"{label} must be true or false"]
     if value is None:
         return [f"{label} is required"] if required else []
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
@@ -273,9 +291,14 @@ def group_problems(
         if not isinstance(value, dict):
             continue
         known = field_names(group.fields)
-        if group.name == CHECK.name and all(held is None for held in value.values()):
-            named = ", ".join(known[:-1]) + " or " + known[-1]
-            out.append(f"{prefix}{group.name} has no command; add {named}, or remove it")
+        if group.name == CHECK.name:
+            flags = [field.name for field in group.fields if field.flag]
+            if all(held is None for key, held in value.items() if key not in flags):
+                commands = [key for key in known if key not in flags]
+                named = ", ".join(commands[:-1]) + " or " + commands[-1]
+                out.append(f"{prefix}{group.name} has no command; add {named}, or remove it")
+            elif value.get("host") is True and not (value.get("feature") or value.get("pr")):
+                out.append(f"{prefix}{group.name}.host needs feature or pr beside it; add one")
         holder = f"a workspace entry's {group.name}" if group is ENTRY_CHECK else group.name
         out += [
             unknown_field(f"{prefix}{group.name}.{k}", holder, ", ".join(known))
@@ -284,7 +307,10 @@ def group_problems(
         ]
         for key in group.fields:
             out += field_problems(
-                f"{prefix}{group.name}.{key.name}", value.get(key.name), key.need == REQUIRED
+                f"{prefix}{group.name}.{key.name}",
+                value.get(key.name),
+                key.need == REQUIRED,
+                key.flag,
             )
     return out
 
@@ -382,6 +408,7 @@ class Config:
         self.check_commit = check.get("commit")
         self.check_feature = check.get("feature")
         self.check_pr = check.get("pr") or self.check_feature
+        self.check_host = check.get("host") is True
         self.checkout = dict(data.get("checkout") or {})
 
     @property
@@ -666,6 +693,10 @@ def load_workspace(root: str | Path) -> layout.Workspace:
 def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:
     if (Path(root) / CONFIG).is_file():
         return load(root)
+    return entry_commands(workspace, repo)
+
+
+def entry_commands(workspace: layout.Workspace, repo: str) -> Config:
     if repo not in workspace.repos:
         raise ConfigError(f"the workspace's {CONFIG} has no repo {repo!r}")
     entry = workspace.repos[repo]

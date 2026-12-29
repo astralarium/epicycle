@@ -124,7 +124,9 @@ that is clean and on that branch, and record the head that passed.
 Where the repo names that check, `checkout.setup` runs first.
 Where the repo's own epicycle.json names that check, epc does not run it again
 on a head whose files already passed it, in this command, a finish
-or `epc feature merge --continue`: it only records the head."""
+or `epc feature merge --continue`: it only records the head.
+Where `check.host` is true, only a pass of this command counts,
+and a PR needs one only where `epc pr ready` names this command."""
 FEATURE_READY = """In a repo with an upstream, ask the user to send the feature upstream.
 The feature has no PR in this repo.
 epc adds the item `Send` to the issue, with a link to the change and the command to run,
@@ -195,7 +197,7 @@ with its owner and the date of its last change."""
 STATUS = """Show what needs attention, what comes next, what is in progress and how far each open epic is.
 It covers the open features of all the workspace's repos, whichever orchestrator owns them.
 Needs attention: the ready PRs to merge, and the issues with open items for the workspace's user.
-Up next: the finished features whose PR waits for another PR.
+Up next: the finished features whose PR waits for another PR or for its checks.
 In progress: the other features that have started.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
 It writes nothing."""
@@ -248,6 +250,8 @@ READY = """Mark the PR ready to merge and, unless the user opened it, ask for th
 Its issue turns In review. The PR's checks may still be running.
 A draft that builds on another open PR stays a draft:
 its issue gets `Ready once #<n> merges`, and `epc autopilot` marks the PR ready after that merge.
+Where `check.host` is true and `epc feature check` has not passed, a draft whose checks run
+gets `Ready once the checks pass`, and `epc autopilot` marks it ready once they pass.
 If something is missing, such as a review, a finished task or a passing check,
 the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""

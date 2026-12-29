@@ -1634,6 +1634,202 @@ class WaitingTest(WaitingCase):
             self.assertNotIn(ready, self.commands())
 
 
+class HostChecksTest(PilotCase):
+    """feat/b's draft PR 15, reviewed, in a repo whose check.host is true."""
+
+    LINE = "- Ready once the checks pass"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.checkout, _ = self.make("feat/b", 14)
+        (self.checkout / "epicycle.json").write_text('{"check": {"feature": "true", "host": true}}')
+        self.sha = self.commit(self.checkout, "chore: name the check", name="b.txt")
+        git("push", "-q", "origin", "feat/b", cwd=self.checkout)
+        self.pr("feat/b", 14, 15, True, self.sha, owner=NAME)
+        self.judged(self.sha, T0)
+
+    def judged(self, sha: str, time: str) -> None:
+        """Makes sha the PR's head, pushed at time, with a finished workflow and no check."""
+        self.sha = sha
+        self.host.commit(REPO, sha, time, workflows=["ci.yml"])
+        self.host.pulls[REPO][15]["head"]["sha"] = sha
+        self.host.review_record(REPO, 14, sha)
+        status = self.host.answers[f"/repos/{REPO}/commits/{sha}/status"]
+        self.host.answers[f"/repos/{REPO}/commits/feat%2Fb/status"] = status
+        self.host.workflow_run(REPO, sha, 1, 7, 1, "pull_request", "feat/b")
+        self.host.workflow_runs[-1].update(name="ci", status="completed", conclusion="success")
+
+    def check_run(self, status: str, conclusion: str = "success") -> None:
+        self.host.check_run(REPO, self.sha, "tests", status, conclusion, BEFORE, suite=1)
+
+    def text(self) -> str:
+        return self.host.issues[REPO][14]["body"]
+
+    def draft(self) -> bool:
+        return self.host.pulls[REPO][15]["draft"]
+
+    def test_epc_pr_ready_leaves_a_draft_whose_check_runs_waiting_until_epc_pr_draft(self) -> None:
+        self.check_run("in_progress")
+        run = self.epc("pr", "ready", "15")
+        self.assertIn("epc autopilot", run.stdout)
+        self.assertTrue(self.draft())
+        self.assertIn(self.LINE, self.text())
+        self.epc("pr", "draft", "15")
+        self.assertNotIn("Ready once", self.text())
+
+    def test_epc_pr_ready_marks_a_pr_whose_checks_passed_and_a_refused_mark_keeps_its_line(
+        self,
+    ) -> None:
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        self.check_run("completed")
+        self.host.refuse("/graphql")
+        self.epc("pr", "ready", "15", ok=False)
+        self.assertTrue(self.draft())
+        self.assertIn(self.LINE, self.text())
+        self.host.refuse("/graphql", None)
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+        self.assertNotIn("Ready once", self.text())
+
+    def test_epc_pr_ready_refuses_a_head_without_a_check_after_ten_minutes_until_a_local_pass(
+        self,
+    ) -> None:
+        self.host.now = at(9)
+        self.epc("pr", "ready", "15")
+        self.assertIn(self.LINE, self.text())
+        self.host.now = at(11)
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("`epc feature check feat/b`", refused.stderr)
+        self.epc("feature", "check", "feat/b")
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+
+    def test_epc_autopilot_marks_a_waiting_draft_once_its_check_passes(self) -> None:
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        run = self.pilot(lambda: self.check_run("completed"))
+        self.assertEqual(run.ran(), ["epc pr ready 15"], run.err)
+        self.assertIn("its checks", " ".join(run.lines))
+        self.assertFalse(self.draft())
+        self.assertNotIn("Ready once", self.text())
+
+    def test_epc_autopilot_marks_a_waiting_draft_once_its_failed_check_passes_when_run_again(
+        self,
+    ) -> None:
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        self.check_run("completed", "failure")
+        (line,) = [line for line in self.next() if line.startswith("owner/repo#15: ")]
+        self.assertIn("tests failure", line)
+        self.assertIn("epc pr draft 15", line)
+        first = self.pilot()
+        self.assertIn(line, first.lines)
+        self.assertEqual(first.ran(), [])
+        self.assertTrue(self.draft())
+        run = self.pilot(
+            lambda: self.check_run("in_progress"),
+            lambda: self.check_run("completed"),
+            since=at(5),
+            start=at(5),
+        )
+        self.assertEqual(run.ran(), ["epc pr ready 15"], run.err)
+        self.assertFalse(self.draft())
+
+    def test_a_check_still_pending_two_hours_after_the_push_is_the_orchestrators_step(self) -> None:
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        self.host.now = at(119)
+        self.assertEqual(self.next(), [])
+        run = self.pilot(start=at(119), polls=4)
+        self.assertEqual((run.status, run.ran()), (0, []), run.err)
+        (line,) = [line for line in run.lines if line.startswith("owner/repo#15: ")]
+        self.assertIn("tests in_progress", line)
+        self.assertIn("`epc feature check feat/b`", line)
+        self.assertEqual(self.next(), [line])
+
+    def test_epc_pr_ready_names_workflow_runs_that_github_refuses_to_list(self) -> None:
+        self.check_run("completed")
+        self.host.deny(f"/repos/{REPO}/actions/runs", 403)
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("workflow runs", refused.stderr)
+        self.assertIn("`epc feature check feat/b`", refused.stderr)
+
+    def test_epc_pr_ready_names_the_push_of_a_checked_commit_that_origin_lacks(self) -> None:
+        self.check_run("completed")
+        self.commit(self.checkout, "feat: more", name="more.txt")
+        self.epc("feature", "check", "feat/b")
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn(f"git -C {self.checkout} push origin feat/b", refused.stderr)
+
+    def test_a_local_commit_that_origin_lacks_holds_a_draft_whose_checks_pass(self) -> None:
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        head = self.commit(self.checkout, "feat: more", name="more.txt")
+        run = self.pilot(lambda: self.check_run("completed"))
+        self.assertEqual(run.ran(), [], run.err)
+        self.assertTrue(self.draft())
+        with self.subTest("a branch ahead of origin's"):
+            refused = self.epc("pr", "ready", "15", ok=False)
+            self.assertIn(head[:12], refused.stderr)
+            self.assertIn(f"`git -C {self.checkout} push origin feat/b`", refused.stderr)
+        with self.subTest("a diverged branch"):
+            git("reset", "-q", "--hard", "HEAD~2", cwd=self.checkout)
+            head = self.commit(self.checkout, "feat: other", name="other.txt")
+            refused = self.epc("pr", "ready", "15", ok=False)
+            self.assertIn(head[:12], refused.stderr)
+            self.assertIn(
+                f"`git -C {self.checkout} reset --keep origin/feat/b`",
+                refused.stderr,
+            )
+            self.assertNotIn("push origin", refused.stderr)
+            self.assertNotIn("epc feature check", refused.stderr)
+
+    def test_a_branch_behind_origins_needs_epc_feature_check_only_without_a_passed_check(
+        self,
+    ) -> None:
+        git("reset", "-q", "--hard", "HEAD^", cwd=self.checkout)
+        forward = f"`git -C {self.checkout} merge --ff-only origin/feat/b`"
+        self.host.now = at(11)
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertIn(forward, refused.stderr)
+        self.assertEqual(refused.stderr.count("`epc feature check feat/b`"), 1, refused.stderr)
+        self.check_run("completed")
+        refused = self.epc("pr", "ready", "15", ok=False)
+        self.assertIn(forward, refused.stderr)
+        self.assertNotIn("epc feature check", refused.stderr)
+
+    def test_a_waiting_draft_without_a_check_is_planned_again_only_once_its_verdict_changes(
+        self,
+    ) -> None:
+        # The ten minutes count from the PR's opening, later than the commit.
+        self.judged(self.sha, at(-30))
+        self.host.edit(REPO, 15, created_at=T0)
+        self.epc("pr", "ready", "15")
+        with mock.patch.object(steps, "due", wraps=steps.due) as due:
+            self.pilot(polls=6)
+            self.assertEqual(due.call_count, 1)
+
+    def test_a_finish_whose_check_is_that_of_the_pr_leaves_the_pr_to_githubs_checks(self) -> None:
+        text = self.text().replace(
+            f"- [x] `#14.1` First: {'0' * 12}", "- [ ] `#14.1` First: Planned"
+        )
+        self.host.edit(REPO, 14, body=text)
+        self.epc("task", "start", "repo#14.1")
+        task = self.ws / ".tasks/feat/b/repo-14.1/repo"
+        self.commit(task, "feat: more", name="more.txt")
+        self.epc("task", "finish", "repo#14.1", "-m", "feat: more")
+        self.judged(git("rev-parse", "feat/b", cwd=self.primary), T0)
+        self.check_run("in_progress")
+        self.epc("pr", "ready", "15")
+        self.assertTrue(self.draft())
+        self.assertIn(self.LINE, self.text())
+
+
 class MergedParentTest(WaitingCase):
     """WaitingCase's two PRs, feat/a's merged."""
 
