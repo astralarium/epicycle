@@ -1931,9 +1931,20 @@ sys.exit(answer["status"])
         body: str,
         time: str | None,
         state: str = "COMMENTED",
+        inline: Sequence[str] = (),
     ) -> None:
+        """inline: the time of each inline comment, which the host dates by its draft."""
+        self.comment_ids += 1
+        review = self.comment_ids
+        for drafted in inline:
+            self.review_comment(repo, number, author, "Rename this.", drafted)
+        comments = self.answers[f"/repos/{repo}/pulls/{number}/comments"]
+        self.answers[f"/repos/{repo}/pulls/{number}/reviews/{review}/comments"] = comments[
+            len(comments) - len(inline) :
+        ]
         self.answers[f"/repos/{repo}/pulls/{number}/reviews"].append(
             {
+                "id": review,
                 "user": user(author),
                 "body": body,
                 "submitted_at": time,

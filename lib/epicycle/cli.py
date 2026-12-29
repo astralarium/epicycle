@@ -218,9 +218,11 @@ Next writes nothing."""
 WATCH = """Wait for a change on the workspace's PRs and issues, made by the user, CI or others.
 Print a line for each change, each author labelled with its trust level,
 then `since <time>` to give the next watch as --since.
-It reports checks that finish on a ready PR and checks that fail on a draft of this workspace,
+It reports checks that fail on a ready PR or on a draft of this workspace,
 a PR whose checks cannot run because it conflicts with its base,
 and what happens on a PR that sends a feature upstream.
+It prints no line for checks that pass, for an approval without text,
+or for the closing of an issue whose PR merged.
 With the agents' login, it shows what others change on this workspace's issues and PRs,
 every change on those that its features build on,
 and of another orchestrator's only that a PR merged or closed.
@@ -1364,6 +1366,18 @@ def dispatch(args: argparse.Namespace, label: str) -> int:
     except OSError as error:
         style.error(f"epc {label}", layout.os_reason(error))
         return 1
+    except host_failures() as error:
+        style.error(f"epc {label}", str(error))
+        return 1
+
+
+def host_failures() -> tuple[type[Exception], ...]:
+    """The classes of a failed host read, of the modules that the command loaded."""
+    return tuple(
+        getattr(sys.modules[module], name)
+        for module, name in (("epicycle.provider", "HostError"), ("epicycle.watch", "Failure"))
+        if module in sys.modules
+    )
 
 
 def refused_writes(label: str, status: int) -> int:

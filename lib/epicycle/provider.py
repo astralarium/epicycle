@@ -126,6 +126,7 @@ class Part:
     association: str = ""  # the author's relation to the repo, as Details.association
     id: int = 0  # a review comment's id; else 0
     reply_to: int = 0  # the id of the thread's first comment, for a review comment replying in it
+    review: int = 0  # a review's id; else 0
 
 
 @dataclass(frozen=True)
@@ -174,12 +175,12 @@ class Checks:
     unread: str = ""  # why the host refused to list the workflow runs of counted checks
     local: bool = True  # whether `epc feature check` has a check to run on the head
 
-    def described(self, shown: bool = True) -> str:
+    def described(self) -> str:
         if self.runs:
             return listed(self.runs)
         if not self.workflows:
             return "none; the head has no workflow file"
-        files = style.escaped(f"; workflows {', '.join(self.workflows)}") if shown else ""
+        files = style.escaped(f"; workflows {', '.join(self.workflows)}")
         return (
             "none so far" if self.verdict == "pending" else f"none in {QUIET // 60} minutes"
         ) + files
@@ -870,6 +871,9 @@ class GitHub:
     def review_comments_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/comments?per_page=100"
 
+    def inline_comments_url(self, repo: str, number: int, review: int) -> str:
+        return f"{self.api(repo)}/pulls/{number}/reviews/{review}/comments?per_page=100"
+
     def review_reply_url(self, repo: str, number: int, comment: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/comments/{comment}/replies"
 
@@ -1357,6 +1361,7 @@ class GitHub:
                 self.text(data),
                 self.VERDICTS.get(data.get("state"), (data.get("state") or "").lower()),
                 association(data),
+                review=data.get("id") or 0,
             )
         note = ""
         if kind == "review comment":

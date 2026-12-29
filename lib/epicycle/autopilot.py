@@ -43,10 +43,14 @@ SINCE = "autopilot.since"
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
+# The plan in a row that an unread origin stops and that ends the run.
+LAST_UNREAD = 3
+# What read_branch_tips leaves out: the commit of a task branch, the HEAD line of a worktree.
+TASK_COMMITS = re.compile(r"^[0-9a-f]+(?=\trefs/heads/task/)|^HEAD .*\n", re.MULTILINE)
 
 
 class Stop(Exception):
-    """SIGTERM or SIGINT arrived."""
+    """SIGTERM, SIGHUP or SIGINT arrived."""
 
 
 @contextlib.contextmanager
@@ -133,6 +137,7 @@ class Autopilot:
                        the last plan read as pending or failed (steps.broken, steps.waits)
     plan_times         the host's times at which to plan again though nothing changed (steps.due)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
+    unread_plans       how many plans an unread origin stopped since the last one that succeeded
     process            the step's process while it runs, else None
     early_signal       a signal that came before the step's process stood, else None
 
@@ -156,6 +161,7 @@ class Autopilot:
         self.unpassed_branches, self.plan_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
         self.retry_wait = 0.0
+        self.unread_plans = 0
         self.branch_tips = self.process = self.early_signal = None
         self.caught_up = self.has_news = False
         self.step_running = self.signal_came = self.ignore_signals = False
@@ -190,7 +196,8 @@ class Autopilot:
 
     def read_branch_tips(self) -> str:
         """The branch tips of each primary and of its origin, and the head of an upstream,
-        as one text; a read that fails counts as its error."""
+        as one text; a read that fails counts as its error.
+        Of a task branch it has the name alone, as a commit there makes no step due."""
         found = []
         for repo in sorted(self.ws.repos):
             primary = layout.path(self.ws, repo)
@@ -198,7 +205,7 @@ class Autopilot:
                 continue
             upstream = tracking.upstream_of(self.ws, repo) is not None
             for command in (
-                ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
+                ["for-each-ref", "--format=%(objectname)%09%(refname)", "refs/heads"],
                 ["worktree", "list", "--porcelain"],
                 ["ls-remote", "--heads", "origin"],
                 *([["ls-remote", "--symref", config.UPSTREAM, "HEAD"]] if upstream else []),
@@ -212,15 +219,16 @@ class Autopilot:
                         env=dict(config.project_env(), GIT_TERMINAL_PROMPT="0"),
                         timeout=30,
                     )
-                    found.append(f"{repo}\n{run.stdout}{run.returncode}")
+                    tips = TASK_COMMITS.sub("", run.stdout)
+                    found.append(f"{repo}\n{tips}{run.returncode}")
                 except subprocess.TimeoutExpired:
                     found.append(f"{repo}\ntimed out")
         return "\n".join(found)
 
     def plan(self) -> list[steps.Step] | None:
         """The due steps; None where the host or origin went unread, noted once,
-        or where a refused token, a 403 without a limit or a refusal of the workspace
-        went out as a line that ends the run."""
+        or where a refused token, a 403 without a limit, a refusal of the workspace
+        or an origin unread LAST_UNREAD times went out as a line that ends the run."""
         self.branch_tips = self.read_branch_tips()
         self.unpassed_branches, self.plan_times = [], []
         reading = steps.Reading(self.ws)
@@ -228,7 +236,11 @@ class Autopilot:
             found = steps.due(self.ws, self.unpassed_branches, self.plan_times, reading)
         except Failure as error:
             host = error.error if isinstance(error, worktree.Unread) else None
-            ends = host is not None and host.status in (401, 403) and not host.limited
+            if host is not None:
+                ends = host.status in (401, 403) and not host.limited
+            else:
+                self.unread_plans += 1
+                ends = self.unread_plans == LAST_UNREAD
             if ends or not isinstance(error, worktree.Unread):
                 self.report([f"epc autopilot: {error}"])
                 return None
@@ -240,6 +252,7 @@ class Autopilot:
         for line in reading.behind:
             self.waiter.retrying(line, None)
         self.retry_wait = 0.0
+        self.unread_plans = 0
         return found
 
     def forget_done(self, found: list[steps.Step]) -> None:
@@ -433,9 +446,11 @@ def main(
     pilot = Autopilot(ws, watch.Waiter("epc autopilot", err, sleep), out, err, epc)
     if built is not None:
         built(pilot)
-    held = {
-        number: signal.signal(number, pilot.signalled) for number in (signal.SIGTERM, signal.SIGINT)
-    }
+    numbers = [signal.SIGTERM, signal.SIGINT]
+    # nohup ignores it, so that the run outlives its terminal.
+    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        numbers.append(signal.SIGHUP)
+    held = {number: signal.signal(number, pilot.signalled) for number in numbers}
     try:
         # Every way out of the run prints what it holds;
         # a signal before ignore_signals is set is one more way out.

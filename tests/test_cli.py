@@ -18,7 +18,9 @@ EPC = ROOT / "bin" / "epc"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import agent  # noqa: E402
 from epicycle import cli  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import style  # noqa: E402
+from epicycle import watch  # noqa: E402
 
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
@@ -196,6 +198,16 @@ class NextStepTest(unittest.TestCase):
             ):
                 self.assertEqual(cli.main(["next"]), int(bool(status or refused)))
                 self.assertEqual(out.getvalue(), printed)
+
+
+class HostFailureTest(unittest.TestCase):
+    def test_a_command_that_meets_a_host_failure_exits_1_in_one_line(self) -> None:
+        for error in (provider.HostError("GET /repos: 500", 500), watch.Failure("no repo left")):
+            err = io.StringIO()
+            args = argparse.Namespace(writes=False, given={}, run=mock.Mock(side_effect=error))
+            with self.subTest(type(error).__name__), contextlib.redirect_stderr(err):
+                self.assertEqual(cli.dispatch(args, "pr view"), 1)
+                self.assertEqual(err.getvalue(), f"epc pr view: {error}\n")
 
 
 class SinceTimeTest(unittest.TestCase):

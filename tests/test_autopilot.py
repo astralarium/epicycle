@@ -208,6 +208,12 @@ class PilotCase(StepsCase):
         )
         return run.returncode == 0
 
+    def await_file(self, path: Path) -> None:
+        deadline = time.monotonic() + 30
+        while not path.exists():
+            self.assertLess(time.monotonic(), deadline, f"{path} is missing")
+            time.sleep(0.05)
+
     def stub_epc(self, body: str, name: str = "stub-epc") -> list[str]:
         """The step prefix of a script running body in place of epc."""
         script = self.ws / name
@@ -492,6 +498,34 @@ class ExitTest(PilotCase):
         self.make("feat/x", 12, pull=13)
         run = self.pilot(lambda: self.host.edit(REPO, 13, assignees=["alice"]))
         self.assertEqual((run.status, run.lines[0]), (0, "owner/repo#13 pr draft: assignees alice"))
+
+    def test_epc_autopilot_waits_past_a_bare_approval_and_passed_checks_not_past_text_or_a_failure(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        sha = self.host.pulls[REPO][13]["head"]["sha"]
+
+        def approve(body: str) -> None:
+            self.host.review(REPO, 13, "alice", body, self.host.now, state="APPROVED")
+
+        def check(**fields: Any) -> None:
+            self.host.check_run(REPO, sha, "build", **fields)
+
+        check(status="in_progress")
+        run = self.pilot(lambda: approve(""), check)
+        self.assertEqual((run.status, self.said(run)), (None, []))
+        for hour, (change, line) in enumerate(
+            (
+                (lambda: approve("Rename this."), "review by alice (core)"),
+                (lambda: check(conclusion="failure"), "checks failed (build failure)"),
+            ),
+            1,
+        ):
+            with self.subTest(line):
+                check(status="in_progress")
+                run = self.pilot(change, start=at(60 * hour))
+                self.assertEqual((run.status, len(self.said(run))), (0, 1), run.lines)
+                self.assertIn(line, self.said(run)[0])
 
     def test_epc_autopilot_unassigns_the_user_with_one_sync_after_a_box_is_ticked(self) -> None:
         text = "## Needs attention\n\n- [ ] Pick a name\n"
@@ -1028,6 +1062,52 @@ class StateTest(PilotCase):
         self.assertEqual(run.err.count("epc autopilot: retrying:"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
+    def test_epc_autopilot_ends_at_the_third_plan_in_a_row_that_leaves_origin_unread(self) -> None:
+        self.make("feat/x", 12, pull=13)
+        url = git("remote", "get-url", "origin", cwd=self.primary)
+
+        def origin(to: str) -> Callable[[], object]:
+            return lambda: git("remote", "set-url", "origin", to, cwd=self.primary)
+
+        gone, back = origin(str(self.ws / "gone.git")), origin(url)
+        with self.subTest("origin answers again before the third plan, twice"):
+            run = self.pilot(gone, lambda: None, back, gone, lambda: None, back)
+            self.assertEqual((run.status, self.said(run)), (None, []), run.err)
+            self.assertIn("retrying: cannot read", run.err)
+        with self.subTest("origin stays away"):
+            run = self.pilot(gone, polls=5)
+            self.assertEqual((run.status, run.waits), (0, [30] * 3), run.err)
+            (line,) = self.said(run)
+            self.assertTrue(line.startswith("epc autopilot: cannot read "), line)
+
+    def test_epc_autopilot_plans_for_a_commit_on_a_feature_branch_and_a_new_task_not_for_its_commits(
+        self,
+    ) -> None:
+        checkout, _ = self.make("feat/x", 12)
+        self.epc("task", "start", "repo#12.1", "feat/x")
+        tree = self.ws / ".tasks/feat/x/repo-12.1/repo"
+        pilot = autopilot.Autopilot(
+            config.load_workspace(self.ws), mock.Mock(), io.StringIO(), io.StringIO(), []
+        )
+        for name, change, moves in (
+            ("a task's commit", lambda: self.commit(tree, "feat: a step"), False),
+            ("a feature's commit", lambda: self.commit(checkout, "feat: a merge"), True),
+            (
+                "a new task branch",
+                lambda: git("branch", "task/feat/x/repo-12.2", cwd=self.primary),
+                True,
+            ),
+            (
+                "a removed worktree",
+                lambda: git("worktree", "remove", "--force", str(tree), cwd=self.primary),
+                True,
+            ),
+        ):
+            with self.subTest(name):
+                pilot.branch_tips = pilot.read_branch_tips()
+                change()
+                self.assertEqual(pilot.branches_moved(), moves)
+
     def test_epc_autopilot_waits_out_a_limit_its_plan_meets_and_ends_on_a_403_without_one(
         self,
     ) -> None:
@@ -1208,8 +1288,7 @@ class StateTest(PilotCase):
             proc = popen(*args, **kwargs)
             if args[0][0] != str(script):
                 return proc
-            while not started.exists():
-                pass
+            self.await_file(started)
             os.kill(os.getpid(), signal.SIGTERM)
             return proc
 
@@ -1222,18 +1301,34 @@ class StateTest(PilotCase):
         self.advance(fetch=False)
         started = self.ws / "started"
         epc = self.stub_epc(
-            f"trap 'exit 1' TERM\necho '{LinesTest.MISMATCH}'\n: > {started}\n"
+            f"trap 'exit 1' TERM HUP\necho '{LinesTest.MISMATCH}'\n: > {started}\n"
             "n=0; while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done"
         )
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number.name):
+                started.unlink(missing_ok=True)
+                unstarted: list[AssertionError] = []
 
-        def terminate() -> None:
-            while not started.exists():
-                time.sleep(0.05)
-            os.kill(os.getpid(), signal.SIGTERM)
+                def stop(number: int = number, unstarted: list[AssertionError] = unstarted) -> None:
+                    try:
+                        self.await_file(started)
+                    except AssertionError as error:
+                        unstarted.append(error)
+                    os.kill(os.getpid(), number)
 
-        threading.Thread(target=terminate, daemon=True).start()
-        run = self.pilot(epc=epc)
-        self.assertEqual((run.status, run.lines), (0, [LinesTest.MISMATCH]))
+                # A signal that the autopilot leaves alone does not end the test run.
+                self.addCleanup(signal.signal, number, signal.getsignal(number))
+                signal.signal(number, lambda *_: None)
+                threading.Thread(target=stop, daemon=True).start()
+                run = self.pilot(epc=epc)
+                self.assertEqual(unstarted, [])
+                self.assertEqual((run.status, run.lines), (0, [LinesTest.MISMATCH]))
+
+    def test_epc_autopilot_leaves_a_sighup_ignored_that_its_caller_ignored(self) -> None:
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        run = self.pilot(lambda: os.kill(os.getpid(), signal.SIGHUP))
+        self.assertEqual((run.status, run.lines), (None, []))
 
     def test_epc_autopilot_stopped_twice_after_a_step_prints_the_steps_lines(
         self,
