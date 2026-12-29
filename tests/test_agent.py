@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import Handler  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from test_epicycle import guard_input  # noqa: E402
 from test_epicycle import isolated_env  # noqa: E402
 
 from epicycle import agent  # noqa: E402
@@ -900,6 +901,9 @@ class AccountTest(AgentCase):
             "api user",
             "api -X GET search/issues -f q=x",
             "api graphql -f query='query { viewer { login } }' -F n=1",
+            "release verify v1",
+            "rs check main",
+            "at verify x -o o",
         )
         # Where the checkout's repo decides.
         own = (
@@ -1140,8 +1144,8 @@ class AccountTest(AgentCase):
 
     def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_account(self) -> None:
         run = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "guard"]
-            + ["--cwd", str(self.account_workspace()), "--", "gh pr comment 3 -b hi"],
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "guard"],
+            input=guard_input("gh pr comment 3 -b hi", self.account_workspace()),
             env=self.env,
             capture_output=True,
             text=True,
@@ -1763,7 +1767,7 @@ class GhTextTest(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory(prefix="epicycle-"))
         self.enterContext(contextlib.chdir(folder))
         Path("body.md").write_text("acme")
-        Path("data.json").write_text('{"title": "acme", "state": "closed"}')
+        Path("data.json").write_text('{"title": "acme"}')
 
     def test_gh_text_reads_titles_bodies_and_notes_from_options_fields_and_files(self) -> None:
         for command in (
@@ -1782,10 +1786,10 @@ class GhTextTest(unittest.TestCase):
             "api repos/o/r/issues -f title=acme",
             "api repos/o/r/issues -Fbody=@body.md",
             "api repos/o/r/issues --input data.json",
-            "api graphql -f query='mutation($body: String!) { x }' -f body=acme",
         ):
             with self.subTest(command):
-                self.assertEqual(agent.gh_text(shlex.split(command)).strip("=\n"), "acme")
+                text = "".join(text for _, text in agent.gh_text(shlex.split(command)))
+                self.assertEqual(text.strip("="), "acme")
 
     def test_gh_text_leaves_out_a_read_and_what_is_no_title_body_or_note(self) -> None:
         for command in (
@@ -1799,12 +1803,44 @@ class GhTextTest(unittest.TestCase):
             "repo create o/x -t acme",
             "secret set HOST -b x.acme.io",
             "project close 1 --format json -t acme",
-            "api repos/o/r/pulls/1 -X PATCH -f base=feat/acme",
-            "api repos/o/r/pulls/1/merge -X PUT -f merge_method=acme",
-            "api repos/o/r/issues/1 -X PATCH -f state=acme",
         ):
             with self.subTest(command):
-                self.assertEqual(agent.gh_text(shlex.split(command)).strip(), "")
+                self.assertEqual(agent.gh_text(shlex.split(command)), [])
+
+    def test_the_text_of_a_gh_api_write_is_each_string_it_sends_and_a_read_has_none(self) -> None:
+        sent = {"labels": ["acme"], "position": 3, "nested": [{"note": "moon"}]}
+        mutation = "mutation($b: String!) { addComment(input: {body: $b}) { clientMutationId } }"
+        query = 'query($o: String!) { repository(owner: $o, name: "x") { id } }'
+        for name, text in (
+            ("sent.json", json.dumps(sent)),
+            ("write.json", json.dumps({"query": mutation, "variables": {"b": "acme"}})),
+            ("read.json", json.dumps({"query": query, "variables": {"o": "acme"}})),
+            ("write.graphql", mutation),
+            ("read.graphql", query),
+        ):
+            Path(name).write_text(text)
+        issues = ("api", "repos/o/r/issues")
+        graphql = ("api", "graphql")
+        for args, words in (
+            ((*issues, "-f", "title=acme", "-f", "labels[]=moon"), ("acme", "moon")),
+            ((*issues, "-F", "note=@body.md"), ("acme",)),
+            ((*issues, "--input", "sent.json"), ("acme", "moon")),
+            ((*graphql, "-f", 'query=mutation { a(b: "acme") { c } }'), ("acme",)),
+            ((*graphql, "-f", f"query={mutation}", "-f", "b=acme"), ("acme",)),
+            ((*graphql, "-F", "query=@write.graphql", "-f", "b=acme"), ("acme",)),
+            ((*graphql, "--input", "write.json"), ("acme",)),
+            ((*graphql, "-F", "query=@-", "-f", "b=acme"), ("acme",)),
+            ((*graphql, "-f", f"query={query}", "-f", "o=acme"), ()),
+            ((*graphql, "-F", "query=@read.graphql", "-f", "o=acme"), ()),
+            ((*graphql, "--input", "read.json"), ()),
+            (("api", "-X", "GET", "search/issues", "-f", "q=acme"), ()),
+            (("api", "repos/acme/r/issues"), ()),
+        ):
+            with self.subTest(args=args):
+                text = "\n".join(text for _, text in agent.gh_text(list(args)))
+                for word in words:
+                    self.assertIn(word, text)
+                self.assertEqual(bool(text), bool(words), text)
 
 
 class ShimTest(AgentCase):
@@ -1873,13 +1909,19 @@ class ShimTest(AgentCase):
             self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
             return run.stderr
 
-        for args in (
-            ("issue", "comment", "1", "--body", "For Eternal-Moon."),
-            ("pr", "edit", "1", "--body-file", "body.md"),
-            ("api", "repos/owner/one/issues", "-f", "title=eternal-moon"),
+        (self.ws / "sent.json").write_text('{"labels": ["eternal-moon"]}')
+        unread = ("api", "graphql", "-F", "query=@-", "-f", "owner=eternal-moon")
+        for args, place in (
+            (("issue", "comment", "1", "--body", "For Eternal-Moon."), "--body"),
+            (("pr", "edit", "1", "--body-file", "body.md"), "--body-file"),
+            (("api", "repos/owner/one/issues", "-f", "labels[]=eternal-moon"), "labels[]"),
+            (("api", "repos/owner/one/issues", "--input", "sent.json"), "--input"),
+            (unread, "owner"),
         ):
             with self.subTest(args=args):
-                self.assertIn("'eternal-moon'", refused(*args))
+                said = refused(*args)
+                self.assertIn(f"{place} has the private term 'eternal-moon'", said)
+                self.assertEqual("`-f query=<query>`" in said, args is unread, said)
         self.assertEqual(self.host.requests, [])
         self.gh("issue", "list", "--search", "eternal-moon")
         self.gh("issue", "comment", "1", "--body", "eternal-moons")
@@ -2090,10 +2132,17 @@ class ShimTest(AgentCase):
         self,
     ) -> None:
         (self.user_config / "agent.json").unlink()
+        query = "query { viewer { login } }"
+        (self.ws / "q.graphql").write_text(query)
+        (self.ws / "q.json").write_text(json.dumps({"query": query}))
         for args in (
             ["pr", "view", "1"],
             ["config", "list"],
             ["pr", "comment", "--help"],
+            ["label", "clone", "--help"],
+            ["repo", "deploy-key", "list"],
+            ["api", "graphql", "-F", "query=@q.graphql"],
+            ["api", "graphql", "--input", "q.json"],
             ["auth", "token", "--user", "alice"],
         ):
             with self.subTest(args=args):
@@ -2168,9 +2217,19 @@ class ShimTest(AgentCase):
         self,
     ) -> None:
         (self.user_config / "agent.json").unlink()
-        for args in (
-            ["pr", "comment", "1", "-b", "hi"],
-            ["repo", "new", "x", "-h", "https://example.com"],
+        mutation = "mutation { a }"
+        (self.ws / "m.graphql").write_text(mutation)
+        (self.ws / "m.json").write_text(json.dumps({"query": mutation}))
+        no_app = agent.no_app()
+        for args, said in (
+            (["pr", "comment", "1", "-b", "hi"], no_app),
+            (["repo", "new", "x", "-h", "https://example.com"], no_app),
+            (["project", "item-add", "3", "--owner", "o", "--url", "u"], "gh project may"),
+            (["label", "clone", "o/r"], "gh label may"),
+            (["api", "graphql", "-F", "query=@m.graphql"], "gh api graphql may"),
+            (["api", "graphql", "--input", "m.json"], "gh api graphql may"),
+            (["api", "graphql", "-F", "query=@absent"], "gh api graphql may"),
+            (["api", "graphql", "--input", "absent"], "gh api graphql may"),
         ):
             with self.subTest(args=args):
                 run = subprocess.run(
@@ -2183,8 +2242,10 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual(run.returncode, 1)
                 self.assertEqual(run.stdout, "")
-                self.assertEqual(run.stderr, f"epc gh shim: {agent.no_app()}\n")
+                self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+                self.assertIn(f"epc gh shim: {said}", run.stderr)
                 self.assertIn("epc agent setup", run.stderr)
+                self.assertEqual("`-f query=<query>`" in run.stderr, "graphql" in args)
         self.assertEqual(self.host.requests, [])
 
     def test_the_gh_shim_gives_a_read_a_token_the_host_refuses_where_the_workspaces_epicycle_json_fails_printing_the_refusal(

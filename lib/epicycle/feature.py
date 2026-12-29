@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from collections.abc import Callable
 from collections.abc import Generator
@@ -136,6 +137,8 @@ FINISHING = "epicycle-finish.lock"
 FINISHING_FDS: list[int] = []
 # The user name GitHub takes with an app's installation token.
 TOKEN_USER = "x-access-token"
+# The age at which a push's token folder has lost its process.
+PUSH_SECONDS = 3600
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -900,9 +903,15 @@ def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> Non
 @contextlib.contextmanager
 def push_folder() -> Generator[Path]:
     """A private folder for a push's token, gone once the context ends.
-    A signal that ends epc removes it first, then does what it did before the context."""
+    A signal that ends epc removes it first, then does what it did before the context;
+    one that a killed epc left goes at a push after PUSH_SECONDS."""
+    temporary = Path(tempfile.gettempdir())
+    for left in temporary.glob("epicycle-push.*"):
+        with contextlib.suppress(OSError):
+            if time.time() - left.lstat().st_mtime > PUSH_SECONDS:
+                shutil.rmtree(left)
     # Named ahead of its making, so that the handler knows it at any moment.
-    folder = Path(tempfile.gettempdir()) / f"epicycle-push.{secrets.token_hex(8)}"
+    folder = temporary / f"epicycle-push.{secrets.token_hex(8)}"
     saved = {signum: signal.getsignal(signum) for signum in ENDING}
 
     def end(signum: int, frame: FrameType | None) -> None:

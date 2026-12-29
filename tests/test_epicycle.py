@@ -74,16 +74,28 @@ ENV = isolated_env(os.environ)
 
 
 def run(
-    *args: object, cwd: str | Path, env: Mapping[str, str] | None = None, check: bool = True
+    *args: object,
+    cwd: str | Path,
+    env: Mapping[str, str] | None = None,
+    check: bool = True,
+    input: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        [str(a) for a in args], cwd=cwd, env=env or ENV, capture_output=True, text=True
+        [str(a) for a in args], cwd=cwd, env=env or ENV, capture_output=True, text=True, input=input
     )
     if check and result.returncode != 0:
         raise AssertionError(
             f"{' '.join(map(str, args))} exited {result.returncode}:\n{result.stdout}{result.stderr}"
         )
     return result
+
+
+def guard_input(command: str, cwd: str | Path) -> str:
+    """What Claude Code gives `epc guard` for command run in cwd: its recorded payload."""
+    data = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
+    data["cwd"] = str(cwd)
+    data["tool_input"]["command"] = command
+    return json.dumps(data)
 
 
 def git(*args: object, cwd: str | Path) -> str:

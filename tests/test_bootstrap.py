@@ -22,6 +22,7 @@ from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import copy_tree
 from test_epicycle import git
+from test_epicycle import guard_input
 from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import write_package
@@ -178,8 +179,11 @@ class LauncherTest(unittest.TestCase):
     def kit(self) -> Path:
         raise NotImplementedError
 
-    def run_epc(self, *args: object, cwd: str | Path) -> subprocess.CompletedProcess[str]:
-        return run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=self.env, check=False)
+    def run_epc(
+        self, *args: object, cwd: str | Path, input: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        argv = (sys.executable, "-B", *INSTALLED, *args)
+        return run(*argv, cwd=cwd, env=self.env, check=False, input=input)
 
     def epc(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
@@ -203,7 +207,7 @@ class BootstrapTest(LauncherTest):
     def test_the_installed_epc_runs_its_own_kit(self) -> None:
         ws = workspace(self.dir / "ws", kit="working tree")
         for cwd in (self.outside, ws, ws / "main" / "app" / "src", ws / "feat/data" / "app"):
-            for args in (("doctor", "-v"), ("guard", "--cwd", "."), ("hook", "pre-commit")):
+            for args in (("doctor", "-v"), ("guard",), ("hook", "pre-commit")):
                 with self.subTest(cwd=cwd.name, args=args):
                     self.assertEqual(self.epc(*args, cwd=cwd), f"installed {' '.join(args)}\n")
 
@@ -289,7 +293,7 @@ class InstalledTest(LauncherTest):
     def guard(self, ws: Path) -> int:
         """The guard's status for a command that its rules block."""
         app = ws / "main" / "app"
-        return self.run_epc("guard", "--cwd", app, "--", "git stash", cwd=ws).returncode
+        return self.run_epc("guard", cwd=ws, input=guard_input("git stash", app)).returncode
 
     def test_a_workspace_whose_version_names_a_release_is_refused_and_the_guard_still_blocks(
         self,
@@ -398,8 +402,8 @@ class InstalledTest(LauncherTest):
             with self.subTest(name):
                 guard.write_text(text)
                 result = run(
-                    *(sys.executable, "-B", "-P", "-c", WATCHED, "guard", "--cwd", app, "--"),
-                    command,
+                    *(sys.executable, "-B", "-P", "-c", WATCHED, "guard"),
+                    input=guard_input(command, app),
                     cwd=ws,
                     env=dict(self.env, PYTHONPATH=str(kit / "lib")),
                     check=False,
@@ -412,14 +416,13 @@ class InstalledTest(LauncherTest):
         gone = self.dir / "gone"
         command = {"tool_input": {"command": "git status"}}
         named = json.dumps({**command, "cwd": str(gone)})
-        no_pwd, by_hand = ("env", "-u", "PWD"), ("--cwd", gone, "--", "git status")
-        another = ("--cwd", self.dir, "--", "git status")
-        for name, args, payload, unset, then, folder in (
-            ("the payload names it", (), named, no_pwd, "", f" {gone}"),
-            ("only PWD names it", (), json.dumps(command), (), "", f" {gone}"),
-            ("--cwd names it", by_hand, "", no_pwd, "", f" {gone}"),
-            ("--cwd names another folder", another, "", no_pwd, "", ""),
-            ("it was made again", (), named, (), 'mkdir "$1" && ', f" {gone}"),
+        no_pwd = ("env", "-u", "PWD")
+        another = json.dumps({**command, "cwd": str(self.dir)})
+        for name, payload, unset, then, folder in (
+            ("the payload names it", named, no_pwd, "", f" {gone}"),
+            ("only PWD names it", json.dumps(command), (), "", f" {gone}"),
+            ("the payload names another folder", another, no_pwd, "", ""),
+            ("it was made again", named, (), 'mkdir "$1" && ', f" {gone}"),
         ):
             with self.subTest(name):
                 gone.mkdir()
@@ -427,7 +430,7 @@ class InstalledTest(LauncherTest):
                 result = subprocess.run(
                     [
                         *("sh", "-c", script, "sh", gone),
-                        *(*unset, sys.executable, "-B", *INSTALLED, "guard", *args),
+                        *(*unset, sys.executable, "-B", *INSTALLED, "guard"),
                     ],
                     cwd=self.dir,
                     env=self.env,
@@ -450,7 +453,8 @@ class InstalledTest(LauncherTest):
         def start(epc: Path, *args: object) -> subprocess.CompletedProcess[str]:
             env = dict(self.env, PYTHONPATH=str(epc.parent.parent / "lib"))
             argv = (sys.executable, "-B", *INSTALLED, *args)
-            return run(*argv, cwd=ws / "main" / "app", env=env, check=False)
+            given = guard_input("ls", ws)
+            return run(*argv, cwd=ws / "main" / "app", env=env, check=False, input=given)
 
         def asked(epc: Path, *args: object, held: str = "v0.9.0") -> bool:
             result = start(epc, *args)
@@ -469,7 +473,7 @@ class InstalledTest(LauncherTest):
             ((), True),
             (("task", "view", "app#1.1"), True),
             (("init", "/dev/null/x"), True),
-            (("guard", "--cwd", ws, "--", "ls"), False),
+            (("guard",), False),
             (("hook", "pre-commit"), False),
             (("lock", "--", "true"), False),
         ):

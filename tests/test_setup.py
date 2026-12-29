@@ -274,6 +274,7 @@ class WorkspaceTest(SetupTest):
         self.list(name, url)
         if url is None and not repo.pop("missing", False):
             self.host.repo(f"alice/{name}", **repo)  # ty: ignore[invalid-argument-type]
+            self.host.settings(f"alice/{name}")
 
     def laid_out(self) -> Path:
         self.harness(self.ws / "main" / "consumer")

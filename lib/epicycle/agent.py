@@ -64,8 +64,6 @@ NO_TOKEN = "epicycle-no-token"
 TEXT_GROUPS = ("issue", "pr", "release", "discussion")
 TEXT = ("-b", "--body", "-t", "--title", "--subject", "-n", "--notes", "-c", "--comment")
 TEXT_FILES = ("-F", "--body-file", "--notes-file")
-# The fields of a gh api write that hold text for people.
-TEXT_FIELDS = ("title", "body")
 AUTH_STATUS = guard.Options(short="h", long=frozenset({"--hostname"}))
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
 # The path of a gh api request on the checkout's repo, whose placeholders gh fills.
@@ -1494,8 +1492,7 @@ def written_repos(args: list[str], cwd: str | Path) -> list[str]:
     """The owner/repo of each repo that `gh <args>`, run in cwd, may write to:
     each it names, and the checkout's where neither command_repo nor its argument names one.
     Raises Unlisted for a command that acts on none."""
-    group, *rest = guard.read_options(args, guard.GH_OPTIONS, first=True)[1]
-    action = "".join(guard.read_options(rest, guard.GH_OPTIONS, first=True)[1][:1])
+    group, action, _ = guard.gh_words(args)
     command = f"{group} {action}" if group != "api" else group
     options = guard.SUBCOMMAND_OPTIONS.get(f"gh {command}", guard.GH_TEXT)
     options = options._replace(long=options.long | {"--branch-repo"})
@@ -1576,53 +1573,79 @@ def local(args: list[str]) -> bool:
     return not words or words[0] in GH_LOCAL or helped
 
 
-def written(data: object) -> str:
-    """The title and the body that the data of a host write holds."""
-    fields = data if isinstance(data, dict) else {}
-    return "\n".join(str(fields[name]) for name in TEXT_FIELDS if fields.get(name))
+def strings(data: object) -> list[str]:
+    """Each string in the JSON data, besides the names of its fields."""
+    if isinstance(data, str):
+        return [data]
+    held = data.values() if isinstance(data, dict) else data if isinstance(data, list) else ()
+    return [text for value in held for text in strings(value)]
 
 
-def gh_text(args: list[str]) -> str:
-    """The titles, bodies and notes that `gh <args>` writes to the host, as far as its options,
-    its fields and their files hold them."""
-    write = guard.gh_write(args) or ""
-    group, action = [*write.split(" "), ""][:2]
-    rest = guard.read_options(args, guard.GH_OPTIONS, first=True)[1][1:]
-    out = []
+def api_text(args: list[str]) -> tuple[list[tuple[str, str]], bool]:
+    """((field or --input, text) of each string that `gh api <args>` sends to the host
+    in its fields, its --input and their files; whether it is a GraphQL query, which only reads)."""
+    found, path = guard.read_options(args, guard.GH_API_OPTIONS)
+    out, queries = [], []
+    for option, value in found:
+        value = value.removeprefix("=")
+        if option == "--input":
+            with contextlib.suppress(ValueError, RecursionError):
+                data = json.loads(privacy.file_text(value))
+                out.append((option, "\n".join(strings(data))))
+                queries += strings(data.get("query")) if isinstance(data, dict) else []
+        elif option in guard.FIELDS:
+            name, _, text = value.partition("=")
+            if option in ("-F", "--field") and text.startswith("@"):
+                text = privacy.file_text(text[1:])
+            out.append((name, text))
+            queries += [text] if name == "query" else []
+    reads = path[:1] == ["graphql"] and any(queries) and not guard.mutations(queries)
+    return out, reads
+
+
+def unknown_form(args: list[str]) -> str | None:
+    """guard.gh_unknown, but None for a GraphQL query in a file, which the guard does not read."""
+    form = guard.gh_unknown(args)
+    return None if form == "api graphql" and api_text(guard.gh_words(args)[2])[1] else form
+
+
+def gh_text(args: list[str]) -> list[tuple[str, str]]:
+    """(option or field, text) of what `gh <args>` writes to the host, as far as its options,
+    its fields and their files hold it."""
+    group, action, rest = guard.gh_words(args)
     if group == "api":
-        for option, value in guard.read_options(rest, guard.GH_API_OPTIONS)[0]:
-            value = value.removeprefix("=")
-            if option == "--input":
-                with contextlib.suppress(ValueError, RecursionError):
-                    out.append(written(json.loads(privacy.file_text(value))))
-            elif option in guard.FIELDS:
-                name, _, text = value.partition("=")
-                if option in ("-F", "--field") and text.startswith("@"):
-                    text = privacy.file_text(text[1:])
-                out.append(written({name: text}))
-    elif group in TEXT_GROUPS and action != "develop":
-        command = f"gh {group} {'create' if action == 'new' else action}"
-        options = guard.SUBCOMMAND_OPTIONS.get(command, guard.GH_TEXT)
-        for option, value in guard.read_options(rest, options)[0]:
-            # -c of gh discussion names a category.
-            if option in TEXT and (group, option) != ("discussion", "-c"):
-                out.append(value)
-            elif option in TEXT_FILES:
-                out.append(privacy.file_text(value.removeprefix("=")))
-    return "\n".join(out)
+        sent, reads = api_text(rest)
+        return [] if reads or guard.gh_read(args) else sent
+    if group not in TEXT_GROUPS or action == "develop" or not guard.gh_write(args):
+        return []
+    command = f"gh {group} {'create' if action == 'new' else action}"
+    out = []
+    for option, value in guard.read_options(
+        rest, guard.SUBCOMMAND_OPTIONS.get(command, guard.GH_TEXT)
+    )[0]:
+        # -c of gh discussion names a category.
+        if option in TEXT and (group, option) != ("discussion", "-c"):
+            out.append((option, value))
+        elif option in TEXT_FILES:
+            out.append((option, privacy.file_text(value.removeprefix("="))))
+    return out
 
 
 def private_refusal(args: list[str], root: Path) -> str | None:
     """Why `gh <args>` may not run: a private term of the workspace root in the text it writes.
     An edit's too, though its item may hold the term already, which only the host knows."""
-    text = gh_text(args)
-    if not text.strip():
+    sent = gh_text(args)
+    if not any(text.strip() for _, text in sent):
         return None
     try:
-        found = privacy.found(privacy.listed(root), text)
+        terms = privacy.listed(root)
     except layout.LayoutError as error:
         return f"not written: {error}"
-    return f"not written: its text has {privacy.named(found)}" if found else None
+    held = [(place, privacy.found(terms, text)) for place, text in sent]
+    said = ", ".join(f"{place} has {privacy.named(found)}" for place, found in held if found)
+    # The query field is empty where it names standard input.
+    unread = f"; cannot read the query, so {guard.QUERY_FIX}" if ("query", "") in sent else ""
+    return f"not written: {said}{unread}" if said else None
 
 
 def auth_group(args: list[str]) -> bool:
@@ -1661,7 +1684,8 @@ def gh(args: list[str], shim: str | Path) -> int:
     Where the token fails or the identity is missing,
     a write prints the refusal and exits 1 without running gh;
     where the token fails, a read prints the refusal and gives gh NO_TOKEN.
-    With the agents' account, each command but a known read counts as a write.
+    With the agents' account, each command but a known read counts as a write;
+    without an identity, so does one that unknown_form names.
     With an identity, gh auth runs only as token_auth gives it.
     A private_refusal is printed and exits 1."""
     folder = Path(shim).resolve().parent
@@ -1684,14 +1708,17 @@ def gh(args: list[str], shim: str | Path) -> int:
         else:
             env["GH_TOKEN"] = shim_token(args, os.getcwd(), root).reveal()
     except (config.ConfigError, layout.LayoutError, provider.HostError) as error:
+        unknown = unknown_form(args) if isinstance(error, NoApp) else None
         write = not here and (
-            guard.gh_write(args) is not None
+            bool(unknown)
+            or guard.gh_write(args) is not None
             or find_account(root) is not None
             and not auth_group(args)
             and not guard.gh_read(args)
         )
         if write or not isinstance(error, NoApp):
-            print(f"epc gh shim: {error}", file=sys.stderr)
+            said = guard.unknown_line(unknown) if unknown else error
+            print(f"epc gh shim: {said}", file=sys.stderr)
         if write:
             return 1
         if not isinstance(error, NoApp):

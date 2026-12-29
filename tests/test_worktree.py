@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 from collections.abc import Generator
@@ -4986,6 +4987,21 @@ class PushTokenTest(unittest.TestCase):
                     signal.raise_signal(signum)
                     self.assertEqual(held, [(signum, False)])
                 self.assertIs(signal.getsignal(signum), handler)
+
+    def test_a_push_removes_the_token_folders_older_than_an_hour(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch.object(tempfile, "tempdir", temporary),
+        ):
+            for name, age in (("0a", 3700), ("99998.0a", 3500), ("x.y", 0)):
+                folder = Path(temporary) / f"epicycle-push.{name}"
+                folder.mkdir()
+                (folder / "credentials").touch()
+                changed = time.time() - age
+                os.utime(folder, (changed, changed))
+            with feature.push_folder() as made:
+                left = {folder.name for folder in Path(temporary).iterdir()}
+                self.assertEqual(left, {"epicycle-push.99998.0a", "epicycle-push.x.y", made.name})
 
     def test_a_signal_ignored_before_the_push_leaves_the_tokens_file(self) -> None:
         self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))

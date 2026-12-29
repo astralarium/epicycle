@@ -446,21 +446,56 @@ class LimitsTest(LimitsCase):
         self.check(self.found(), kind=style.NOTE)
         self.assertEqual(len(self.host.requests), 2)
 
-    def test_no_limit_is_read_of_a_fork_without_the_kit_or_without_a_login(self) -> None:
+    def test_a_repo_without_the_kit_has_the_limits_where_the_agents_login_can_write(self) -> None:
+        self.kit.unlink()
+
+        def installed_elsewhere() -> None:
+            self.host.app(installed=())
+
+        for name, arrange, writes in (
+            ("the app", lambda: None, True),
+            ("the app elsewhere", installed_elsewhere, False),
+            ("an account", self.as_account, True),
+            ("an account that reads", lambda: self.as_account("read"), False),
+            ("a hidden role", lambda: self.host.deny(ROLE, 403, "the reason"), False),
+            ("an unread role", lambda: self.host.deny(ROLE, 500, "the reason"), True),
+        ):
+            with self.subTest(name):
+                arrange()
+                self.host.settings(REPO, limits=[APP_ACTOR])
+                self.host.team_approval(REPO, 1)
+                found = [line for line in self.found() if line.command]
+                if writes:
+                    self.check(found, "last push", FIX)
+                else:
+                    self.assertEqual(found, [])
+
+    def test_a_repo_without_the_kit_has_one_note_for_a_user_who_does_not_administer_it(
+        self,
+    ) -> None:
+        self.no_admin()
+        in_place = self.found()
+        self.host.answers[BRANCH].pop(0)
+        self.assertGreater(len(self.found()), 1)
+        self.kit.unlink()
+        self.check(self.found(), "merge", REPO, kind=style.NOTE)
+        self.in_place()
+        self.no_admin()
+        self.assertEqual(self.found(), in_place)
+
+    def test_no_limit_is_read_of_a_fork_or_without_a_login(self) -> None:
         def broken() -> None:
             folder = Path(os.environ["XDG_CONFIG_HOME"]) / "epicycle"
             (folder / "agent.json").write_text("{")
 
         arranged: tuple[tuple[str, Callable[[], object]], ...] = (
             ("a fork", lambda: self.host.answers[f"/repos/{REPO}"].update(fork=True)),
-            ("no epicycle.json", self.kit.unlink),
             ("no login", lambda: os.environ.update(self.host.env())),
             ("a login whose config fails", broken),
         )
         for name, arrange in arranged:
             with self.subTest(name):
                 self.in_place()
-                self.kit.write_text("{}")
                 arrange()
                 self.assertEqual(self.found(), [])
                 self.assertNotIn(BRANCH, self.host.requests)
@@ -537,7 +572,7 @@ class FixTest(LimitsCase):
         data = json.loads(path.read_text())
         data["repos"]["other"] = {"remotes": {"origin": f"https://github.com/{other}.git"}}
         path.write_text(json.dumps(data))
-        shutil.copytree(self.kit.parent, self.root / "main" / "other")
+        (self.root / "main" / "other").mkdir()
         self.host.repo(other)
         self.host.settings(other)
         self.host.organization(ORG)

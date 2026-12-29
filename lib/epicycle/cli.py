@@ -362,8 +362,7 @@ If the checkout has no check, or lacks the one asked for, epc says so and exits 
 HOOK = """Run one of the kit's git hooks."""
 GUARD = """Judge a command that an agent is about to run:
 exit 0 allows it, 2 blocks it and prints the reason on stderr.
-The command comes from a PreToolUse payload on stdin,
-or as `-- <command>`, one quoted argument, with --cwd for its directory.
+The command comes from a PreToolUse payload on stdin.
 A git command is judged by the checkout that it acts on,
 and passes outside the workspace's repos.
 The rules for gh apply in a workspace.
@@ -498,14 +497,15 @@ class Command:
     def __init__(self, parser: Parser) -> None:
         self._parser = parser
         # The destinations of the arguments holding host text -> (name in a message, kind):
-        # text, file or held as below, titles for the title as it is and the one in its place.
+        # text, file or held as below, titles for the title as it is and the one in its place,
+        # branch for a branch, or an issue in its place, that a --title opens the issue of.
         self.given: dict[str, tuple[str, str]] = {}
 
     def argument(self, *names: str, help: str, given: str = "", **options: Any) -> None:
         nonblank(help, f"the help of {names[0]}")
         action = self._parser.add_argument(*names, help=help, **options)
         if given:
-            name = names[0] if action.option_strings else options["metavar"]
+            name = names[0] if action.option_strings else options["metavar"].split("|")[-1]
             self.given[action.dest] = (name, given)
 
     def text(self, *names: str, **options: Any) -> None:
@@ -783,6 +783,7 @@ def parser() -> Root:
             "branch",
             metavar="<issue>|<branch>",
             type=item_name,
+            given="branch",
             help="an open feature issue, its title naming the branch in its repo, or a branch; "
             f"an issue reads {ITEM_FORMS} too",
         )
@@ -1356,9 +1357,7 @@ def parser() -> Root:
         metavar="<git's arguments>",
         help="the arguments git passes the hook",
     )
-    command = add_command(top, "guard", "Judge an agent's command", GUARD, run=served_ahead)
-    command.argument("--cwd", metavar="<dir>", help="the directory the command runs in")
-    command.argument("judged", nargs="*", metavar="<command>", help="the command to judge")
+    add_command(top, "guard", "Judge an agent's command", GUARD, run=served_ahead)
     return root
 
 
@@ -1400,6 +1399,13 @@ def main(argv: list[str]) -> int:
     return status
 
 
+def opens_issue(branch: str, title: str | None) -> bool:
+    """Whether epc feature start opens the issue of branch, which can name an issue instead."""
+    from .worktree import item_of
+
+    return title is not None and item_of(branch) is None
+
+
 def private_refusal(args: argparse.Namespace) -> str | None:
     """Why the text the command is given may not reach the host: the private terms it holds."""
     if not args.given:
@@ -1413,7 +1419,9 @@ def private_refusal(args: argparse.Namespace) -> str | None:
         for word in value if isinstance(value, list) else filter(None, [value]):
             # A reviewer output comes with the size its option names.
             option, word = (f"--{word[0]}", word[1]) if isinstance(word, tuple) else (name, word)
-            text = kind in ("text", "titles")
+            if kind == "branch" and not opens_issue(word, args.title):
+                continue
+            text = kind in ("text", "titles", "branch")
             found = privacy.found(terms, word if text else privacy.file_text(word))
             if kind == "held" or kind == "titles" and word is value[0]:
                 terms = [term for term in terms if term not in found]
