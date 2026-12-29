@@ -74,6 +74,7 @@ write the kit's git hooks and the harness, and remove the folders of merged feat
 Move `<ws>/.notes/<repo>-<n>/` to `<ws>/.notes/.closed/` once `<n>` is closed,
 and delete it 30 days later.
 Where a branch's base has merged, record the base of the merged PR, in a feature's Base line too.
+Give a core author's PR the base of its merged base, except a fork's or another orchestrator's PR.
 Set a stale PR base again on a feature that this workspace owns.
 Assign the user to a core author's issue that has an unchecked Needs attention item,
 unless someone is assigned or another orchestrator owns the feature;
@@ -152,16 +153,19 @@ Uncommitted work and unmerged commits are never removed,
 except the commits of a PR that closed unmerged."""
 TASK_ADD = """Add a Planned task to a feature issue, after the --after task, or else last.
 In the task's section, a `- **Waits for**:` line names each task that it waits for
-as `#<n>.<k>`, or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
+as `#<n>.<k>`, and each whole feature or epic as `#<n>`,
+with `<owner>/<repo>` before the `#` for another repo."""
 TASK_EDIT = """Change the task's title, its section or both.
 In the task's section, a `- **Waits for**:` line names each task that it waits for
-as `#<n>.<k>`, or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
+as `#<n>.<k>`, and each whole feature or epic as `#<n>`,
+with `<owner>/<repo>` before the `#` for another repo."""
 TASK_BLOCK = """Mark the task as blocked by an issue or PR, in its `Blocked by` line."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add the task worktree `.tasks/<branch>/<repo>-<n>.<k>/<repo>`
 on the branch `task/<branch>/<repo>-<n>.<k>`, from the head of the feature branch,
 which the issue's title names, and set the task's line to In progress.
-A Planned task can start only once each task that its `- **Waits for**:` line names is finished.
+A Planned task can start only once each task that its `- **Waits for**:` line names is finished
+and each issue that it names is closed.
 Where a branch of the feature branch's stack has the work of such a task,
 the feature branch must have it too."""
 TASK_FINISH = """Fast-forward the feature branch to origin's, then commit the task on it

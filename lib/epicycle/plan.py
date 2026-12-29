@@ -281,7 +281,7 @@ def with_siblings(plans: list[Plan]) -> list[Plan]:
             ):
                 raise items.Failure(
                     f"{plan.path}:{number}: the Waits for entry {entry!r} is not a task id; write "
-                    f"{fields.NAME_FORM}, {fields.OWNED_FORM}, #N.<k> or `<branch>` task <k> of an "
+                    f"{fields.NAME_FORM}, {fields.OWNED_FORM}, #<n>, #N.<k> or `<branch>` task <k> of an "
                     "earlier file, with commas between them; drop the line for a task that waits for nothing"
                 )
         out.append(dataclasses.replace(plan, earlier=earlier))
@@ -504,6 +504,9 @@ def checked(
     if place is not None:
         open_epic(session, place)
         subs = session.sub_issues(*place)
+        for plan in plans:
+            for number, entry in plan.waits:
+                tasks.check_endless(f"{plan.path}:{number}", [entry], plan.repo, place)
     placed = {sub.key for sub in subs}
     ahead = before and next((sub for sub in subs if sub.key == key(before)), None)
     for plan in plans:
@@ -712,6 +715,7 @@ def opening_features(
     for repo, own in names.items():
         text = [based.base_line(issues[repo], own, bases[repo]), "", f"## #N.1 {title}", *section]
         opening = with_generated("\n".join(text), task_headings(branch, text, 1))
+        tasks.check_endless(f"--file {titled.file}", tasks.waits_of(section), own, place)
         plans.append(Plan(branch, f"`{branch}`: {title}", opening, branch, own))
     made = [issue for _, issue, _ in based.found.values()]
     for issue in made:
@@ -958,6 +962,11 @@ def moving(
         check_dependents(
             session, issue, [other for other in dependents if other.key not in listed], names, place
         )
+        if key(place) in items.waited_issues(issue):
+            raise items.Failure(
+                f"a task of {issue.reference} waits for {named(place)}; "
+                "drop the wait with `epc task edit <task> --file <section>`"
+            )
     ahead = None
     if before is not None:
         ahead = next((sub for sub in subs if sub.key == key(before) != issue.key), None)

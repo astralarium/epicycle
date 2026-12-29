@@ -250,6 +250,11 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn(f"{EPIC} has room for 0 more features", run.stderr)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_plan_add_refuses_a_wait_on_the_epic_it_posts_into(self) -> None:
+        rest = section() + "\n- **Waits for**: #33\n"
+        run = self.post(self.file("a.md", "`feat/a`: one", rest=rest), ok=False)
+        self.assert_refused(run, "a.md:7 ", "'#33'")
+
     def test_epc_plan_add_to_a_closed_epic_is_refused_naming_its_reopening_and_posts_nothing(
         self,
     ) -> None:

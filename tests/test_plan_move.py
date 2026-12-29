@@ -127,6 +127,14 @@ class PlanMoveTest(InProcessCase):
             self.entry(12)["body"], f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=12)}"
         )
 
+    def test_epc_plan_move_refuses_the_epic_that_a_task_of_the_feature_waits_for(self) -> None:
+        body = self.entry(13)["body"]
+        self.host.edit(REPO, 13, body=f"{body}\n## `#13.1` First\n\n- **Waits for**: #34\n")
+        run = self.epc("plan", "move", "13", "--epic", "34", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"a task of {REPO}#13 waits for {REPO}#34", run.stderr)
+        self.assertEqual(self.epic_writes(), [])
+
     def test_epc_plan_move_to_a_full_epic_is_refused_and_the_feature_stays_in_its_old_one(
         self,
     ) -> None:
@@ -811,6 +819,18 @@ class PlanLocalTest(PlanMoveCase):
         self.assertEqual(self.host.status_name(REPO, 13), "In review")
         self.assertIn("- Epic: #34\n- Base: `main`\n", self.entry(13)["body"])
         self.assertTrue((self.checkout / ".git").exists())
+
+    def test_epc_feature_start_refuses_a_section_that_waits_for_the_epic_naming_its_file(
+        self,
+    ) -> None:
+        path = self.ws / "s.md"
+        path.write_text("The x.\n\n- **Waits for**: #34\n")
+        writes = len(self.host.writes)
+        args = ("--title", "A parser", "--epic", "34", "--file", str(path))
+        run = self.epc("feature", "start", "feat/new", *args, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"--file {path} has the Waits for entry '#34'", run.stderr)
+        self.assertEqual(self.host.writes[writes:], [])
 
     def test_epc_feature_start_with_a_full_epic_leaves_no_issue_and_no_worktree(self) -> None:
         self.fill(34)

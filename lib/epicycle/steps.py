@@ -160,6 +160,19 @@ class Feature:
         with unread(self.session.host, command):
             return worktree.stale(self.ws, self.repo, self.pull)
 
+    def base_due(self, reading: Reading) -> str | None:
+        """Why epc sync sets the base of the feature's PR; None where it does not,
+        as where the base has an open PR."""
+        if self.base_stale():
+            return "GitHub has a stale base for the PR"
+        if self.owned and self.pull is not None:
+            if any(pull.head == self.pull.base for pull in reading.pulls(self.session, self.own)):
+                return None
+            with unread(self.session.host):
+                if tracking.moves_base(reading.issues(self.session, self.own), self.pull):
+                    return f"its base {self.pull.base} merged"
+        return None
+
     def merging(self) -> bool:
         return any(place.task == worktree.MERGE_TASK for place in self.tasks)
 
@@ -368,11 +381,7 @@ def over(held: Epic) -> Step | None:
     An open sub-issue whose title names a branch is a feature, whoever wrote it.
     None for any other epic, and where another orchestrator owns the feature completed last."""
     session, issue = held.session, held.issue
-    completed = [
-        sub
-        for sub in held.subs
-        if sub.state != "open" and not sub.dropped and epic.feature_head(session, sub) is not None
-    ]
+    completed = epic.completed(session, held.subs)
     if (
         any(sub.state == "open" and tracking.title_branch(sub.title) for sub in held.subs)
         or not completed
@@ -827,11 +836,15 @@ def busy(feature: Feature) -> bool:
     return bool(held)
 
 
-def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layout.Task | None:
-    """The first task that can start, by the order of the epics' sub-issues,
-    then of the tasks in the issue.
-    It is Planned, its waits are finished, and its feature is no other orchestrator's,
-    has no ready PR and has no unchecked item on its issue."""
+def startable(
+    ws: layout.Workspace, reading: Reading, epics: list[Epic]
+) -> tuple[layout.Task | None, list[Step]]:
+    """(the first task that can start, a step for each task whose wait never ends as planned),
+    by the order of the epics' sub-issues, then of the tasks in the issue.
+    Such a task is Planned, and its feature is no other orchestrator's,
+    has no ready PR and has no unchecked item on its issue.
+    An unread wait raises Unread."""
+    first, stuck = None, []
     # (repo, issue number) -> what read_wait reads of it, from what is read already
     read = {}
     listed = [
@@ -842,15 +855,15 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
         for issue in found
     ]
     for held in epics:
-        for issue in (*held.subs, *listed):
+        for issue in (held.issue, *held.subs, *listed):
             repo = worktree.origin_repo(ws, issue.repo)
-            branch = epic.feature_head(held.session, issue)
-            if repo is not None and branch is not None:
-                read[repo, issue.number] = held.session, issue, branch
+            if repo is not None:
+                read[repo, issue.number] = held.session, issue
     for held in epics:
         for sub in held.subs:
             repo = worktree.origin_repo(ws, sub.repo)
-            if sub.state != "open" or repo is None or (repo, sub.number) not in read:
+            feature = epic.feature_head(held.session, sub)
+            if sub.state != "open" or repo is None or feature is None:
                 continue
             pulls = held.pulls[sub.key]
             if (
@@ -864,11 +877,12 @@ def startable(ws: layout.Workspace, reading: Reading, epics: list[Epic]) -> layo
                     continue
                 try:
                     if not tasks.judge_waits(ws, task, sub, read)[1]:
-                        return task
+                        first = first or task
                 except tasks.WaitError as error:
                     if error.unread:
                         raise Unread(f"{error.why}; run `epc next` again", error.error) from None
-    return None
+                    stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
+    return first, stuck
 
 
 def due(
@@ -966,11 +980,8 @@ def plan(
         for repo, upstream in todo.forward.items()
     ]
     held += [(branch, "its merged folder is still there") for branch in todo.remove()]
-    held += [
-        (feature.opened_pull.reference, "GitHub has a stale base for the PR")
-        for feature in features
-        if feature.base_stale()
-    ]
+    rebased = {feature: why for feature in features if (why := feature.base_due(reading))}
+    held += [(feature.opened_pull.reference, why) for feature, why in rebased.items()]
     held += reading.misassigned()
     if held:
         held.sort(key=lambda entry: entry[0])
@@ -990,13 +1001,17 @@ def plan(
                 steps.append(Step(BROKEN, layout.task(name) or branch, why, [], True))
     steps += broken(ws, reading, unpassed_branches)
     steps += notes(ws, reading, epics, quiet_times)
-    # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
+    # The gates of a PR whose head the primary lacks, or whose base epc sync sets, wait for it.
     named = set()
     for feature in owned:
         found = []
         if feature.to_send():
             found = unsent(ws, reading, feature, feature.repo in todo.behind)
-        elif feature.ready() and has_commit(feature.primary, feature.opened_pull.sha):
+        elif (
+            feature.ready()
+            and feature not in rebased
+            and has_commit(feature.primary, feature.opened_pull.sha)
+        ):
             found = drafts(ws, reading, feature)
         steps += found
         if found:
@@ -1011,7 +1026,7 @@ def plan(
     # save the one that takes a grafted parent's commits from its base.
     kept, behind = set(), set()
     for feature, issue in waiting:
-        current = feature.repo not in todo.fetch and not feature.base_stale()
+        current = feature.repo not in todo.fetch and feature not in rebased
         if current and takes_base(ws, feature):
             behind.add(feature.branch + feature.repo)
             continue
@@ -1028,7 +1043,8 @@ def plan(
             steps += found
     if any(step.kind == DRAFT for step in steps):
         steps = [step for step in steps if step.kind != CLEAN]
-    task = startable(ws, reading, epics)
+    task, stuck = startable(ws, reading, epics)
+    steps += stuck
     if task is not None:
         none_in_progress = not any(map(busy, features))
         steps.append(Step(START, str(task), "can start", [], True, none_in_progress))

@@ -2036,7 +2036,7 @@ class FeaturePullTest(HostCase):
             any(line.startswith(f"epc: kept {self.ws / 'feat/x'}: ") for line in lines), run.stdout
         )
 
-    def test_epc_sync_reports_writing_nothing_a_pushed_branch_without_a_pr_and_a_pr_whose_base_merged(
+    def test_epc_sync_reports_a_pushed_branch_without_a_pr_and_writes_only_the_base_of_a_stacked_pr(
         self,
     ) -> None:
         self.workspace("repo")
@@ -2067,14 +2067,9 @@ class FeaturePullTest(HostCase):
         self.assertIn(
             "feat/x of owner/repo has no PR; run `epc task finish repo#18.2 feat/x`\n", run.stdout
         )
-        self.assertIn(
-            "owner/repo#42: its base feat/w merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            run.stdout,
-        )
-        self.assertEqual(self.host.writes, [])
-        self.assertEqual(
-            (list(self.pulls()), self.host.pulls[REPO][42]["base"]["ref"]), ([41, 42], "feat/w")
-        )
+        self.assertIn("epc: set the base of owner/repo#42 to main", run.stdout)
+        self.assertEqual(self.host.writes, [("/repos/owner/repo/pulls/42", {"base": "main"})])
+        self.assertEqual(list(self.pulls()), [41, 42])
 
     def test_where_the_host_refuses_drafts_the_pr_is_ready_and_its_title_opens_with_draft(
         self,
@@ -2102,7 +2097,7 @@ class SettleTest(HostCase):
         self.workspace("repo")
         self.stacked_pulls()
 
-    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_pr_merged_in_the_run_that_removes_the_bases_feature_folder(
+    def test_epc_sync_sets_the_base_of_a_pr_whose_base_pr_merged_in_the_run_that_removes_the_bases_feature_folder(
         self,
     ) -> None:
         self.based("Base: #17")
@@ -2110,14 +2105,11 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat/x" / "repo")
         run = self.epc("sync")
-        self.assertEqual(self.base(41), "feat/x")
-        self.assertIn(
-            "owner/repo#41: its base feat/x merged; run `gh pr edit 41 -R owner/repo --base main`\n",
-            run.stdout,
-        )
+        self.assertEqual(self.base(41), "main")
+        self.assertIn("epc: set the base of owner/repo#41 to main", run.stdout)
         self.assertFalse((self.ws / "feat/x").exists(), run.stdout)
 
-    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_pr_merged_its_closes_line_naming_the_bases_issue(
+    def test_epc_sync_sets_the_base_of_a_pr_whose_base_pr_merged_its_closes_line_naming_the_bases_issue(
         self,
     ) -> None:
         self.based("Base: #17")
@@ -2132,13 +2124,10 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat/x" / "repo")
         run = self.epc("sync")
-        self.assertEqual(self.base(41), "feat/x")
-        self.assertIn(
-            "owner/repo#41: its base feat/x merged; run `gh pr edit 41 -R owner/repo --base main`\n",
-            run.stdout,
-        )
+        self.assertEqual(self.base(41), "main")
+        self.assertIn("epc: set the base of owner/repo#41 to main", run.stdout)
 
-    def test_epc_sync_names_the_retarget_of_a_pr_of_a_repo_without_a_primary_checkout_by_the_hosts_default_branch(
+    def test_epc_sync_sets_the_base_of_a_pr_of_a_repo_without_a_primary_checkout_by_the_hosts_default_branch(
         self,
     ) -> None:
         self.host.repo(LIB, default="trunk")
@@ -2153,12 +2142,9 @@ class SettleTest(HostCase):
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("is not a checkout of lib", run.stdout + run.stderr)
-        self.assertIn(
-            "owner/lib#6: its base feat/w merged; run `gh pr edit 6 -R owner/lib --base trunk`\n",
-            run.stdout,
-        )
+        self.assertIn("epc: set the base of owner/lib#6 to trunk", run.stdout)
 
-    def test_epc_sync_names_the_retarget_in_a_checkout_that_cannot_read_origins_default_branch(
+    def test_epc_sync_sets_the_base_in_a_checkout_that_cannot_read_origins_default_branch(
         self,
     ) -> None:
         self.stacked()
@@ -2167,20 +2153,54 @@ class SettleTest(HostCase):
         git("remote", "set-url", "origin", str(self.ws / ".remotes" / "gone.git"), cwd=primary)
         run = self.epc("sync", ok=False)
         self.assertNotIn("cannot read the default branch", run.stderr)
-        self.assertIn(
-            "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            run.stdout,
-        )
+        self.assertEqual(self.base(42), "main")
 
-    def test_epc_sync_names_the_retarget_through_two_merged_bases_and_writes_none(self) -> None:
+    def test_epc_sync_sets_the_base_in_a_cloud_session_without_graphql(self) -> None:
         self.stacked()
+        self.epc("sync", env=self.host.cloud_env("cse_first"))
+        self.assertEqual(self.base(42), "main")
+
+    def test_epc_sync_names_the_reason_and_the_command_of_a_refused_base_write(self) -> None:
+        self.stacked()
+        self.host.refuse("/repos/owner/repo/pulls/42", 403)
         run = self.epc("sync")
+        (line,) = [line for line in run.stdout.splitlines() if line.startswith("owner/repo#42: ")]
+        self.assertIn("403 Forbidden", line)
+        self.assertIn("`gh api -X PATCH repos/owner/repo/pulls/42 -f base=main`", line)
         self.assertEqual(self.base(42), "feat/x")
-        self.assertIn(
-            "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            run.stdout,
-        )
-        self.assertEqual(self.host.writes, [])
+
+    def test_epc_sync_leaves_another_orchestrators_pr_without_a_folder_here_and_prints_no_line(
+        self,
+    ) -> None:
+        self.stacked()
+        self.feature_issue(body=f"- Owner: `{OTHER}`", branch="feat/y")
+        with self.subTest("without the agents' login"):
+            self.assertNotIn("owner/repo#42", self.epc("sync").stdout)
+            self.assertEqual(self.base(42), "feat/x")
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        with self.subTest("with it"):
+            self.assertNotIn("owner/repo#42", self.epc("sync", env=self.host.app_env()).stdout)
+            self.assertEqual(self.base(42), "feat/x")
+
+    def test_epc_sync_leaves_the_base_of_a_pr_whose_base_has_local_commits_past_its_merged_pr(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.feature_issue(number=17)
+        self.epc("feature", "start", "feat/x")
+        checkout = self.ws / "feat/x" / "repo"
+        sha = self.commit(checkout, "feat: x")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        self.branch_at("feat/x", sha)
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #17", merged=True, sha=sha)
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y")
+        self.commit(checkout, "feat: more")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "feat/x")
+        git("reset", "-q", "--hard", sha, cwd=checkout)
+        self.epc("sync")
+        self.assertEqual(self.base(42), "main")
 
     def test_epc_sync_names_a_feature_issue_whose_pr_merged_with_gh_issue_close_and_closes_nothing(
         self,
@@ -2558,10 +2578,8 @@ class BaseRuleTest(HostCase):
             REPO, 40, "alice", base="feat/w", head="feat/x", body="- Closes #17", merged=True
         )
         self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Closes #18")
-        self.assertIn(
-            "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base develop`\n",
-            self.printed(tracking.check_bases),
-        )
+        self.printed(tracking.check_bases)
+        self.assertEqual(self.host.pulls[REPO][42]["base"]["ref"], "develop")
 
     def test_check_bases_leaves_a_pr_into_develop_after_develop_merged_into_main(self) -> None:
         self.host.pull(REPO, 40, "alice", head="develop", sha="a" * 40, merged=True)
@@ -2586,17 +2604,32 @@ class BaseRuleTest(HostCase):
         self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         self.assertNotIn("owner/repo#42", self.printed(tracking.check_bases))
 
-    def test_check_bases_names_a_forks_pr_by_its_number_kind_state_and_author_alone(
+    def test_check_bases_writes_no_base_of_a_forks_or_an_outsiders_pr_and_names_each_by_author(
         self,
     ) -> None:
         self.stacked_pulls()
         self.host.permission(REPO, "bob", "read")
         self.host.pull(REPO, 43, "bob", base="feat/x", head="feat/y", head_repo="bob/repo")
-        self.assertIn(
-            "owner/repo#43 pr (fork) open bob: its base feat/x merged; run `gh pr edit 43 "
-            "-R owner/repo --base main`\n",
-            self.printed(tracking.check_bases),
-        )
+        self.host.permission(REPO, "mallory", "read")
+        self.host.pull(REPO, 44, "mallory", base="feat/x", head="feat/z")
+        out = self.printed(tracking.check_bases)
+        for number, named in ((43, "pr (fork) open bob"), (44, "pr open mallory")):
+            self.assertIn(f"owner/repo#{number} {named}: ", out)
+            self.assertIn(f"`gh api -X PATCH repos/owner/repo/pulls/{number} -f base=main`", out)
+        written = [path for path, _ in self.host.writes]
+        self.assertEqual(written, ["/repos/owner/repo/pulls/42"])
+
+    def test_check_bases_leaves_a_pr_whose_owner_it_cannot_read_and_returns_the_failure(
+        self,
+    ) -> None:
+        self.stacked_pulls()
+        self.feature_issue(branch="feat/y")
+        self.host.deny(f"/repos/{REPO}/issues/18", 502)
+        with self.issues() as issues:
+            (failure,) = tracking.check_bases(issues)
+        self.assertIn("owner/repo#42", failure)
+        self.assertIn("run `epc sync` again", failure)
+        self.assertEqual(self.host.writes, [])
 
     def test_check_bases_leaves_the_base_of_a_pr_whose_head_is_the_branch_its_base_settles_on(
         self,
@@ -2605,28 +2638,21 @@ class BaseRuleTest(HostCase):
         self.host.pull(REPO, 43, "alice", base="feat/x", head="main")
         out = self.printed(tracking.check_bases)
         self.assertNotIn("owner/repo#43", out)
-        self.assertIn(
-            "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            out,
-        )
+        self.assertEqual(self.host.pulls[REPO][42]["base"]["ref"], "main")
 
     def test_check_bases_goes_no_further_than_a_merged_base_whose_branch_has_an_open_pr(
         self,
     ) -> None:
         self.stacked_pulls()
         self.host.pull(REPO, 43, "alice", head="feat/w", body="- Closes #16")
-        self.assertIn(
-            "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base feat/w`\n",
-            self.printed(tracking.check_bases),
-        )
+        self.printed(tracking.check_bases)
+        self.assertEqual(self.host.pulls[REPO][42]["base"]["ref"], "feat/w")
 
     def test_check_bases_goes_past_a_merged_head_holding_an_outsiders_open_pr(self) -> None:
         self.stacked_pulls()
         self.host.pull(REPO, 50, "mallory", head="feat/w")
-        self.assertIn(
-            "owner/repo#42: its base feat/x merged; run `gh pr edit 42 -R owner/repo --base main`\n",
-            self.printed(tracking.check_bases),
-        )
+        self.printed(tracking.check_bases)
+        self.assertEqual(self.host.pulls[REPO][42]["base"]["ref"], "main")
 
     def test_check_open_keeps_a_new_issue_beside_an_earlier_features_merged_pr_of_its_branch(
         self,

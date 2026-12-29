@@ -230,8 +230,9 @@ class TaskAddTest(TaskCase):
         for value, entry in (("none", "none"), ("repo#12.1", "repo#12.1"), ("", "")):
             path = self.section("fix.md", f"The x.\n\n- **Waits for**: {value}\n")
             said = (
-                f"--file {path} has the Waits for entry {entry!r}; name each task #<n>.<k>, "
-                "or <owner>/<repo>#<n>.<k> in another repo, and drop the line for a task that waits for nothing"
+                f"--file {path} has the Waits for entry {entry!r}; name each task #<n>.<k> "
+                "or issue #<n>, with <owner>/<repo> before the # for another repo, "
+                "and drop the line for a task that waits for nothing"
             )
             for args in (("add", "12", "--title", "Fix x"), ("edit", "repo#12.2")):
                 with self.subTest(value=value, command=args[0]):

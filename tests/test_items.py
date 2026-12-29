@@ -2323,8 +2323,8 @@ class ReadyTest(WriteCase):
         self.pull(41, head="feat/b", base="feat/a", draft=True)
         run = self.ready("41", "-R", REPO, ok=False)
         self.assertIn(
-            "its base feat/a has no open PR and no feature issue; run `gh pr edit 41 -R owner/repo "
-            "--base main`;",
+            "its base feat/a has no open PR and no feature issue; run `gh api -X PATCH "
+            "repos/owner/repo/pulls/41 -f base=main`;",
             run.stderr,
         )
 
