@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import BinaryIO
 from typing import Callable
 from typing import Container
+from typing import Iterable
 from typing import Iterator
 from typing import NamedTuple
 from typing import Optional
@@ -135,8 +136,11 @@ def api_path(arguments: list[str], path: str) -> str | None:
 def marks_ready(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
-    """The path of a cloud session's proxy that marks a PR ready (provider.proxy_draft_url)."""
-    return api_path(arguments, "/ccr/ready_for_review")
+    """The path of a cloud session's proxy that marks a PR ready (provider.proxy_draft_url),
+    or the mutation that does."""
+    return api_path(arguments, "/ccr/ready_for_review") or mutation_named(
+        found, arguments, ("markPullRequestReadyForReview",)
+    )
 
 
 def api_writes(found: list[tuple[str, str]], arguments: list[str], path: str) -> str | None:
@@ -144,10 +148,23 @@ def api_writes(found: list[tuple[str, str]], arguments: list[str], path: str) ->
     return api_path(arguments, path) if api_method(found) != "GET" else None
 
 
+def mutation_named(
+    found: list[tuple[str, str]], arguments: list[str], names: tuple[str, ...]
+) -> str | None:
+    """The one of names that a mutation in the text of a `gh api graphql` request calls."""
+    if arguments[:1] != ["graphql"]:
+        return None
+    words = {word for query in api_mutations(found) for word in re.findall(r"\w+", query)}
+    return next((name for name in names if name in words), None)
+
+
 def merges(
     found: list[tuple[str, str]], arguments: list[str], target: str | None, checkouts: Checkouts
 ) -> str | None:
-    return api_writes(found, arguments, r"/pulls/[^/]+/merge")
+    names = ("mergePullRequest", "enablePullRequestAutoMerge", "enqueuePullRequest")
+    return api_writes(found, arguments, r"/pulls/[^/]+/merge") or mutation_named(
+        found, arguments, names
+    )
 
 
 def approves(
@@ -205,6 +222,8 @@ READY = "`epc pr ready <pr>`"
 MARK_READY = f"only the user merges; run {READY} to mark the PR ready"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which needs the agents' login"
+MAY_WRITE_REASON = "may write to the host, which needs the agents' login"
+QUERY_FIX = "pass the query as `-f query=<query>`"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
 MERGES = "merges a pull request", MARK_READY
 APPROVES = "approves a pull request", f"only the user approves; run {READY} to mark the PR ready"
@@ -363,9 +382,9 @@ GH_API_OPTIONS = Options(
     ),
 )
 FIELDS = ("-F", "-f", "--field", "--raw-field")
-# A GraphQL mutation operation: the keyword opening the document or following an operation's
-# closing brace.
-MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
+# A GraphQL mutation operation: the keyword opening the document, which can be a heredoc in
+# `$(cat <<EOF`, or following an operation's closing brace.
+MUTATION = re.compile(r"(?:\A(?:\$\(\s*cat\b[^\n]*<<[^\n]*\n)?|\})\s*mutation\b")
 # GraphQL strings and comments: no operation words sit inside.
 GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
 # The options of a gh command that SUBCOMMAND_OPTIONS lacks, as far as a value can be free text.
@@ -565,11 +584,25 @@ GH_READ_COMMANDS = {
     "repo clone",
     "gist clone",
     "extension list",
+    "attestation",
+    "codespace logs",
+    "release verify",
+    "release verify-asset",
+    "repo read-dir",
+    "repo read-file",
+    "ruleset check",
+    "skill preview",
+    "skill search",
+    "variable get",
 }
 # The gh commands switching the checkout they run in.
 GH_CHECKOUTS = {"gh pr checkout", "gh co"}
-# gh groups acting only on local config.
-GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
+# The gh groups and commands that act on this machine alone.
+GH_LOCAL = {"config", "alias", "extension", "auth", "help", "version", "completion"}
+GH_LOCAL |= {"repo set-default", "skill install", "skill update"}
+# gh's short names of its groups.
+GH_SHORT = {"at": "attestation", "cs": "codespace", "rs": "ruleset", "skills": "skill"}
+GH_SHORT |= {"ext": "extension", "extensions": "extension"}
 
 OPERATOR_CHARS = ";<>|&"
 # Plain word text, read in one step.
@@ -1030,15 +1063,19 @@ def api_fields(found: list[tuple[str, str]]) -> list[tuple[str, str]]:
     ]
 
 
-def api_mutations(found: list[tuple[str, str]]) -> list[str]:
-    """The queries of a `gh api graphql` request holding a mutation,
+def mutations(queries: Iterable[str]) -> list[str]:
+    """The GraphQL texts of queries holding a mutation,
     their strings emptied and their comments removed."""
-    queries = (
-        GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', value)
-        for name, value in api_fields(found)
-        if name == "query"
+    bare = (
+        GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', query)
+        for query in queries
     )
-    return [query for query in queries if MUTATION.search(query)]
+    return [query for query in bare if MUTATION.search(query)]
+
+
+def api_mutations(found: list[tuple[str, str]]) -> list[str]:
+    """mutations of the text of a `gh api graphql` request."""
+    return mutations(value for name, value in api_fields(found) if name == "query")
 
 
 def api_method(found: list[tuple[str, str]]) -> str:
@@ -1050,15 +1087,22 @@ def api_method(found: list[tuple[str, str]]) -> str:
     return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
 
 
+def gh_words(args: list[str]) -> tuple[str, str, list[str]]:
+    """(group, action, every word after the group) of `gh <args>`,
+    the group by its full name; "" for a missing one."""
+    group, *rest = read_options(args, GH_OPTIONS, first=True)[1] or [""]
+    action = "".join(read_options(rest, GH_OPTIONS, first=True)[1][:1])
+    return GH_SHORT.get(group, group), action, rest
+
+
 def gh_write(args: list[str]) -> str | None:
     """The form of `gh <args>` writing to the host, as the words naming it after gh;
     None for a read.
     A write: a GraphQL mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES.
     """
-    arguments = read_options(args, GH_OPTIONS, first=True)[1]
-    if not arguments or arguments[0] in GH_LOCAL:
+    group, action, rest = gh_words(args)
+    if group in GH_LOCAL:
         return None
-    group, rest = arguments[0], arguments[1:]
     if group == "api":
         found, arguments = read_options(rest, GH_API_OPTIONS)
         if arguments[:1] == ["graphql"]:
@@ -1071,17 +1115,15 @@ def gh_write(args: list[str]) -> str | None:
             if options_named(found, ("-X", "--method"))
             else f"api {options_named(found, FIELDS + ('--input',))}"
         )
-    action = read_options(rest, GH_OPTIONS, first=True)[1][:1]
     writes = WORKFLOW_WRITES if group == "workflow" else GH_WRITES
-    return f"{group} {action[0]}" if action and action[0] in writes else None
+    return f"{group} {action}" if action in writes else None
 
 
 def gh_read(args: list[str]) -> bool:
     """Whether `gh <args>` is known to only read the host.
     False also for a command that gh_write does not know as a write,
     such as one of an extension, or a GraphQL query that gh reads from a file."""
-    arguments = read_options(args, GH_OPTIONS, first=True)[1]
-    group, rest = "".join(arguments[:1]), arguments[1:]
+    group, action, rest = gh_words(args)
     if group == "api":
         found, path = read_options(rest, GH_API_OPTIONS)
         if path[:1] != ["graphql"]:
@@ -1089,12 +1131,35 @@ def gh_read(args: list[str]) -> bool:
         queries = [value for name, value in api_fields(found) if name == "query"]
         in_file = options_named(found, ("--input",)) or any(q.startswith("@") for q in queries)
         return bool(queries) and not in_file and not api_mutations(found)
-    action = "".join(read_options(rest, GH_OPTIONS, first=True)[1][:1])
     return (
         group in GH_READ_GROUPS
         and action in GH_READS
         or not GH_READ_COMMANDS.isdisjoint((group, f"{group} {action}"))
     )
+
+
+def gh_unknown(args: list[str]) -> str | None:
+    """The group of `gh <args>`, or "api graphql", where gh_write does not know it as a write
+    and it is not known to leave the host as it is."""
+    group, action, rest = gh_words(args)
+    words = read_options(rest, GH_OPTIONS)[1]
+    if gh_read(args) or gh_write(args) or not words:
+        return None
+    if group == "api":
+        return "api graphql"
+    # A read of a group within a group too: `gh repo deploy-key list`.
+    if not GH_READS.isdisjoint(words[:2]) or not GH_LOCAL.isdisjoint((group, f"{group} {action}")):
+        return None
+    return group
+
+
+def unknown_line(form: str) -> str:
+    """The refusal of the command that gh_unknown names form, for want of the agents' login."""
+    from . import agent
+    from . import provider
+
+    hint = f"; to read, {QUERY_FIX}" if form == "api graphql" else ""
+    return f"gh {form} {MAY_WRITE_REASON}; {provider.login_fix(agent.SETUP)}{hint}"
 
 
 class Checkouts:
@@ -1115,6 +1180,8 @@ class Checkouts:
         self.warnings = []
         # Directories made repos by an earlier `git init` or `git clone` in the command.
         self.initialized = []
+        # Whether one of them is in a folder that cannot be told, such as a variable's.
+        self.initialized_unknown = False
         # Directory -> whether its workspace's agents have an identity.
         self.identities = {}
 
@@ -1206,30 +1273,44 @@ def judge(
         return None, here, stack
     command, found, arguments, following, target = parsed
 
-    def place() -> str | None:
+    def place(reason: str = "") -> str | None:
         """The kind of checkout the rules hold in, None where they pass:
-        the target's, and for a gh command that acts on the host the session's first."""
+        the target's, and for a gh command that acts on the host the session's first.
+        A rule whose reason is SKIPS_HOOKS holds for a target in a variable as in the session's
+        folder, unless the command made a repo in such a folder."""
         kind = checkouts(target)
         if name == "gh" and command not in GH_CHECKOUTS:
             return checkouts.of_session() or kind
+        if reason == SKIPS_HOOKS and target is None and not placed:
+            return None if checkouts.initialized_unknown else checkouts.of_session()
         return None if kind == OUTSIDE else kind
+
+    def inside(kind: str | None) -> str:
+        return f" in {KIND_NAMES[kind]}" if kind and target is not None else ""
+
+    def hook_fix(option: str) -> str:
+        if target is not None:
+            return HOOK_FIX
+        return f"the folder is unknown, so leave out `{option}` or write out the folder's path"
 
     options = {option for option, _ in found}
     if options & (gh_help(words[1:]) if name == "gh" else HELP):
         return None, here, stack
-    if command in ("git init", "git clone") and target is not None:
+    if command in ("git init", "git clone"):
         made = arguments[-1] if arguments else "."
         if command == "git clone" and len(arguments) == 1:
             made = re.split("[/:]", made.rstrip("/"))[-1].removesuffix(".git")
         initialized = resolve(made, target)
-        if initialized is not None:
+        if initialized is None:
+            checkouts.initialized_unknown = True
+        else:
             checkouts.initialized.append(initialized)
     hooks_key = set_hooks_key(words[1:]) if command in HOOK_COMMANDS else None
     if hooks_key:
-        kind = place()
+        kind = place(SKIPS_HOOKS)
         if kind:
-            named = f"git -c {hooks_key} in {KIND_NAMES[kind]} {SKIPS_HOOKS}"
-            return f"{named}; {HOOK_FIX}", here, stack
+            named = f"git -c {hooks_key}{inside(kind)} {SKIPS_HOOKS}"
+            return f"{named}; {hook_fix(f'-c {hooks_key}')}", here, stack
     for rule in RULES:
         if rule.command != command or options.intersection(rule.unless) or following in rule.allow:
             continue
@@ -1251,7 +1332,7 @@ def judge(
                 if rule.allow and following and not following.startswith("-")
                 else command
             )
-        kind = place()
+        kind = place(rule.reason)
         if rule.where != ANYWHERE and (
             not kind or rule.where == FAST_FORWARD and kind not in FAST_FORWARD_KINDS
         ):
@@ -1262,15 +1343,18 @@ def judge(
                 continue
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
+        if rule.reason == SKIPS_HOOKS:
+            fix = hook_fix(named.removeprefix(f"{command} "))
         if rule.match is changes_branch and not named.startswith("git checkout -"):
             fix += "; if you meant a path, put `--` before it"
-        where = (
-            f" in {KIND_NAMES[kind]}" if kind and name == "git" and rule.where != ANYWHERE else ""
-        )
+        where = inside(kind) if name == "git" and rule.where != ANYWHERE else ""
         return f"{named}{where} {rule.reason}; {fix}", here, stack
     form = gh_write(words[1:]) if name == "gh" else None
+    unknown = gh_unknown(words[1:]) if name == "gh" else None
     folder = target if checkouts(target) else checkouts.session
-    if form and folder and place() and not checkouts.identified(folder):
+    if (form or unknown) and folder and place() and not checkouts.identified(folder):
+        if unknown:
+            return unknown_line(unknown), here, stack
         from . import agent
         from . import provider
 
@@ -1313,7 +1397,7 @@ WARNING = (
     "{name}: {error}; until that is fixed, "
     "the rules for feature worktrees, task worktrees and peers do not apply"
 )
-USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
+USAGE = "usage: {name} < <PreToolUse payload>"
 
 
 class Refusal(Exception):
@@ -1321,11 +1405,9 @@ class Refusal(Exception):
 
 
 def read_payload(args: list[str], stdin: BinaryIO) -> tuple[str, str]:
-    """(cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`."""
+    """(cwd, command) from a PreToolUse payload on stdin."""
     if args:
-        if len(args) != 4 or args[0] != "--cwd" or args[2] != "--":
-            raise Refusal(USAGE.format(name=NAME))
-        return args[1], args[3]
+        raise Refusal(USAGE.format(name=NAME))
     try:
         payload = json.loads(stdin.read())
     except ValueError as error:

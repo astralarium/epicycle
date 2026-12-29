@@ -278,8 +278,11 @@ A push from any clone of the workspace is refused for a term in a commit,
 a new branch or tag name, or a tag's message;
 the names and emails of author, committer and tagger count.
 Binary and UTF-16 files are not read.
-A title, body or comment given to `epc` or an agent's `gh`, in an argument or in a file it names,
-is refused for a term;
+A title, body or comment given to `epc`,
+or by an agent to `gh issue`, `gh pr`, `gh release` or `gh discussion`,
+in an argument or in a file it names, is refused for a term;
+so is the value of a field, or a string in a JSON file, of an agent's `gh api` write,
+and the name of a branch whose issue `epc feature start --title` opens;
 `epc issue edit` and `epc pr edit` pass one that the replaced text holds.
 
 ## Contribute

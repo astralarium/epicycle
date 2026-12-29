@@ -24,6 +24,7 @@ from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import copy_tree
 from test_epicycle import git
+from test_epicycle import guard_input
 from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import tree
@@ -104,10 +105,11 @@ def assert_the_installed_kit_runs(
     for args, status in (
         (("worktree", "list"), 0),
         (("hook", "pre-commit"), 0),
-        (("guard", "--cwd", app, "--", "git stash"), 2),
+        (("guard",), 2),
     ):
         with test.subTest(args=args):
-            result = run(*epc, *args, cwd=app, env=env, check=False)
+            given = guard_input("git stash", app)
+            result = run(*epc, *args, cwd=app, env=env, check=False, input=given)
             test.assertEqual(result.returncode, status, result.stderr)
             test.assertNotIn("a working tree's epc", result.stdout)
 
@@ -279,8 +281,8 @@ class InstalledTest(unittest.TestCase):
             with self.subTest(name):
                 guard.write_text(text)
                 result = run(
-                    *(sys.executable, "-B", "-P", "-c", WATCHED, "guard", "--cwd", app, "--"),
-                    command,
+                    *(sys.executable, "-B", "-P", "-c", WATCHED, "guard"),
+                    input=guard_input(command, app),
                     cwd=ws,
                     env=dict(self.env, PYTHONPATH=str(kit / "lib")),
                     check=False,
@@ -293,14 +295,13 @@ class InstalledTest(unittest.TestCase):
         gone = self.dir / "gone"
         command = {"tool_input": {"command": "git status"}}
         named = json.dumps({**command, "cwd": str(gone)})
-        no_pwd, by_hand = ("env", "-u", "PWD"), ("--cwd", gone, "--", "git status")
-        another = ("--cwd", self.dir, "--", "git status")
-        for name, args, payload, unset, then, folder in (
-            ("the payload names it", (), named, no_pwd, "", f" {gone}"),
-            ("only PWD names it", (), json.dumps(command), (), "", f" {gone}"),
-            ("--cwd names it", by_hand, "", no_pwd, "", f" {gone}"),
-            ("--cwd names another folder", another, "", no_pwd, "", ""),
-            ("it was made again", (), named, (), 'mkdir "$1" && ', f" {gone}"),
+        no_pwd = ("env", "-u", "PWD")
+        another = json.dumps({**command, "cwd": str(self.dir)})
+        for name, payload, unset, then, folder in (
+            ("the payload names it", named, no_pwd, "", f" {gone}"),
+            ("only PWD names it", json.dumps(command), (), "", f" {gone}"),
+            ("the payload names another folder", another, no_pwd, "", ""),
+            ("it was made again", named, (), 'mkdir "$1" && ', f" {gone}"),
         ):
             with self.subTest(name):
                 gone.mkdir()
@@ -308,7 +309,7 @@ class InstalledTest(unittest.TestCase):
                 result = subprocess.run(
                     [
                         *("sh", "-c", script, "sh", gone),
-                        *(*unset, sys.executable, "-B", *INSTALLED, "guard", *args),
+                        *(*unset, sys.executable, "-B", *INSTALLED, "guard"),
                     ],
                     cwd=self.dir,
                     env=self.env,
@@ -331,7 +332,8 @@ class InstalledTest(unittest.TestCase):
         def start(epc: Path, *args: object) -> subprocess.CompletedProcess[str]:
             env = dict(self.env, PYTHONPATH=str(epc.parent.parent / "lib"))
             argv = (sys.executable, "-B", *INSTALLED, *args)
-            return run(*argv, cwd=ws / "main" / "app", env=env, check=False)
+            given = guard_input("ls", ws)
+            return run(*argv, cwd=ws / "main" / "app", env=env, check=False, input=given)
 
         def asked(epc: Path, *args: object, held: str = "v0.9.0") -> bool:
             result = start(epc, *args)
@@ -350,7 +352,7 @@ class InstalledTest(unittest.TestCase):
             ((), True),
             (("task", "view", "app#1.1"), True),
             (("init", "/dev/null/x"), True),
-            (("guard", "--cwd", ws, "--", "ls"), False),
+            (("guard",), False),
             (("hook", "pre-commit"), False),
             (("lock", "--", "true"), False),
         ):

@@ -22,6 +22,7 @@ from test_clone import snapshot
 from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import git
+from test_epicycle import guard_input
 from test_epicycle import release_epc
 from test_epicycle import run
 from test_epicycle import tree
@@ -127,10 +128,8 @@ class HarnessTest(unittest.TestCase):
         self.epc("clone", self.remote(files=files), "--dir", "ws", cwd=self.outside, env=env)
         return self.outside / "ws"
 
-    def guard(
-        self, cwd: str | Path, *args: object, input: str = ""
-    ) -> subprocess.CompletedProcess[str]:
-        return self.piped(["epc", "guard", *args], cwd, input)
+    def guard(self, ws: Path, command: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+        return self.piped(["epc", "guard"], ws, guard_input(command, cwd))
 
     def test_the_guards_hook_has_a_time_limit_and_blocks_when_it_fails(self) -> None:
         settings = json.loads((self.workspace() / harness.CLAUDE_SETTINGS).read_text())
@@ -194,19 +193,9 @@ class HarnessTest(unittest.TestCase):
 
     def launched_guard(self, ws: Path, command: str) -> subprocess.CompletedProcess[str]:
         return self.piped(
-            [
-                sys.executable,
-                "-B",
-                "-c",
-                LAUNCHER,
-                "guard",
-                "--cwd",
-                ws / "main" / "app",
-                "--",
-                command,
-            ],
+            [sys.executable, "-B", "-c", LAUNCHER, "guard"],
             ws,
-            "",
+            guard_input(command, ws / "main" / "app"),
         )
 
     def test_the_guards_rules_hold_where_the_workspaces_config_cannot_be_read_or_has_an_unknown_field(
@@ -253,7 +242,7 @@ class HarnessTest(unittest.TestCase):
         (kit / "lib" / "epicycle" / "guard.py").write_text('raise RuntimeError("a broken guard")\n')
         code = LAUNCHER.replace(str(ROOT / "lib"), str(kit / "lib"))
         result = self.piped(
-            [sys.executable, "-B", "-c", code, "guard", "--cwd", ws, "--", "git status"], ws, ""
+            [sys.executable, "-B", "-c", code, "guard"], ws, guard_input("git status", ws)
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("RuntimeError: a broken guard", result.stderr)
@@ -887,21 +876,14 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_guard_judges_a_target_not_yet_created_by_its_nearest_existing_folder(self) -> None:
         ws = self.workspace()
-        self.assertEqual(
-            self.guard(
-                ws, "--cwd", self.outside / "absent" / "deeper", "--", "git stash"
-            ).returncode,
-            0,
-        )
-        self.assertEqual(
-            self.guard(ws, "--cwd", ws / "main/app/new", "--", "git stash").returncode, 2
-        )
-        self.assertEqual(
-            self.guard(
-                ws, "--cwd", ws, "--", f"cd {self.outside / 'absent'} && git stash"
-            ).returncode,
-            0,
-        )
+        absent = self.outside / "absent"
+        for command, cwd, status in (
+            ("git stash", absent / "deeper", 0),
+            ("git stash", ws / "main/app/new", 2),
+            (f"cd {absent} && git stash", ws, 0),
+        ):
+            with self.subTest(command, cwd=cwd.name):
+                self.assertEqual(self.guard(ws, command, cwd).returncode, status)
 
     def test_the_harness_keeps_a_users_link_and_writes_through_no_link(self) -> None:
         ws = self.workspace(
@@ -1080,6 +1062,7 @@ class HarnessTest(unittest.TestCase):
                     "Edit(/.claude/settings.local.json)",
                     "Edit(/.claude/shims/gh)",
                     "Bash(epc clone:*)",
+                    "Bash(epc convert:*)",
                     "Bash(epc repo add:*)",
                 ],
             )

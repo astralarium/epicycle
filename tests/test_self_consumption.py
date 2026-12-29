@@ -15,6 +15,7 @@ from test_epicycle import ENV
 from test_epicycle import ROOT
 from test_epicycle import commit
 from test_epicycle import git
+from test_epicycle import guard_input
 from test_epicycle import run
 from test_epicycle import workspace
 from test_epicycle import write_harness
@@ -260,8 +261,12 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
 
     def test_the_kits_guard_blocks_skipping_the_hooks(self) -> None:
-        result = self.epc(
-            "guard", "--cwd", self.kit, "--", "git push --no-verify origin feat/change"
+        result = run(
+            *(self.kit / "bin" / "epc", "guard"),
+            cwd=self.kit,
+            env=self.env,
+            input=guard_input("git push --no-verify origin feat/change", self.kit),
+            check=False,
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by epc guard", result.stderr)

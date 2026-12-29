@@ -3892,6 +3892,8 @@ GIVEN = (
     ("plan add 33 file.md acme.md", "<file> acme.md"),
     ("plan add --backlog acme.md", "<epic> acme.md"),
     ("plan cancel 7 --reason Acme", "--reason"),
+    ("feature start feat/acme --title x", "<branch>"),
+    ("feature take feat/acme --title x", "<branch>"),
 )
 
 
@@ -3924,6 +3926,17 @@ class PrivateTermTest(WriteCase):
                 self.assertIn(f": {place} ", said)
                 self.assertIn("'acme'", said)
                 self.assertEqual("'eternal-moon'" in said, place.endswith(".md"), said)
+
+    def test_a_branch_whose_issue_exists_and_an_item_pass_a_private_term(self) -> None:
+        for command in (
+            "feature start feat/acme",
+            "feature take feat/acme",
+            "feature start owner/acme#7",
+            "feature start owner/acme#7 --title x",
+        ):
+            with self.subTest(command):
+                run = self.epc(*command.split(), env={"PATH": self.path})
+                self.assertNotIn("private term", run.stderr)
 
     def test_epc_pr_edit_passes_a_private_term_of_the_title_it_replaces(self) -> None:
         self.host.feature(REPO, 9, "feat/x", pull=8)

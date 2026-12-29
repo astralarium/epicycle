@@ -123,7 +123,7 @@ With or without it, each repo keeps its own commit rules.
 Each clone's git config names the kit's hooks, which its checkouts share.
 `pre-commit` runs only in a checkout that holds `epicycle.json`, `pre-push` in every one.
 In a session opened in the workspace, Claude Code asks the user
-before `epc clone` and `epc repo add`.
+before `epc clone`, `epc convert` and `epc repo add`.
 `user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
 `epc` assigns issues to it and requests its review.
 It gives no trust, and names another login than the agents' account.
@@ -322,11 +322,6 @@ runs from the workspace's `.claude/settings.json`,
 and in a cloud session from `~/.claude/settings.json`, which `epc agent settings` prints.
 A guard that fails blocks the command.
 With Claude Code 2.1.295 or later, so does one that runs longer than 60 seconds.
-Another agent's pre-command hook calls it with `epc guard --cwd "$PWD" -- "$1" || exit 2`,
-`$1` the command about to run.
-Its session runs what `epc agent env` prints, as `eval "$(epc agent env)"` in the workspace:
-that marks the session as an agent's
-and puts the `gh` of the agents' login first on its `PATH`.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
@@ -345,7 +340,8 @@ A branch ends with its merge, and new work takes a new branch:
 a branch that merges again and again, such as `develop`, is not supported.
 
 Four limits keep the agents' login from merging its own PRs.
-`epc doctor` reads them in each repo that has `epicycle.json` and is not a fork:
+`epc doctor` reads them in each repo that has `epicycle.json` or that the agents' login can write to,
+and that is not a fork:
 
 | Limit | Why |
 | -- | -- |
@@ -470,8 +466,11 @@ its `epc` runs the working tree's `bin/epc`.
 
 ```sh
 python3 -m venv <build venv>
-<build venv>/bin/pip install build 'setuptools>=77' 'setuptools-scm>=8'
+<build venv>/bin/pip install --only-binary :all: --require-hashes -r .github/build-requirements.txt
 ```
+
+To make that file again after a change to `.github/build-requirements.in`,
+go to `.github/` and run the command that its header names.
 
 ## Releases
 

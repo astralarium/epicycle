@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_epicycle import git_reporting
+from test_epicycle import guard_input
 from test_layout import off_layout_worktrees
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,8 +55,6 @@ ENV.update(
 
 # The guard command the agent settings call.
 HOOK = harness.GUARD
-# A recorded Claude Code PreToolUse payload.
-CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
 HEREDOC_COMMIT = """git commit -q -F - <<'EOF'
 fix(app): keep the guard quiet
 
@@ -463,43 +462,16 @@ def git(*args: object, cwd: str | Path) -> str:
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
-def payload(command: str, cwd: str | Path) -> str:
-    data = json.loads(json.dumps(CLAUDE_PAYLOAD))
-    data["cwd"] = str(cwd)
-    data["tool_input"]["command"] = command
-    return json.dumps(data)
+def judged(command: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
+    """The verdict of this process."""
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        status = guard.main([], io.BytesIO(guard_input(command, cwd).encode()))
+    return subprocess.CompletedProcess(["epc", "guard"], status, "", stderr.getvalue())
 
 
-def claude_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
-    """(arguments, stdin) of the Claude Code hook."""
-    return [], payload(command, cwd)
-
-
-def bash_lc_form(command: str, cwd: str | Path) -> tuple[list[str], str]:
-    """(arguments, stdin) of the Claude Code hook on the command wrapped in bash -lc."""
-    return claude_form(f"bash -lc {shlex.quote(command)}", cwd)
-
-
-def cwd_args(command: str, cwd: str | Path) -> tuple[list[str], str]:
-    """(arguments, stdin) of another agent's pre-command hook."""
-    return ["--cwd", str(cwd), "--", command], ""
-
-
-def in_process(
-    form: Callable[[str, str | Path], tuple[list[str], str]],
-) -> Callable[[str, str | Path], subprocess.CompletedProcess[str]]:
-    def verdict(command: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
-        args, stdin = form(command, cwd)
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            status = guard.main(args, io.BytesIO(stdin.encode()))
-        return subprocess.CompletedProcess(["epc", "guard", *args], status, "", stderr.getvalue())
-
-    return verdict
-
-
-judged = in_process(claude_form)
-cwd_judged = in_process(cwd_args)
+def judged_in_bash(command: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
+    return judged(f"bash -lc {shlex.quote(command)}", cwd)
 
 
 def claude(
@@ -510,16 +482,16 @@ def claude(
         "-c",
         HOOK,
         cwd=session,
-        input=claude_form(command, cwd)[1],
+        input=guard_input(command, cwd),
         env=dict(env or ENV, CLAUDE_PROJECT_DIR=str(session)),
         check=False,
     )
 
 
-def cwd_form(
+def epc_guard(
     command: str, cwd: str | Path, env: Mapping[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    return run("epc", "guard", *cwd_args(command, cwd)[0], cwd=ROOT, env=env, check=False)
+    return run("epc", "guard", cwd=ROOT, env=env, input=guard_input(command, cwd), check=False)
 
 
 def wrong_verdicts(
@@ -653,10 +625,10 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self) -> None:
-        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(claude_form)))
+        self.assert_no_failures(wrong_verdicts(EXPECTED, judged))
 
     def test_every_case_keeps_its_verdict_wrapped_in_bash_lc(self) -> None:
-        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(bash_lc_form)))
+        self.assert_no_failures(wrong_verdicts(EXPECTED, judged_in_bash))
 
     def test_the_hook_command_keeps_a_samples_verdicts_as_claude_code_runs_it_from_the_workspace_root_and_from_a_feature_worktree(
         self,
@@ -669,19 +641,15 @@ class VerdictTest(unittest.TestCase):
                     )
                 )
 
-    def test_epc_guard_cwd_keeps_a_samples_verdicts(self) -> None:
-        self.assert_no_failures(wrong_verdicts(SAMPLE, cwd_form, processes=True))
-
     def test_epc_guard_judges_a_command_with_a_git_below_the_floor_on_path(self) -> None:
         env = git_reporting(TMP / "old-git", ENV)
         self.assertEqual(run("git", "--version", cwd=TMP, env=env).stdout, "git version 2.53.0\n")
-        self.assertEqual(cwd_form("git rebase main", MAIN, env).returncode, 2)
-        self.assertEqual(cwd_form("git rebase main", TASK, env).returncode, 0)
+        self.assertEqual(epc_guard("git rebase main", MAIN, env).returncode, 2)
+        self.assertEqual(epc_guard("git rebase main", TASK, env).returncode, 0)
 
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self) -> None:
         result = claude(WS, "git commit -m x", MAIN)
         self.assertEqual(result.returncode, 2)
-        self.assertEqual(cwd_judged("git commit -m x", MAIN).stderr, result.stderr)
         self.assertIn("epc guard", result.stderr)
         self.assertIn("run `epc task start <task>`", result.stderr)
 
@@ -926,12 +894,12 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_tells_a_peer_by_its_lock_in_a_task_folder(self) -> None:
         folder = WS / ".tasks" / "epic-01-data" / "2"
         git("worktree", "add", "-q", "--detach", folder / "lib", cwd=LIB)
-        self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 0)
+        self.assertEqual(judged("git commit -m x", folder / "lib").returncode, 0)
         git("worktree", "lock", "--reason", "another reason", folder / "lib", cwd=LIB)
-        self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 0)
+        self.assertEqual(judged("git commit -m x", folder / "lib").returncode, 0)
         git("worktree", "unlock", folder / "lib", cwd=LIB)
         git("worktree", "lock", "--reason", "epicycle peer", folder / "lib", cwd=LIB)
-        self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 2)
+        self.assertEqual(judged("git commit -m x", folder / "lib").returncode, 2)
 
     def test_git_commit_is_blocked_in_a_feature_worktree_an_agent_detached_which_stays_a_feature(
         self,
@@ -939,14 +907,14 @@ class RuleTest(unittest.TestCase):
         detached = WS / "fix/detached" / "app"
         git("worktree", "add", "-q", "-b", "fix/detached", detached, cwd=MAIN)
         git("checkout", "-q", "--detach", cwd=detached)
-        self.assertEqual(cwd_judged("git commit -m x", detached).returncode, 2)
+        self.assertEqual(judged("git commit -m x", detached).returncode, 2)
 
     def test_git_commit_passes_in_a_linked_worktree_outside_a_workspace(self) -> None:
         outside = TMP / "outside-worktree"
         git("worktree", "add", "-q", "-b", "fix/outside", outside, cwd=MAIN)
-        self.assertEqual(cwd_judged("git commit -m x", outside).returncode, 0)
-        self.assertEqual(cwd_judged("git rebase main", outside).returncode, 0)
-        self.assertEqual(cwd_judged("git commit -n -m x", outside).returncode, 2)
+        self.assertEqual(judged("git commit -m x", outside).returncode, 0)
+        self.assertEqual(judged("git rebase main", outside).returncode, 0)
+        self.assertEqual(judged("git commit -n -m x", outside).returncode, 2)
 
     def test_git_c_a_feature_worktree_merge_ff_only_from_a_task_worktree_passes(self) -> None:
         self.assertEqual(
@@ -1061,6 +1029,19 @@ class RuleTest(unittest.TestCase):
             ("gh repo fork o/r", "gh repo fork"),
             ("gh secret set TOKEN", "gh secret set"),
             ("gh release upload v1 a.tgz", "gh release upload"),
+            ("gh api graphql -F query=@m.graphql", "gh api graphql"),
+            ("gh api graphql --input m.json", "gh api graphql"),
+            ("gh project item-add 3 --owner o --url u", "gh project may"),
+            ("gh label clone o/r", "gh label may"),
+            ("gh repo deploy-key add key.pub", "gh repo may"),
+            ("gh ssh-key add key.pub", "gh ssh-key may"),
+            ("gh codespace ports", "gh codespace may"),
+            ("gh cs create -R o/r", "gh codespace create"),
+            ("gh extension-command --config x.yml", "gh extension-command may"),
+            (
+                "gh api graphql -f query=\"$(cat <<'EOF'\nmutation { a }\nEOF\n)\"",
+                "gh api graphql mutation",
+            ),
             ('cd "$T" && gh pr comment 3 -b hi', "gh pr comment"),
             (f"cd {PLAIN} && gh pr comment 3 -b hi", "gh pr comment"),
         ):
@@ -1104,6 +1085,31 @@ class RuleTest(unittest.TestCase):
                     "gh config set editor vim",
                     "gh pr checks 12",
                     "gh pr diff 12",
+                    'gh api graphql -f query="$(cat q.graphql)"',
+                    "gh api graphql -f query=\"$(cat <<'EOF'\nquery { mutation }\nEOF\n)\"",
+                    "gh project item-list 3 --owner o",
+                    "gh label list",
+                    "gh repo deploy-key list",
+                    "gh repo set-default o/r",
+                    "gh ruleset check main",
+                    "gh rs check main",
+                    "gh at verify x -o o",
+                    "gh cs logs -c x",
+                    "gh skills search x",
+                    "gh skills install o/r",
+                    "gh ext install o/gh-x",
+                    "gh ssh-key list",
+                    "gh codespace list",
+                    "gh variable get NAME",
+                    "gh release verify v1",
+                    "gh attestation verify a.zip --owner o",
+                    "gh extension install o/gh-x",
+                    "gh alias set x 'pr list'",
+                    "gh help pr",
+                    "gh completion -s zsh",
+                    "gh --version",
+                    "gh project",
+                    "gh label clone --help",
                 )
             ]
         )
@@ -1137,6 +1143,9 @@ class RuleTest(unittest.TestCase):
                     "gh api -X POST repos/o/r/issues",
                     "gh api graphql -f query='mutation { x }'",
                     "gh workflow run ci",
+                    "gh api graphql -F query=@m.graphql",
+                    "gh project item-add 3 --owner o --url u",
+                    "gh label clone o/r",
                 )
             ]
             + [
@@ -1249,7 +1258,20 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming(
             f"gh api -X POST '{route}/ready_for_review?x=1'", TASK, "run `epc pr ready <pr>`"
         )
-        self.assert_verdicts([(0, f"gh api -X POST {route}/convert_to_draft", TASK)])
+        call = "markPullRequestReadyForReview(input: {}) { clientMutationId }"
+        self.assert_blocked_naming(
+            f"gh api graphql -f query='mutation {{ {call} }}'", TASK, "run `epc pr ready <pr>`"
+        )
+        self.assert_verdicts(
+            [
+                (0, f"gh api -X POST {route}/convert_to_draft", TASK),
+                (
+                    0,
+                    "gh api graphql -f query='mutation { convertPullRequestToDraft(input: {}) { x } }'",
+                    TASK,
+                ),
+            ]
+        )
 
     def test_the_guard_passes_the_api_requests_that_close_reopen_and_retitle(self) -> None:
         self.assert_verdicts(
@@ -1274,6 +1296,20 @@ class RuleTest(unittest.TestCase):
             (f"gh api -X PUT {pull}/merge", "merges a pull request; only the user "),
             (f"gh api --method=put /{pull}/merge -f merge_method=squash", "merges a pull request"),
             (f"gh api -X PUT '{pull}/merge?merge_method=squash'", "merges a pull request"),
+            (
+                "gh api graphql -f id=x -f query='mutation($id: ID!) {"
+                " mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }'",
+                "gh api mergePullRequest merges a pull request; only the user ",
+            ),
+            (
+                "gh api graphql -F query='mutation{a:enablePullRequestAutoMerge(input:{}){x}}'",
+                "merges a pull request",
+            ),
+            (
+                "gh api graphql -f query=\"$(cat <<'EOF'\n"
+                'mutation { enqueuePullRequest(input: {}) { x } }\nEOF\n)"',
+                "merges a pull request",
+            ),
             (f"gh api {pull}/reviews -f event=APPROVE", "approves a pull request; only the user "),
             (f"gh api -X POST {pull}/reviews/7/events -F event=APPROVE", "approves a pull request"),
         ):
@@ -1287,6 +1323,12 @@ class RuleTest(unittest.TestCase):
                     f"{pull}/reviews",
                     f"{pull}/reviews -f event=COMMENT -f body=APPROVE",
                     f"-X PATCH {pull} -f title=x",
+                    "graphql -f query='mutation { disablePullRequestAutoMerge(input: {}) { x } }'",
+                    "graphql -f query='mutation { addComment(input: {body: \"mergePullRequest\"}) { x } }'",
+                    "graphql -f query='mutation($b: String!) { addComment(input: {body: $b}) { x } }'"
+                    " -f b=mergePullRequest",
+                    "graphql -f query='{ __type(name: \"MergePullRequestInput\") { name } }'",
+                    "graphql -f query='{ mergePullRequest }'",
                 )
             ]
         )
@@ -1655,7 +1697,6 @@ class RuleTest(unittest.TestCase):
         )
         # The hook runs in the task worktree; the payload's cwd is main/app/docs.
         self.assertEqual(claude(TASK, "cd .. && git rebase main", MAIN / "docs").returncode, 2)
-        self.assertEqual(cwd_form("cd .. && git rebase main", MAIN / "docs").returncode, 2)
 
     def test_cd_into_a_directory_that_does_not_exist_yet_then_git_rebase_passes(self) -> None:
         self.assert_verdicts(
@@ -1707,11 +1748,7 @@ class RuleTest(unittest.TestCase):
             for command in commands
             if not command.startswith("gh ")
         ]
-        failures = [
-            failure
-            for form in (claude_form, cwd_args)
-            for failure in wrong_verdicts(cases, in_process(form))
-        ]
+        failures = wrong_verdicts(cases, judged)
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_a_cwd_outside_a_workspace_runs_unguarded(self) -> None:
@@ -1723,16 +1760,15 @@ class RuleTest(unittest.TestCase):
         for cwd in (outside, bare, bare / "objects"):
             with self.subTest(cwd=str(cwd.relative_to(TMP))):
                 self.assertEqual(judged("git commit -n", cwd).returncode, 0)
-                self.assertEqual(cwd_judged("git commit -n", cwd).returncode, 0)
 
     def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules(self) -> None:
         folder = Path(tempfile.mkdtemp(dir=TMP))
         for shape, (ws, worktree) in off_layout_worktrees(folder).items():
             primary = ws / "main" / "app"
             with self.subTest(shape):
-                self.assertEqual(cwd_judged("git rebase main", worktree / "src").returncode, 2)
-                self.assertEqual(cwd_judged("git commit -m x", worktree).returncode, 2)
-                self.assertEqual(cwd_judged("git rebase main", primary).returncode, 2)
+                self.assertEqual(judged("git rebase main", worktree / "src").returncode, 2)
+                self.assertEqual(judged("git commit -m x", worktree).returncode, 2)
+                self.assertEqual(judged("git rebase main", primary).returncode, 2)
 
     def test_git_rules_hold_in_each_checkout_however_the_command_reaches_it(self) -> None:
         folder = Path(tempfile.mkdtemp(dir=TMP))
@@ -1776,14 +1812,44 @@ class RuleTest(unittest.TestCase):
                 (0, f"{ahead} && {command}", MAIN)
                 for ahead in (
                     f"cd {clone}",
-                    'cd "$T"',
                     'T=$(mktemp -d) && cd "$T" && git init',
+                    'git clone -q . "$T/c" && cd "$T/c"',
                 )
                 for command in commands
             ]
+            + [(2, f"git -C {TASK} commit -n -m x", clone)]
+        )
+
+    def test_a_target_in_a_variable_takes_only_the_rules_on_hooks_from_the_sessions_folder(
+        self,
+    ) -> None:
+        skipping = {
+            'cd "$WS/main/app" && git push --no-verify': "--no-verify",
+            'cd "$WS/main/app" && git commit -n -m x': "-n",
+            'git -C "$WS/main/app" commit --no-verify -m x': "--no-verify",
+            'cd "$WS/main/app" && git -c core.hooksPath=/dev/null commit -m x': "-c core.hooksPath",
+        }
+        for command, option in skipping.items():
+            for cwd in (MAIN, TASK, WS):
+                with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(f"leave out `{option}`", result.stderr)
+                    self.assertIn("path", result.stderr)
+                    for kind in guard.KIND_NAMES.values():
+                        self.assertNotIn(kind, result.stderr)
+        self.assert_verdicts(
+            [(0, command, PLAIN) for command in skipping]
             + [
-                (0, 'git -C "$T" commit --no-verify -m x', MAIN),
-                (2, f"git -C {TASK} commit -n -m x", clone),
+                (0, f'cd "$T" && {command}', cwd)
+                for cwd in (MAIN, WS)
+                for command in (
+                    "git push",
+                    "git push -n",
+                    "git commit -m x",
+                    "git stash",
+                    "git rebase main",
+                )
             ]
         )
 
@@ -1938,11 +2004,7 @@ class FailureTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
 
     def test_epc_guard_blocks_a_payload_it_cannot_read(self) -> None:
-        usages = (
-            ["--cwd", str(MAIN)],
-            ["--cwd", str(MAIN), "--", "git status", "extra"],
-            ["--cmd", "x"],
-        )
+        usages = (["--", "git status"], ["--cmd", "x"])
         with ThreadPoolExecutor(max_workers=16) as pool:
             payloads = pool.map(
                 lambda text: run("epc", "guard", cwd=MAIN, input=text, check=False),
@@ -1977,11 +2039,8 @@ class FailureTest(unittest.TestCase):
         result = run(
             broken / "bin" / "epc",
             "guard",
-            "--cwd",
-            MAIN,
-            "--",
-            "git status",
             cwd=MAIN,
+            input=guard_input("git status", MAIN),
             check=False,
         )
         self.assertEqual(result.returncode, 2)

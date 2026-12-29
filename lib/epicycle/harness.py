@@ -138,6 +138,7 @@ ASK = (
         )
     ),
     "Bash(epc clone:*)",
+    "Bash(epc convert:*)",
     "Bash(epc repo add:*)",
 )
 # Link folder -> (kit folder, suffix of an entry).
