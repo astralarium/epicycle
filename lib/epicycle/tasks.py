@@ -628,7 +628,8 @@ def waited_issue(
         trusted = session.trusted(issue.repo, issue.author)
     except provider.HostError as error:
         if error.status in epic.GONE:
-            raise WaitError(f"{own} has no issue {number}", task=waited) from None
+            why = str(error) if error.status == provider.TRANSFERRED else None
+            raise WaitError(why or f"{own} has no issue {number}", task=waited) from None
         raise WaitError(
             f"cannot read {own}#{number}: {error}", unread=True, task=waited, error=error
         ) from None

@@ -18,6 +18,7 @@ from hoststub import HostStub
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import environment  # noqa: E402
+from epicycle import epic  # noqa: E402
 from epicycle import provider  # noqa: E402
 
 TOKEN = environment.Secret("token", "the test")
@@ -136,6 +137,33 @@ class RefusalTest(SessionCase):
             "open the issue on GitHub",
             said,
         )
+
+    def test_a_redirected_post_fails_and_no_get_follows_it(self) -> None:
+        path = f"/repos/{REPO}/issues/7/comments"
+        for status in (301, 302, 303):
+            with self.subTest(status):
+                self.host.refuse(path, status, {"Location": "/repos/owner/new/issues/7/comments"})
+                with self.assertRaises(provider.HostError) as caught:
+                    self.session.comment(REPO, 7, "A comment")
+                self.assertEqual(caught.exception.status, status)
+                self.assertIn("another name or owner", str(caught.exception))
+                self.assertEqual(self.host.server.requests, [])
+
+    def test_a_read_that_answers_another_number_is_refused_naming_the_new_place(self) -> None:
+        def entry(repo: str, number: int) -> dict[str, object]:
+            url = f"{self.host.url}/repos/{repo}"
+            return {"number": number, "state": "open", "repository_url": url}
+
+        self.host.server.answers[self.PATH] = entry("owner/new", 13)
+        for read in (self.session.details, self.session.item):
+            with self.subTest(read.__name__), self.assertRaises(provider.HostError) as caught:
+                read(REPO, 7)
+            self.assertIn("owner/new#13", str(caught.exception))
+            self.assertTrue(caught.exception.lasting)
+            self.assertIn(caught.exception.status, epic.GONE)
+        # A renamed repo keeps the number.
+        self.host.server.answers[self.PATH] = entry("owner/new", 7)
+        self.assertEqual(self.session.details(REPO, 7).number, 7)
 
     def test_a_read_whose_redirects_do_not_end_claims_no_move(self) -> None:
         self.host.deny(self.PATH, 302, "Found", headers={"Location": self.PATH})
