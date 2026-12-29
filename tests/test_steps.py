@@ -49,10 +49,17 @@ if TYPE_CHECKING:
 CHECKED = "epc-checked"
 
 
+def starts(line: str) -> bool:
+    """Whether line names a task that can start."""
+    return ": can start (" in line
+
+
 def step_lines(lines: list[str]) -> list[str]:
-    """The lines of `epc next` ahead of the work in progress and the one on the autopilot."""
+    """The lines of `epc next` ahead of the work in progress and the one on the autopilot,
+    those of tasks that can start and the one on issues that are not planned aside."""
     ends = (steps.IN_PROGRESS, steps.NO_AUTOPILOT)
-    return lines[: next((at for at, line in enumerate(lines) if line in ends), len(lines))]
+    ahead = lines[: next((at for at, line in enumerate(lines) if line in ends), len(lines))]
+    return [line for line in ahead if not starts(line) and " not planned: " not in line]
 
 
 class StepsCase(HostCase):
@@ -170,12 +177,14 @@ class StepsCase(HostCase):
             os.chdir(held)
         return out.getvalue().splitlines()
 
+    def starting(self) -> list[str]:
+        """The lines of the tasks that `epc next` says can start."""
+        return [line for line in self.printed_next() if starts(line)]
+
     def commands(self, lines: list[str] | None = None) -> list[str]:
-        """The command of each step's line, the line of a task that can start aside."""
+        """The command of each step's line, as step_lines keeps them."""
         commands = []
         for line in self.next() if lines is None else step_lines(lines):
-            if line.endswith(": can start"):
-                continue
             found = re.search(r"run `(.*)`$", line)
             assert found is not None, line
             commands.append(found.group(1))
@@ -814,9 +823,9 @@ class EpicStepTest(StepsCase):
     def test_epc_next_reads_no_sub_issues_of_an_issue_whose_sub_issues_are_plain_and_open(
         self,
     ) -> None:
-        def requests() -> int:
+        def requests(*outside: str) -> int:
             del self.host.requests[:]
-            self.assertEqual(self.next(), ["repo#12.1: can start"])
+            self.assertEqual(self.starting(), ["repo#12.1: can start (epic #33)", *outside])
             return len(self.host.requests)
 
         self.host.feature("owner/repo", 12, "feat/x")
@@ -825,6 +834,17 @@ class EpicStepTest(StepsCase):
         self.host.issue("owner/repo", 20, "alice", title="A step")
         self.host.epic("owner/repo", 34, ("owner/repo", 20))
         self.assertEqual(requests(), before)
+        self.host.feature("owner/repo", 14, "feat/y")
+        self.host.issue("owner/repo", 21, "mallory", title="It breaks")
+        self.assertEqual(requests("repo#14.1: can start (no epic)"), before)
+        # A finished wait costs the closed issue alone.
+        self.host.feature("owner/repo", 16, "feat/z")
+        self.host.end_tasks("owner/repo", 16)
+        self.host.edit("owner/repo", 16, state="closed", state_reason="completed")
+        body = self.host.issues["owner/repo"][14]["body"]
+        section = "\n\n## `#14.1` First\n\n- **Waits for**: #16.1"
+        self.host.edit("owner/repo", 14, body=body + section)
+        self.assertEqual(requests("repo#14.1: can start (no epic)"), before + 1)
 
     def test_epc_next_names_a_task_beside_a_feature_of_an_unlisted_repo_whose_prs_go_unread(
         self,
@@ -833,7 +853,7 @@ class EpicStepTest(StepsCase):
         self.host.feature("owner/repo", 12, "feat/x")
         self.host.epic("owner/repo", 33, ("owner/far", 5), ("owner/repo", 12))
         self.host.deny("/repos/owner/far/pulls")
-        self.assertEqual(self.next(), ["repo#12.1: can start"])
+        self.assertEqual(self.starting(), ["repo#12.1: can start (epic #33)"])
 
 
 class AppStepTest(StepsCase):
@@ -1819,7 +1839,7 @@ class PlanTest(StepsCase):
 
 class StartableTaskTest(StepsCase):
     def startable(self) -> list[str]:
-        return [line.split(":")[0] for line in self.next() if line.endswith(": can start")]
+        return [line.split(":")[0] for line in self.starting()]
 
     def plan(self, number: int, *lines: str, waits: str = "", needs: str = "") -> None:
         """The feature issue number with the task lines, its first task waiting for waits."""
@@ -1835,7 +1855,7 @@ class StartableTaskTest(StepsCase):
         self.host.feature("owner/repo", 14, "feat/y")
         self.epic(("repo", 14), ("repo", 12))
         with self.subTest("by the sub-issues' order, a feature without a worktree included"):
-            self.assertEqual(self.next(), ["repo#14.1: can start"])
+            self.assertEqual(self.starting(), ["repo#14.1: can start (epic #33)"])
         with self.subTest("a wait on an issue left unread names no later task"):
             self.host.feature("owner/repo", 40, "feat/old")
             self.host.edit("owner/repo", 40, state="closed")
@@ -1888,8 +1908,8 @@ class StartableTaskTest(StepsCase):
         self.host.feature("owner/repo", 61, "feat/f")
         self.host.edit("owner/repo", 61, state="closed", state_reason="duplicate")
         self.epic(*(("repo", number) for number in (12, 14, 16, 18, 20)))
-        *stuck, start = self.next()
-        self.assertEqual(start, "repo#18.1: can start")
+        stuck = self.next()
+        self.assertEqual(self.starting(), ["repo#18.1: can start (epic #33)"])
         named = {12: "repo#60", 14: "repo#50.1", 16: "repo#61.1", 20: "repo#33"}
         self.assertEqual(len(stuck), len(named), stuck)
         for line, (number, waited) in zip(stuck, named.items()):
@@ -1914,11 +1934,95 @@ class StartableTaskTest(StepsCase):
         self.plan(20, "Blocked by #9", "Planned")
         self.host.epic("owner/repo", 33, *(("owner/repo", n) for n in (24, 12, 14, 16, 22, 18, 20)))
         run = self.epc("next", env=self.host.app_env())
-        self.assertIn("repo#20.2: can start", run.stdout.splitlines())
+        self.assertIn("repo#20.2: can start (epic #33)", run.stdout.splitlines())
         with self.subTest("a finished wait lets its task start"):
             self.plan(20, "a1b2c3d4e5f6")
             run = self.epc("next", env=self.host.app_env())
-            self.assertIn("repo#12.1: can start", run.stdout.splitlines())
+            self.assertIn("repo#12.1: can start (epic #33)", run.stdout.splitlines())
+
+    def test_epc_next_names_the_first_task_of_each_epic_then_of_the_features_outside(
+        self,
+    ) -> None:
+        for number in (12, 14, 16, 18, 20, 22):
+            self.host.feature("owner/repo", number, f"feat/n{number}")
+        self.host.epic("owner/repo", 34, ("owner/repo", 20), ("owner/repo", 12))
+        self.host.epic("owner/repo", 33, ("owner/repo", 22))
+        self.host.epic("owner/repo", 35, ("owner/repo", 14))
+        self.host.edit("owner/repo", 35, state="closed", state_reason="completed")
+        self.assertEqual(
+            self.starting(),
+            [
+                "repo#22.1: can start (epic #33)",
+                "repo#20.1: can start (epic #34)",
+                "repo#14.1: can start (no epic)",
+            ],
+        )
+
+    def test_epc_next_passes_over_a_feature_outside_an_epic_whose_task_cannot_start(
+        self,
+    ) -> None:
+        self.host.feature("owner/repo", 12, "feat/n12")
+        self.host.feature("owner/repo", 14, "feat/n14", pull=15, draft=False, sha="a" * 40)
+        self.host.feature("owner/repo", 16, "feat/n16", owner="agents[bot]/00000000")
+        self.host.feature("owner/repo", 18, "feat/n18")
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        self.plan(12, "Planned", needs="**choose.** Which?")
+        run = self.epc("next", env=self.host.app_env())
+        self.assertEqual(
+            [line for line in run.stdout.splitlines() if starts(line)],
+            ["repo#18.1: can start (no epic)"],
+        )
+
+
+class UnplannedTest(StepsCase):
+    def unplanned(self) -> str | None:
+        with mock.patch.dict(os.environ, epc_env({**ENV, **self.host.env()}), clear=True):
+            return steps.unplanned(steps.Reading(config.load_workspace(self.ws)))
+
+    def test_the_line_names_the_open_issues_that_nobody_planned(self) -> None:
+        self.assertIsNone(self.unplanned())
+        items = "## Needs attention\n\n- [ ] **choose.** Which?"
+        # number, author, the text of the issue, whether the line names it
+        cases = [
+            (20, "alice", "", True),
+            (21, "mallory", "", True),
+            (22, "mallory", items, True),
+            (23, "alice", "", True),  # a sub-issue of the epic
+            (24, "alice", items, False),
+            (25, "alice", "After #12 merges: try it.", False),
+            (26, "alice", "After owner/lib#12 merges: try it.", False),
+            (27, "alice", "```\nAfter #12 merges:\n```", True),
+        ]
+        for number, author, text, _ in cases:
+            self.host.issue("owner/repo", number, author, title="An issue", body=text)
+        self.host.issue("owner/repo", 30, "alice", title="Steps")
+        self.host.issue("owner/repo", 31, "alice", title="A step", state="closed")
+        self.host.sub_issues("owner/repo", 30, ("owner/repo", 31))
+        self.host.feature("owner/repo", 12, "feat/x")
+        self.host.epic("owner/repo", 33, ("owner/repo", 12), ("owner/repo", 23))
+        named = [f"#{number}" for number, _, _, listed in cases if listed]
+        self.assertEqual(self.unplanned(), f"5 open issues are not planned: {', '.join(named)}")
+
+    def test_the_line_names_the_ten_issues_created_last_and_counts_the_rest(self) -> None:
+        for at in range(12):
+            created = f"2026-01-{at + 1:02}T00:00:00Z"
+            self.host.issue("owner/repo", 40 - at, "alice", title="An issue", created=created)
+        named = ", ".join(f"#{number}" for number in range(38, 28, -1))
+        self.assertEqual(self.unplanned(), f"12 open issues are not planned: {named} and 2 older")
+
+    def test_epc_next_prints_the_line_after_the_features_in_progress(self) -> None:
+        self.make("feat/x", 12)
+        self.host.issue("owner/repo", 20, "alice", title="An issue")
+        lines = self.printed_next()
+        self.assertEqual(
+            lines[-3:],
+            [
+                "feat/x (repo#12): 2 planned; no PR",
+                "1 open issue is not planned: #20",
+                steps.NO_AUTOPILOT,
+            ],
+        )
 
 
 def round_of(sha: str, *defects: str | None, repo: str = "owner/repo") -> dict[str, Any]:
@@ -2167,7 +2271,7 @@ class WorkInProgressTest(StepsCase):
         run = self.epc("next", ok=False)
         lines = run.stdout.splitlines()
         self.assertEqual((run.returncode, self.commands(lines)), (1, ["epc sync"]))
-        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual(len(step_lines(lines)), 1, lines)
         self.assertIn("run `epc next` again", run.stderr)
 
 
@@ -2304,7 +2408,8 @@ class TwoReposTest(StepsCase):
                     ("owner/repo", 20),
                     *(("owner/lib" if n == 14 else "owner/repo", n) for n in subs),
                 )
-                self.assertEqual(self.next(), [f"{named}: can start"])
+                epic = "#33" if named.startswith("repo") else "owner/repo#33"
+                self.assertEqual(self.starting(), [f"{named}: can start (epic {epic})"])
 
     def test_epc_next_takes_the_epics_by_the_workspaces_repos_then_by_number(self) -> None:
         for number, repo in ((12, "lib"), (14, "repo"), (16, "repo")):
@@ -2312,13 +2417,24 @@ class TwoReposTest(StepsCase):
         self.host.epic("owner/lib", 33, ("owner/lib", 12))
         self.host.epic("owner/repo", 35, ("owner/repo", 14))
         self.host.epic("owner/repo", 34, ("owner/repo", 16))
-        self.assertEqual(self.next(), ["repo#16.1: can start"])
+        self.assertEqual(
+            self.starting(),
+            [
+                "repo#16.1: can start (epic #34)",
+                "repo#14.1: can start (epic #35)",
+                "lib#12.1: can start (epic #33)",
+            ],
+        )
 
     def test_epc_next_names_no_merge_of_the_head_of_a_ready_pr_of_another_repo(self) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15, repo="lib")
         self.host.epic("owner/repo", 33, ("owner/repo", 12), ("owner/lib", 14))
         self.assertEqual(self.merges(), [])
+
+    def test_the_line_on_issues_not_planned_names_each_by_its_repo_beside_others(self) -> None:
+        self.host.issue("owner/lib", 20, "alice", title="An issue")
+        self.assertIn("1 open issue is not planned: lib#20", self.printed_next())
 
     def test_epc_next_prints_its_steps_beside_a_worktree_in_a_folder_named_for_another_repo(
         self,
