@@ -320,7 +320,7 @@ a branch that merges again and again, such as `develop`, is not supported.
 | Setting | Why |
 | -- | -- |
 | Issues on | every feature has an issue, the home of its plan and its state |
-| Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
+| Automatically delete head branches on | `epc sync` removes merged features |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
 | One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass |
