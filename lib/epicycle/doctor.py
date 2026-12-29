@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Sequence
 
+    from . import agent
     from . import provider
 
 CONFIG = kit_config.CONFIG
@@ -186,7 +187,7 @@ def remarks(
     session = user_session(host, sessions, workspace.root)
     data = session.repo(name)
     name, fork = host.full_name(data, name), host.fork(data)
-    if not fork and not (layout.path(workspace, repo) / CONFIG).is_file():
+    if not fork and not holds_kit(workspace, repo):
         return []
     findings = []
     if data.get("has_issues") is False:
@@ -234,7 +235,8 @@ def read_limits(
     sessions: dict[str, provider.Session | str],
 ) -> list[tuple[str, provider.Limits | style.Finding]]:
     """What keeps the agents' login from merging its own PRs, read anew,
-    in each repo that holds epicycle.json, by its name in the workspace;
+    in each repo that holds epicycle.json or that the login can write to,
+    by its name in the workspace;
     a Finding in place of the limits where there is no session to read them.
     account: a machine account to check beside the workspace's identity.
     None where there is no login to check,
@@ -265,9 +267,20 @@ def read_limits(
         except provider.HostError as error:
             unread = style.escaped(f"cannot read {name}: {error}")
             finding = style.Finding(style.FAILED, unread, repo, limit=True)
-            found.append((repo, finding))
+            if holds_kit(workspace, repo):
+                found.append((repo, finding))
             continue
-        found.append((repo, session.limits(name, accounts, agents)))
+        kit = holds_kit(workspace, repo)
+        if kit or can_write(session, name, accounts, agents):
+            held = session.limits(name, accounts, agents)
+            missing = any(finding.kind == style.FAILED for finding in held.findings)
+            if missing and not held.admin and not kit:
+                line = style.escaped(
+                    f"agents may be able to merge in {name}, which you do not administer; "
+                    "only the guard stops them"
+                )
+                held.findings = [style.Finding(style.NOTE, line, limit=True, admin=False)]
+            found.append((repo, held))
     return found
 
 
@@ -286,14 +299,33 @@ def limits(workspace: layout.Workspace, account: str | None) -> list[style.Findi
     return findings
 
 
+def holds_kit(workspace: layout.Workspace, repo: str) -> bool:
+    return (layout.path(workspace, repo) / CONFIG).is_file()
+
+
+def can_write(
+    session: provider.Session, name: str, accounts: Sequence[str], agents: agent.Presence | None
+) -> bool:
+    """Whether a login of agents can write to the repo name on the host.
+    False where the host hides that, as it does from a user who cannot write there;
+    True where the read fails otherwise, for the limits to say why."""
+    from epicycle import provider
+
+    try:
+        if agents and agents.app and agents.installation(name) is not None:
+            return True
+        found = (session.get(session.host.permission_url(name, login))[0] for login in accounts)
+        return any(map(session.host.writes, found))
+    except provider.UNREADABLE as error:
+        return not (isinstance(error, provider.HostError) and error.status in (403, 404))
+
+
 def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
-    """(host, name there) of a repo holding epicycle.json that has an origin on a host,
-    whose agent accounts doctor checks unless it is a fork."""
+    """(host, name there) of a repo that has an origin on a host."""
     from epicycle import provider
 
     entry = workspace.repos[repo]
-    primary = layout.path(workspace, repo)
-    if kit_config.repo_problems(repo, entry) or not (primary / CONFIG).is_file():
+    if kit_config.repo_problems(repo, entry):
         return None
     host, name = provider.provider(kit_config.origin(entry))
     if host is None:
@@ -329,7 +361,7 @@ def recommendations(
     from epicycle import provider
 
     nothing = "", [], None, None
-    found = access_repo(workspace, repo)
+    found = access_repo(workspace, repo) if holds_kit(workspace, repo) else None
     if found is None:
         return nothing
     host, name = found
