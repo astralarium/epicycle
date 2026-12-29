@@ -146,7 +146,7 @@ def lines_of(reading: steps.Reading) -> list[str]:
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
                 later.append((number, title, f"done, after {named}"))
             elif said:
-                later.append((number, title, f"done, {said}"))
+                later.append((number, title, "done, to be marked ready"))
             elif said := progress(issue.body, upstream):
                 started.append((number, title, said))
     lines = laid_out(

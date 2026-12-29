@@ -355,7 +355,7 @@ class TaskGapTest(unittest.TestCase):
 
 
 class PrCheckTest(unittest.TestCase):
-    def test_the_hosts_checks_count_once_all_finished_none_failed_and_one_passed(self) -> None:
+    def test_the_hosts_checks_let_a_pr_be_ready_unless_none_started_or_none_succeeded(self) -> None:
         host = provider.GitHub()
 
         def workflow(suite: int, status: str, conclusion: str | None = None) -> dict[str, Any]:
@@ -389,29 +389,29 @@ class PrCheckTest(unittest.TestCase):
         passed = head(["success"])
         done = workflow(1, "completed", "success")
         failed = workflow(2, "completed", "startup_failure")
-        cases: dict[str, tuple[bool, provider.Checks | None, str]] = {
-            "a local pass": (True, head(["in_progress"]), "passed"),
-            "a local pass alone": (True, None, "passed"),
-            "a feature without a PR": (False, None, "missing"),
-            "checks that do not count": (False, replace(passed, counted=False), "missing"),
-            "workflow runs that the host refuses": (False, replace(passed, unread="no"), "missing"),
-            "a running check": (False, head(["success", "in_progress"]), "waits"),
-            "no check so far": (False, bare("pending"), "waits"),
-            "no check": (False, bare("passed"), "missing"),
-            "skipped and neutral checks": (False, head(["skipped", "neutral"]), "missing"),
-            "a skipped and a passed check": (False, head(["skipped", "success"]), "passed"),
-            "a passed check of a finished workflow": (False, head(["success"], done), "passed"),
+        cases: dict[str, tuple[bool, provider.Checks | None, bool]] = {
+            "a local pass": (True, head(["in_progress"]), True),
+            "a local pass alone": (True, None, True),
+            "a feature without a PR": (False, None, False),
+            "checks that do not count": (False, replace(passed, counted=False), False),
+            "workflow runs that the host refuses": (False, replace(passed, unread="no"), False),
+            "a running check": (False, head(["success", "in_progress"]), True),
+            "no check so far": (False, bare("pending"), True),
+            "no check": (False, bare("passed"), False),
+            "skipped and neutral checks": (False, head(["skipped", "neutral"]), False),
+            "a skipped and a passed check": (False, head(["skipped", "success"]), True),
+            "a passed check of a finished workflow": (False, head(["success"], done), True),
             "a workflow in progress": (
                 False,
                 head(["success"], done, workflow(2, "queued")),
-                "waits",
+                True,
             ),
-            "a failed check": (False, head(["success", "failure"]), "passed"),
-            "a conflict": (False, bare("conflicting"), "passed"),
+            "a failed check": (False, head(["success", "failure"]), True),
+            "a conflict": (False, bare("conflicting"), True),
         }
         for name, (local, checks, result) in cases.items():
             with self.subTest(name):
-                self.assertEqual(review.full_check(local, checks), result)
+                self.assertIs(review.full_check(local, checks), result)
         # items.gates refuses a failed verdict, naming each failed run.
         for name, workflows, verdict in (
             ("a failed workflow without a check", (done, failed), "failed"),

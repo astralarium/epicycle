@@ -11,7 +11,7 @@ A repo states the oldest release that works in it, as `minimum_version` of its `
   every command and each checkout's hooks run a working tree of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check --changed` on every commit; `./check --task` at each finish;
-  GitHub's checks on the PR before it is marked ready.
+  GitHub's checks on the PR before it is merged.
   `tests/lint --fix` writes the formatters' and ruff's fixes.
 
 ## Writing

@@ -82,7 +82,7 @@ Take the rest to its next step, the first in this list that fits:
   wait for the watch to report a review or the merge.
 - `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
-  unless the feature's issue says `Ready once #<n> merges` or `Ready once the checks pass`:
+  unless the feature's issue says `Ready once #<n> merges`:
   the autopilot marks that PR ready.
   For a feature that `goes upstream` or has `rework to send to` an upstream PR,
   follow `upstream.md` beside this file.
@@ -196,7 +196,7 @@ One fix review of the feature then covers every fix that needs one.
    keep the Closes and Epic lines.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.
-6. Run `epc pr ready <pr>` at once.
+6. Run `epc pr ready <pr>` at once, while GitHub's checks still run.
 
 Once `epc next` tells you that an epic is over, have the epic reviewed where the line asks for it.
 Its defects become patches or features of the epic.
