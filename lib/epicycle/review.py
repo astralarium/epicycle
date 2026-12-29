@@ -57,15 +57,6 @@ RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 # A finding's opening line: number, kind, then its place and text.
 OPENER = re.compile(r"([0-9]+)\.\s+(defect|suggestion)(?:\s+(.*))?")
 CLAIM = re.compile(r"(?:^|\s)\**Claim:")
-# An unindented numbered line is a finding's opener or text by its position. Ahead of the first
-# finding it is text, unless it holds Claim:. From then on, one with the next number must open a
-# finding.
-NUMBERED = re.compile(r"([0-9]+)\.(?:\s|$)")
-# A line reaching for an opener in another form, such as an F number, `1)` or bold.
-NEAR = re.compile(
-    r"\s*(?:[#>*+-]+\s*)*(?:F[0-9]+\**[.):]?|[0-9]+\**[.)])\s*\**(?:defect|suggestion)\b",
-    re.IGNORECASE,
-)
 FORM = "`<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`"
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
@@ -134,7 +125,6 @@ class Record:
     """A comment holding a review's rounds; empty for a review without one."""
 
     comment: int | None = None
-    text: str = ""
     rounds: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -157,71 +147,33 @@ def rev(primary: Path, ref: str) -> str:
     return git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=primary)
 
 
-def fenced(flag: str, lines: list[str], index: int) -> Failure:
-    """The refusal of a line inside a fence; names the fence's opening line."""
-    opening = next(
-        at
-        for at in range(index - 1, -1, -1)
-        if body.FENCE.match(lines[at]) and at in body.unfenced(lines[:at] + [""])
-    )
-    return Failure(
-        f"{flag} has `{lines[index].strip()}` inside the fence {lines[opening].strip()} on line "
-        f"{opening + 1}; pass the reviewer's output unfenced"
-    )
-
-
-def named_line(lines: list[str], index: int) -> str:
-    return f"line {index + 1} `{lines[index].strip()}`"
-
-
 def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
-    """The findings of the reviewer output at path, a numbered list, each a dict with its text.
-    Refuses a finding numbered out of order, a line opening one in another form,
-    counts that are missing or differ from the findings, and a finding inside a fence."""
+    """The findings of the reviewer output at path, a numbered list, each a dict with its text:
+    all but its opening line, up to the next finding or the closing counts.
+    A line in another form is text, so the counts tell of a finding that did not open."""
     flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
-    ends = [index for index in outside if COUNTS.fullmatch(lines[index].strip())]
-    if not ends:
-        inside = [
-            index
-            for index in range(len(lines))
-            if index not in set(outside) and COUNTS.fullmatch(lines[index].strip())
-        ]
-        if inside:
-            raise fenced(flag, lines, inside[-1])
+    closings = [(index, COUNTS.fullmatch(lines[index].strip())) for index in outside]
+    closing, end = next(
+        ((match, index) for index, match in reversed(closings) if match), (None, len(lines))
+    )
+    if closing is None:
         raise Failure(
-            f"{flag} has no closing line `Defects: n, suggestions: m`; pass the reviewer's whole output"
+            f"{flag} has no closing line `Defects: n, suggestions: m` outside a fence; "
+            f"pass the reviewer's whole output, each finding as {FORM}"
         )
-    end = ends[-1]
-    openers = [(index, OPENER.fullmatch(lines[index].rstrip())) for index in outside if index < end]
-    openers = [(index, match) for index, match in openers if match]
-    opening = {index for index, _ in openers}
-    count = 0  # findings opened so far
-    for index in (index for index in outside if index < end):
-        line = lines[index]
-        if index in opening:
-            count += 1
-            continue
-        if numbered := NUMBERED.match(line):
-            stray = int(numbered[1]) == count + 1 if count else CLAIM.search(line)
-        else:
-            # An indented line may belong to a list in a finding's text; the counts decide on it.
-            stray = not line[:1].isspace() and NEAR.match(line)
-        if stray:
-            raise Failure(
-                f"{flag}: {named_line(lines, index)} does not open a finding; write it {FORM}, unindented"
-            )
+    matches = [(index, OPENER.fullmatch(lines[index].rstrip())) for index in outside]
+    openers = [(index, match) for index, match in matches if match]
     out = []
     for at, (start, match) in enumerate(openers):
         number = int(match.group(1))
         if number != len(out) + 1:
             raise Failure(
-                f"{flag}: {named_line(lines, start)} is numbered {number}, not {len(out) + 1}; "
-                "number the findings 1, 2, … in order"
+                f"{flag}: line {start + 1} `{lines[start].strip()}` is numbered {number}, not "
+                f"{len(out) + 1}; number the findings 1, 2, … in order, each as {FORM}"
             )
         stop = openers[at + 1][0] if at + 1 < len(openers) else end
-        rest = (match.group(3) or "").strip()
         # The text loses the indentation of the list item, and keeps its own.
         width = len(f"{number}. ")
         text = [
@@ -233,35 +185,16 @@ def findings(size: str, path: str | Path) -> list[dict[str, Any]]:
                 "kind": match.group(2),
                 "size": size,
                 "own": number,
-                "at": rest,
+                "at": (match.group(3) or "").strip(),
                 "text": "\n".join(body.trimmed(text)),
             }
         )
-    closing = COUNTS.fullmatch(lines[end].strip())
-    assert closing
     counted = tuple(map(int, closing.groups()))
     held = tuple(sum(finding["kind"] == kind for finding in out) for kind in KINDS)
-    if counted != held:
-        inside = [
-            (index, OPENER.fullmatch(lines[index].rstrip()))
-            for index in range(end)
-            if index not in set(outside)
-        ]
-        inside = [(index, match) for index, match in inside if match]
-        if inside and counted == tuple(
-            count + sum(match.group(2) == kind for _, match in inside)
-            for count, kind in zip(held, KINDS)
-        ):
-            raise fenced(flag, lines, inside[0][0])
-        others = [index for index in outside if index < end and index not in opening]
-        other = next((index for index in others if NEAR.match(lines[index])), None)
-        if other is None and not openers:
-            other = next((index for index in others if NUMBERED.match(lines[index])), None)
+    if counted != held or openers and openers[-1][0] > end:
         raise Failure(
             f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and has {held[0]} and "
-            f"{held[1]}; "
-            + ("" if other is None else f"{named_line(lines, other)} does not open a finding; ")
-            + f"write each finding {FORM}, unindented"
+            f"{held[1]}; write each finding above that line as {FORM}, unindented and outside a fence"
         )
     return out
 
@@ -328,7 +261,7 @@ def held_records(review: Review) -> list[Record]:
     if comments is None:
         comments = comments_of(session, holder)
     for comment in comments:
-        match = RECORD.match(text := session.host.text(comment))
+        match = RECORD.match(session.host.text(comment))
         if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
         try:
@@ -336,8 +269,7 @@ def held_records(review: Review) -> list[Record]:
         except ValueError:
             continue
         if valid(data) and data.get("review") == review.key:
-            read_openings(text, data["rounds"])
-            found.append(Record(comment.get("id"), text, data["rounds"]))
+            found.append(Record(comment.get("id"), data["rounds"]))
     return found
 
 
@@ -361,70 +293,10 @@ def record_lines(label: str, name: str, records: list[Record]) -> list[list[str]
         [
             f"{label}: {items.plural(len(record.rounds), 'round')} recorded"
             + (f" in comment {record.comment}" if len(records) > 1 else ""),
-            *round_lines(record.rounds, name, record.text),
+            *round_lines(record.rounds, name),
         ]
         for record in records or [Record()]
     ]
-
-
-def item_lines(lines: list[str], rounds: list[dict[str, Any]]) -> list[list[int | None]]:
-    """The line of each finding's list item in a record's lines, by round, each sought between its
-    round's heading and the next; None for none."""
-    headings = [i for i in body.unfenced(lines) if lines[i].startswith("Round ")]
-    out = []
-    for number, held in enumerate(rounds, 1):
-        at = next((i for i in headings if lines[i].startswith(f"Round {number}, ")), None)
-        end = next((i for i in headings if at is not None and i > at), len(lines))
-        found: list[int | None] = []
-        for item, finding in enumerate(held["findings"], 1):
-            opener = f"{item}. **{finding['kind']}**"
-            rest = range(end if at is None else at + 1, end)
-            line = next((i for i in rest if lines[i].startswith(opener)), None)
-            found.append(line)
-            at = at if line is None else line
-        out.append(found)
-    return out
-
-
-def read_openings(text: str, rounds: list[dict[str, Any]]) -> None:
-    """Sets each finding's `at`, its opening line, from its list item in the record's comment:
-    the record's JSON leaves it out."""
-    lines = body.lines_of(text)[0]
-    for held, items_at in zip(rounds, item_lines(lines, rounds)):
-        for number, (finding, at) in enumerate(zip(held["findings"], items_at), 1):
-            line = "" if at is None else lines[at]
-            opener = f"{number}. **{finding['kind']}**"
-            tail = source_of(finding) + ruling_text(finding)
-            finding["at"] = line.removeprefix(opener).removesuffix(tail).strip()
-
-
-def last_texts(text: str, rounds: list[dict[str, Any]]) -> tuple[list[str], list[int]]:
-    """(texts, left) of the last round in the record's comment text: each finding's text, read from
-    the fenced block in its list item, empty for none;
-    and the number of each finding followed by lines the texts leave out."""
-    lines = body.lines_of(text)[0]
-    found = item_lines(lines, rounds)[-1]
-    out, left = [], []
-    for number, at in enumerate(found, 1):
-        index = len(lines) if at is None else at + 1
-        end = next((line for line in found[number:] if line is not None), len(lines))
-        while index < end and not lines[index].strip():
-            index += 1
-        pad = " " * len(f"{number}. ")
-        mark = lines[index][len(pad) :] if index < end else ""
-        held, closed = [], True
-        if mark.startswith("```") and lines[index] == pad + mark:
-            closed = False
-            for index in range(index + 1, end):
-                closed = lines[index] == pad + mark
-                if closed:
-                    break
-                held.append(lines[index].removeprefix(pad))
-            index += 1
-        out.append("\n".join(held))
-        if not closed or any(line.strip() for line in lines[index:end]):
-            left.append(number)
-    return out, left
 
 
 def ruling_text(finding: dict[str, Any]) -> str:
@@ -458,67 +330,64 @@ def ranges(held: dict[str, Any]) -> str:
 
 def marker(data: dict[str, Any]) -> str:
     """The first line of a record's comment, which RECORD matches."""
-    encoded = json.dumps(data, separators=(",", ":"))
+    encoded = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
     encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e")
     return f"<!-- epc-review {encoded} -->"
 
 
-def rendered(
-    review: Review,
-    rounds: list[dict[str, Any]],
-    texts: list[str],
-    paths: Sequence[str | Path],
-    rerun: str,
-) -> str:
-    """The comment of review's record holding rounds. texts: the last round's finding texts.
-    Refuses one past the host's LIMIT; names the files at paths and the command to run again."""
-    # Each finding's opening line sits in the comment's text alone.
-    bare = [
-        {
-            **held,
-            "findings": [
-                {name: value for name, value in finding.items() if name != "at"}
-                for finding in held["findings"]
-            ],
-        }
-        for held in rounds
-    ]
-    head = [marker({"review": review.key, "rounds": bare}), f"### {review.title}"]
-    # A record past LIMIT cuts its earlier rounds to each finding's place and ruling, the oldest
-    # first and one round at a time until it fits, and keeps the last round whole.
-    for cut in range(len(rounds) or 1):
-        text = "\n".join(body.trimmed(head + round_blocks(rounds, texts, cut))) + "\n"
+def rendered(review: Review, rounds: list[dict[str, Any]]) -> str:
+    """The comment of review's record holding rounds, its data the last round whole.
+    Past the host's LIMIT, cuts the earlier ones to each finding's place and ruling,
+    the oldest first and one round at a time until it fits, then the last one in the Markdown alone;
+    refuses a record that still does not fit."""
+    rounds, view = list(rounds), ""
+    for number in range(len(rounds) + 1):
+        if number == len(rounds):
+            view = f"epc review view {review.item}"
+        elif number:
+            rounds[number - 1] = placed(rounds[number - 1])
+        head = [marker({"review": review.key, "rounds": rounds}), f"### {review.title}"]
+        text = "\n".join(body.trimmed(head + round_blocks(rounds, view))) + "\n"
         if len(text) <= LIMIT:
             return text
     raise Failure(
-        f"the record of the {review.label} would have {len(text)} characters, over the host's {LIMIT}; "
-        f"shorten {', '.join(map(str, paths))}, then run `{rerun}` again"
+        f"the record of the {review.label} would have {len(text)} characters, over the host's "
+        f"{LIMIT}; shorten the findings or the rulings"
     )
 
 
-def round_blocks(rounds: list[dict[str, Any]], texts: list[str], cut: int) -> list[str]:
-    """The lines of a record's rounds, the first cut of them cut to places."""
+def placed(held: dict[str, Any]) -> dict[str, Any]:
+    """The round held, the opening line of each finding cut at its claim."""
+    return {
+        **held,
+        "findings": [
+            {**finding, "at": CLAIM.split(finding.get("at", ""), maxsplit=1)[0].strip()}
+            for finding in held["findings"]
+        ],
+    }
+
+
+def round_blocks(rounds: list[dict[str, Any]], view: str = "") -> list[str]:
+    """The Markdown of rounds.
+    view: the command that prints the last round whole, which then shows places and rulings."""
     lines = []
     for number, held in enumerate(rounds, 1):
         lines += ["", f"Round {number}, {ranges(held)}:", ""]
-        last = number == len(rounds)
+        brief = view and number == len(rounds)
+        if brief:
+            held = placed(held)
+            lines += [
+                f"The findings are too long for this comment; to read them, run `{view}`.",
+                "",
+            ]
         if not held["findings"]:
             lines.append("No findings.")
         for at, finding in enumerate(held["findings"], 1):
-            if not last:
-                if number <= cut:
-                    place = CLAIM.split(finding.get("at", ""), maxsplit=1)[0].strip()
-                    finding = {**finding, "at": place}
-                lines.append(finding_line(at, finding, "**"))
-                continue
             lines.append(finding_line(at, finding, "**", source_of(finding)))
-            if texts[at - 1]:
+            if finding.get("text") and not brief:
                 pad = " " * len(f"{at}. ")
-                lines += [
-                    "",
-                    *(f"{pad}{line}" if line else "" for line in items.fence(texts[at - 1])),
-                ]
-                lines.append("")
+                fence = items.fence(finding["text"])
+                lines += ["", *(f"{pad}{line}" if line else "" for line in fence), ""]
     return lines
 
 
@@ -921,7 +790,7 @@ def record(
             refusal = tracking.owned_body(review.session, holder)
             if refusal:
                 raise Failure(refusal)
-            return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
+            return recorded(ws, review, outputs, found, ruled, round_number, out, again)
     except (provider.HostError, worktree.Unread) as error:
         raise Failure(f"{error}; run `{again}` again") from None
 
@@ -961,7 +830,6 @@ def recorded(
     ws: layout.Workspace,
     review: Review,
     outputs: Sequence[tuple[str, str | Path]],
-    files: Sequence[str | Path],
     found: list[dict[str, Any]] | None,
     ruled: dict[int, tuple[str, str]] | None,
     round_number: int | None,
@@ -969,33 +837,12 @@ def recorded(
     again: str,
 ) -> int:
     """Records in review's record the round of found, the findings of outputs;
-    or the rulings ruled of files on round round_number.
+    or the rulings ruled on round round_number.
     Refuses a round while a defect of the last one is unruled,
     since the gates read the last round alone.
     The caller holds review's item, so each round and ruling reads the one before."""
     record = held_record(review)
-    comment, text = record.comment, record.text
-    rounds: list[dict[str, Any]] = record.rounds
-    texts, left = last_texts(text, rounds) if rounds else ([], [])
-    # A record that does not read back whole is never written over.
-    missing = [
-        (number, item)
-        for number, found_at in enumerate(item_lines(body.lines_of(text)[0], rounds), 1)
-        for item, at in enumerate(found_at, 1)
-        if at is None
-    ]
-    if missing or left:
-        number, item = missing[0] if missing else (len(rounds), left[0])
-        named = f"`{item}. **{rounds[number - 1]['findings'][item - 1]['kind']}**"
-        what, form = (
-            ("has no line for", f"write it {named} <place>` under `Round {number}, `")
-            if missing
-            else ("has text epc cannot read back for", f"put it in a fence indented under {named}`")
-        )
-        raise Failure(
-            f"comment {comment} of {review.holder.reference} {what} finding {item} of round "
-            f"{number}; {form}, then run `{again}` again"
-        )
+    comment, rounds = record.comment, record.rounds
     where = review.holder.reference
 
     if ruled is not None:
@@ -1004,7 +851,7 @@ def recorded(
         covered = ""
         if review.task and (held := ruled_change(ws, review, rounds, again)):
             rounds[-1]["change"], covered = held
-        write(review, comment, rendered(review, rounds, texts, files, again))
+        write(review, comment, rendered(review, rounds))
         listed = ", ".join(
             f"finding {number} {ruling}" for number, (ruling, _) in sorted(ruled.items())
         )
@@ -1018,7 +865,7 @@ def recorded(
         {"repo": span.repo, "from": since(span, heads), "to": span.head} for span in review.spans
     ]
     moved = [span for span in spans if span["from"] != span["to"]]
-    if rounds and unchanged(review, rounds, texts, found, out, bool(moved)):
+    if rounds and unchanged(review, rounds, found, out, bool(moved)):
         return 0
     if rounds and (left := [held for held in defects_left(rounds) if held[1] is None]):
         raise Failure(
@@ -1035,9 +882,7 @@ def recorded(
                 "size": next(size for size in SIZES if size in {size for size, _ in outputs}),
             }
         ),
-        "findings": [
-            {name: finding[name] for name in ("kind", "size", "own", "at")} for finding in found
-        ],
+        "findings": found,
     }
     rounds = [
         {
@@ -1053,13 +898,7 @@ def recorded(
         }
         for past in rounds
     ] + [held]
-    written = rendered(
-        review,
-        rounds,
-        [finding["text"] for finding in found],
-        [path for _, path in outputs],
-        again,
-    )
+    written = rendered(review, rounds)
     if review.task:
         status = fields.review_status(len(rounds))
         edit = items.Edit(None, tasks.with_status, where, review.task, review.fix, status)
@@ -1084,7 +923,6 @@ def recorded(
 def unchanged(
     review: Review,
     rounds: list[dict[str, Any]],
-    texts: list[str],
     found: list[dict[str, Any]],
     out: TextIO,
     moved: bool,
@@ -1111,11 +949,9 @@ def unchanged(
         if span.head == span.tip and rounds[-1].get("change") != span_change(span):
             return False
     last = rounds[-1]["findings"]
-    if [
-        (finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found
-    ] == [
-        (finding["kind"], finding.get("size"), finding.get("at"), text)
-        for finding, text in zip(last, texts)
+    names = ("kind", "size", "at", "text")
+    if [[finding[name] for name in names] for finding in found] == [
+        [finding.get(name) for name in names] for finding in last
     ]:
         print(
             f"{review.holder.reference} {review.label}, round {len(rounds)}: already recorded",
@@ -1194,10 +1030,9 @@ def finding_names(name: str, number: int) -> str:
     return f"its findings `{name} R{number}F<n>`"
 
 
-def round_lines(rounds: list[dict[str, Any]], name: str, text: str | None = None) -> list[str]:
-    """A line per round of the review of item name, each finding and its ruling indented under it.
-    text, the record's comment, adds the last round's finding text."""
-    texts = last_texts(text, rounds)[0] if rounds and text is not None else []
+def round_lines(rounds: list[dict[str, Any]], name: str) -> list[str]:
+    """A line per round of the review of item name, each finding with its ruling and text
+    indented under it."""
     out = []
     for number, held in enumerate(rounds, 1):
         out.append(
@@ -1210,9 +1045,8 @@ def round_lines(rounds: list[dict[str, Any]], name: str, text: str | None = None
             out.append(
                 f"  {finding_line(at, finding, source=source_of(finding) if merged else '')}"
             )
-            if texts and number == len(rounds):
-                pad = " " * len(f"  {at}. ")
-                out += [f"{pad}{line}".rstrip() for line in texts[at - 1].splitlines()]
+            pad = " " * len(f"  {at}. ")
+            out += [f"{pad}{line}".rstrip() for line in finding.get("text", "").splitlines()]
     return out
 
 
@@ -1512,7 +1346,8 @@ def keep_change(
     on the review that check_finish passed: the feature may have changed the lines around it.
     Leaves the record where start..tip is not the change that passed,
     or where another command stored one since.
-    A failure prints one line: the commit stands, and epc pr ready asks for a ruling or a round."""
+    A failure prints one line: the commit stands,
+    and the ready command asks for a ruling or a round."""
     review, stored = passed
     try:
         made = commit_change(primary, built)
@@ -1522,22 +1357,15 @@ def keep_change(
             record = held_record(review)
             if not record.rounds or record.rounds[-1].get("change") != stored:
                 return
-            write(review, record.comment, with_change(record.text, made))
+            record.rounds[-1]["change"] = made
+            write(review, record.comment, rendered(review, record.rounds))
     except (provider.HostError, WorkspaceRefusal, lock.Refusal, OSError) as error:
+        upstream = tracking.goes_upstream(review.session, review.holder.repo)
         print(
-            f"epc: cannot update the {review.label} to the new base: "
-            f"{error}; `epc pr ready` names the ruling or the round it asks for",
+            f"epc: cannot update the {review.label} to the new base: {error}; "
+            f"`epc {'feature' if upstream else 'pr'} ready` names the ruling or the round it asks for",
             flush=True,
         )
-
-
-def with_change(text: str, change: str) -> str:
-    """The comment text of a record, change stored on its last round, all else as it stands."""
-    match = RECORD.match(text)
-    assert match
-    data = json.loads(match[1])
-    data["rounds"][-1]["change"] = change
-    return marker(data) + text[match.end() :]
 
 
 def clean_merge(
