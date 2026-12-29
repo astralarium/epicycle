@@ -74,6 +74,7 @@ write the kit's git hooks and the harness, and remove the folders of merged feat
 Move `<ws>/.notes/<repo>-<n>/` to `<ws>/.notes/.closed/` once `<n>` is closed,
 and delete it 30 days later.
 Where a branch's base has merged, record the base of the merged PR, in a feature's Base line too.
+Give a core author's PR the base of its merged base, except a fork's or another orchestrator's PR.
 Set a stale PR base again on a feature that this workspace owns.
 Assign the user to a core author's issue that has an unchecked Needs attention item,
 unless someone is assigned or another orchestrator owns the feature;

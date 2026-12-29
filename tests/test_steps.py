@@ -670,7 +670,7 @@ class StaleBaseTest(StepsCase):
 
     def test_epc_sync_notes_a_refused_base_write_with_its_fix_and_exits_0(self) -> None:
         self.stale()
-        fix = "`gh pr edit 13 -R owner/repo --base main`"
+        fix = "`gh api -X PATCH repos/owner/repo/pulls/13 -f base=main`"
         with self.subTest("an agent session without the app"):
             self.host.stored = "token"
             env = {

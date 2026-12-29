@@ -162,6 +162,19 @@ class Feature:
         with unread(self.session.host, command):
             return worktree.stale(self.ws, self.repo, self.pull)
 
+    def base_due(self, reading: Reading) -> str | None:
+        """Why epc sync sets the base of the feature's PR; None where it does not,
+        as where the base has an open PR."""
+        if self.base_stale():
+            return "GitHub has a stale base for the PR"
+        if self.owned and self.pull is not None:
+            if any(pull.head == self.pull.base for pull in reading.pulls(self.session, self.own)):
+                return None
+            with unread(self.session.host):
+                if tracking.moves_base(reading.issues(self.session, self.own), self.pull):
+                    return f"its base {self.pull.base} merged"
+        return None
+
     def merging(self) -> bool:
         return any(place.task == worktree.MERGE_TASK for place in self.tasks)
 
@@ -973,11 +986,8 @@ def plan(
         for repo, upstream in todo.forward.items()
     ]
     held += [(branch, "its merged folder is still there") for branch in todo.remove()]
-    held += [
-        (feature.opened_pull.reference, "GitHub has a stale base for the PR")
-        for feature in features
-        if feature.base_stale()
-    ]
+    rebased = {feature: why for feature in features if (why := feature.base_due(reading))}
+    held += [(feature.opened_pull.reference, why) for feature, why in rebased.items()]
     held += reading.misassigned()
     if held:
         held.sort(key=lambda entry: entry[0])
@@ -997,13 +1007,17 @@ def plan(
                 steps.append(Step(BROKEN, layout.task(name) or branch, why, [], True))
     steps += broken(ws, reading, unpassed_branches)
     steps += notes(ws, reading, epics, quiet_times)
-    # The gates of a PR whose head the primary lacks wait for the fetch of epc sync.
+    # The gates of a PR whose head the primary lacks, or whose base epc sync sets, wait for it.
     named = set()
     for feature in owned:
         found = []
         if feature.to_send():
             found = unsent(ws, reading, feature, feature.repo in todo.behind)
-        elif feature.ready() and has_commit(feature.primary, feature.opened_pull.sha):
+        elif (
+            feature.ready()
+            and feature not in rebased
+            and has_commit(feature.primary, feature.opened_pull.sha)
+        ):
             found = drafts(ws, reading, feature)
         steps += found
         if found:
@@ -1018,7 +1032,7 @@ def plan(
     # save the one that takes a grafted parent's commits from its base.
     kept, behind = set(), set()
     for feature, issue in waiting:
-        current = feature.repo not in todo.fetch and not feature.base_stale()
+        current = feature.repo not in todo.fetch and feature not in rebased
         if current and takes_base(ws, feature):
             behind.add(feature.branch + feature.repo)
             continue

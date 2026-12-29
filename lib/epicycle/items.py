@@ -745,15 +745,14 @@ def base_pull(session: provider.Session, pull: provider.Details) -> provider.Det
 def unopened_base(issues: tracking.Issues, pull: provider.Details) -> str:
     from epicycle import tracking
 
-    session = issues.session
     try:
         feature = issues.feature(pull.base, pull.repo)
     except tracking.Doubled as error:
         return f"its base {pull.base} has no open PR: {error}"
     if feature is None:
         return (
-            f"its base {pull.base} has no open PR and no feature issue; run `gh pr edit {pull.number} "
-            f"-R {pull.repo} --base {session.default_branch(pull.repo)}`"
+            f"its base {pull.base} has no open PR and no feature issue; "
+            f"run `{tracking.base_command(pull, issues.session.default_branch(pull.repo))}`"
         )
     return f"its base {pull.base} has no open PR: finish a task of {feature.reference} to open the PR of {pull.base}"
 
@@ -1032,15 +1031,16 @@ def gates(
     no conflict that conflict_gates names;
     no task worktree of the feature in the workspace, a merge under way included."""
     from epicycle import review
+    from epicycle import tracking
     from epicycle import worktree
 
     if place := placed(pull, cwd):
-        default = session.default_branch(pull.repo)
         base = worktree.host_base(layout.path(*place), pull.base)
-        fix = f"run `gh pr edit {pull.number} -R {pull.repo} --base {default}`"
-        why = None if pull.fork else worktree.finished(*place, pull.head, pull.sha)
-        if why := why or worktree.finished(*place, pull.base, base, fix):
+        if not pull.fork and (why := worktree.finished(*place, pull.head, pull.sha)):
             return [why], []
+        if merged := worktree.ending_pull(*place, pull.base, base):
+            fix = f"run `{tracking.base_command(pull, session.default_branch(pull.repo))}`"
+            return [worktree.ended_reason(pull.base, merged, fix)], []
     out = list(own)
     if issue and place and (left := unfinished(issue.body, place[1])):
         out.append(
@@ -1068,7 +1068,8 @@ def held(
     each naming its fix, pull's head checks, and its feature issue, never None without a gate.
     issues: as for tracking.pull_feature.
     together: as feature_waits gives it.
-    The gates: those that gates names, and the PR's own:
+    The gates: a base that epc sync sets (tracking.moves_base), alone;
+    else those that gates names, and the PR's own:
     one open feature issue (tracking.pull_feature);
     an open PR for a base branch other than the default."""
     from epicycle import tracking
@@ -1077,6 +1078,8 @@ def held(
     checks, default = session.checks(pull.repo, pull), session.default_branch(pull.repo)
     # A host failure raises: an issue left unread never passes.
     issue = tracking.pull_feature(session, pull, issues)
+    if tracking.moves_base(issues, pull):
+        return [f"its base {pull.base} merged; run `epc sync`"], checks, issue, []
     own = [] if issue else [tracking.no_feature(issues, pull, "")]
     if default and pull.base != default and base_pull(session, pull) is None:
         own.append(unopened_base(issues, pull))
