@@ -95,7 +95,7 @@ def waited_details(body: str = "", number: int = 12, **changes: Any) -> provider
 
 ORIGIN = {"remotes": {"origin": f"https://github.com/{REPO}.git"}}
 WS = cast("layout.Workspace", SimpleNamespace(repos={"repo": ORIGIN}, root=None))
-CORE = SimpleNamespace(trusted=lambda repo, author: author != "eve")
+CORE = SimpleNamespace(trusted=lambda repo, author: author != "eve", host=None)
 
 
 class WaitsTest(unittest.TestCase):

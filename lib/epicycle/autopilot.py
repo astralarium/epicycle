@@ -283,8 +283,11 @@ class Autopilot:
                 self.held_failure = None
         self.print_held()
         for step in found:
-            if step.for_orchestrator and (step.none_in_progress or step.kind != steps.START):
+            if step.for_orchestrator and (step.first_while_idle or step.kind != steps.START):
                 known = step.item if step.kind == steps.NOTE else None
+                if step.kind == steps.START:
+                    # Its line names its stream, which can change.
+                    known = f"{step.item}: can start"
                 self.notice(step.item, step.line(), known)
 
     def print_held(self) -> None:

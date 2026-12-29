@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import math
 import shlex
 import sys
@@ -70,7 +71,8 @@ class Step:
     reason            why it is due
     args              the arguments of its epc command, none where no one command is its fix
     for_orchestrator  whether the orchestrator takes it
-    none_in_progress  for a task that can start: whether no task is in progress
+    first_while_idle  for a task that can start, whether the autopilot takes it:
+                      the first one named, while no task is in progress
     """
 
     def __init__(
@@ -80,10 +82,10 @@ class Step:
         reason: str,
         args: list[str],
         for_orchestrator: bool = False,
-        none_in_progress: bool = False,
+        first_while_idle: bool = False,
     ) -> None:
         self.kind, self.item, self.reason, self.args = kind, item, reason, args
-        self.for_orchestrator, self.none_in_progress = for_orchestrator, none_in_progress
+        self.for_orchestrator, self.first_while_idle = for_orchestrator, first_while_idle
 
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
@@ -867,51 +869,121 @@ def busy(feature: Feature) -> bool:
 
 def startable(
     ws: layout.Workspace, reading: Reading, epics: list[Epic]
-) -> tuple[layout.Task | None, list[Step]]:
-    """(the first task that can start, a step for each task whose wait never ends as planned),
-    by the order of the epics' sub-issues, then of the tasks in the issue.
-    Such a task is Planned, and its feature is no other orchestrator's,
+) -> tuple[list[tuple[layout.Task, str]], list[Step]]:
+    """((task, its stream) of the first task that can start of each stream,
+    a step for each task whose wait never ends as planned).
+    The streams are each epic, in order, then the open features outside all of them.
+    A task that can start, or never will, is Planned, and its feature is no other orchestrator's,
     has no ready PR and has no unchecked item on its issue.
     An unread wait raises Unread."""
-    first, stuck = None, []
+    first, stuck = [], []
     # (repo, issue number) -> what read_wait reads of it, from what is read already
     read = {}
-    listed = [
-        issue
-        for key, issues in reading.cache.items()
-        if key[0] == "issues"
-        for found in issues.listed.values()
-        for issue in found
-    ]
     for held in epics:
-        for issue in (held.issue, *held.subs, *listed):
+        for issue in (held.issue, *held.subs):
             repo = worktree.origin_repo(ws, issue.repo)
             if repo is not None:
                 read[repo, issue.number] = held.session, issue
-    for held in epics:
-        for sub in held.subs:
-            repo = worktree.origin_repo(ws, sub.repo)
-            feature = epic.feature_head(held.session, sub)
-            if sub.state != "open" or repo is None or feature is None:
-                continue
-            pulls = held.pulls[sub.key]
+    for key, issues in reading.cache.items():
+        if key[0] == "issues":
+            for issue in itertools.chain.from_iterable(issues.listed.values()):
+                repo = worktree.origin_repo(ws, issue.repo)
+                if repo is not None:
+                    read[repo, issue.number] = issues.session, issue
+    # Each stream: (session, feature issue, the words that name the stream)
+    streams = [
+        [
+            (
+                held.session,
+                sub,
+                f"epic {tracking.short(held.issue.repo, held.issue.number, sub.repo)}",
+            )
+            for sub in held.subs
+        ]
+        for held in epics
+    ]
+    placed = {sub.key for held in epics for sub in held.subs}
+    outside = []
+    for host in provider.PROVIDERS:
+        for own in dict.fromkeys(epic.workspace_repos(ws.root, host)):
+            session = reading.session(host)
+            for issue in sorted(reading.open_features(session, own), key=lambda i: i.number):
+                if issue.key not in placed:
+                    outside.append((session, issue, "no epic"))
+    for stream in [*streams, outside]:
+        named = False
+        for session, issue, words in stream:
+            repo = worktree.origin_repo(ws, issue.repo)
             if (
-                any(pull.state == READY for pull in pulls)
-                or body.pending(sub.body)
-                or tracking.other_owner(held.session, sub.body) is not None
+                issue.state != "open"
+                or repo is None
+                or epic.feature_head(session, issue) is None
+                or body.pending(issue.body)
+                or tracking.other_owner(session, issue.body) is not None
             ):
                 continue
-            for task, (_, line) in tracking.task_lines(body.lines_of(sub.body)[0], repo).items():
-                if task.number != sub.number or line.rank != fields.PLANNED or line.blocked:
-                    continue
+            planned = [
+                task
+                for task, (_, line) in tracking.task_lines(
+                    body.lines_of(issue.body)[0], repo
+                ).items()
+                if task.number == issue.number and line.rank == fields.PLANNED and not line.blocked
+            ]
+            if not planned or any(
+                pull.state == READY
+                for pull in epic.claims(session, issue, reading.pulls(session, issue.repo))
+            ):
+                continue
+            for task in planned:
                 try:
-                    if not tasks.judge_waits(ws, task, sub, read)[1]:
-                        first = first or task
+                    if not tasks.judge_waits(ws, task, issue, read)[1] and not named:
+                        first.append((task, words))
+                        named = True
                 except tasks.WaitError as error:
                     if error.unread:
                         raise Unread(f"{error.why}; run `epc next` again", error.error) from None
                     stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
     return first, stuck
+
+
+def unplanned(reading: Reading) -> str | None:
+    """The line on the open issues of the workspace's repos that nobody planned;
+    None where there is none.
+    Such an issue is no feature and has no sub-issue.
+    One by a core author also has no unchecked item and waits for no merge."""
+    found = []
+    for host in provider.PROVIDERS:
+        for own in dict.fromkeys(epic.workspace_repos(reading.ws.root, host)):
+            session = reading.session(host)
+            opened = reading.opened(session, own)
+            with unread(host, reading.command):
+                features = {issue.key for issue in reading.open_features(session, own)}
+                found += [
+                    issue
+                    for issue in opened
+                    if issue.key not in features
+                    and not issue.subs
+                    and not (held_back(issue.body) and session.trusted(issue.repo, issue.author))
+                ]
+    if not found:
+        return None
+    found.sort(key=lambda issue: (issue.created, issue.number))
+    named = []
+    for issue in found[-10:]:
+        repo = worktree.origin_repo(reading.ws, issue.repo) if len(reading.ws.repos) > 1 else ""
+        named.append(f"{repo}#{issue.number}")
+    older = f" and {len(found) - 10} older" if len(found) > 10 else ""
+    are = "is" if len(found) == 1 else "are"
+    return f"{items.plural(len(found), 'open issue')} {are} not planned: {', '.join(named)}{older}"
+
+
+def held_back(text: str) -> bool:
+    """Whether the text of an issue says what it waits for:
+    an unchecked item, or a line on a merge."""
+    lines = body.lines_of(text)[0]
+    return bool(body.pending(text)) or any(
+        fields.AFTER_MERGE.match(lines[index]) for index in body.unfenced(lines)
+    )
 
 
 def due(
@@ -1072,11 +1144,13 @@ def plan(
             steps += found
     if any(step.kind == DRAFT for step in steps):
         steps = [step for step in steps if step.kind != CLEAN]
-    task, stuck = startable(ws, reading, epics)
+    first, stuck = startable(ws, reading, epics)
     steps += stuck
-    if task is not None:
-        none_in_progress = not any(map(busy, features))
-        steps.append(Step(START, str(task), "can start", [], True, none_in_progress))
+    idle = not any(map(busy, features))
+    steps += [
+        Step(START, str(task), f"can start ({stream})", [], True, idle and not at)
+        for at, (task, stream) in enumerate(first)
+    ]
     return sorted(steps, key=lambda step: step.kind)
 
 
@@ -1222,6 +1296,9 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     lines = in_progress(reading)
     if lines:
         print(IN_PROGRESS, *lines, sep="\n", file=out)
+    issues = unplanned(reading)
+    if issues:
+        print(issues, file=out)
     if not autopilot.running(root):
         print(NO_AUTOPILOT, file=out)
     return 0
