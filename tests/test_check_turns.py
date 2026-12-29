@@ -482,11 +482,9 @@ class MergeAndFinishCase(TurnCase):
             release,
         )
 
-    def queued(
-        self, *argvs: Sequence[object], cwd: Path | None = None, then: Sequence[object] = ()
-    ) -> list[tuple[int, str]]:
+    def queued(self, *argvs: Sequence[object], cwd: Path | None = None) -> list[tuple[int, str]]:
         """Starts each argv in cwd while another command holds the turn.
-        Once each waits, runs `epc then` where given and releases the turn.
+        Once each waits, releases the turn.
         Returns (exit status, stdout and stderr) of each."""
         release = self.hold()
         started = []
@@ -494,8 +492,6 @@ class MergeAndFinishCase(TurnCase):
             process, out, err = self.start(argv, cwd=cwd or self.ws)
             self.until(lambda: WAITING in err.read_text(), "the waiting line")
             started.append((process, out, err))
-        if then:
-            self.epc(*then, cwd=self.ws)
         release.touch()
         return [
             (process.wait(timeout=TIMEOUT), out.read_text() + err.read_text())
@@ -675,28 +671,86 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertIn("conflicts in work.txt", conflict)
         self.assertIn("plain has task/feat/x/merge, a merge under way", refusal)
 
-    def resolve(self) -> None:
-        """Commits the resolution of the conflicting merge of plain."""
-        checkout = self.ws / ".tasks" / "feat/x" / "merge" / "plain"
+    def resolve(self, checkout: Path | None = None) -> None:
+        """Commits the resolution of the conflicting merge in checkout, by default plain's."""
+        checkout = checkout or self.ws / ".tasks" / "feat/x" / "merge" / "plain"
         (checkout / "work.txt").write_text("both\n")
         git("add", "-A", cwd=checkout)
         git("commit", "-q", "--no-edit", cwd=checkout)
 
-    def test_a_merge_continue_whose_merge_is_aborted_while_it_waits_refuses_in_one_line(
+    def test_an_abort_waits_for_the_continue_at_work_and_drops_only_a_merge_that_did_not_land(
         self,
     ) -> None:
-        feature = self.plain(check="true")[0]
-        head = self.conflicting(feature, "plain")
-        self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
-        self.resolve()
-        ((status, output),) = self.queued(
+        proceed = self.epc_argv("feature", "merge", "--continue", "feat/x")
+        for passes, leftover in ((True, False), (True, True), (False, False)):
+            with self.subTest(passes=passes, leftover=leftover):
+                self.stop_all()
+                self.setUp()
+                check, started, release = self.blocking()
+                failed = shlex.quote(str(self.dir / "failed"))
+                once = f"[ -e {failed} ] || {{ touch {failed}; exit 1; }}"
+                feature = self.plain(
+                    check=check if passes else f"{check}; exit 3",
+                    checkout={"teardown": once if leftover else "true"},
+                )[0]
+                head = self.conflicting(feature, "plain")
+                self.epc("feature", "merge", "feat/x", cwd=self.ws, check=False)
+                self.resolve()
+                merge = self.ws / ".tasks" / "feat/x" / "merge"
+                first, _, first_err = self.start(proceed, cwd=self.ws)
+                self.until(started.exists, "the check")
+                abort, out, err = self.start(
+                    self.epc_argv("feature", "merge", "--abort", "feat/x"), cwd=self.ws
+                )
+                self.until(
+                    lambda: "waiting for" in err.read_text() or abort.poll() is not None,
+                    "the abort",
+                )
+                self.assertIsNone(abort.poll(), out.read_text())
+                self.assertTrue((merge / "plain").is_dir())
+                second, _, second_err = self.start(proceed, cwd=self.ws)
+                self.assertEqual(second.wait(timeout=TIMEOUT), 1)
+                self.assertTrue(
+                    second_err.read_text().endswith(
+                        "run `epc feature merge --continue feat/x` again\n"
+                    ),
+                    second_err.read_text(),
+                )
+                release.touch()
+                self.assertEqual(
+                    (first.wait(timeout=TIMEOUT), abort.wait(timeout=TIMEOUT)),
+                    (0, 1) if passes and not leftover else (1, 0),
+                    first_err.read_text() + err.read_text(),
+                )
+                self.assertFalse(merge.exists())
+                self.assertEqual(self.head("HEAD^" if passes else "HEAD", feature), head)
+                said = out.read_text() + err.read_text()
+                self.assertEqual("the merge into feat/x has landed" in said, passes, said)
+                self.assertEqual("dropped the merge into feat/x" in said, not passes, said)
+                if passes:
+                    self.assertEqual((feature / "work.txt").read_text(), "both\n")
+
+    def test_a_new_merge_is_refused_while_a_continue_removes_the_last_one(self) -> None:
+        self.workspace("app", "lib")
+        self.epc("feature", "start", "feat/x", "--repo", "app", cwd=self.ws)
+        self.conflicting(self.ws / "feat/x" / "app", "app")
+        again = ("feature", "merge", "feat/x", "--repo", "app")
+        self.epc(*again, cwd=self.ws, check=False)
+        merge = self.ws / ".tasks" / "feat/x" / "merge"
+        self.resolve(merge / "app")
+        teardown, started, release = self.blocking()
+        first, _, first_err = self.start(
             self.epc_argv("feature", "merge", "--continue", "feat/x"),
-            then=("feature", "merge", "--abort", "feat/x"),
+            cwd=self.ws,
+            env=dict(self.env, KIT_TEST_TEARDOWN=f'case "$PWD" in */merge/lib) {teardown};; esac'),
         )
-        self.assertEqual(status, 1, output)
-        (line,) = [line for line in output.splitlines() if not line.startswith(WAITING)]
-        self.assertTrue(line.endswith("run `epc feature merge feat/x --repo plain`"), line)
-        self.assertEqual(self.head("HEAD", feature), head)
+        self.until(started.exists, "the peer's teardown")
+        stderr = self.epc(*again, cwd=self.ws, check=False).stderr
+        self.assertTrue(stderr.endswith(f"run `epc {shlex.join(again)}` again\n"), stderr)
+        self.assertTrue((merge / "lib").is_dir())
+        release.touch()
+        self.assertEqual(first.wait(timeout=TIMEOUT), 0, first_err.read_text())
+        self.assertFalse(merge.exists())
 
     def test_epc_feature_merge_continue_hands_its_check_the_features_head_as_its_base(
         self,

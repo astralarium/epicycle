@@ -24,6 +24,7 @@ from epicycle import provider
 from epicycle import tasks
 from epicycle import tracking
 from epicycle import worktree
+from epicycle.feature import finishing_merge
 from epicycle.git import task_branch
 from epicycle.membership import key
 from epicycle.tracking import short
@@ -1287,7 +1288,10 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
     items.comment_reason(session, issue, held, shlex.join(rerun), out)
     write_move(session, issue, None, found, rerun, out)
     if name and dropping is not None:
-        failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
+        with finishing_merge(ws, branch, shlex.join(rerun), wait=True):
+            # Judged again: the merge may have landed during the wait.
+            dropping = worktree.discarding(ws, name, branch, shlex.join(rerun))
+            failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
         if failed:
             raise items.Failure("; ".join(failed))
     try:
