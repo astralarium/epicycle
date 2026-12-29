@@ -973,7 +973,8 @@ class HarnessTest(unittest.TestCase):
         state = snapshot(self.outside)
         lines = self.epc("agent", "compacted", cwd=self.outside).stdout.splitlines()
         self.assertEqual(len(lines), 1)
-        self.assertLessEqual(len(lines[0].split()), 30)
+        self.assertLessEqual(len(lines[0].split()), 45)
+        self.assertIn("on the host", lines[0])
         self.assertIn("`epc next`", lines[0])
         self.assertEqual(snapshot(self.outside), state)
 
