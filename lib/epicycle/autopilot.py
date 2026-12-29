@@ -286,7 +286,7 @@ class Autopilot:
             if step.for_orchestrator and (step.first_while_idle or step.kind != steps.START):
                 known = step.item if step.kind == steps.NOTE else None
                 if step.kind == steps.START:
-                    # Its line names its stream, which can change.
+                    # Its line names its epic, which can change.
                     known = f"{step.item}: can start"
                 self.notice(step.item, step.line(), known)
 

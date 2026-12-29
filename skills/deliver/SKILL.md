@@ -112,12 +112,10 @@ If the next feature is an outline, follow its section An outline that is next.
 2. A PR's checks, reviews and fixes come before a new task.
 
 3. Then start tasks of the next few features.
-   `epc next` names the next task of each open epic, and of the features outside any epic.
+   `epc next` names each feature that can start, those of the epics first.
    The user's direction decides which comes first; record it as a Decision on the epic.
-   Without one, go on with what is in progress, then take the epics, then the rest.
-   Start a task of a later feature only if no earlier draft changes the same files
-   and no check is waiting for its turn.
-   To leave a task that `epc next` names for later, change the order, add a wait or raise an item.
+   Without one, go on with what is in progress,
+   then take the first line whose task changes no file that work in progress changes.
 
    Tell the user of the open issues that `epc next` says are not planned.
    Plan one only at their word.

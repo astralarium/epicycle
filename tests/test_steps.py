@@ -1962,14 +1962,14 @@ class StartableTaskTest(StepsCase):
         listed = "\n".join(f"- [ ] `#{number}.{k}` T: {line}" for k, line in enumerate(lines, 1))
         self.host.edit("owner/repo", number, body=f"## Tasks\n\n{listed}{section}{items}")
 
-    def test_epc_next_names_the_first_task_that_can_start_also_beside_one_in_progress(
+    def test_epc_next_names_a_features_first_task_that_can_start_also_beside_one_in_progress(
         self,
     ) -> None:
         self.make("feat/x", 12)
         self.host.feature("owner/repo", 14, "feat/y")
         self.epic(("repo", 14), ("repo", 12))
         with self.subTest("by the sub-issues' order, a feature without a worktree included"):
-            self.assertEqual(self.starting(), ["repo#14.1: can start (epic #33)"])
+            self.assertEqual(self.startable(), ["repo#14.1", "repo#12.1"])
         with self.subTest("a wait on an issue left unread names no later task"):
             self.host.feature("owner/repo", 40, "feat/old")
             self.host.edit("owner/repo", 40, state="closed")
@@ -1980,8 +1980,8 @@ class StartableTaskTest(StepsCase):
             ):
                 self.next()
         with self.subTest("by the tasks' order, past one in progress"):
-            self.plan(14, "In progress", "Planned")
-            self.assertEqual(self.startable(), ["repo#14.2"])
+            self.plan(14, "In progress", "Planned", "Planned")
+            self.assertEqual(self.startable(), ["repo#14.2", "repo#12.1"])
 
     def test_epc_next_names_a_task_waiting_for_an_epic_only_once_the_epic_is_closed(
         self,
@@ -2054,7 +2054,7 @@ class StartableTaskTest(StepsCase):
             run = self.epc("next", env=self.host.app_env())
             self.assertIn("repo#12.1: can start (epic #33)", run.stdout.splitlines())
 
-    def test_epc_next_names_the_first_task_of_each_epic_then_of_the_features_outside(
+    def test_epc_next_names_each_feature_by_the_epics_order_then_those_outside(
         self,
     ) -> None:
         for number in (12, 14, 16, 18, 20, 22):
@@ -2068,9 +2068,26 @@ class StartableTaskTest(StepsCase):
             [
                 "repo#22.1: can start (epic #33)",
                 "repo#20.1: can start (epic #34)",
+                "repo#12.1: can start (epic #34)",
                 "repo#14.1: can start (no epic)",
+                "repo#16.1: can start (no epic)",
+                "repo#18.1: can start (no epic)",
             ],
         )
+
+    def test_epc_next_names_ten_features_that_can_start_and_counts_the_rest(self) -> None:
+        for number in range(12, 34, 2):
+            self.host.feature("owner/repo", number, f"feat/n{number}")
+        printed = self.printed_next()
+        first = printed.index("repo#12.1: can start (no epic)")
+        self.assertEqual(
+            printed[first : first + 11],
+            [
+                *(f"repo#{number}.1: can start (no epic)" for number in range(12, 32, 2)),
+                "1 more feature can start",
+            ],
+        )
+        self.assertNotIn("repo#32.1: can start (no epic)", printed)
 
     def test_epc_next_passes_over_a_feature_outside_an_epic_whose_task_cannot_start(
         self,
@@ -2437,7 +2454,10 @@ class TransferredTest(StepsCase):
             with self.subTest("epc next", held=held):
                 self.held = held
                 lines = self.next()
-                self.assertEqual(self.starting(), ["repo#14.2: can start (epic #33)"])
+                self.assertEqual(
+                    self.starting(),
+                    ["repo#14.2: can start (epic #33)", "repo#16.1: can start (epic #33)"],
+                )
                 for start in ("repo#14.1:", *(f"{branch}:" for branch in branches)):
                     (line,) = [line for line in lines if line.startswith(start)]
                     self.assertIn(named, line)
@@ -2607,13 +2627,14 @@ class TwoReposTest(StepsCase):
             ],
         )
 
-    def test_epc_next_names_a_task_of_an_epic_of_two_repos_in_the_epics_order_past_a_question(
+    def test_epc_next_names_the_tasks_of_an_epic_of_two_repos_in_the_epics_order_past_a_question(
         self,
     ) -> None:
         self.host.feature("owner/repo", 12, "feat/x")
         self.host.feature("owner/lib", 14, "feat/y")
         self.host.issue("owner/repo", 20, "alice", title="A question")
-        for subs, named in (((14, 12), "lib#14.1"), ((12, 14), "repo#12.1")):
+        repo, lib = "repo#12.1: can start (epic #33)", "lib#14.1: can start (epic owner/repo#33)"
+        for subs, named in (((14, 12), [lib, repo]), ((12, 14), [repo, lib])):
             with self.subTest(subs):
                 self.host.epic(
                     "owner/repo",
@@ -2621,8 +2642,7 @@ class TwoReposTest(StepsCase):
                     ("owner/repo", 20),
                     *(("owner/lib" if n == 14 else "owner/repo", n) for n in subs),
                 )
-                epic = "#33" if named.startswith("repo") else "owner/repo#33"
-                self.assertEqual(self.starting(), [f"{named}: can start (epic {epic})"])
+                self.assertEqual(self.starting(), named)
 
     def test_epc_next_takes_the_epics_by_the_workspaces_repos_then_by_number(self) -> None:
         for number, repo in ((12, "lib"), (14, "repo"), (16, "repo")):

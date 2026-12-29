@@ -215,8 +215,9 @@ NEXT = """Print what to do next in the workspace, one step a line, in the order 
 Fix a failed check of a default branch first; its line does not name a command.
 Notes name an epic to review and close, a feature with no worktree here
 and a feature of another orchestrator that has gone quiet.
-`<repo>#<n>.<k>: can start` names the next task of each open epic,
-and the next one of the features outside any epic.
+`<repo>#<n>.<k>: can start` names the first task that can start of each feature,
+the features of the epics in their order, then those outside any epic.
+After ten such lines, one line counts the features left.
 Under `In progress:` follows a line for each feature of this workspace: its tasks, reviews and PR.
 A line below them names the open issues that are not planned.
 The last line says if no autopilot runs in the workspace.
