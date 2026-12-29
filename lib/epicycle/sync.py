@@ -38,6 +38,7 @@ from .git import git
 from .git import has_commit
 from .git import has_ref
 from .git import is_ancestor
+from .git import one_line
 from .git import read_git
 from .git import symref_target
 from .git import task_branch
@@ -122,7 +123,7 @@ def fetch_primary(primary: Path) -> list[str]:
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     except Failure as error:
-        return [f"{worktree.one_line(error)}; sync goes by the refs of the last fetch"]
+        return [f"{error}; sync goes by the refs of the last fetch"]
     return []
 
 
@@ -141,7 +142,7 @@ def fast_forward(primary: Path, upstream: str) -> list[str]:
     try:
         git("merge", "-q", "--ff-only", "@{upstream}", cwd=primary)
     except Failure as error:
-        return [f"cannot fast-forward {primary} to {upstream}: {worktree.one_line(error)}"]
+        return [f"cannot fast-forward {primary} to {upstream}: {error}"]
     print(f"epc: fast-forwarded {primary} to {upstream}")
     return []
 
@@ -182,7 +183,7 @@ def sync_fork(
             agent.REFUSED.remove(str(error))
         print(
             f"epc: {host.name} did not sync {branch or 'the default branch'} of the fork {fork} with upstream: "
-            f"{agent.answer(error)}; {fix}"
+            f"{error}; {fix}"
         )
     return failed
 
@@ -415,7 +416,7 @@ def ls_remote(primary: Path, *args: str) -> str:
         why = f"no answer in {ORIGIN_TIMEOUT} seconds"
         raise Failure(layout.bare_text(f"git {' '.join(args)}: {why}")) from None
     if run.returncode != 0:
-        raise Failure(layout.bare_text(f"git {' '.join(args)}: {run.stderr.strip()}"))
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {one_line(run.stderr)}"))
     return run.stdout.strip()
 
 
@@ -747,7 +748,7 @@ def set_stale_bases(reading: steps.Reading, session: provider.Session) -> list[s
                 agent.REFUSED.remove(str(error))
             print(
                 f"{pull.reference}: {session.host.name} did not set the base {pull.base} again: "
-                f"{agent.answer(error)}; "
+                f"{error}; "
                 f"run `gh pr edit {pull.number} -R {pull.repo} --base {shlex.quote(pull.base)}`"
             )
             continue
@@ -939,7 +940,7 @@ def task_lines(ws: layout.Workspace, primaries: dict[str, Path]) -> list[str]:
             try:
                 ahead, changed = task_work(primary, place, feature, task)
             except Failure as error:
-                failed.append(f"cannot read {task} in {place}: {worktree.one_line(error)}")
+                failed.append(f"cannot read {task} in {place}: {error}")
                 continue
             assert ahead is not None  # refs holds its branch
             state = [

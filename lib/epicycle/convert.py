@@ -27,6 +27,7 @@ from .git import Failure
 from .git import branch_config
 from .git import git
 from .git import is_bare
+from .git import one_line
 from .git import read_git
 from .workspace import CONFIG
 from .workspace import Spec
@@ -398,7 +399,7 @@ def worktree_list(checkout: str | Path) -> list[Listed]:
         env=config.project_env(),
     )
     if run.returncode != 0:
-        raise Failure(f"cannot list the worktrees of {checkout}: {run.stderr.strip()}")
+        raise Failure(f"cannot list the worktrees of {checkout}: {one_line(run.stderr)}")
     out, entry = [], None
     for field in run.stdout.split("\0"):
         if field.startswith("worktree "):
@@ -897,7 +898,7 @@ class Submodule:
             except (Failure, OSError) as error:
                 raise Failure(
                     f"git cannot read the submodule {self.checkout} after the move "
-                    f"({' '.join(str(error).split())}); move it out of the checkout, "
+                    f"({error}); move it out of the checkout, "
                     f"then run `{rerun}` again"
                 ) from None
 

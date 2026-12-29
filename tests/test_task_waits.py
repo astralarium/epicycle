@@ -437,7 +437,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.assertEqual(run.returncode, 1)
         self.assertRegex(
             run.stderr,
-            r"^epc task start: git fetch -q --prune origin: .*; run "
+            r"^epc task start: git fetch -q --prune origin: .*Could not read from remote.*; run "
             r"`epc task start repo#12\.3` again once origin is reachable\n$",
         )
         self.no_task()

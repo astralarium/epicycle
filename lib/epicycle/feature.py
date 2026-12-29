@@ -49,6 +49,7 @@ from .git import git
 from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
+from .git import one_line
 from .git import plain_commit
 from .git import read_git
 from .git import same_files
@@ -105,7 +106,6 @@ from .worktree import merged_task
 from .worktree import merged_text
 from .worktree import on_branch
 from .worktree import on_target
-from .worktree import one_line
 from .worktree import origin_holds
 from .worktree import peer_choice
 from .worktree import peer_repos
@@ -566,7 +566,7 @@ def change_id(primary: Path, old: str, new: str, around: int = 3) -> str:
     def read(*args: str, given: bytes = b"") -> bytes:
         run = subprocess.run(["git", *args], cwd=primary, input=given, capture_output=True, env=env)
         if run.returncode != 0:
-            raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
+            raise Failure(f"git {' '.join(args)}: {one_line(run.stderr.decode(errors='replace'))}")
         return run.stdout
 
     # The .gitattributes files of the empty tree: none, whatever files the primary holds.
@@ -631,7 +631,7 @@ def put_back(primary: Path, checkout: Path, feature: str, branch: str, commit: s
         paths = uncommitted_paths(checkout)
         shown(*SWITCH, branch, cwd=checkout, echo=True)
     except Failure as error:
-        refusal = one_line(error)
+        refusal = str(error)
     said = []
     if paths or theirs:
         among = f", from the commit {', '.join(c[:12] for c in theirs)} too" if theirs else ""
@@ -1132,7 +1132,7 @@ def push(ws: layout.Workspace, repo: str, feature: str, fix: str, writer: Writer
         return []
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
     error = push_commit(ws, repo, feature, head, writer)
-    return [f"{one_line(error)}; {fix}"] if error else []
+    return [f"{one_line(str(error))}; {fix}"] if error else []
 
 
 def diverged(primary: Path, feature: str, at: Path | None) -> str:
@@ -1177,7 +1177,7 @@ def follow_origin(
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     except Failure as error:
-        raise Failure(f"{one_line(error)}; {feature} stays as it is: run `{rerun}` again") from None
+        raise Failure(f"{error}; {feature} stays as it is: run `{rerun}` again") from None
     remote = behind_origin(ws, repo, primary, feature, feature_at)
     if remote is not None:
         move_to(primary, feature, feature_at, remote)
@@ -1228,7 +1228,7 @@ def unmoved(
     primary: Path, feature: str, feature_at: Path, commit: str, error: object, rerun: str
 ) -> str:
     """rerun: the command that finishes the task commit."""
-    held = f"{one_line(error)}; origin/{feature} has the commit {commit[:12]}"
+    held = f"{error}; origin/{feature} has the commit {commit[:12]}"
     if git(
         "rev-list",
         "-1",
@@ -1517,7 +1517,7 @@ def check_line(
         return
     except (layout.LayoutError, config.ConfigError) as error:
         raise Failure(
-            f"{one_line(error)}; {feature} and the task stay as they were: run `{rerun}` again"
+            f"{error}; {feature} and the task stay as they were: run `{rerun}` again"
         ) from None
     tasks.check_going(ws, issue, task)
 
@@ -1547,23 +1547,23 @@ def settle(
         error = push_commit(ws, repo, feature, commit, writer)
         if isinstance(error, Unpushed):
             raise Failure(
-                f"{one_line(error)}; {feature} and the task stay as they were: run `{rerun}` again"
+                f"{one_line(str(error))}; {feature} and the task stay as they were: run `{rerun}` again"
             )
         if error and origin_moved(primary, feature, head):
-            raise Moved(f"origin/{feature}", one_line(error))
+            raise Moved(f"origin/{feature}", str(error))
         if error:
             raise Failure(
-                f"{one_line(error)}; {feature} and the task stay as they were: once origin takes the "
+                f"{error}; {feature} and the task stay as they were: once origin takes the "
                 f"push, run `{rerun}` again"
             )
     try:
         shown(*FOLLOW, commit, cwd=feature_at, echo=True)
     except Failure as error:
         if not remote and git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
-            raise Moved(feature, one_line(error)) from None
+            raise Moved(feature, str(error)) from None
         if not remote:
             raise Failure(
-                f"{one_line(error)}; {feature} stays at {head[:12]}: ask the user to clear what blocks the "
+                f"{error}; {feature} stays at {head[:12]}: ask the user to clear what blocks the "
                 f"fast-forward in {feature_at}, then run `{rerun}` again"
             ) from None
         raise Failure(
@@ -1678,7 +1678,7 @@ def open_pulls(
         ]
     except provider.HostError as error:
         if warn:
-            warn_unread(feature, one_line(error))
+            warn_unread(feature, str(error))
         return []
 
 
@@ -1732,10 +1732,10 @@ def check_at_work(
         else:
             gone = []
     except provider.HostError as error:
-        warn_unread(feature, one_line(error))
+        warn_unread(feature, str(error))
         return list(opened)
     except (layout.LayoutError, config.ConfigError) as error:
-        raise Failure(f"{one_line(error)}; {feature} stays as it is: run `{rerun}` again") from None
+        raise Failure(f"{error}; {feature} stays as it is: run `{rerun}` again") from None
     now = [pull for pull in pulls if pull.state in ("open", "draft")]
     check_draft(now, rerun)
     if not now:
@@ -1780,11 +1780,11 @@ def merge_base_of(
         except provider.HostError as error:
             assert base
             raise BaseUnread(
-                f"cannot read the base of {feature}: {one_line(error)}; run "
+                f"cannot read the base of {feature}: {error}; run "
                 f"`epc feature merge {shlex.quote(feature)} {shlex.quote(base)} --repo {repo}` "
                 f"to merge {base}, or name another base",
                 feature,
-                one_line(error),
+                str(error),
                 error,
             ) from None
     found = base_of(primary, repo, base) if base else default_base(primary, repo)
@@ -2004,7 +2004,7 @@ def merge_base_steps(
         known = grafts(ws, repo, head, ref)
     except (provider.HostError, Failure) as error:
         raise Failure(
-            f"cannot read the merged PRs of {repo}: {one_line(error)}; run `{rerun}` again"
+            f"cannot read the merged PRs of {repo}: {error}; run `{rerun}` again"
         ) from None
     if refused:
         raise Failure(refused)
@@ -2237,18 +2237,18 @@ def commit_merge(
         error = push_commit(ws, repo, feature, commit, writer)
         if isinstance(error, Unpushed):
             raise Failure(
-                f"{one_line(error)}; {feature} and the merge in {checkout} stay as they were: "
+                f"{one_line(str(error))}; {feature} and the merge in {checkout} stay as they were: "
                 f"run `{continue_command(feature)}` again"
             )
         if error and origin_moved(primary, feature, feature_head):
             follow_origin(ws, repo, primary, feature, feature_at, continue_command(feature))
             raise Failure(
-                f"origin/{feature} moved: {one_line(error)}; the merge stays in {checkout}: "
+                f"origin/{feature} moved: {error}; the merge stays in {checkout}: "
                 + merge_redo(ws, repo, feature, base)
             )
         if error:
             raise Failure(
-                f"{one_line(error)}; {feature} and the merge in {checkout} stay as they were: once origin "
+                f"{error}; {feature} and the merge in {checkout} stay as they were: once origin "
                 f"takes the push, run `{continue_command(feature)}` again"
             )
     try:
@@ -2331,7 +2331,7 @@ def authored(checkout: Path, branch: str, commit: str, writer: Writer, redo: str
     ]
     run = subprocess.run(command, cwd=checkout, input=message, capture_output=True, env=env)
     if run.returncode != 0:
-        raise Failure(f"{shlex.join(command)}: {run.stderr.decode(errors='replace').strip()}")
+        raise Failure(f"{shlex.join(command)}: {one_line(run.stderr.decode(errors='replace'))}")
     made = run.stdout.decode().strip()
     shown("update-ref", f"refs/heads/{branch}", made, commit, cwd=checkout, echo=True)
     return made

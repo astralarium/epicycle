@@ -136,5 +136,5 @@ elif [ "${#tests[@]}" -gt 0 ]; then
   step "the script tests of the change (tests/run-tests)"
   "$ROOT/tests/run-tests" "${tests[@]}" || fail "script tests"
 else
-  echo "check: the change holds no script test; none ran"
+  echo "check: the change has no script test; none ran"
 fi
