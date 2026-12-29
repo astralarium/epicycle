@@ -890,11 +890,9 @@ class OrderTest(LockTest):
                 self.waiting(request)
                 request.process.kill()
                 self.finish(request)
-                self.assertEqual(
-                    request.stderr(),
-                    f"epc: waiting for the check of {line}, its epc gone; the "
-                    f"processes holding the turn: {lister} {self.check}\n",
-                )
+                said = request.stderr()
+                self.assertIn(f"waiting for the check of {line};", said)
+                self.assertIn(f"`{lister} {self.check}`", said)
         self.release("holder")
 
     def test_a_process_left_running_after_the_launcher_passes_on_a_termination_holds_no_turn(

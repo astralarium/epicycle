@@ -55,7 +55,7 @@ READY = "open"
 UNDER_WAY = "Under way:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
-NO_AUTOPILOT = "no autopilot runs in this workspace"
+NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
 Unread = worktree.Unread
 
 
@@ -95,9 +95,7 @@ def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
     try:
         yield
     except provider.HostError as error:
-        raise Unread(
-            f"{host.name} went unread: {worktree.one_line(error)}; run `{command}` again", error
-        ) from None
+        raise Unread(f"cannot read {host.name}: {error}; run `{command}` again", error) from None
     except Unread as error:
         raise Unread(f"{error}; run `{command}` again", error.error) from None
 
@@ -453,7 +451,7 @@ def notes(
             branch = epic.feature_head(session, held.issue)
             assert repo is not None and branch is not None  # an open feature of a repo of ws
             take = tracking.add_command(ws, repo, branch, take=True)
-            why = f"quiet since {held.since[:10]}, owned by {held.owner}; at the user's word run `{take}`"
+            why = f"quiet since {held.since[:10]}, owned by {held.owner}; if the user asks, run `{take}`"
             out.append(Step(NOTE, held.issue.reference, why, [], True))
     return out
 
@@ -480,7 +478,7 @@ def moves(
             heads.append((name, None, ref))
     except BaseUnread as error:
         raise Unread(
-            f"the base of {error.feature} went unread: {error.why}; run `epc next` again",
+            f"cannot read the base of {error.feature}: {error.why}; run `epc next` again",
             error.error,
         ) from None
     except Failure:
@@ -617,7 +615,7 @@ def unsent(
             found = change(ws, feature.repo, issue)
             if found.sha != asked:
                 held = found.sha[:12] or "nothing"
-                reasons = [f"asks to send {str(asked)[:12]}, and origin holds {held}"]
+                reasons = [f"asks to send {str(asked)[:12]}, and origin has {held}"]
             else:
                 issues = reading.issues(session, feature.own)
                 read, sent = tracking.read_sent(session, ws, feature.repo, issue)
@@ -629,7 +627,7 @@ def unsent(
         except Failure as error:
             if behind and not isinstance(error, tracking.BASE_FAULTS):
                 return []
-            reasons = [worktree.one_line(error)]
+            reasons = [str(error)]
     if not reasons:
         return []
     held = "; ".join(reasons).replace("`", "'")
@@ -710,16 +708,14 @@ def waits(
 ) -> list[Step]:
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
     judged on what holds now; none while it holds another open PR.
-    The orchestrator takes one whose gate refuses or whose named PR closed without a merge.
+    The orchestrator takes one whose gate refuses or whose named PR closed unmerged.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
         pull = session.details(own, feature.opened_pull.number)
         named = [session.details(own, number) for number in items.awaited(issue.body)]
         closed = [
-            f"{found.reference} closed without a merge"
-            for found in named
-            if found.state == "closed"
+            f"{found.reference} closed unmerged" for found in named if found.state == "closed"
         ]
         reasons = closed + items.held(reading.issues(session, own), pull, ws.root)[0]
         if not reasons and items.holders(session, pull, ws.root):
@@ -733,7 +729,7 @@ def waits(
         held = "; ".join(reasons).replace("`", "'")
         args = ["pr", "view" if closed or unopened else "draft", item]
         return [Step(MARK, pull.reference, held, args, True)]
-    return [Step(MARK, pull.reference, "it holds no other open PR", ["pr", "ready", item])]
+    return [Step(MARK, pull.reference, "it waits for no other open PR", ["pr", "ready", item])]
 
 
 def merges(
@@ -785,7 +781,7 @@ def merges(
             Step(
                 CLEAN,
                 feature.branch,
-                f"{move.name} holds {move.tip[:12]}, which {feature.branch} lacks, and "
+                f"{move.name} has {move.tip[:12]}, which {feature.branch} does not, and "
                 "merges cleanly",
                 merge_args(ws, feature, None, True),
             )
@@ -899,9 +895,7 @@ def due(
     try:
         found = plan(reading, [] if unpassed_branches is None else unpassed_branches, times)
     except provider.HostError as error:
-        raise Unread(
-            f"the host went unread: {worktree.one_line(error)}; run `epc next` again", error
-        ) from None
+        raise Unread(f"cannot read the host: {error}; run `epc next` again", error) from None
     finally:
         tracking.REPORTED.pop()
     for line, error, at in tracking.UNREAD.values():
@@ -960,10 +954,9 @@ def plan(
     todo = sync.work(ws, heads, opened=opened)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
-        raise Unread(f"{repo} went unread: {worktree.one_line(why)}; run `epc next` again")
+        raise Unread(f"cannot read {repo}: {why}; run `epc next` again")
     reading.behind = [
-        f"{repo}: upstream went unread: {worktree.one_line(why)}; "
-        "the steps go by the copy last fetched"
+        f"{repo}: cannot read upstream: {why}; the steps use the copy last fetched"
         for repo, why in todo.behind.items()
     ]
     steps = []
@@ -972,9 +965,9 @@ def plan(
         (repo, f"its primary fast-forwards to {upstream}")
         for repo, upstream in todo.forward.items()
     ]
-    held += [(branch, "its merged folder stands") for branch in todo.remove()]
+    held += [(branch, "its merged folder is still there") for branch in todo.remove()]
     held += [
-        (feature.opened_pull.reference, "GitHub records a stale base for the PR")
+        (feature.opened_pull.reference, "GitHub has a stale base for the PR")
         for feature in features
         if feature.base_stale()
     ]
@@ -1066,13 +1059,13 @@ def task_words(
         commits, changed = sync.task_work(feature.primary, place, feature.branch, task, read)
         tree = ["uncommitted changes"] if changed else []
     except Failure:
-        commits, tree = None, ["worktree unread"]
+        commits, tree = None, ["cannot read the worktree"]
     if not (place / ".git").exists():
         tree = ["no worktree here"]
         # A finish removes the task's branch, also where the write of its line fails or waits.
         if not has_ref(feature.primary, f"refs/heads/{task_branch(feature.branch, task)}"):
             commit = worktree.task_commit(feature.ws, feature.repo, feature.branch, task)
-            tree = [f"committed as {commit[:12]}, its line unwritten"] if commit else tree
+            tree = [f"committed as {commit[:12]}, its line not written"] if commit else tree
     if rounds:
         return [*review_words(rounds, commits), *tree]
     counted = [items.plural(commits, "commit")] if commits is not None else []
@@ -1083,7 +1076,7 @@ def sent_words(feature: Feature, issue: provider.Details) -> str:
     """Where feature, which goes upstream and has no item Send, stands there."""
     read, pull = tracking.read_sent(feature.session, feature.ws, feature.repo, issue)
     if pull is None:
-        return "goes upstream" if read else "its upstream PR unread"
+        return "goes upstream" if read else "cannot read its upstream PR"
     held = send.holds_files(feature.primary, pull, f"refs/heads/{feature.branch}")
     if pull.state in tracking.OPEN and not held:
         return f"rework to send to {pull.reference}"

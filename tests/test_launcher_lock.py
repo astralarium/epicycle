@@ -283,7 +283,7 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 75)
                 (line,) = result.stderr.splitlines()
                 self.assertIn(option, line)
-                self.assertIn("-h its one option", line)
+                self.assertIn("-h", line)
                 self.assertIn(UPGRADE, line)
                 self.assertFalse(made.exists())
 

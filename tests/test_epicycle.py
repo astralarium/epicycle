@@ -297,7 +297,7 @@ class EpicycleTest(KitTest):
         lock = Path(os.path.realpath(blocked)) / "lock"
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: the check lock refuses: epc: cannot write {lock}: ", result.stderr
+            f"epc doctor: failed: the check lock failed: epc: cannot write {lock}: ", result.stderr
         )
         self.assertIn(f"; allow writes to {lock}\n", result.stderr)
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
@@ -331,20 +331,20 @@ class ConfigProblemsTest(unittest.TestCase):
         cases: tuple[tuple[dict[str, object], str], ...] = (
             (
                 {"check": []},
-                "check must be a command or an object holding [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [feature] and [pr]",
             ),
             (
                 {"check": ""},
-                "check must be a command or an object holding [commit], [feature] and [pr]",
+                "check must be a command or an object with [commit], [feature] and [pr]",
             ),
             (
                 {"check": {"skip": "true"}},
-                "unknown field 'check.skip'; check holds commit, feature, pr",
+                "unknown field 'check.skip'; check has commit, feature, pr",
             ),
             ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
             (
                 {"check": "true", "skils": []},
-                "unknown field 'skils'; epicycle.json holds minimum_version, check, checkout",
+                "unknown field 'skils'; epicycle.json has minimum_version, check, checkout",
             ),
             (
                 {"minimum_version": "0.3.0"},

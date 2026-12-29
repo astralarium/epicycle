@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -11,9 +12,11 @@ from typing import NamedTuple
 from . import config
 from . import layout
 from . import privacy
+from . import style
 from .git import Failure
 from .git import default_branch
 from .git import git
+from .git import one_line
 from .git import read_git
 from .git import run_git
 
@@ -25,6 +28,7 @@ if TYPE_CHECKING:
 INSTALL = "pipx install epicycle"
 EVENTS = ("pre-commit", "pre-push")
 ZERO = re.compile(r"0+")
+OVERRIDE = "only the user may push anyway, with `--no-verify`"
 
 
 def is_ancestor(old: str, new: str) -> bool:
@@ -58,12 +62,12 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
         if protected is not None and remote_ref == f"refs/heads/{protected}":
             out.append(
                 f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
-                f"the user's override is `git push --no-verify`"
+                f"{OVERRIDE}"
             )
         elif remote_ref.startswith("refs/heads/task/"):
             out.append(
-                f"refusing {remote_ref} on {remote}: task branches stay local; run "
-                "`epc task finish`"
+                f"refusing {remote_ref} on {remote}: task branches stay local; to put the "
+                "task on its feature, run `epc task finish <task> -m <message>`"
             )
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
@@ -83,7 +87,7 @@ def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
         text=True,
     )
     if run.returncode != 0:
-        raise OSError(run.stderr.strip())
+        raise OSError(style.escaped(one_line(run.stderr)))
     pairs = (line.split() for line in run.stdout.splitlines())
     return {name: kind for name, kind in pairs if kind != "missing"}
 
@@ -132,7 +136,7 @@ def fetch_hint(names: list[str], url: str) -> str:
     way = (
         f"`git fetch {names[0]}`"
         if names
-        else f"`git remote add <name> {layout.bare_url(url)}`, then `git fetch <name>`"
+        else f"`git remote add <name> {shlex.quote(layout.bare_url(url))}`, then `git fetch <name>`"
     )
     return f"if the remote has these commits already, run {way}, then push again"
 
@@ -165,9 +169,9 @@ def pre_push(args: list[str], refs: str) -> int:
         refusals = privacy.refusals(
             root,
             tips,
-            "rewrite that commit of your branch without the term, a later commit does not drop it; "
-            "a branch or tag takes another name or message",
-            "then push again; the user's override is `git push --no-verify`",
+            "rewrite that commit without the term, since a later commit does not remove it; "
+            "for a branch or tag, use another name or message",
+            f"then push again; {OVERRIDE}",
             skipped=known(),
             named=ref_texts(root, refs),
             remotes=(),
@@ -216,7 +220,9 @@ def settings(root: str | Path) -> list[Setting]:
     pattern = rf"^hook\.(epc-({names})\..*|({names})\.enabled)$"
     run = run_git(["config", "--show-origin", "-z", "--get-regexp", pattern], root)
     if run.returncode not in (0, 1):
-        raise Failure(f"cannot read the git config of {root}: {run.stderr.strip()}")
+        raise Failure(
+            f"cannot read the git config of {root}: {style.escaped(one_line(run.stderr))}"
+        )
     fields = run.stdout.split("\0")
     out = []
     for origin, line in zip(fields[::2], fields[1::2]):

@@ -167,7 +167,9 @@ def read_config(folder: str | Path) -> dict[str, Any] | None:
         except (FileNotFoundError, NotADirectoryError):
             return None
         if not path.is_file():
-            raise LayoutError(f"cannot read {path}: it is a folder, a broken link or no plain file")
+            raise LayoutError(
+                f"cannot read {path}: it is a folder, a broken link or not a regular file"
+            )
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
         raise LayoutError(f"cannot read {path}: {error.strerror}") from None
@@ -195,7 +197,7 @@ def read_workspace(root: str | Path) -> Workspace:
     """config.load_workspace reads the other fields."""
     repos = workspace_repos(root)
     if repos is None:
-        raise LayoutError(f"{Path(root) / CONFIG} holds no repos")
+        raise LayoutError(f"{Path(root) / CONFIG} has no repos")
     data = read_config(root)
     assert data is not None
     return Workspace(root, dict(repos), data.get("version"))
@@ -207,10 +209,10 @@ def folder(workspace: Workspace, branch: str) -> Path:
     parts = branch.split("/")
     if parts[0].lower() == PRIMARY:
         raise LayoutError(
-            f"branch {branch!r} takes a folder under {PRIMARY}, which holds the primary checkouts"
+            f"branch {branch!r} needs a folder under {PRIMARY}, which is for the primary checkouts"
         )
     if any(part in ("", ".", "..") for part in parts):
-        raise LayoutError(f"branch {branch!r} holds an empty, `.` or `..` part")
+        raise LayoutError(f"branch {branch!r} has an empty, `.` or `..` part")
     return workspace.root / branch
 
 
@@ -223,7 +225,7 @@ def path(
     workspace: Workspace, repo: str, branch: str | None = None, task: str | None = None
 ) -> Path:
     if repo not in workspace.repos:
-        raise LayoutError(f"the workspace holds no repo {repo!r}")
+        raise LayoutError(f"the workspace has no repo {repo!r}")
     if branch is None:
         if task is not None:
             raise LayoutError(f"task {task!r} needs its feature branch")
@@ -232,7 +234,7 @@ def path(
         base = folder(workspace, branch)
     else:
         if task in ("", ".", "..") or "/" in task:
-            raise LayoutError(f"task {task!r} names no folder")
+            raise LayoutError(f"task {task!r} is not a folder name")
         base = task_home(workspace, branch) / task_folder(task)
     return base / repo
 

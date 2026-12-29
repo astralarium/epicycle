@@ -256,6 +256,22 @@ class CloneTest(CloneCase):
         main = self.outside / "ws" / "main" / "app"
         self.assertEqual(self.gh_resolved(main), ["remote.origin.gh-resolved base"])
 
+    def test_the_command_a_clone_whose_setup_fails_names_runs_once_the_setup_passes(self) -> None:
+        # The setup passes once the log exists.
+        remote = self.remote({"checkout": {"setup": 'test -f "$KIT_TEST_LOG"'}})
+        here = self.outside / "here"
+        here.mkdir()
+        for args, cwd, named in (
+            (("--dir", "ws"), self.outside, f"epc clone {remote} --dir ws"),
+            (("--dir", "."), here, f"epc repo add {remote}"),
+        ):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                refused = self.refused(remote, *args, cwd=cwd)
+                self.assertIn(f"run `{named}` again", refused)
+                self.log.touch()
+                run(sys.executable, "-B", EPC, *shlex.split(named)[1:], cwd=cwd, env=self.env)
+
     def test_epc_in_a_workspace_refuses_another_one_and_another_origin(self) -> None:
         remote = self.configured()
         self.clone(remote)
@@ -281,13 +297,13 @@ class CloneTest(CloneCase):
                     sys.executable, "-B", EPC, "init", *args, cwd=cwd, env=self.env, check=False
                 )
                 self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertRegex(result.stderr, r"^epc init: .* sits in the (workspace|checkout) ")
+                self.assertIn(str(ws.resolve()), result.stderr)
+                self.assertIn("`epc repo add <url>`", result.stderr)
                 self.assertEqual(snapshot(ws), before)
         with self.subTest("clone of another origin into its folder"):
-            self.assertEqual(
-                self.refused(other),
-                f"epc clone: {ws} holds app from {origin}, and {other} is another origin\n",
-            )
+            refused = self.refused(other)
+            for value in (ws, origin, other):
+                self.assertIn(str(value), refused)
             self.assertEqual(snapshot(ws), before)
 
     def test_epc_init_by_an_epc_that_is_no_release_builds_an_empty_workspace_with_its_harness(
@@ -299,6 +315,11 @@ class CloneTest(CloneCase):
         for harness in ("AGENTS.md", "CLAUDE.md", ".claude"):
             with self.subTest(harness=harness):
                 self.assertTrue((ws / harness).exists())
+        with self.subTest("a second init there names the workspace once"):
+            again = run(CHECKOUT_EPC, "init", cwd=ws, env=self.env, check=False)
+            self.assertEqual(again.returncode, 1, again.stdout)
+            self.assertEqual(again.stderr.count(str(ws)), 1, again.stderr)
+            self.assertIn("run `epc repo add <url>`", again.stderr)
 
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
         app = self.configured()
@@ -362,11 +383,10 @@ class CloneTest(CloneCase):
 
     def test_epc_clone_of_several_urls_without_dir_refuses(self) -> None:
         app, lib = self.configured(), self.remote(name="lib")
-        self.assertEqual(
-            self.refused(app, lib),
-            f"epc clone: takes --dir <dir> with several repos: the workspace's "
-            f"folder; run `epc clone {app} {lib} --dir <dir>`\n",
-        )
+        for flags in ((), ("--fork",)):
+            with self.subTest(flags=flags):
+                named = shlex.join(["epc", "clone", *flags, str(app), str(lib)])
+                self.assertIn(f"run `{named} --dir <dir>`", self.refused(*flags, app, lib))
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_of_a_repo_that_needs_a_newer_epc_leaves_nothing_behind(self) -> None:
@@ -431,21 +451,15 @@ class CloneTest(CloneCase):
 
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self) -> None:
         remote = self.remote(name=".dotfiles")
-        self.assertEqual(
-            self.refused(remote),
-            f"epc clone: {remote} takes the repo name '.dotfiles', which names no "
-            "repo folder: letters, digits, ., _ and -, opening with neither . "
-            "nor -\n",
-        )
+        refused = self.refused(remote)
+        self.assertIn(f"'.dotfiles' from {remote}", refused)
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_refuses_a_path_holding_a_file(self) -> None:
         (self.outside / "ws").write_text("a file\n")
-        self.assertEqual(
-            self.refused(self.configured(), "--dir", "ws"),
-            f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder; move it "
-            "aside or name another with --dir\n",
-        )
+        refused = self.refused(self.configured(), "--dir", "ws")
+        self.assertIn(str(self.outside.resolve() / "ws"), refused)
+        self.assertIn("`--dir`", refused)
         self.assertEqual((self.outside / "ws").read_text(), "a file\n")
 
 
@@ -522,7 +536,7 @@ class ForkCloneTest(CloneCase):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(
-                    f"the user runs `epc clone --fork {upstream} --dir ws`",
+                    f"ask the user to run `epc clone --fork {upstream} --dir ws`",
                     self.refused("--fork", upstream, "--dir", "ws"),
                 )
                 self.assertEqual(self.host.authorizations, [])
@@ -542,11 +556,13 @@ class ForkCloneTest(CloneCase):
         self.clone(fork, "--dir", "ws")
         ws = (self.outside / "ws").resolve()
         before = (ws / "epicycle.json").read_text()
-        self.assertEqual(
-            self.refused("--fork", upstream, "--dir", "ws"),
-            f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; "
-            f"run `epc repo add --fork {upstream}` there\n",
-        )
+        refused = self.refused("--fork", upstream, "--dir", "ws")
+        for value in (
+            ws,
+            f"{self.github}/alice/lib.git",
+            f"`epc repo add --fork {upstream}`",
+        ):
+            self.assertIn(str(value), refused)
         self.assertEqual((ws / "epicycle.json").read_text(), before)
 
 

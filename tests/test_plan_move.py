@@ -203,12 +203,12 @@ class PlanMoveTest(InProcessCase):
             (
                 ("move", "11", "--backlog"),
                 f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature first, "
-                "its Base becoming main: run `epc plan move 12 --backlog`",
+                "so that its Base is main: run `epc plan move 12 --backlog`",
             ),
             (
                 ("cancel", "11", "--reason", "x"),
                 f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature "
-                "first, its Base becoming main: run `epc issue edit 12 --old <file> --new <file>`, "
+                "first, so that its Base is main: run `epc issue edit 12 --old <file> --new <file>`, "
                 "or run `epc plan move 12 --backlog`, or run `epc plan cancel 12 --reason <text>`",
             ),
         )
@@ -226,7 +226,7 @@ class PlanMoveTest(InProcessCase):
             "12",
             "--backlog",
             said=f"the Base line of {REPO}#13 names {REPO}#12; unstack the feature first, "
-            "its Base becoming main: run `epc plan move 13 --backlog`",
+            "so that its Base is main: run `epc plan move 13 --backlog`",
         )
 
     def test_epc_plan_move_of_a_feature_within_its_epic_to_a_place_ahead_of_the_feature_whose_base_names_it_reorders_the_epic(
@@ -265,7 +265,7 @@ class PlanMoveTest(InProcessCase):
             "11",
             "--epic",
             "34",
-            said=f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature first, its Base becoming main: "
+            said=f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature first, so that its Base is main: "
             "run `epc plan move 12 --epic 34`",
         )
         self.assertEqual(self.epic_writes(), [])
@@ -323,8 +323,8 @@ class PlanMoveTest(InProcessCase):
             "11",
             "--reason",
             "x",
-            said=f"the Base lines of {REPO}#12, {REPO}#13 name {REPO}#11; unstack each feature first, their Bases "
-            "becoming main: run `epc issue edit 12 --old <file> --new <file>`, then "
+            said=f"the Base lines of {REPO}#12, {REPO}#13 name {REPO}#11; unstack each feature first, so that their Bases "
+            "are main: run `epc issue edit 12 --old <file> --new <file>`, then "
             "`epc issue edit 13 --old <file> --new <file>`, or run `epc plan move 12 --backlog`, then "
             "`epc plan move 13 --backlog`, or run `epc plan cancel 12 --reason <text>`, then "
             "`epc plan cancel 13 --reason <text>`",
@@ -491,7 +491,7 @@ class PlanMoveTest(InProcessCase):
     def test_epc_plan_move_names_a_status_left_unwritten_and_its_rerun_exiting_0(self) -> None:
         self.host.set_status(REPO, 20, "Backlog", refused=True)
         run = self.epc("plan", "move", "20", "--epic", "33")
-        self.assertIn(f"{REPO}#20: its status Todo went unwritten: 422 ", run.stdout)
+        self.assertIn(f"{REPO}#20: cannot set its status to Todo: 422 ", run.stdout)
         self.assertIn("; run `epc plan move 20 --epic 33` again\n", run.stdout)
         self.assertEqual(self.subs(), [11, 12, 13, 20])
 
@@ -520,7 +520,7 @@ class PlanMoveTest(InProcessCase):
             ),
             (
                 ("20", "--epic", "33", "--before", "14"),
-                f"--before {REPO}#14 names no other sub-issue "
+                f"--before {REPO}#14 is not another sub-issue "
                 f"of {REPO}#33; name one of {REPO}#11, {REPO}#12, "
                 "or drop --before",
             ),
@@ -545,8 +545,8 @@ class PlanMoveTest(InProcessCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc plan move: feat/b is owned by other[bot], its feature issue's Owner line says; leave "
-                "the branch, or at the user's word run `epc feature take feat/b`\n",
+                "epc plan move: feat/b is owned by other[bot] (the Owner line of its feature issue); leave "
+                "the branch, or if the user asks, run `epc feature take feat/b`\n",
             ),
         )
         self.assertEqual(self.entry(20)["body"], owned)
@@ -584,7 +584,7 @@ class PlanMoveTest(InProcessCase):
         with self.subTest("another epic"):
             run = self.epc("plan", "move", "12", "--epic", "34", ok=False, env=env)
             self.assertEqual(run.returncode, 1)
-            self.assertIn(f"owned by {NAME},", run.stderr)
+            self.assertIn(f"owned by {NAME} ", run.stderr)
             self.assertEqual(self.epic_writes(), [])
         with self.subTest("another place in its epic"):
             self.epc("plan", "move", "12", "--epic", "33", env=env)
@@ -617,6 +617,31 @@ class PlanCancelTest(InProcessCase):
         super().setUp()
         self.hosted()
 
+    def test_epc_plan_cancel_of_a_bare_number_in_a_workspace_of_two_repos_names_the_full_form(
+        self,
+    ) -> None:
+        repos = {
+            name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}}
+            for name in ("repo", "lib")
+        }
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
+        run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("<owner>/<repo>#<n>", run.stderr)
+        self.assertEqual(self.epic_writes(), [])
+
+    def test_epc_plan_cancel_of_a_bare_number_in_a_workspace_without_repos_says_that_it_has_none(
+        self,
+    ) -> None:
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
+        self.refused(
+            "cancel",
+            "13",
+            "--reason",
+            "x",
+            said="the workspace has no repos; name the issue or PR as <owner>/<repo>#<n>",
+        )
+
     def test_epc_plan_cancel_of_another_orchestrators_backlog_feature_refuses_writing_nothing(
         self,
     ) -> None:
@@ -628,7 +653,7 @@ class PlanCancelTest(InProcessCase):
         self.host.pull(REPO, 40, "alice", head="feat/b", draft=True)
         run = self.epc("plan", "cancel", "20", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"owned by {NAME},", run.stderr)
+        self.assertIn(f"owned by {NAME} ", run.stderr)
         self.assertEqual(self.epic_writes(), [])
         self.assertEqual((self.entry(20)["state"], self.entry(20)["body"]), ("open", owned))
 
@@ -657,7 +682,7 @@ class PlanCancelTest(InProcessCase):
         run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
         self.assertRegex(
             run.stderr,
-            r"^epc plan cancel: owner/repo#13: its reason went unwritten: 500 .*; run `epc plan "
+            r"^epc plan cancel: owner/repo#13: cannot post the reason as a comment: 500 .*; run `epc plan "
             r"cancel 13 --reason x` again\n$",
         )
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
@@ -666,7 +691,7 @@ class PlanCancelTest(InProcessCase):
         self.assertEqual(self.entry(13)["state"], "closed")
         self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
         run = self.epc("plan", "cancel", "13", "--reason", "x")
-        self.assertEqual(run.stdout, f"{REPO}#13 is closed, already\n")
+        self.assertEqual(run.stdout, f"{REPO}#13 is already closed\n")
         self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
 
     def test_epc_plan_cancel_that_stops_after_its_first_write_leaves_the_reason(self) -> None:
@@ -704,7 +729,7 @@ class PlanCancelTest(InProcessCase):
             "13",
             "--reason",
             "x",
-            said=f"{REPO}#40, the PR of feat/y, merged: run `gh issue close 13 -R {REPO}`",
+            said=f"{REPO}#40, the PR of feat/y, is merged; run `gh issue close 13 -R {REPO}`",
         )
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
@@ -732,7 +757,7 @@ class PlanCancelTest(InProcessCase):
             "13",
             "--reason",
             "x",
-            said=f"{REPO}#40, the PR of feat/y, merged: run "
+            said=f"{REPO}#40, the PR of feat/y, is merged; run "
             f"`epc issue needs 13 --done <name>`, then `gh issue close 13 -R {REPO}`",
         )
         self.assertEqual(self.entry(13)["state"], "open")
@@ -754,7 +779,7 @@ class PlanCancelTest(InProcessCase):
                     "13",
                     "--reason",
                     reason,
-                    said=f"--reason takes why the feature ends, one line: {reason!r}",
+                    said=f"--reason takes one line, why the feature ends, not {reason!r}",
                 )
         self.assertEqual(self.epic_writes(), [])
 
@@ -809,8 +834,8 @@ class PlanLocalTest(PlanMoveCase):
                     "move",
                     "13",
                     *args,
-                    said=f"the Base line of {REPO}#12 names {REPO}#13; unstack the feature first, its Base becoming "
-                    f"main: run `epc plan move 12 {where}`",
+                    said=f"the Base line of {REPO}#12 names {REPO}#13; unstack the feature first, so that its Base "
+                    f"is main: run `epc plan move 12 {where}`",
                 )
         self.assertEqual(self.subs(), [11, 12, 13])
 
@@ -827,7 +852,7 @@ class PlanLocalTest(PlanMoveCase):
             "move",
             "13",
             "--backlog",
-            said=f"{merge}, {self.checkout} hold feat/y or its tasks; first run "
+            said=f"{merge}, {self.checkout} have feat/y or its tasks; first run "
             "`epc feature merge --abort feat/y`, then `epc worktree remove feat/y`",
         )
         self.epc("feature", "merge", "--abort", "feat/y")
@@ -835,7 +860,7 @@ class PlanLocalTest(PlanMoveCase):
             "move",
             "13",
             "--backlog",
-            said=f"{self.checkout} holds feat/y or its tasks; first run `epc worktree remove feat/y`",
+            said=f"{self.checkout} has feat/y or its tasks; first run `epc worktree remove feat/y`",
         )
         self.assertEqual(self.subs(), [11, 12, 13])
 
@@ -848,7 +873,7 @@ class PlanLocalTest(PlanMoveCase):
             "move",
             "13",
             "--backlog",
-            said=f"{task}, {self.checkout} hold feat/y or its tasks; first run "
+            said=f"{task}, {self.checkout} have feat/y or its tasks; first run "
             "`epc worktree remove repo#13.1`, then `epc worktree remove feat/y`",
         )
 
@@ -871,7 +896,7 @@ class PlanLocalTest(PlanMoveCase):
         (self.checkout / "draft.txt").write_text("draft\n")
         run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn(f"{self.checkout} holds uncommitted changes", run.stderr)
+        self.assertIn(f"{self.checkout} has uncommitted changes", run.stderr)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertTrue((self.checkout / "draft.txt").exists())
 

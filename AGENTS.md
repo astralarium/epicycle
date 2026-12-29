@@ -29,8 +29,7 @@ Give each list item one condition and a plain verb.
 Repeat the noun where "it" or "one" leaves the reader guessing.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
-Help, usage text, messages, docs and plans give the essentials for use.
-An error message is one line: what failed and the fix.
+Docs and plans give the essentials for use.
 Text and names describe the current state; history lives in git.
 Use no draft number, review round or label such as "old" or "candidate".
 Never address the reviewer: no edit justifications, no debugging history.
@@ -42,6 +41,32 @@ An edit rebreaks only its own sentence.
 Front matter, between its opening `---` lines,
 keeps each field on one line: the harness reads a field from its one line.
 The rule covers Markdown outside fenced blocks and tables, and doc comments.
+
+### Messages and help
+
+These rules hold for every text that `epc`, the guard, the hooks and this repo's scripts print.
+Write it as you would say it to a colleague:
+
+- "has no" and "is not a", not "holds no" or "is no"; "has", not "holds";
+- "cannot read", not "went unread"; "does not name", not "names no";
+- no "yet" and no "by hand".
+
+A process holds a lock: "holds" is right there.
+A text that a program or a skill reads back changes together with its reader,
+and may keep its words.
+
+Say what happened, then the next step if the reader would not know it:
+"`<folder>` is not empty; choose another folder with `--dir`" does not say to empty the folder.
+If the step is obvious, or there is none, stop after the fact: "`<folder>` already exists".
+Say who acts only if it must be the user: "ask the user to run `<command>`".
+Say "the branch", "the folder" or "the repo"; say "checkout" only where the folder itself matters.
+An error is one line; a list of separate problems may take a line each.
+For one command, write: run `<command>`; for several: run `a`, then `b`;
+for a rerun: run `<command>` again.
+The help of a command says what it does, what it changes and what the reader must give it,
+in about ten lines.
+It explains no mechanism and lists no refusals: a refusal says its own reason.
+In a review, a message or help text that breaks one of these rules is a defect.
 
 ### Comments
 
@@ -71,9 +96,6 @@ Fixtures and examples use generic names.
 
 ## Code and tests
 
-A message whose fix is a command reads: run `<command>`;
-several commands read: run `a`, then `b`; a rerun reads: run `<command>` again.
-A message says what its reader needs to act.
 Commands need git, coreutils and python3's standard library,
 Python 3.11 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.

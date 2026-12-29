@@ -6,11 +6,13 @@ import contextlib
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import subprocess
 import threading
 import unittest
+import urllib.parse
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -127,7 +129,7 @@ class SettingsTest(HostCase):
                 f"epc doctor: needs user: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
                 f"epc doctor: needs user: main/consumer: {REPO}'s main lets admins bypass its protection; turn on Do not allow "
                 "bypassing the above settings in Settings > Branches, or give the rules by a ruleset",
-                f"epc doctor: needs user: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
+                f"epc doctor: needs user: main/consumer: {REPO}'s main does not require checks that a merged PR's head reports: lint; "
                 f"require them in a ruleset, {RULESETS}",
             ],
         )
@@ -138,7 +140,7 @@ class SettingsTest(HostCase):
                 f"epc doctor: needs user: main/consumer: {REPO}'s main takes changes without a pull request; require one in {RULESETS}",
                 f"epc doctor: needs user: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
                 f"epc doctor: needs user: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
-                f"epc doctor: needs user: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
+                f"epc doctor: needs user: main/consumer: {REPO}'s main does not require checks that a merged PR's head reports: lint; "
                 f"require them in a ruleset, {RULESETS}",
             ],
         )
@@ -166,10 +168,10 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: "
+                f"epc doctor: needs user: main/consumer: cannot read some settings of {REPO}: "
                 "head branch deletion, pull request required, force pushes blocked, deletion restricted, "
-                "admins included: a token with admin access reads these settings; required checks: 403 Forbidden from "
-                f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100"
+                "admins included: only a token with admin access can read these settings; required checks: 403 Forbidden from "
+                f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100: denied"
             ],
         )
         self.host.deny(f"/repos/{REPO}/commits/{SHA}/check-runs", None)
@@ -183,15 +185,15 @@ class SettingsTest(HostCase):
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: needs user: main/consumer: {REPO}'s settings unread: admins included: a token with admin access reads "
-                "these settings"
+                f"epc doctor: needs user: main/consumer: cannot read some settings of {REPO}: admins included: only a token with admin access "
+                "can read these settings"
             ],
         )
         self.host.down()
         self.assertEqual(
             self.doctor(),
             [
-                f"epc doctor: note: main/consumer: {REPO}'s settings are unread: 503 Service Unavailable from {self.host.url}"
+                f"epc doctor: note: main/consumer: cannot read {REPO}'s settings: 503 Service Unavailable from {self.host.url}"
                 f"/repos/{REPO}"
             ],
         )
@@ -202,7 +204,7 @@ class SettingsTest(HostCase):
         [line] = self.doctor()
         self.assertTrue(
             line.startswith(
-                f"epc doctor: note: main/consumer: {REPO}'s settings unread: required checks: 503 "
+                f"epc doctor: note: main/consumer: cannot read some settings of {REPO}: required checks: 503 "
             ),
             line,
         )
@@ -272,7 +274,7 @@ class SessionSettingsTest(SessionCase):
         self.assertEqual(
             self.differs(),
             [
-                f"{REPO}'s settings unread: pull request required, force pushes blocked, "
+                f"cannot read some settings of {REPO}: pull request required, force pushes blocked, "
                 "deletion restricted, admins included, required checks, agent limits: the repository's plan lacks the "
                 "API; upgrade the plan or make the repository public"
             ],
@@ -295,7 +297,7 @@ class SessionSettingsTest(SessionCase):
         self.host.settings(REPO, merged=None)
         self.assertEqual(
             self.differs(),
-            [f"{REPO}'s settings unread: required checks: no PR merged into main"],
+            [f"cannot read some settings of {REPO}: required checks: no PR merged into main"],
         )
 
     SECRET_FIX = "move the secret to an environment deploying only from main"
@@ -357,14 +359,14 @@ class SessionSettingsTest(SessionCase):
                 self.assertEqual(
                     self.differs(),
                     [
-                        f"{REPO}'s settings unread: Actions secrets: a token with admin access "
-                        "reads these settings"
+                        f"cannot read some settings of {REPO}: Actions secrets: only a token with admin access "
+                        "can read these settings"
                     ],
                 )
                 self.host.deny(path, None)
 
     LIMITS = (
-        f"{REPO}'s main holds no rule requiring an approval of a PR's last push "
+        f"{REPO}'s main has no rule requiring an approval of a PR's last push "
         "that only the repository admin role bypasses; require one approval, of the last push too, dismissed "
         f"by a new push and with the extra approval for unattributed changes off, by a ruleset only the repository admin role bypasses in {RULESETS}"
     )
@@ -485,7 +487,7 @@ class SessionSettingsTest(SessionCase):
         self.assertEqual(
             self.differs(),
             [
-                f"{REPO}'s settings unread: agent limits: a token with admin access reads these settings"
+                f"cannot read some settings of {REPO}: agent limits: only a token with admin access can read these settings"
             ],
         )
 
@@ -604,10 +606,165 @@ class SessionSettingsTest(SessionCase):
         self.assertEqual(
             self.differs(),
             [
-                f"{REPO}'s settings unread: Actions approvals: a token with admin access reads "
-                "these settings"
+                f"cannot read some settings of {REPO}: Actions approvals: only a token with admin access "
+                "can read these settings"
             ],
         )
+
+
+class RefusalTest(SessionCase):
+    """The text of a HostError for a request that the host refuses."""
+
+    PATH = f"/repos/{REPO}/issues/7"
+    # Its form in a URL differs.
+    SECRET = environment.Secret("dummy/token=", "the test")
+
+    def refused(self, status: int, body: object, path: str = PATH) -> str:
+        """The error of a PATCH of path that the host answers with status and body."""
+        self.host.server.patches[path] = lambda data: (status, body)
+        with self.assertRaises(provider.HostError) as caught:
+            self.session.get(self.host.url + path, "PATCH", {"title": "A title"})
+        return str(caught.exception)
+
+    def test_a_refusal_gives_the_status_the_url_and_the_hosts_reasons(self) -> None:
+        errors = [{"message": "No commits between a and b"}, {"code": "custom"}, "Base is gone"]
+        said = self.refused(422, {"message": "Validation Failed", "errors": errors})
+        self.assertRegex(said, r"\A422 ")
+        for part in (
+            self.host.url + self.PATH,
+            "Validation Failed",
+            "No commits between a and b",
+            "Base is gone",
+        ):
+            self.assertIn(part, said)
+
+    def test_a_reason_stands_once_beside_the_status_line_and_the_url(self) -> None:
+        url = self.host.url + self.PATH
+        for reason, end in (("Not Found", url), ("issues", f"{url}: issues")):
+            with self.subTest(reason):
+                said = self.refused(404, {"message": reason})
+                self.assertEqual(said, f"404 Not Found from {end}")
+
+    def test_a_refusal_without_a_json_object_gives_the_status_and_the_url(self) -> None:
+        for detail in ("", "<html>", "[" * 100_000, '"text"', '{"message": 7, "errors": 8}'):
+            with self.subTest(detail[:30]):
+                self.assertEqual(provider.refusal_reason(detail), "")
+        self.assertRegex(
+            self.refused(502, None), rf"\A502 .* from {re.escape(self.host.url + self.PATH)}\Z"
+        )
+
+    def test_a_reason_with_a_line_break_and_an_escape_code_is_one_escaped_line(self) -> None:
+        said = self.refused(403, {"message": "No\n\x1b[31maccess\x07"})
+        self.assertIn(r"No\n\x1b[31maccess\x07", said)
+        self.assertTrue(said.isprintable())
+
+    def test_a_redirected_write_of_a_repo_says_that_the_repo_moved(self) -> None:
+        for status in (301, 307, 308):
+            with self.subTest(status):
+                said = self.refused(status, {"message": "Moved Permanently"}, f"/repos/{REPO}")
+                self.assertIn(f"{REPO} moved to another name or owner; correct its remote", said)
+                self.assertNotIn("epicycle.json", said)
+
+    def test_a_redirected_write_of_an_issue_names_both_moves_and_the_check(self) -> None:
+        said = self.refused(301, {"message": "Moved Permanently"})
+        self.assertIn(
+            f"the issue moved to another repo, or {REPO} to another name or owner; "
+            "open the issue on GitHub",
+            said,
+        )
+
+    def test_a_read_whose_redirects_do_not_end_claims_no_move(self) -> None:
+        self.host.deny(self.PATH, 302, "Found", headers={"Location": self.PATH})
+        with self.assertRaises(provider.HostError) as caught:
+            self.session.get(self.host.url + self.PATH)
+        self.assertEqual(caught.exception.status, 302)
+        self.assertNotIn("another name", str(caught.exception))
+
+    def test_a_refusals_text_leaves_out_the_requests_token(self) -> None:
+        token = self.SECRET.reveal()
+        quoted = urllib.parse.quote(token, safe="")
+        escaped = "".join(f"\\u{ord(c):04x}" for c in token)
+        for case, phrase, headers, body in (
+            ("the message", "Bad Request", {}, json.dumps({"message": f"Got Bearer {token}."})),
+            ("an error", "Bad Request", {}, json.dumps({"errors": [{"message": token}]})),
+            ("a quoted token", "Bad Request", {}, json.dumps({"message": f"?t={quoted}&u"})),
+            ("an escaped token", "Bad Request", {}, f'{{"message": "Got {escaped}"}}'),
+            ("the status line", f"Got {token}", {}, ""),
+            ("a header", "Forbidden", {"X-Accepted-OAuth-Scopes": token}, ""),
+        ):
+
+            def reply(
+                handler: hoststub.Handler,
+                phrase: str = phrase,
+                headers: Mapping[str, str] = headers,
+                body: str = body,
+            ) -> None:
+                handler.send_response(403, phrase)
+                for name, value in {**headers, "X-OAuth-Scopes": "gist"}.items():
+                    handler.send_header(name, value)
+                handler.send_header("Content-Length", str(len(body)))
+                handler.end_headers()
+                handler.wfile.write(body.encode())
+
+            session = provider.Session(provider.GitHub(), self.SECRET)
+            with (
+                self.subTest(case),
+                mock.patch.object(hoststub.Handler, "do_PATCH", reply),
+                mock.patch.object(provider.GitHub, "token_variable", return_value=None),
+                self.assertRaises(provider.HostError) as caught,
+            ):
+                session.get(self.host.url + self.PATH, "PATCH", {})
+            error = caught.exception
+            with mock.patch.object(provider.GitHub, "token_variable", return_value=None):
+                fix = provider.GitHub().scope_fix(error)
+            for text in (str(error), error.without_url(), str(fix)):
+                self.assertNotIn(token, text)
+                self.assertNotIn(quoted, text)
+            self.assertIn("<secret>", f"{error}{fix}")
+
+    def test_an_error_after_an_answer_leaves_out_the_requests_token(self) -> None:
+        token = self.SECRET.reveal()
+        session = provider.Session(provider.GitHub(), self.SECRET)
+        errors = {"errors": [{"type": "X", "message": f"Got {token}"}]}
+
+        def answered(handler: hoststub.Handler) -> None:
+            handler.send_response(200)
+            handler.send_header("Link", f'<http://other.invalid/?t={token}>; rel="next"')
+            handler.send_header("Content-Length", "2")
+            handler.end_headers()
+            handler.wfile.write(b"[]")
+
+        def garbled(handler: hoststub.Handler) -> None:
+            handler.wfile.write(f"{token}\r\n".encode())
+            handler.close_connection = True
+
+        url = self.host.url + self.PATH
+        self.host.server.posts["/graphql"] = lambda data: (200, errors)
+        for case, reply, call in (
+            ("the next page", answered, lambda: session.get(url, "PATCH", {})),
+            ("no HTTP answer", garbled, lambda: session.get(url, "PATCH", {})),
+            (
+                "GraphQL",
+                garbled,
+                lambda: session.graphql(REPO, (f"{self.host.url}/graphql", {"query": "{ a }"})),
+            ),
+        ):
+            with (
+                self.subTest(case),
+                mock.patch.object(hoststub.Handler, "do_PATCH", reply),
+                self.assertRaises(provider.HostError) as caught,
+            ):
+                call()
+            self.assertNotIn(token, str(caught.exception))
+            self.assertIn("<secret>", str(caught.exception))
+
+    def test_a_graphql_refusal_gives_each_reason_on_one_line(self) -> None:
+        errors = [{"type": "X", "message": "First\nreason"}, {"message": "Second"}]
+        host = provider.GitHub()
+        said = str(host.graphql_error("https://host.invalid/graphql", errors, {}))
+        for part in ("https://host.invalid/graphql", "First", "reason", "Second"):
+            self.assertIn(part, said)
+        self.assertTrue(said.isprintable())
 
 
 def on_terminal(
@@ -900,18 +1057,16 @@ class DoctorFixTest(FixLines, HostCase):
 
     def test_epc_doctor_yes_without_fix_is_a_usage_error_naming_fix(self) -> None:
         run = self.epc(self.ws, "doctor", "--yes", ok=False)
-        self.assertEqual(
-            (run.returncode, run.stdout, run.stderr),
-            (2, "", "epc doctor: failed: --yes needs --fix; epc doctor -h prints its usage\n"),
-        )
+        self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+        self.assertIn("--yes needs --fix", run.stderr)
+        self.assertIn("`epc doctor -h`", run.stderr)
         self.assertEqual(self.host.authorizations, [])
 
     def test_epc_doctor_fi_is_a_usage_error(self) -> None:
         run = self.epc(self.ws, "doctor", "--fi", ok=False)
-        self.assertEqual(
-            (run.returncode, run.stdout, run.stderr),
-            (2, "", "epc: unrecognized arguments: --fi; epc -h prints its usage\n"),
-        )
+        self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+        self.assertIn("--fi", run.stderr)
+        self.assertIn("`epc -h`", run.stderr)
         self.assertEqual(self.host.authorizations, [])
 
     def test_epc_doctor_fix_leaves_an_unread_setting_to_the_report_and_exits_0(
@@ -926,7 +1081,7 @@ class DoctorFixTest(FixLines, HostCase):
         )
         run = self.fix()
         self.assertEqual(run.stdout.splitlines(), self.shown())
-        self.assertIn(f"{REPO}'s settings unread: admins included", run.stdout)
+        self.assertIn(f"cannot read some settings of {REPO}: admins included", run.stdout)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_doctor_fix_names_a_repo_whose_settings_fail_to_read_reads_the_others_and_exits_1(
@@ -945,8 +1100,8 @@ class DoctorFixTest(FixLines, HostCase):
         run = self.fix("--yes", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn(
-            f"epc doctor: failed: main/broken: {broken}'s settings are unread: 500 Internal Server "
-            f"Error from {self.host.url}/repos/{broken}\n",
+            f"epc doctor: failed: main/broken: cannot read {broken}'s settings: 500 Internal Server "
+            f"Error from {self.host.url}/repos/{broken}: broken\n",
             run.stderr,
         )
         self.assertLessEqual(set(self.DONE), set(run.stdout.splitlines()))

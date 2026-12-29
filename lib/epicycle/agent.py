@@ -48,13 +48,11 @@ JWT_LIFE = 600
 RENEW = 300
 # The host's status for a token of a repo that the installation leaves out.
 LEFT_OUT = 422
-# The host's statuses for a repo that has another name or owner now.
-MOVED = (301, 302, 307, 308)
 # The key of the app's JWT in Tokens.refusals.
 JWT = "jwt"
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-SETUP = "the user runs `epc agent setup` in a terminal"
+SETUP = "ask the user to run `epc agent setup` in a terminal"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
 REFUSED = []
 # What reading a token and its expiry out of malformed data raises.
@@ -105,7 +103,7 @@ class Failure(config.ConfigError):
         status: int | None = 200,
         headers: Mapping[str, str] | Message[str, str] | None = None,
     ) -> None:
-        super().__init__(message)
+        super().__init__(style.escaped(message))
         self.status, self.headers = status, headers
 
 
@@ -224,9 +222,9 @@ def no_app() -> str:
     return provider.login_fix(f"no agents' app; {SETUP}")
 
 
-def or_setup(fix: str, way: str = "runs `epc agent setup` for a new app") -> str:
+def or_setup(fix: str, way: str = "run `epc agent setup` for a new app") -> str:
     """fix, or the user's way through `epc agent setup`, which no cloud session can run."""
-    return fix if environment.REMOTE_SESSION.read() else f"{fix}, or the user {way}"
+    return fix if environment.REMOTE_SESSION.read() else f"{fix}, or ask the user to {way}"
 
 
 def find_identity(root: Path | None, data: dict[str, Any]) -> App | Account:
@@ -245,19 +243,19 @@ def find_identity(root: Path | None, data: dict[str, Any]) -> App | Account:
                 f"the agent field of {Path(root) / config.CONFIG}",
                 or_setup(
                     "correct that field",
-                    "runs `epc agent setup` and sets the field to the new app",
+                    "run `epc agent setup` and set the field to the new app",
                 ),
             ),
         )
     path = user_config()
     if not path.is_file():
         raise NoApp(no_app())
-    anew = "deletes the file and runs `epc agent setup`"
+    anew = "delete the file and run `epc agent setup`"
     fix = or_setup("fix the file", anew)
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
-        raise Failure(f"{path} is no valid JSON: {error}; {or_setup('fix its JSON', anew)}")
+        raise Failure(f"{path} is not valid JSON: {error}; {or_setup('fix its JSON', anew)}")
     except OSError as error:
         raise Failure(f"cannot read {path}: {error.strerror}; {fix}")
     problems = config.agent_problems(entry, "")
@@ -312,18 +310,18 @@ def read_account_user(host: provider.GitHub, login: str) -> AccountUser | NoLogi
             raise Failure(str(error)) from None
         except provider.HostError as error:
             if error.status != 401:
-                raise failed(error, f"user of the token of {login}") from None
+                raise failed(error, f"the user of the token of {login}") from None
             continue
         if stored and token is not None and not data:
-            raise Failure(f"the host gave no user of the token of {login}: it refused the read")
+            raise Failure(f"cannot read the user of the token of {login}: {host.name} refused")
         number = data.get("id")
         if token is None or (data.get("login") or "").lower() != login.lower():
             continue
         if not isinstance(number, int):
-            raise Failure(f"the host gave no ID of the user {login}: malformed answer")
+            raise Failure(f"cannot read the ID of the user {login}: malformed answer")
         return AccountUser(token, number)
     fix = (
-        f"gh holds no login of the agents' account {login}; run `gh auth login` as that account, "
+        f"gh has no login for the agents' account {login}; run `gh auth login` as that account, "
         "and spell `agent.account` as GitHub spells the login"
     )
     return NoLogin(provider.login_fix(fix, login))
@@ -358,8 +356,8 @@ def switch_fix(host: provider.GitHub, user: str | None) -> str:
     if variable:
         return f"unset {variable}"
     if user is None or holds_login(host, user):
-        return f"the user runs `gh auth switch --user {user or '<login>'}` in a terminal"
-    return f"the user runs `gh auth login` as {user} in a terminal"
+        return f"ask the user to run `gh auth switch --user {user or '<login>'}` in a terminal"
+    return f"ask the user to run `gh auth login` as {user} in a terminal"
 
 
 def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
@@ -379,10 +377,10 @@ def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
     ]
     urls = [url for url in urls if url]
     if not urls:
-        raise Failure("names no repo outside a checkout or workspace; pass -R <owner>/<repo>")
+        raise Failure("cannot tell which repo to use here; pass -R <owner>/<repo>")
     found = next((repo for host, repo in map(provider.provider, urls) if host is not None), None)
     if found is None:
-        raise Failure(f"{urls[0]} is on a host epc has no provider for; pass -R <owner>/<repo>")
+        raise Failure(f"the origin {urls[0]} is not on GitHub; pass -R <owner>/<repo>")
     return found
 
 
@@ -430,7 +428,7 @@ def jwt(app: App) -> environment.Secret:
         last = (
             run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"]
         )[0]
-        fix = or_setup("give the app's private key")
+        fix = or_setup("replace it with the app's private key")
         raise Failure(f"openssl cannot sign with the app's key {app.key_path}: {last}; {fix}")
     return environment.Secret(f"{signed}.{encoded(run.stdout)}", "the agents' app's key")
 
@@ -441,27 +439,13 @@ def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProces
     )
 
 
-def answer(error: provider.HostError, url: bool = True) -> str:
-    """The host's own message with its status and the error's note.
-    Where the host gave no message: the error's text, which names the URL, or without url,
-    the status and the note."""
-    try:
-        message = json.loads(error.detail).get("message")
-    except (ValueError, AttributeError):
-        message = None
-    if url and not (error.status and message):
-        return str(error)
-    said = f"{error.status} {message}" if message else str(error.status)
-    return said + (f": {error.note}" if error.note else "")
-
-
 def failed(error: provider.HostError, what: str) -> Failure:
-    return Failure(f"the host gave no {what}: {answer(error)}", error.status, error.headers)
+    return Failure(f"cannot read {what}: {error}", error.status, error.headers)
 
 
 def missing(app: App) -> Missing:
     where, fix = app.place
-    return Missing(f"the host has no agents' app {app.id}, the app in {where}; {fix}")
+    return Missing(f"GitHub has no app {app.id}, the agents' app in {where}; {fix}")
 
 
 def app_session(app: App) -> provider.Session:
@@ -477,7 +461,7 @@ def app_entry(app: App, session: provider.Session | None = None) -> dict[str, An
     except provider.HostError as error:
         if error.status == 404:
             raise missing(app) from None
-        raise failed(error, "app") from None
+        raise failed(error, "the agents' app") from None
     if (
         not isinstance(data, dict)
         or not data.get("slug")
@@ -573,11 +557,11 @@ def covering(
     try:
         found = session.get(url)[0]
     except provider.HostError as error:
-        if error.status in MOVED:
-            here = layout.find_workspace(Path(cwd)) is None
-            listed = f"its remote in the workspace's {config.CONFIG} and in its checkout"
-            fix = "the clone's origin" if here else listed
-            return None, f"{repo} moved to another name or owner; the user corrects {fix}"
+        if error.status in provider.MOVED:
+            inside = layout.find_workspace(Path(cwd)) is not None
+            return None, provider.moved(
+                repo, provider.LISTED_REMOTES if inside else "the clone's origin"
+            )
         if error.status == 404:
             return None, None
         raise
@@ -593,7 +577,7 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
     try:
         found, moved = covering(session, repo, cwd)
     except provider.HostError as error:
-        raise failed(error, f"installation for {repo}") from None
+        raise failed(error, f"the installation for {repo}") from None
     if found is None:
         raise NotInstalled(moved or not_installed(app_entry(app, session)["slug"], repo))
 
@@ -620,10 +604,10 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
         return ask(covered)
     except provider.HostError as error:
         raise Failure(
-            f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers
+            f"cannot get a token for {repo}: {error}", error.status, error.headers
         ) from None
     except MALFORMED:
-        raise Failure(f"the host minted no token for {repo}: malformed answer") from None
+        raise Failure(f"cannot get a token for {repo}: malformed answer") from None
 
 
 def install_page(slug: str) -> str:
@@ -670,12 +654,12 @@ def bot_author(app: App, token: environment.Secret | None = None) -> list[str]:
         )
     except provider.HostError as error:
         raise Failure(
-            f"the host gave no user {login}: {answer(error)}", error.status, error.headers
+            f"cannot read the user {login}: {error}", error.status, error.headers
         ) from None
     except AttributeError:
         number = None
     if not isinstance(number, int):
-        raise Failure(f"the host gave no user {login}: malformed answer")
+        raise Failure(f"cannot read the user {login}: malformed answer")
     return [login, no_reply(number, login)]
 
 
@@ -715,12 +699,12 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     root = layout.find_workspace(Path(cwd))
     if root is None:
         return Unlisted(
-            f"{repo} is no repo of this folder; run the command in {repo}'s workspace or checkout"
+            f"{repo} is not the repo of this folder; run the command in {repo}'s workspace or checkout"
         )
     listing = (layout.workspace_repos(root) or {}).values()
     upstreams = (config.entry_url(entry, config.UPSTREAM) for entry in listing)
     if repo.lower() in ((provider.provider(url)[1] or "").lower() for url in upstreams if url):
-        return Upstream(f"agents write nothing to the upstream {repo}; draft it for the user")
+        return Upstream(f"agents do not write to the upstream {repo}; give the user a draft")
     owner, name = repo.split("/", 1)
     held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
     names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
@@ -733,7 +717,7 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     )
     url = provider.PROVIDERS[0].git_url(repo)
     added = shlex.quote(url if free == name else f"{free}={url}")
-    return Unlisted(f"the workspace lists no repo {repo}; run `epc repo add {added}`")
+    return Unlisted(f"the workspace does not list {repo}; run `epc repo add {added}`")
 
 
 def listed_token(
@@ -805,7 +789,7 @@ class Tokens:
             if not cause or not environment.agent_session():
                 cause = self.host.no_token()
             elif not environment.REMOTE_SESSION.read():
-                cause += ", or run `gh auth login` for host reads"
+                cause += f", or run `gh auth login` to read {self.host.name}"
             raise provider.HostError(cause, 200)
         return self.user
 
@@ -829,7 +813,7 @@ class Tokens:
         user = self.user_token(held)
         if user == own:
             fix = switch_fix(self.host, self.user_login())
-            raise provider.HostError(f"{held}, or, for host reads, {fix}", 200)
+            raise provider.HostError(f"{held}, or, to read {self.host.name}, {fix}", 200)
         return user
 
     @functools.cached_property
@@ -853,8 +837,9 @@ class Tokens:
 
     @staticmethod
     def refused(message: str) -> provider.HostError:
-        REFUSED.append(message)
-        return provider.HostError(message, 403)
+        error = provider.HostError(message, 403)
+        REFUSED.append(str(error))
+        return error
 
     def refused_fix(self) -> str:
         """What the message of a refused token of the agents' login says."""
@@ -881,7 +866,7 @@ class Tokens:
     def resolve(self, repo: str | None, write: bool) -> environment.Secret:
         if self.who is None:
             if write and environment.agent_session():
-                raise self.refused(f"writes nothing to {repo or 'the host'}: {no_app()}")
+                raise self.refused(f"agents cannot write to {repo or self.host.name}: {no_app()}")
             return self.user_token()
         if repo is None:
             self.user = self.user or self.host.token()
@@ -933,6 +918,10 @@ class Tokens:
 
     def lists(self, repo: str) -> bool:
         return lists(self.cwd, repo)
+
+    def known(self, repo: str) -> bool:
+        """Whether the workspace lists repo, from what is read; False also where that is unread."""
+        return self.root is not None and isinstance(self.held.get(repo.lower()), Grant)
 
     def renew(self, repo: str | None, refused: environment.Secret | None) -> bool:
         """Gets repo another token than refused, which the host refused: a new one,
@@ -1040,7 +1029,10 @@ def permission_lines(slug: str, data: dict[str, Any], page: str) -> list[tuple[s
     asked = data.get("permissions")
     if not isinstance(asked, dict):
         return [
-            (style.NOTE, f"the agents' app {slug}'s permissions are unread: the answer holds none")
+            (
+                style.NOTE,
+                f"cannot read the permissions of the agents' app {slug}: the answer has none",
+            )
         ]
     if asked == PERMISSIONS:
         return []
@@ -1068,7 +1060,7 @@ def installation_lines(
     where = f"the agents' app {slug}'s installation on {account}"
     held = data.get("permissions")
     if not isinstance(held, dict):
-        return [(style.NOTE, f"{where}: its permissions are unread: the answer holds none")]
+        return [(style.NOTE, f"cannot read the permissions of {where}: the answer has none")]
     lacked = [
         f"{key}: {value}"
         for key, value in PERMISSIONS.items()
@@ -1109,7 +1101,7 @@ def doctor(
         except NoLogin as error:
             return [], [(style.NEEDS, str(error))], None
         except (Failure, provider.HostError) as error:
-            unread = f"the login of the agents' account {app.login} is unread: {error}"
+            unread = f"cannot read the login of the agents' account {app.login}: {error}"
             return [], [(style.NOTE, unread)], None
         user = None if config.user_problems(data) else data.get(config.USER.name)
         active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user)}"
@@ -1136,7 +1128,7 @@ def doctor(
     except Missing as error:
         return [str(error)], [], None
     except Failure as error:
-        unread = f"the agents' app's installations are unread: {error}"
+        unread = f"cannot read the installations of the agents' app: {error}"
         return [], [(style.NOTE, unread)], None
     slug, host = entry["slug"], session.host
     notices = permission_lines(slug, entry, host.app_page(entry))
@@ -1145,7 +1137,7 @@ def doctor(
         try:
             found, moved = covering(session, repo, cwd)
         except provider.HostError as error:
-            unread = f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}"
+            unread = f"{label}: cannot read the agents' app's installation on {repo}: {error}"
             notices.append((style.NOTE, unread))
             continue
         if found is None:
@@ -1156,6 +1148,7 @@ def doctor(
     for found in installations.values():
         page = host.installation_page(found)
         notices += installation_lines(slug, entry.get("permissions"), found, page)
+    notices = [(kind, style.escaped(text)) for kind, text in notices]
     return problems, notices, Installed(f"{slug}[bot]", frozenset(held))
 
 
@@ -1213,8 +1206,8 @@ def env(cwd: str | Path) -> int:
         except config.ConfigError as error:
             fix = "fix the models field" if isinstance(error, ModelsProblem) else "fix the file"
             print(
-                f"epc agent env: warning: {Path(root) / config.CONFIG}: {error}; {fix}, the built-in model "
-                "table applies",
+                f"epc agent env: warning: {Path(root) / config.CONFIG}: {error}; {fix}; until then, the "
+                "built-in model table applies",
                 file=sys.stderr,
             )
             data = {}
@@ -1277,7 +1270,7 @@ def redirect_query(login: str, name: str | None) -> dict[str, list[str]]:
                     200 if matched else 400,
                     "Return to the terminal."
                     if matched
-                    else f"The redirect's state differs from the page's; {again()}.",
+                    else f"The redirect does not match the page that epc opened; {again()}.",
                 )
             else:
                 self.reply(404, "")
@@ -1307,7 +1300,7 @@ def redirect_query(login: str, name: str | None) -> dict[str, list[str]]:
         except KeyboardInterrupt:
             raise Failure(f"stopped before GitHub's redirect; {AGAIN}") from None
     if found[0].get("state") != [state]:
-        raise Failure(f"GitHub's redirect holds a state other than the page's; {again()}")
+        raise Failure(f"GitHub's redirect does not match the page that epc opened; {again()}")
     return found[0]
 
 
@@ -1345,24 +1338,24 @@ def setup(name: str | None) -> int:
     try:
         login = provider.login(session.get(host.user_url())[0])
     except provider.HostError as error:
-        raise Failure(f"the host gave no user for the token: {answer(error)}") from None
+        raise Failure(f"cannot read the user of the token: {error}") from None
     query = redirect_query(login, name)
     code = (query.get("code") or [""])[0]
     if not code:
-        raise Failure(f"GitHub's redirect holds no code; {again()}")
+        raise Failure(f"GitHub's redirect has no code; {again()}")
     try:
         app = session.get(
             f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
             method="POST",
+            secret=code,
         )[0]
     except provider.HostError as error:
         if error.status:
+            # The URL holds the code that gives the app's key.
             raise Failure(
-                f"the host converted no app: {answer(error, url=False)}; {again()}"
+                f"GitHub did not hand over the app: {error.without_url()}; {again()}"
             ) from None
-        raise Failure(
-            f"the host's answer to the conversion went unread; {again(possibly=True)}"
-        ) from None
+        raise Failure(f"cannot read GitHub's answer with the app; {again(possibly=True)}") from None
     number, slug, pem = (
         (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
     )
@@ -1374,12 +1367,10 @@ def setup(name: str | None) -> int:
         or not pem
     ):
         named = slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
-        raise Failure(
-            f"the host's answer to the conversion is unreadable; {again(named, created=True)}"
-        )
+        raise Failure(f"GitHub's answer with the app is malformed; {again(named, created=True)}")
     owner = provider.login(app.get("owner"))
     if owner != login:
-        raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {again(slug)}")
+        raise Failure(f"the new app {slug} belongs to {owner}, not to {login}; {again(slug)}")
     path = user_config()
     key = path.parent / f"{slug}.pem"
     try:
@@ -1397,7 +1388,7 @@ def setup(name: str | None) -> int:
     style.say(f"Created the app {slug}, ID {number}; its key: {key}.", style.OK)
     if kept:
         entry = json.dumps({"app": number, "key": str(key)})
-        style.say(f"Your default stays the agents' login that {path} names.")
+        style.say(f"Your default is still the agents' login in {path}.")
         style.say(
             f'To use this app in a workspace, add "agent": {entry} to its epicycle.json.',
             style.NEEDS,
@@ -1441,7 +1432,7 @@ def named_repo(text: str) -> str:
     """The owner/repo that text, a value of -R or GH_REPO, names; raises Unlisted for none."""
     repo = provider.provider(text)[1] or provider.provider(f"github.com/{text}")[1]
     if repo is None or not REPO.fullmatch(repo):
-        raise Unlisted(f"{text} names no repo on GitHub; name the repo as <owner>/<repo>")
+        raise Unlisted(f"{text} does not name a repo on GitHub; name the repo as <owner>/<repo>")
     return repo
 
 
@@ -1471,8 +1462,8 @@ def written_repos(args: list[str], cwd: str | Path) -> list[str]:
         on_repo = group in guard.GH_REPO_GROUPS and command not in NEW_REPO
     if not on_repo or group in ("secret", "variable") and names & {"-o", "--org", "-u", "--user"}:
         raise Unlisted(
-            f"`gh {command.strip()}` is no known read and acts on no repo; "
-            "the agents' account writes to the repos the workspace lists alone"
+            f"`gh {command.strip()}` is not a known read and does not act on a repo; "
+            "the agents' account can write only to the repos that the workspace lists"
         )
     repos = []
     if command in REPO_ARGUMENT:
@@ -1489,7 +1480,7 @@ def written_repos(args: list[str], cwd: str | Path) -> list[str]:
     if source:
         repos.append(source)
     if not repos:
-        raise Unlisted(f"`gh {command}` names no repo outside a checkout; pass -R <owner>/<repo>")
+        raise Unlisted(f"cannot tell which repo `gh {command}` is for; pass -R <owner>/<repo>")
     return repos
 
 
@@ -1586,7 +1577,7 @@ def private_refusal(args: list[str], root: Path) -> str | None:
         found = privacy.found(privacy.listed(root), text)
     except layout.LayoutError as error:
         return f"not written: {error}"
-    return f"not written: its text holds {privacy.named(found)}; leave that out" if found else None
+    return f"not written: its text has {privacy.named(found)}" if found else None
 
 
 def auth_group(args: list[str]) -> bool:
@@ -1603,7 +1594,9 @@ def token_auth(args: list[str], account: bool) -> list[str]:
     options = {name for name, _ in guard.read_options(args[2:], AUTH_STATUS)[0]}
     shows = form == ["auth", "status"] and not options.isdisjoint(("-t", "--show-token"))
     if account and (shows or form == ["auth", "token"]):
-        raise Failure("gh prints no token of the agents' account here; run `gh auth status`")
+        raise Failure(
+            "gh does not print the token of the agents' account here; run `gh auth status`"
+        )
     stored = any(word.startswith(("-u", "--user", "--secure-storage")) for word in args)
     if form == ["auth", "token"] and not stored:
         return args
@@ -1613,7 +1606,7 @@ def token_auth(args: list[str], account: bool) -> list[str]:
         return [*args[:end], "--active", *args[end:]]
     other = "" if account else ", or `gh auth token` without --user and --secure-storage"
     raise Failure(
-        f"gh auth reads the token of the agents' login alone here; run `gh auth status`{other}"
+        f"`gh auth` can read only the token of the agents' login here; run `gh auth status`{other}"
     )
 
 
@@ -1665,6 +1658,8 @@ def gh(args: list[str], shim: str | Path) -> int:
     ]
     found = shutil.which("gh", path=os.pathsep.join(path))
     if found is None:
-        print(f"epc gh shim: no gh on PATH past {folder}; install gh", file=sys.stderr)
+        print(
+            f"epc gh shim: no gh on PATH besides the shim in {folder}; install gh", file=sys.stderr
+        )
         return 127
     os.execve(found, ["gh", *args], env)

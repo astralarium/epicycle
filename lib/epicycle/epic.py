@@ -70,18 +70,14 @@ def epic_issue(session: provider.Session, repo: str, number: int) -> provider.De
     Refuses a PR, an issue opened by an author outside the core trust level and a feature."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
-        raise items.Failure(
-            f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic"
-        )
+        raise items.Failure(f"{epic.reference} is a PR; name an issue as the epic")
     if not session.trusted(repo, epic.author):
         raise items.Failure(
             f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
             "outside the core trust level; name an issue you or a writer opened as the epic"
         )
     if FEATURE_TITLE.match(epic.title):
-        raise items.Failure(
-            f"{epic.reference} is a feature; name an issue whose title names no branch as the epic"
-        )
+        raise items.Failure(f"{epic.reference} is a feature; name another issue as the epic")
     return epic
 
 

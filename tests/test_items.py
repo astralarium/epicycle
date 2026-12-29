@@ -531,7 +531,7 @@ class ItemsTest(HostCase):
     def test_epc_pr_view_refuses_a_named_repo_that_differs_from_r(self) -> None:
         run = self.epc("pr", "view", "other/x#5", "-R", REPO)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("other/x#5 names other/x, and -R owner/repo; drop one", run.stderr)
+        self.assertIn("other/x#5 names other/x but -R names owner/repo", run.stderr)
         self.assertEqual(self.host.requests, [])
 
     def test_a_fenced_blocks_fence_is_longer_than_the_backtick_runs_of_its_text(self) -> None:
@@ -577,7 +577,8 @@ class ItemsTest(HostCase):
         self.workspace("repo", "lib")
         run = self.epc("pr", "view", "38")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owner/repo, owner/lib; pass -R <owner>/<repo>", run.stderr)
+        self.assertIn("owner/repo, owner/lib", run.stderr)
+        self.assertIn("<owner>/<repo>#<n>", run.stderr)
 
     def test_epc_pr_view_refuses_a_command_with_no_item(self) -> None:
         run = self.epc("pr", "view")
@@ -718,8 +719,8 @@ class NeedsTest(WriteCase):
         self,
     ) -> None:
         for held, said in (
-            (f"{NEEDS}- [ ] **name.** Choose the name\n- [ ] **other.** B", "holds another text"),
-            (f"{NEEDS}- [ ] **name.** Choose\n  - a1\n- [ ] **other.** B", "holds another text"),
+            (f"{NEEDS}- [ ] **name.** Choose the name\n- [ ] **other.** B", "has another text"),
+            (f"{NEEDS}- [ ] **name.** Choose\n  - a1\n- [ ] **other.** B", "has another text"),
             (f"{NEEDS}- [x] **name.** Choose\n- [ ] **other.** B", "is checked"),
         ):
             with self.subTest(held=held):
@@ -1377,7 +1378,10 @@ class BodyCheckTest(WriteCase):
         self.host.issue(REPO, 7, "alice", body="Text.")
         self.host.refuse("/graphql", 403)
         run = self.ask()
-        self.assertIn(f"epc: {REPO}#7: its body's write stands unchecked: 403 ", run.stdout)
+        self.assertIn(
+            f"epc: {REPO}#7: cannot check whether this command's edit overwrote another writer's: 403 ",
+            run.stdout,
+        )
 
     def test_a_write_answered_by_a_server_error_is_sent_once(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Text.")
@@ -1429,8 +1433,8 @@ class BodyCheckTest(WriteCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc issue needs: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
+                "epc issue needs: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.item_writes(), [])
@@ -1460,8 +1464,8 @@ class BodyCheckTest(WriteCase):
             (run.returncode, run.stderr),
             (
                 1,
-                "epc issue needs: feat/x is owned by other[bot], its feature issue's Owner line says; "
-                "leave the branch, or at the user's word run `epc feature take feat/x`\n",
+                "epc issue needs: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+                "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
             ),
         )
         self.assertEqual(self.body(self.FEATURE), taken)
@@ -2120,7 +2124,8 @@ class ReadyTest(WriteCase):
         self.host.now = minutes(9)
         run = self.ready(f"{REPO}#8")
         self.assertIn(
-            "owner/repo#8 checks pending (none yet; workflows .github/workflows/ci.yml)", run.stdout
+            "owner/repo#8 checks pending (none so far; workflows .github/workflows/ci.yml)",
+            run.stdout,
         )
         self.assertFalse(self.draft())
 
@@ -2153,11 +2158,11 @@ class ReadyTest(WriteCase):
         self.pull(8, draft=True)
         self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.now = minutes(25)
-        self.assertIn("checks pending (none yet", self.ready(f"{REPO}#8").stdout)
+        self.assertIn("checks pending (none so far", self.ready(f"{REPO}#8").stdout)
         self.host.edit(REPO, 8, draft=True)
         self.host.event(REPO, 8, "reopened", minutes(30))
         self.host.now = minutes(35)
-        self.assertIn("checks pending (none yet", self.ready(f"{REPO}#8").stdout)
+        self.assertIn("checks pending (none so far", self.ready(f"{REPO}#8").stdout)
         self.host.edit(REPO, 8, draft=True)
         self.host.now = minutes(40)
         self.assertIn("checks passed (none in 10 minutes", self.ready(f"{REPO}#8").stdout)
@@ -2171,7 +2176,7 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
         self.assertIn(
-            "owner/repo#8 checks passed (none; the head holds no workflow file)", run.stdout
+            "owner/repo#8 checks passed (none; the head has no workflow file)", run.stdout
         )
 
     def test_epc_pr_ready_refuses_a_conflicting_pr_naming_the_merge(self) -> None:
@@ -2423,7 +2428,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(
             run.stderr,
-            r"^epc pr ready: owner/repo#8 is ready; its review request of alice failed: .*; "
+            r"^epc pr ready: owner/repo#8 is ready, .*review of alice failed: .*; "
             r"run `epc pr ready 8` again\n$",
         )
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", None)
@@ -2485,8 +2490,8 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8", ok=False, **self.host.app_env())
         self.assertEqual(
             run.stderr,
-            "epc pr ready: feat/x is owned by other[bot], its feature issue's Owner line says; "
-            "leave the branch, or at the user's word run `epc feature take feat/x`\n",
+            "epc pr ready: feat/x is owned by other[bot] (the Owner line of its feature issue); "
+            "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
         )
         self.assertTrue(self.draft())
         self.assertEqual(self.assignees(f"/repos/{REPO}/issues/18"), ["alice"])
@@ -2714,7 +2719,7 @@ class DraftTest(WriteCase):
         run = self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.host.reviewers(REPO, 8), [])
-        self.assertIn("owner/repo#18 left its status as it was", run.stdout)
+        self.assertIn("owner/repo#18: cannot set its status", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
     def test_epc_pr_draft_goes_on_where_withdrawing_the_review_request_is_refused(self) -> None:
@@ -2722,7 +2727,7 @@ class DraftTest(WriteCase):
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertIn("owner/repo#8 left the review request of alice as it was", run.stdout)
+        self.assertIn("owner/repo#8: cannot remove the review request of alice", run.stdout)
 
     def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
         self.ready_pull()
@@ -3105,7 +3110,7 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         for part in (
-            "round 1 of the feature review holds unpassed defects (finding 1 unruled)",
+            "round 1 of the feature review has unpassed defects (finding 1 unruled)",
             "`epc review record 12 --round 1 --file <rulings>`",
             *review.RULINGS,
         ):
@@ -3124,7 +3129,7 @@ class ReadyRecordsTest(ReviewCase):
         refused = self.ready_refused()
         with self.subTest("the round and the commands that settle it"):
             for part in (
-                "round 1 of the feature review holds unpassed defects (finding 1 ruled fixed)",
+                "round 1 of the feature review has unpassed defects (finding 1 ruled fixed)",
                 "`epc review record 12 --commit <sha> --lg <file>`",
                 "`epc review record 12 --round 1 --file <rulings>`",
             ):
@@ -3188,8 +3193,8 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         refused = self.ready_refused()
         for part in (
-            f"{second[:12]} (repo#12.2, its task review unrecorded)",
-            f"{third[:12]} (repo#12.3, its task review's round 1 holding unpassed defects: finding 1 ruled fixed",
+            f"{second[:12]} (repo#12.2, no task review recorded)",
+            f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: finding 1 ruled fixed",
             "`epc review record repo#12.3 --round 1 --file <rulings>`",
             "`epc review record 12 --commit <sha> --md <file>`",
         ):
@@ -3260,8 +3265,8 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("feature", "merge", "--continue", "feat/x")
         head = self.checked()
         self.assertIn(
-            f"commits past round 1 of the feature review: {head[:12]} (a merge of main unlike git "
-            "merge-tree's): run `epc review record 12 --commit <sha> --md <file>`;",
+            f"commits past round 1 of the feature review: {head[:12]} (a merge of main that differs from "
+            "git merge-tree's): run `epc review record 12 --commit <sha> --md <file>`;",
             self.ready_refused(),
         )
 
@@ -3398,7 +3403,7 @@ class ReadyRecordsTest(ReviewCase):
             )
             self.assertTrue(details["draft"])
         with self.subTest("a task worktree names its finish and its cancel"):
-            self.assertIn("task repo#12.3 of feat/x stands in ", stderr)
+            self.assertIn("task repo#12.3 of feat/x has a worktree at ", stderr)
             self.assertIn("epc task finish repo#12.3", stderr)
             self.assertIn("epc task cancel repo#12.3 --reason <text>", stderr)
 
@@ -3410,7 +3415,7 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("feature", "merge", "feat/x", ok=False)
         self.checked()
         stderr = self.ready_refused()
-        self.assertIn("a merge of feat/x stands in ", stderr)
+        self.assertIn("a merge of feat/x has a worktree at ", stderr)
         self.assertIn("`epc feature merge --continue feat/x`", stderr)
         self.assertIn("`epc feature merge --abort feat/x`", stderr)
 
@@ -3646,7 +3651,7 @@ class AppTest(WriteCase):
         self.host.comment(REPO, 8, "helper[bot]", f"A note.{FOOTER}", T1)
         self.host.edit(REPO, 8, body=f"Another text.{FOOTER}", editor="alice")
         view = ("pr", "view", f"{REPO}#8")
-        unread = "description edits unread"
+        unread = "cannot read the edits of the description"
         self.assertNotIn(unread, self.as_account(*view, GH_TOKEN="gho_x").stdout)
         self.host.refuse("/graphql", 403)
         self.assertIn("403", self.as_account(*view, ok=False).stderr)
@@ -3812,9 +3817,9 @@ class AppTest(WriteCase):
         self.host.pull(REPO, 8, "alice", title="A change")
         run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("the user runs `epc agent setup`", run.stderr)
+        self.assertIn("ask the user to run `epc agent setup`", run.stderr)
         self.assertTrue(
-            run.stderr.endswith(", or run `gh auth login` for host reads\n"), run.stderr
+            run.stderr.endswith(", or run `gh auth login` to read GitHub\n"), run.stderr
         )
 
     def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(
@@ -3826,7 +3831,7 @@ class AppTest(WriteCase):
         run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn(
-            f"install the app at {INSTALL}, or run `gh auth login` for host reads\n", run.stderr
+            f"install the app at {INSTALL}, or run `gh auth login` to read GitHub\n", run.stderr
         )
 
     def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(
@@ -3940,7 +3945,7 @@ class PrivateTermTest(WriteCase):
         for command, place in GIVEN:
             with self.subTest(command):
                 said = self.refused(*command.split())
-                self.assertIn(f": {place} holds ", said)
+                self.assertIn(f": {place} ", said)
                 self.assertIn("'acme'", said)
                 self.assertEqual("'eternal-moon'" in said, place.endswith(".md"), said)
 

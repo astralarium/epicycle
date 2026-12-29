@@ -34,7 +34,7 @@ KIND_NAMES = {
     "feature": "a feature worktree",
     "peer": "a peer",
     "task": "a task worktree",
-    OTHER: "a folder outside the layout's checkouts",
+    OTHER: "a folder outside the workspace's known checkouts",
 }
 # The fix key for every kind not named.
 OTHERWISE = ""
@@ -189,30 +189,33 @@ RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-cu
 # Options of `git am` resuming after a conflict, beside RESUME.
 AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
-TASK_FIX = "run `epc task start <task>`"
+TASK_FIX = "run `epc task start <task>` and commit in its worktree"
 USER_WORK = "leave its uncommitted work to the user"
 STASH_FIXES = {
     "feature": USER_WORK,
     "peer": USER_WORK,
     "task": "commit work in progress on its branch",
-    OTHERWISE: "commit work in a task worktree: run `epc task start <task>`",
+    OTHERWISE: "run `epc task start <task>` and commit the work in its worktree",
 }
 START_FIX = "run `epc feature start <branch> --title <title>`"
 CHECKOUT_FIX = (
-    "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; run "
-    "`epc feature take <branch>` to take its feature over, only at the user's word"
+    "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; "
+    "if the user asks you to take over its feature, run `epc feature take <branch>`"
 )
 BASE_FIX = "run `epc feature merge <feature> [<base>]`"
 PEER_FIX = "run `epc feature start <branch> --repo <repo> --title <title>`"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: START_FIX}
 PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
-SEND_FIX = "the user sends a feature upstream: run `epc feature ready <branch>`"
+SEND_FIX = (
+    "only the user sends a feature upstream; to ask for that, run `epc feature ready <branch>`"
+)
 READY = "`epc pr ready <pr>`"
+MARK_READY = f"only the user merges; run {READY} to mark the PR ready"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
-NO_APP_REASON = "writes to the host, which takes the agents' login"
+NO_APP_REASON = "writes to the host, which needs the agents' login"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
-MERGES = "merges a pull request", f"the user merges; run {READY}"
-APPROVES = "approves a pull request", f"the user approves; run {READY}"
+MERGES = "merges a pull request", MARK_READY
+APPROVES = "approves a pull request", f"only the user approves; run {READY} to mark the PR ready"
 MERGE_REASON = "without --ff-only can make a merge commit"
 
 RULES = (
@@ -226,7 +229,12 @@ RULES = (
         SEND_FIX,
     ),
     Rule(
-        "git push", (), EVERY, "writes what only `epc feature send` pushes", SEND_FIX, match=sends
+        "git push",
+        (),
+        EVERY,
+        "pushes a ref that only `epc feature send` may push",
+        SEND_FIX,
+        match=sends,
     ),
     Rule(
         "git stash",
@@ -254,7 +262,7 @@ RULES = (
         (),
         EVERY,
         "opens a pull request ready for review",
-        f"add --draft; {READY} marks the PR ready",
+        f"add --draft, and run {READY} once the PR is ready",
         unless=("-d", "--draft", "--dry-run"),
     ),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <pr>`", match=reads_comments),
@@ -287,7 +295,7 @@ RULES = (
         "git worktree remove",
         (),
         ANYWHERE,
-        "discards the removed checkout's uncommitted work",
+        "discards its uncommitted work",
         "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
         match=removes_checkout,
     ),
@@ -296,12 +304,12 @@ RULES = (
     Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
     Rule("git am", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME + AM_RESUME),
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=RESUME),
-    Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES),
+    Rule("git switch", (), FAST_FORWARD, "changes the branch", BRANCH_FIXES),
     Rule(
         "git checkout",
         (),
         FAST_FORWARD,
-        "changes the checkout's branch",
+        "changes the branch",
         BRANCH_FIXES,
         match=changes_branch,
     ),
@@ -310,7 +318,7 @@ RULES = (
         (),
         FAST_FORWARD,
         MERGE_REASON,
-        {"primary": f"the user merges; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
+        {"primary": MARK_READY, "peer": PEER_FIX, OTHERWISE: BASE_FIX},
         unless=("--ff-only",) + RESUME,
     ),
     Rule(
@@ -1228,7 +1236,7 @@ def judge(
     if hooks_key:
         kind = place()
         if kind:
-            named = f"git -c {hooks_key} {SKIPS_HOOKS} in {KIND_NAMES[kind]}"
+            named = f"git -c {hooks_key} in {KIND_NAMES[kind]} {SKIPS_HOOKS}"
             return f"{named}; {HOOK_FIX}", here, stack
     for rule in RULES:
         if rule.command != command or options.intersection(rule.unless) or following in rule.allow:
@@ -1263,11 +1271,11 @@ def judge(
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
         if rule.match is changes_branch and not named.startswith("git checkout -"):
-            fix += "; for a path, add `--`"
+            fix += "; if you meant a path, put `--` before it"
         where = (
             f" in {KIND_NAMES[kind]}" if kind and name == "git" and rule.where != ANYWHERE else ""
         )
-        return f"{named} {rule.reason}{where}; {fix}", here, stack
+        return f"{named}{where} {rule.reason}; {fix}", here, stack
     form = gh_write(words[1:]) if name == "gh" else None
     folder = target if checkouts(target) else checkouts.session
     if form and folder and place() and not checkouts.identified(folder):
@@ -1311,7 +1319,7 @@ def check(command: str, cwd: str | None, checkouts: Checkouts) -> str | None:
 NAME = "epc guard"
 WARNING = (
     "{name}: {error}; until that is fixed, "
-    "the rules for feature worktrees, task worktrees and peers do not hold"
+    "the rules for feature worktrees, task worktrees and peers do not apply"
 )
 USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
 
@@ -1338,23 +1346,54 @@ def read_payload(args: list[str], stdin: BinaryIO) -> tuple[str, str]:
     command = tool_input.get("command")
     if not isinstance(command, str):
         raise Refusal("tool_input.command is not a string")
-    cwd = payload.get("cwd", os.getcwd())
+    cwd = payload["cwd"] if "cwd" in payload else os.getcwd()
     if not isinstance(cwd, str) or not cwd:
         raise Refusal("cwd is not a directory name")
     return cwd, command
+
+
+def in_gone_folder() -> bool:
+    try:
+        os.getcwd()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def gone_reason(args: list[str], stdin: BinaryIO) -> str:
+    """The reason to block any command while the current folder is gone."""
+    from . import environment
+    from . import style
+
+    pwd = environment.copy().get("PWD", "")
+    folders = [pwd]
+    try:
+        folders.insert(0, read_payload(args, stdin)[0])
+    except (Refusal, FileNotFoundError):
+        pass
+    # The folder of PWD can exist: it was made again. One of the input may be another folder.
+    gone = next((folder for folder in folders if folder and not os.path.isdir(folder)), pwd)
+    named = f" {style.escaped(gone)}" if gone else ""
+    return (
+        f"the session's folder{named} is gone; ask the user to start a new session in the workspace"
+    )
 
 
 def main(args: list[str], stdin: BinaryIO) -> int:
     """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
     checkouts = Checkouts()
     try:
-        cwd, command = read_payload(args, stdin)
-        checkouts.session = os.path.abspath(cwd)
-        reason = check(command, checkouts.session, checkouts)
+        if in_gone_folder():
+            reason = gone_reason(args, stdin)
+        else:
+            cwd, command = read_payload(args, stdin)
+            checkouts.session = os.path.abspath(cwd)
+            reason = check(command, checkouts.session, checkouts)
     except Refusal as error:
-        reason = f"the guard cannot read its input and fails closed ({error})"
+        reason = f"the guard failed, since it cannot read its input ({error})"
     except Exception as error:
-        reason = f"the guard failed and fails closed ({type(error).__name__}: {error})"
+        said = " ".join(f"{type(error).__name__}: {error}".split())
+        reason = f"the guard failed ({said})"
     for error in checkouts.warnings:
         print(WARNING.format(name=NAME, error=error), file=sys.stderr)
     if reason:

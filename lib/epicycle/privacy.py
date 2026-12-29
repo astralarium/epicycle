@@ -237,7 +237,7 @@ def scan(
             else:
                 same = re.sub(r":\d+ in ", " in ", place)
             key = (same, term.text)
-            out.setdefault(key, f"{place} holds the private term {term.text!r}")
+            out.setdefault(key, f"{place} has the private term {term.text!r}")
 
     for place, text in named:
         keep(held, place, text)

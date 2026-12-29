@@ -125,7 +125,7 @@ class SandboxSettingsTest(KitTest):
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
         result = self.doctor(ok=False)
         self.assertIn(
-            f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
+            f"epc doctor: failed: the harness's {harness.CLAUDE_SETTINGS} has no sandbox.filesystem.allowWrite "
             f"entry {self.lock}; run `epc sync`\n",
             result.stderr,
         )
@@ -149,7 +149,7 @@ class SandboxSettingsTest(KitTest):
         self.assertIn(f"allow writes to {self.lock}", refusal)
         result = self.doctor(ok=False)
         lines = [line for line in result.stderr.splitlines() if "lock" in line]
-        self.assertEqual(lines, [f"epc doctor: failed: the check lock refuses: {refusal}"])
+        self.assertEqual(lines, [f"epc doctor: failed: the check lock failed: {refusal}"])
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 1)
 
     def test_epc_doctor_passes_while_another_turn_is_held_within_its_two_seconds_and_leaves_the_queue(

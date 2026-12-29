@@ -52,7 +52,7 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
         host, repo = provider.provider(url)
         if host is None:
             raise Failure(
-                f"the origin of {root}, {url or 'unset'}, is on a host epc has no provider for; "
+                f"the origin of {root}, {url or 'unset'}, is not on GitHub; "
                 "name the issue or PR as <owner>/<repo>#<n>"
             )
         assert repo is not None
@@ -60,8 +60,8 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
     held = layout.find_workspace(Path(cwd))
     if held is None:
         raise Failure(
-            "a bare number names an issue or PR of the current checkout or workspace; "
-            "pass -R <owner>/<repo> or name <owner>/<repo>#<n>"
+            "this folder is not in a checkout or workspace; "
+            "name the issue or PR as <owner>/<repo>#<n>"
         )
     origins = [
         (name, provider.provider(config.origin(entry)))
@@ -70,11 +70,14 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
     if len(origins) == 1:
         name, (host, repo) = origins[0]
         if host is None:
-            raise Failure(f"the origin of the repo {name} is on a host epc has no provider for")
+            raise Failure(
+                f"the origin of {name} is not on GitHub; name the issue or PR as <owner>/<repo>#<n>"
+            )
         assert repo is not None
         return host, repo
-    listed = ", ".join(repo or name for name, (_, repo) in origins) or "none"
-    raise Failure(f"the workspace holds several repos, {listed}; pass -R <owner>/<repo>")
+    listed = ", ".join(repo or name for name, (_, repo) in origins)
+    several = f"several repos, {listed}" if origins else "no repos"
+    raise Failure(f"the workspace has {several}; name the issue or PR as <owner>/<repo>#<n>")
 
 
 def resolve(
@@ -86,10 +89,10 @@ def resolve(
     except ValueError as error:
         raise Failure(str(error)) from None
     if repo is not None and repo_option is not None and repo.lower() != repo_option.lower():
-        raise Failure(f"{text} names {repo}, and -R {repo_option}; drop one")
+        raise Failure(f"{text} names {repo} but -R names {repo_option}; drop one")
     if repo is None and repo_option is not None:
         if not REPO.fullmatch(repo_option):
-            raise Failure(f"-R takes <owner>/<repo>: {repo_option!r}")
+            raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
         host, repo = provider.PROVIDERS[0], repo_option
     elif repo is None:
         host, repo = default_repo(cwd)
@@ -186,8 +189,8 @@ def render(
             outside[field] = named
     if unread:
         lines.append(
-            "description edits unread: the host refused to give them; "
-            "another than the author may have changed the text"
+            "cannot read the edits of the description: the host refused; "
+            "someone other than the author may have changed the text"
         )
     if opener == provider.CORE:
         lines += [] if "title" in outside else [f"title: {details.title}"]
@@ -282,7 +285,7 @@ def one_line(value: str | None, flag: str, what: str) -> str:
     """Refuses an empty value or several lines. what: what flag takes."""
     held = (value or "").strip()
     if not held or "\n" in held:
-        raise Failure(f"{flag} takes {what}, one line: {value!r}")
+        raise Failure(f"{flag} takes one line, {what}, not {value!r}")
     return held
 
 
@@ -292,7 +295,7 @@ def read_file(path: str | Path, flag: str) -> str:
         return Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise Failure(
-            f"{flag} {path} went unread: {getattr(error, 'strerror', None) or error}; "
+            f"{flag} {path}: cannot read the file: {getattr(error, 'strerror', None) or error}; "
             "pass a readable text file"
         ) from None
 
@@ -318,17 +321,17 @@ def comment_reason(
         )
     except provider.HostError as error:
         raise Failure(
-            f"the comments of {item.reference} went unread: {error}; run `{rerun}` again"
+            f"cannot read the comments of {item.reference}: {error}; run `{rerun}` again"
         ) from None
     try:
         if not held:
             session.comment(item.repo, item.number, reason)
     except provider.HostError as error:
         raise Failure(
-            f"{item.reference}: its reason went unwritten: {error}; run `{rerun}` again"
+            f"{item.reference}: cannot post the reason as a comment: {error}; run `{rerun}` again"
         ) from None
     print(
-        f"{item.reference}: {'holds the comment' if held else 'commented'} {reason}",
+        f"{item.reference}: {'already has the comment' if held else 'commented'} {reason}",
         file=out,
         flush=True,
     )
@@ -344,7 +347,7 @@ def item_name(name: str | None, flag: str, usage: str) -> str:
     if not name:
         raise Failure(f"{flag} takes a name; pass {usage}")
     if "\n" in name or "**" in name:
-        raise Failure(f"{flag} takes a name of one line without **: {name!r}")
+        raise Failure(f"{flag} takes a one-line name without **, not {name!r}")
     if name.endswith((".", ":")):
         raise Failure(f"{flag} takes the name without its trailing {name[-1]}: {name[:-1]!r}")
     return name
@@ -478,7 +481,7 @@ def without_send(
     repo = worktree.origin_repo(ws, details.repo)
     if repo is not None and tracking.upstream_of(ws, repo) is not None:
         branch = tracking.title_branch(details.title) or "<branch>"
-        raise ValueError(f"only epc puts the item {SEND}: run `epc feature ready {branch}`")
+        raise ValueError(f"only epc adds the item {SEND}; run `epc feature ready {branch}`")
     return out
 
 
@@ -538,7 +541,7 @@ def needs(
         details = opened(session, "issue", repo, number, "needs", cwd, on_pr)
         if details.state != "open":
             raise Failure(
-                f"{details.reference} is {details.state}; epc lists items only on open ones"
+                f"{details.reference} is {details.state}; epc changes items only on open issues"
             )
         refusal = tracking.owned_body(session, details)
         if refusal:
@@ -563,7 +566,10 @@ def needs(
             if left:
                 return 0
             if user is None:
-                print(f"{details.reference} left assignment alone: {session.no_user()}", file=out)
+                print(
+                    f"{details.reference} left the assignment as it is: {session.no_user()}",
+                    file=out,
+                )
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
@@ -645,7 +651,7 @@ def edit(
         new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
         if body.normalised(old) == body.normalised(new):
             raise Failure(
-                f"{reference}: --old and --new differ at most in trailing whitespace; "
+                f"{reference}: --old and --new are the same apart from trailing whitespace; "
                 "change the text of --new"
             )
         options = ["--old", str(old_path), "--new", str(new_path)]
@@ -691,7 +697,7 @@ def check_draft(
             f"then `{again}` again"
         )
     if pull.state != "draft":
-        raise Failure(f"{pull.reference} is {pull.state}; epc edits the text of a draft alone")
+        raise Failure(f"{pull.reference} is {pull.state}; epc edits only the text of a draft")
     if tracking.pull_feature(session, pull, issues) is None:
         raise Failure(f"{pull.reference} {tracking.no_feature(issues, pull, again)}")
 
@@ -717,7 +723,7 @@ def retitle(
         if lost != title:
             by = labelled(author, session.trust_level(pull.repo, author))
             raise Failure(
-                f"{pull.reference} edited, over the title {lost!r} that {by} gave it meanwhile"
+                f"{pull.reference} edited, replacing the title {lost!r} that {by} set meanwhile"
             )
 
 
@@ -993,7 +999,7 @@ def feature_waits(
                 continue
             if isinstance(other, provider.HostError):
                 gates[key] = (
-                    f"{own}#{number} went unread ({other}): correct the Waits for with "
+                    f"cannot read {own}#{number} ({other}): correct the Waits for with "
                     f"`epc issue edit {waiter.reference}`, or give the token access"
                 )
             elif key in waits:
@@ -1037,7 +1043,7 @@ def gates(
     out = list(own)
     if issue and place and (left := unfinished(issue.body, place[1])):
         out.append(
-            f"{issue.reference} holds unfinished tasks: {left}: finish each, "
+            f"{issue.reference} has unfinished tasks ({left}): finish each, "
             "or run `epc task cancel <task> --reason <text>`"
         )
     waited, together = feature_waits(session, issue) if issue else ([], [])
@@ -1116,7 +1122,7 @@ def task_gates(pull: provider.Details, cwd: str | Path) -> list[str]:
             continue
         named = "a merge" if task == worktree.MERGE_TASK else f"task {task}"
         out.append(
-            f"{named} of {pull.head} stands in {place.root}: {worktree.task_fixes(task, pull.head)}"
+            f"{named} of {pull.head} has a worktree at {place.root}: {worktree.task_fixes(task, pull.head)}"
         )
     return out
 
@@ -1163,8 +1169,8 @@ def ready(
                 git("fetch", "-q", "origin", cwd=layout.path(*held_in))
             except WorkspaceRefusal as error:
                 raise Failure(
-                    f"{details.reference} stays as it is: {' '.join(str(error).split())}; "
-                    f"run `{again}` again once origin answers"
+                    f"{details.reference} stays as it is: {error}; "
+                    f"run `{again}` again once origin is reachable"
                 ) from None
             if worktree.stale(*held_in, details):
                 # epc sync sets the base of a PR with a feature worktree only.
@@ -1204,7 +1210,7 @@ def ready(
             numbers = [found.number for found in waits]
             session.edit_body(repo, issue.number, Edit(issue.reference, put_waiting, numbers))
             print(
-                f"{details.reference} stays a draft: it holds the commits of "
+                f"{details.reference} stays a draft: it has the commits of "
                 f"{', '.join(found.reference for found in waits)}; "
                 "epc autopilot marks it ready after the merge",
                 file=out,
@@ -1260,7 +1266,8 @@ def request_review(
         session.request_review(pull.repo, pull.number, user)
     except provider.HostError as error:
         raise Failure(
-            f"{pull.reference} is ready; its review request of {user} failed: {error}; run `{rerun}` again"
+            f"{pull.reference} is ready, but requesting the review of {user} failed: {error}; "
+            f"run `{rerun}` again"
         ) from None
     print(f"{pull.reference} requested the review of {user}", file=out)
 
@@ -1294,7 +1301,7 @@ def reply(
         thread = session.review_thread(repo, number, comment)
         if thread is None:
             raise Failure(
-                f"{details.reference} holds no review comment {comment}; "
+                f"{details.reference} has no review comment {comment}; "
                 f"run `epc pr view {fix_item(details, cwd)}` for the ids"
             )
         print(session.reply_review(repo, number, thread, text), file=out)
@@ -1311,7 +1318,7 @@ def resume(session: provider.Session, issue: provider.Details, out: TextIO) -> N
         if session.set_status(issue, "In progress"):
             print(f"{issue.reference} In progress", file=out)
     except provider.HostError as error:
-        print(f"{issue.reference} left its status as it was: {error}", file=out)
+        print(f"{issue.reference}: cannot set its status: {error}", file=out)
 
 
 def draft(
@@ -1367,7 +1374,7 @@ def draft(
                 if error.status != 422:
                     raise
                 print(
-                    f"{details.reference} left the review request of {user} as it was: {error}",
+                    f"{details.reference}: cannot remove the review request of {user}: {error}",
                     file=out,
                 )
         if feature is not None:
@@ -1418,7 +1425,7 @@ def correct_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list
         try:
             found = issues.opened(repo)
         except provider.HostError as error:
-            failed.append(f"the open issues of {repo} went unread: {error}; run `epc sync` again")
+            failed.append(f"cannot read the open issues of {repo}: {error}; run `epc sync` again")
             continue
         for issue in found:
             try:
@@ -1435,7 +1442,7 @@ def correct_assignees(issues: tracking.Issues, out: TextIO = sys.stdout) -> list
                     continue
             except provider.HostError as error:
                 failed.append(
-                    f"{issue.reference}: the assignment of {user} stays wrong: {error}; "
+                    f"{issue.reference}: cannot correct the assignment of {user}: {error}; "
                     "run `epc sync` again"
                 )
                 if isinstance(error, provider.NotAssigned):

@@ -1068,7 +1068,7 @@ class DoctorAccessTest(DoctorCase):
             path = f"/repos/{repo}/collaborators/octo-gone/permission"
             self.host.deny(path, 404, "octo-gone is not a user")
         run = self.epc(self.ws, "doctor")
-        lines = [line for line in run.stdout.splitlines() if "no GitHub user" in line]
+        lines = [line for line in run.stdout.splitlines() if "not a GitHub user" in line]
         holds(lines, str(self.ws / "epicycle.json"), "octo-gone")
 
     def test_epc_doctor_checks_the_role_of_the_account_agent_json_names(self) -> None:
@@ -1396,7 +1396,7 @@ class DoctorFixTest(DoctorCase):
         self.assertEqual(len(self.written()), 1)
         for word in ("applied: ", "refused: "):
             self.assertNotIn(word, shown)
-        [line] = [line for line in shown.splitlines() if "unread since" in line]
+        [line] = [line for line in shown.splitlines() if "after the change" in line]
         self.assertIn("502", line)
 
     def test_epc_doctor_fix_asks_the_team_of_the_organization_a_repo_moved_to(self) -> None:

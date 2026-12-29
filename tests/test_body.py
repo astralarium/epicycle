@@ -162,7 +162,7 @@ class DecisionTest(unittest.TestCase):
     def test_unindented_text_right_after_a_decision_is_refused_naming_the_line(self) -> None:
         with self.assertRaisesRegex(
             ValueError,
-            "the Decisions hold the line 'lazy text' right after a Decision; "
+            "the Decisions have the line 'lazy text' right after a Decision; "
             "indent the line two spaces under that Decision",
         ):
             body.put_decision(f"{DECISIONS}- **a.** A\nlazy text\n- **b.** B\n", "a", "X")
@@ -176,7 +176,7 @@ class DecisionTest(unittest.TestCase):
     def test_a_numbered_decision_is_refused_naming_the_line(self) -> None:
         with self.assertRaisesRegex(
             ValueError,
-            "the Decisions hold the numbered line '1. \\*\\*a.\\*\\* A'; make it a - bullet",
+            "the Decisions have the numbered line '1. \\*\\*a.\\*\\* A'; make it a - bullet",
         ):
             body.put_decision(f"{DECISIONS}1. **a.** A\n", "a", "X")
 

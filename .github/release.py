@@ -87,7 +87,7 @@ def release(major: bool) -> tuple[str, str]:
     target = head()
     tags = release_tags()
     if not tags:
-        raise Refusal("this checkout holds no release tag; run `git fetch --tags origin`")
+        raise Refusal("this repo has no release tag; run `git fetch --tags origin`")
     version, last, released = tags[0]
     if released == target:
         raise Refusal(
@@ -98,7 +98,7 @@ def release(major: bool) -> tuple[str, str]:
     if subprocess.run(ancestor, capture_output=True).returncode != 0:
         raise Refusal(
             f"HEAD ({target[:12]}) lacks {last} ({released[:12]}); "
-            "release a main that holds the previous release"
+            "release a main that has the previous release"
         )
     if major:
         version = (version[MAJOR] + 1, 0, 0)

@@ -43,21 +43,21 @@ def replaced(body: str, old: str, new: str) -> str:
     text = "\n".join(lines)
     if not old:
         if text.strip():
-            raise ValueError("the body holds text; copy the passage from the body into --old")
+            raise ValueError("the body has text; copy the passage from the body into --old")
         return new.replace("\n", newline)
     if old in new and new in text:
         raise ValueError(
-            "the body holds the --new passage; read the body again, "
+            "the body already has the --new passage; read the body again, "
             "or give more of the text around it in --old and --new"
         )
     found = [match.start() for match in re.finditer(f"(?={re.escape(old)})", text)]
     if not found:
         raise ValueError(
-            "the body lacks the --old passage; read the body again and make --old from it"
+            "the body does not have the --old passage; read the body again and copy --old from it"
         )
     if len(found) > 1:
         raise ValueError(
-            f"the body holds the --old passage {len(found)} times; "
+            f"the body has the --old passage {len(found)} times; "
             "give more of the text around it in --old and --new"
         )
     head, tail = text[: found[0]], text[found[0] + len(old) :]
@@ -182,11 +182,11 @@ def check_closed(lines: list[str], of: str) -> None:
     """Raises ValueError, naming the section of,
     where lines leave a fenced block open or their <details> tags do not pair."""
     if len(lines) not in unfenced([*lines, ""]):
-        raise ValueError(f"{of} holds an unclosed fenced block; add its closing fence")
+        raise ValueError(f"{of} has an unclosed fenced block; add its closing fence")
     block = fields.collapsed(DECISIONS, lines)
     if block_ends(block, (0, len(block)))[0] != len(block) - 1:
         raise ValueError(
-            f"{of} holds unpaired <details> tags; give each <details> line its </details> line"
+            f"{of} has unpaired <details> tags; give each <details> line its </details> line"
         )
 
 
@@ -293,7 +293,7 @@ def put_need(text: str, name: str, item: str) -> str:
         own = [unmarked(line) for line in lines[index + 1 : need_end(lines, found, index)]]
         if BOLD.sub("", held, count=1).rstrip() != first or own != details:
             raise ValueError(
-                f"the item {name} holds another text; the items' names: {names}; pass another name"
+                f"the item {name} has another text; the items' names: {names}; pass another name"
             )
         return text
     after = need_end(lines, found, found[-1][0])
@@ -434,7 +434,7 @@ def decisions(lines: list[str], span: tuple[int, int]) -> list[tuple[str | None,
         bullet = DECISION.fullmatch(line.rstrip()) if index in free else None
         if index in free and ORDERED.fullmatch(line.rstrip()):
             raise ValueError(
-                f"the Decisions hold the numbered line {line.strip()!r}; make it a - bullet"
+                f"the Decisions have the numbered line {line.strip()!r}; make it a - bullet"
             )
         if bullet:
             stop = index + 1
@@ -452,7 +452,7 @@ def decisions(lines: list[str], span: tuple[int, int]) -> list[tuple[str | None,
                 and not DETAILS_END.fullmatch(after)
             ):
                 raise ValueError(
-                    f"the Decisions hold the line {after.strip()!r} right after a Decision; indent the line two "
+                    f"the Decisions have the line {after.strip()!r} right after a Decision; indent the line two "
                     "spaces under that Decision, or put a blank line ahead of the line"
                 )
             index = stop

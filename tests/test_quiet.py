@@ -227,7 +227,7 @@ class QuietStepTest(PilotCase):
         self.host.now = at(DAY)
         (line,) = self.next()
         self.assertTrue(line.startswith(f"{REPO}#12: "), line)
-        for held in (OTHER, "2026-03-01", "`epc feature take feat/x`"):
+        for held in (OTHER, "2026-03-01", "if the user asks, run `epc feature take feat/x`"):
             self.assertIn(held, line)
 
     def test_epc_next_names_a_finished_fork_feature_until_its_upstream_pr_opens(self) -> None:
@@ -253,7 +253,7 @@ class QuietStepTest(PilotCase):
             with self.subTest(name):
                 self.host.now = at(DAY)
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
-                note = "repo: the upstream PR of feat/x went unread: "
+                note = "repo: cannot read the upstream PR of feat/x: "
                 lines = self.printed_next()
                 self.assertEqual(sum(note in line for line in lines), 1)
                 self.assertFalse([line for line in lines if line.startswith(f"{REPO}#12: ")])

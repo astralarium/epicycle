@@ -108,7 +108,7 @@ class BaseTest(UpstreamCase):
         self.assertIn(taken, held)
         self.assertNotIn(fork, held)
         run = self.epc("feature", "merge", "feat/x", "main", ok=False)
-        self.assertIn("holds upstream/main already", run.stderr)
+        self.assertIn("already has upstream/main", run.stderr)
         shown = self.epc("review", "view", "12").stdout
         self.assertIn(f"range: {taken[:12]}..{self.head()[:12]}\n", shown)
 
@@ -418,7 +418,7 @@ class ReadyTest(ReadyCase):
 
     def test_a_branch_origin_lacks_refuses(self) -> None:
         git("push", "-q", "origin", ":feat/x", cwd=self.feature)
-        self.assert_refused("origin holds no branch feat/x")
+        self.assert_refused("origin has no branch feat/x")
 
     def test_a_base_other_than_the_default_branch_refuses(self) -> None:
         git("push", "-q", "origin", "main:feat/base", cwd=self.primary)
@@ -555,7 +555,7 @@ class CloudTest(ReadyCase):
         self.assert_refused("up/repo#5", **self.cloud)
         self.host.edit(REPO, 12, body=f"{self.text()}\n- [ ] `#12.3` Third: Planned")
         run = self.epc("task", "start", "repo#12.3")
-        self.assertNotIn("unread", run.stdout + run.stderr)
+        self.assertNotIn("cannot read", run.stdout + run.stderr)
         reads = {auth for _, path, auth in self.host.authorizations if "/up/repo/" in path}
         self.assertEqual(reads, {"Bearer gho_account"})
 
@@ -792,7 +792,7 @@ class SendTest(SendCase):
             with self.subTest(name):
                 run = self.epc("feature", "send", "feat/x", ok=False, env={name: "1"})
                 self.assertEqual(run.returncode, 1)
-                self.assertIn("the user runs `epc feature send feat/x`", run.stderr)
+                self.assertIn("ask the user to run `epc feature send feat/x`", run.stderr)
                 self.assertEqual(self.pushed(), "")
 
     def test_a_private_term_in_the_message_the_second_block_or_a_file_pushes_nothing(self) -> None:
@@ -1249,7 +1249,7 @@ class LandedTest(ReworkCase):
         for _ in range(2):
             said = self.epc("sync").stdout
             self.assertFalse(self.feature.exists(), said)
-            self.assertIn(f"merged without {later[:12]}:", said)
+            self.assertIn(f"merged without {later[:12]};", said)
 
     def test_a_feature_folder_behind_the_last_send_goes(self) -> None:
         self.again()
@@ -1269,7 +1269,7 @@ class LandedTest(ReworkCase):
         for command in (("start", "repo#12.3"), ("cancel", "repo#12.3", "--reason", "x")):
             with self.subTest(command[0]):
                 run = self.epc("task", *command, ok=False)
-                self.assertIn("once the host answers", run.stderr)
+                self.assertIn(f"run `epc task {command[0]} repo#12.3", run.stderr)
                 self.assertEqual(self.text(), before)
 
     def test_a_merge_of_the_send_branch_past_the_last_send_stays(self) -> None:
@@ -1365,7 +1365,9 @@ class LandedTest(ReworkCase):
                 self.host.requests.clear()
                 run = self.epc("sync")
                 self.assertIn(str(status), run.stderr)
-                self.assertEqual(run.stderr.count("PR of feat/x went unread"), 1, run.stderr)
+                self.assertEqual(
+                    run.stderr.count("cannot read the upstream PR of feat/x"), 1, run.stderr
+                )
                 if status == 403:
                     reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
                     self.assertEqual(len(reads), 1, reads)

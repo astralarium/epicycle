@@ -373,10 +373,8 @@ class TurnCase(test_worktree.WorktreeTestCase):
         return branch
 
     def unchanged(self, feature: Path, checkout: Path, task: str, head: str, stderr: str) -> None:
-        branch = self.kept(feature, checkout, task, head)
-        self.assertIn(
-            f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}", stderr
-        )
+        self.kept(feature, checkout, task, head)
+        self.assertIn(f"; feat/x stays at {head[:12]}: fix the failure in {checkout}", stderr)
         self.assertIn(f"run `epc task finish {task} feat/x -m <message>` again", stderr)
 
     def finish_refused(
@@ -390,7 +388,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
             ),
             stderr,
         )
-        self.assertNotIn("fix the failure there", stderr)
+        self.assertNotIn("fix the failure", stderr)
 
     def running(self, *late: object) -> tuple[str, Path]:
         """(the command, its started file)."""
@@ -560,7 +558,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         (feature / "loose.txt").write_text("loose\n")
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
-        self.assertIn(f"{feature} holds uncommitted changes", err.read_text())
+        self.assertIn(f"{feature} has uncommitted changes", err.read_text())
         self.assertEqual(
             self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
         )
@@ -675,7 +673,7 @@ class MergeTurnTest(MergeAndFinishCase):
         self.assertEqual((first, second), (1, 1), one + two)
         conflict, refusal = sorted((one, two), key=lambda text: "under way" in text)
         self.assertIn("conflicts in work.txt", conflict)
-        self.assertIn("plain holds task/feat/x/merge, a merge under way", refusal)
+        self.assertIn("plain has task/feat/x/merge, a merge under way", refusal)
 
     def resolve(self) -> None:
         """Commits the resolution of the conflicting merge of plain."""
@@ -1074,7 +1072,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         (checkout / "work.txt").write_text("edited\n")
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
-        self.assertIn(f"{checkout} holds uncommitted changes", err.read_text())
+        self.assertIn(f"{checkout} has uncommitted changes", err.read_text())
         self.assertEqual((checkout / "work.txt").read_text(), "edited\n")
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(records(self.record), [])
@@ -1320,7 +1318,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         stderr = self.finish("plain#1.1", ok=False, env=env).stderr
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertIn(
-            "epc task finish: epc lock refused the check turn: its line above; feat/x stays at ",
+            "epc task finish: epc lock refused the check turn; see its message above; feat/x stays at ",
             stderr,
         )
         self.finish_refused(feature, checkout, "plain#1.1", head, stderr)

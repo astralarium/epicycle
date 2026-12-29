@@ -28,11 +28,11 @@ class Secret:
     __slots__ = ("_text", "source")
 
     def __init__(
-        self, text: str, source: str, fix: str = "set the token anew, as it was issued"
+        self, text: str, source: str, fix: str = "set the token again, exactly as it was issued"
     ) -> None:
         self._text, self.source = text.strip(), source
         if not (self._text.isascii() and self._text.isprintable()) or " " in self._text:
-            problem = "holds a space, a control character or one outside ASCII"
+            problem = "has a space, a control character or a non-ASCII character"
         elif not self._text:
             problem = "is empty"
         else:
@@ -71,8 +71,8 @@ CACHE = Variable(
     "cache folder for the check lock and the agents' tokens; "
     "default: ${XDG_CACHE_HOME:-~/.cache}/epicycle",
 )
-GITHUB_API = Variable("EPICYCLE_GITHUB_API", "API base URL", "https://api.github.com")
-GITHUB_GIT = Variable("EPICYCLE_GITHUB_GIT", "push base URL", "https://github.com")
+GITHUB_API = Variable("EPICYCLE_GITHUB_API", "API base URL", "https://api.github.com", listed=False)
+GITHUB_GIT = Variable("EPICYCLE_GITHUB_GIT", "push base URL", "https://github.com", listed=False)
 AGENT = Variable("EPICYCLE_AGENT", "makes a session an agent's; `epc agent env` sets it")
 MODELS = Variable(
     "EPICYCLE_MODELS",
@@ -80,8 +80,8 @@ MODELS = Variable(
 )
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
-    "the user's token; default: `gh auth token`, which an agent's session always takes; "
-    "or the token of the agents' account, where gh holds no login of it",
+    "the user's token, in place of `gh auth token`, which an agent's session always uses; "
+    "also the agents' account's token, where gh has no login for that account",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -98,13 +98,13 @@ CHECK_KIND = Variable(
 CHECK_BASE = Variable(
     "EPICYCLE_CHECK_BASE",
     "set by epc for each check it runs: the commit to measure the change from, "
-    "unset where git names none",
+    "unset where git finds none",
 )
 CHECK_INDEX = Variable(
     "EPICYCLE_CHECK_INDEX",
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
-CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code, whose session is an agent's")
+CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code; marks the session as an agent's")
 REMOTE_SESSION = Variable(
     "CLAUDE_CODE_REMOTE_SESSION_ID",
     "set by Claude Code in a cloud session: the session's ID, whose hash names the orchestrator",

@@ -116,6 +116,54 @@ class TaskAddTest(TaskCase):
             self.body(ISSUE), BODY.replace(LINES, theirs + "\n- [ ] `#12.4` Ours: Planned")
         )
 
+    def test_epc_task_add_of_repo_12_refuses_naming_the_issues_owner_and_repo(self) -> None:
+        self.feature()
+        run = self.epc("task", "add", "repo#12", "--title", "Fix x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(f"`epc task add '{REPO}#12' --title 'Fix x'`", run.stderr)
+        self.unwritten()
+
+    def test_the_fixes_of_epc_task_add_for_another_item_keep_the_options_given(self) -> None:
+        self.feature()
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #12")
+        self.host.pull(REPO, 41, "alice", head="feat/gone", merged=True)
+        self.section("fix.md", "Fix the y.\n")
+        options = ("--title", "Fix y", "--file", "fix.md", "--after", "repo#12.1")
+        given = "--title 'Fix y' --file fix.md --after 'repo#12.1'"
+        for item, said in (
+            (
+                "99",
+                f"{REPO} has no issue 99; name the feature issue, or run "
+                f"`epc task add <owner>/<repo>#99 {given}`",
+            ),
+            ("40", f"{REPO}#40 is a PR; run `epc task add 12 {given}`"),
+            (
+                "41",
+                f"{REPO}#41 is merged; name its feature issue: run `epc task add <issue> {given}`",
+            ),
+        ):
+            with self.subTest(item=item):
+                self.refused("add", item, *options, said=said)
+        self.unwritten()
+
+    def test_epc_task_add_outside_a_checkout_names_a_command_with_the_files_absolute_path(
+        self,
+    ) -> None:
+        self.workspace("repo", "lib")
+        self.section("fix.md", "Fix the y.\n")
+        path = self.ws.resolve() / "fix.md"
+        self.refused(
+            "add",
+            "12",
+            "--title",
+            "Fix y",
+            "--file",
+            "fix.md",
+            said="12 does not name a repo, and the current folder is not in one; run "
+            f"`epc task add 12 --title 'Fix y' --file {shlex.quote(str(path))}` "
+            "in a checkout of its repo: repo, lib",
+        )
+
     def test_a_rerun_of_epc_task_add_refuses_naming_the_task_it_added(self) -> None:
         self.feature()
         self.epc("task", "add", "12", "--title", "Fix x")
@@ -136,10 +184,7 @@ class TaskAddTest(TaskCase):
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["repo"]["remotes"]["origin"] = "https://git.example.invalid/owner/repo.git"
         (self.ws / "epicycle.json").write_text(json.dumps(data))
-        said = (
-            "the origin of repo is on a host epc has no provider for; epc task takes a repo whose origin is on a "
-            "host epc supports: GitHub"
-        )
+        said = "the origin of repo is not on GitHub"
         for args in (
             ("add", "12", "--title", "Fix x"),
             ("add", "feat/x", "--title", "Fix x"),
@@ -168,7 +213,7 @@ class TaskAddTest(TaskCase):
                     "12",
                     "--title",
                     title,
-                    said=f"--title takes the task's title, one line: {title!r}",
+                    said=f"--title takes one line, the task's title, not {title!r}",
                 )
         title = "Report: Blocked by items"
         self.refused(
@@ -176,7 +221,7 @@ class TaskAddTest(TaskCase):
             "12",
             "--title",
             title,
-            said=f"--title {title!r} holds a task's status after its colon; reword the title",
+            said=f"--title {title!r} has a task's status after its colon; reword the title",
         )
         self.unwritten()
 
@@ -186,7 +231,7 @@ class TaskAddTest(TaskCase):
             path = self.section("fix.md", f"The x.\n\n- **Waits for**: {value}\n")
             said = (
                 f"--file {path} has the Waits for entry {entry!r}; name each task #<n>.<k>, "
-                "or <owner>/<repo>#<n>.<k> in another repo, and drop the line for a task that waits for none"
+                "or <owner>/<repo>#<n>.<k> in another repo, and drop the line for a task that waits for nothing"
             )
             for args in (("add", "12", "--title", "Fix x"), ("edit", "repo#12.2")):
                 with self.subTest(value=value, command=args[0]):
@@ -204,7 +249,7 @@ class TaskAddTest(TaskCase):
         self.host.pull(REPO, 16, "alice", head="feat/z")
         unnamed = "`epc feature take feat/z --title <title>`"
         for item, said in (
-            ("13", "`epc task add 12`"),
+            ("13", "`epc task add 12 --title 'Fix x'`"),
             ("16", unnamed),
             ("owner/repo#16", unnamed),
             ("14", "`gh issue reopen 14 -R owner/repo`"),
@@ -251,7 +296,7 @@ class TaskEditTest(TaskCase):
             "repo#12.1",
             "--title",
             "Other",
-            said=f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
+            said=f"repo#12.1 is finished as {COMMIT}; for more work, run "
             "`epc task add owner/repo#12 --title <title>`",
         )
 
@@ -278,14 +323,14 @@ class TaskBlockTest(TaskCase):
             "block",
             "repo#12.1",
             "30",
-            said=f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
+            said=f"repo#12.1 is finished as {COMMIT}; for more work, run "
             "`epc task add 12 --title <title>`",
         )
         self.refused(
             "block",
             "repo#12.3",
             "30",
-            said="repo#12.3 is Cancelled: covered; nothing to block: for its work, run "
+            said="repo#12.3 is Cancelled: covered; nothing to block; to do its work, run "
             "`epc task add 12 --title <title>`",
         )
         self.unwritten()
@@ -327,7 +372,7 @@ class TaskUnblockTest(TaskCase):
         self.refused(
             "unblock",
             "repo#12.2",
-            said="repo#12.2 reads Planned, no Blocked by; nothing to unblock",
+            said="repo#12.2 is Planned, not blocked",
         )
         self.unwritten()
 
@@ -452,12 +497,12 @@ class TaskTextTest(unittest.TestCase):
         text = BODY.replace(LINES, LINES + "\n- ~~`#12.3` Third~~: Cancelled: covered")
         self.refused(
             lambda: self.edited(text, "repo#12.1", "Other"),
-            f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
+            f"repo#12.1 is finished as {COMMIT}; for more work, run "
             "`epc task add 12 --title <title>`",
         )
         self.refused(
             lambda: self.edited(text, "repo#12.3", "Other"),
-            "repo#12.3 is Cancelled: covered; nothing to edit: for its work, run "
+            "repo#12.3 is Cancelled: covered; nothing to edit; to do its work, run "
             "`epc task add 12 --title <title>`",
         )
 
@@ -588,9 +633,9 @@ class TaskStartTest(TaskStartCase):
     ) -> None:
         self.started()
         run = self.epc("task", "start", "repo#12.2", "feat/x", env=DOWN)
-        self.assertIn("epc: owner/repo#12 went unread: ", run.stdout)
+        self.assertIn("epc: cannot read owner/repo#12: ", run.stdout)
         self.assertIn(
-            "; repo#12.2 goes on feat/x unchecked: run `epc task start repo#12.2 feat/x` again once the host answers\n",
+            "; repo#12.2 goes on feat/x unchecked, its Waits for included; run `epc task start repo#12.2 feat/x` again\n",
             run.stdout,
         )
         self.assertEqual(
@@ -614,7 +659,7 @@ class TaskStartTest(TaskStartCase):
             self.assertEqual(run.returncode, 1)
             self.assertRegex(
                 run.stderr,
-                r"^epc task start: owner/repo#12 went unread: .*; run `epc task start repo#12\.2` again once the host answers, "
+                r"^epc task start: cannot read owner/repo#12: .*; run `epc task start repo#12\.2` again, "
                 r"or run `epc task start repo#12\.2 <feature branch>`\n$",
             )
             self.no_task()
@@ -645,14 +690,14 @@ class TaskStartTest(TaskStartCase):
             refused(
                 lines,
                 "repo#12.1",
-                said=f"repo#12.1 is finished as {COMMIT} and stays: for more work, run "
+                said=f"repo#12.1 is finished as {COMMIT}; for more work, run "
                 "`epc task add 12 --title <title>`",
             )
         with self.subTest("a cancelled task"):
             refused(
                 lines,
                 "repo#12.3",
-                said="repo#12.3 is Cancelled: covered; nothing to start: for its work, run "
+                said="repo#12.3 is Cancelled: covered; nothing to start; to do its work, run "
                 "`epc task add 12 --title <title>`",
             )
         with self.subTest("a blocked task"):
@@ -703,14 +748,14 @@ class TaskStartTest(TaskStartCase):
         self.refused(
             "start",
             "repo#12.2",
-            said=f"the feature worktree {feature} is detached; the user runs "
+            said=f"the feature worktree {feature} is detached; ask the user to run "
             f"`git -C {feature} switch feat/x`",
         )
         git("switch", "-q", "-c", "feat/other", cwd=feature)
         self.refused(
             "start",
             "repo#12.2",
-            said=f"{feature} has feat/other checked out in place of feat/x; the user runs "
+            said=f"{feature} has feat/other checked out in place of feat/x; ask the user to run "
             f"`git -C {feature} switch feat/x`",
         )
         self.no_task()
@@ -735,7 +780,7 @@ class TaskStartTest(TaskStartCase):
         self.epc("task", "start", "repo#12.2")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY)
         run = self.epc("task", "start", "repo#12.2")
-        self.assertIn(f"epc: {self.checkout()} is on task/feat/x/repo-12.2 already\n", run.stdout)
+        self.assertIn(f"epc: {self.checkout()} is already on task/feat/x/repo-12.2\n", run.stdout)
         self.assertEqual(self.body(ISSUE), STARTED)
         listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "repo")
         self.assertEqual(listed.count("branch refs/heads/task/feat/x/repo-12.2"), 1)
@@ -805,12 +850,12 @@ class TaskStartTest(TaskStartCase):
 OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
 MINE = OWNED.replace("other[bot]", NAME)
 ELSEWHERE = (
-    "repo#12.2 is In progress and this workspace lacks its task branch; leave the task, "
+    "repo#12.2 is In progress, but this workspace does not have its task branch; leave the task, "
     "or run `epc task start repo#12.2 --take` to start it again from the head of feat/x"
 )
 OWNED_ELSEWHERE = (
-    "feat/x is owned by other[bot], its feature issue's Owner line says; leave the branch, or at "
-    "the user's word run `epc feature take feat/x`"
+    "feat/x is owned by other[bot] (the Owner line of its feature issue); leave the branch, or if the user "
+    "asks, run `epc feature take feat/x`"
 )
 
 
@@ -924,7 +969,7 @@ class TaskTakeTest(TaskStartCase):
             (run.returncode, run.stderr),
             (
                 1,
-                f"epc task start: repo#12.1 is finished as {COMMIT} and stays: for more "
+                f"epc task start: repo#12.1 is finished as {COMMIT}; for more "
                 "work, run `epc task add 12 --title <title>`\n",
             ),
         )
@@ -957,7 +1002,7 @@ class TaskTakeTest(TaskStartCase):
         run = self.start("repo#12.2")
         self.assertRegex(
             run.stdout,
-            r"(?m)^epc: the agents' login went unread: .*; repo#12\.2 goes on feat/x, its "
+            r"(?m)^epc: cannot read the agents' login: .*; repo#12\.2 goes on feat/x, its "
             r"Owner line unchecked$",
         )
         self.assertEqual(
@@ -1097,7 +1142,7 @@ class TaskFinishTest(TaskStartCase):
                 "repo#12.2",
                 "-m",
                 "feat: x\n\nTask: #12.2",
-                said="the message holds the trailer `Task: #12.2`, which epc adds; run "
+                said="the message has the trailer `Task: #12.2`, which epc adds; run "
                 "`epc task finish repo#12.2 -m 'feat: x'`",
             )
             self.refused(
@@ -1106,7 +1151,7 @@ class TaskFinishTest(TaskStartCase):
                 "feat/x",
                 "-m",
                 "feat: x\n\nWhy.\n\nTask: #12.2\nRefs: #9",
-                said="the message holds the trailer `Task: #12.2`, which epc adds; run "
+                said="the message has the trailer `Task: #12.2`, which epc adds; run "
                 "`epc task finish repo#12.2 feat/x -m <the message without it>`",
             )
             unfinished()
@@ -1126,7 +1171,7 @@ class TaskFinishTest(TaskStartCase):
                 "repo#12.2",
                 "-m",
                 "feat: x",
-                said="no task folder holds repo#12.2 on feat/y; run `epc task start repo#12.2`",
+                said="repo#12.2 has no worktree on feat/y; run `epc task start repo#12.2`",
             )
             unfinished()
         holding(state="closed")
@@ -1166,7 +1211,7 @@ class TaskFinishTest(TaskStartCase):
         feature = self.committed_task()
         self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
-        self.assertRegex(run.stdout, r"(?m)^epc: the PR of feat/x went unread: .*503")
+        self.assertRegex(run.stdout, r"(?m)^epc: cannot read the PR of feat/x: .*503")
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
@@ -1193,7 +1238,7 @@ class TaskFinishTest(TaskStartCase):
             "feat/x",
             "-m",
             "feat: x",
-            said="repo#12.3 is Cancelled: covered; nothing to finish: for its work, run "
+            said="repo#12.3 is Cancelled: covered; nothing to finish; to do its work, run "
             "`epc task add 12 --title <title>`",
         )
         self.unwritten()
@@ -1207,14 +1252,14 @@ class TaskFinishTest(TaskStartCase):
             "repo#12.2",
             "-m",
             "feat: x",
-            said="no task folder holds repo#12.2 on feat/x; run `epc task start repo#12.2`",
+            said="repo#12.2 has no worktree on feat/x; run `epc task start repo#12.2`",
         )
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False, env=DOWN)
         self.assertEqual(
             (run.returncode, run.stderr),
             (
                 1,
-                "epc task finish: no task folder holds repo#12.2; run `epc task start repo#12.2`\n",
+                "epc task finish: repo#12.2 has no worktree; run `epc task start repo#12.2`\n",
             ),
         )
 
@@ -1317,7 +1362,7 @@ class TaskCancelTest(TaskStartCase):
             "repo#12.2",
             "--reason",
             "x",
-            said=f"the peer {peer} holds uncommitted changes; the user discards the changes: draft.txt",
+            said=f"the peer {peer} has uncommitted changes; ask the user to discard the changes: draft.txt",
         )
         self.kept()
         self.assertTrue((peer / "draft.txt").exists())
@@ -1350,8 +1395,8 @@ class TaskCancelTest(TaskStartCase):
                 "repo#12.1",
                 "--reason",
                 "x",
-                said=f"repo#12.1 is finished as {COMMIT} and stays: to undo the task, run "
-                f"`git revert {COMMIT}` in a task of its own",
+                said=f"repo#12.1 is finished as {COMMIT}; to undo it, run "
+                f"`git revert {COMMIT}` in a new task",
             )
             unchanged(STARTED)
         with self.subTest("a reason that is empty or two lines"):
@@ -1362,7 +1407,7 @@ class TaskCancelTest(TaskStartCase):
                         "repo#12.2",
                         "--reason",
                         reason,
-                        said=f"--reason takes why the task ends, one line: {reason!r}",
+                        said=f"--reason takes one line, why the task ends, not {reason!r}",
                     )
             unchanged(STARTED)
         with self.subTest("an unread feature issue"):
@@ -1370,7 +1415,7 @@ class TaskCancelTest(TaskStartCase):
             self.assertEqual(run.returncode, 1)
             self.assertRegex(
                 run.stderr,
-                rf"^epc task cancel: owner/repo#12 went unread: .*; {re.escape(again)} once the host answers\n$",
+                rf"^epc task cancel: cannot read owner/repo#12: .*; {re.escape(again)}\n$",
             )
             unchanged(STARTED)
         self.host.app(installed=True)
@@ -1382,16 +1427,16 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         with self.subTest("an agents' app the host lacks"):
             stopped(
-                r"^epc task cancel: the agents' login went unread: the host has no agents' app .*; "
-                rf"then {re.escape(again)}\n$"
+                r"^epc task cancel: cannot read the agents' login: GitHub has no app 1, .*; "
+                rf"fix that, then {re.escape(again)}\n$"
             )
             unchanged(owned)
         self.host.answers["/app"] = app
         self.host.deny("/app", 502, "bad gateway")
         with self.subTest("a failed read of the agents' login"):
             stopped(
-                r"^epc task cancel: the agents' login went unread: the host gave no app: 502 .*; "
-                rf"{re.escape(again)} once the host answers\n$"
+                r"^epc task cancel: cannot read the agents' login: .* 502 .*; "
+                rf"{re.escape(again)}\n$"
             )
             unchanged(owned)
         self.host.deny("/app", None)
@@ -1399,7 +1444,7 @@ class TaskCancelTest(TaskStartCase):
         struck = holding(CANCELLED)
         with self.subTest("a struck line while the agents' login goes unread"):
             stopped(
-                rf"^epc task cancel: the agents' login went unread: .*; then {re.escape(again)}\n$"
+                rf"^epc task cancel: cannot read the agents' login: .*; fix that, then {re.escape(again)}\n$"
             )
             unchanged(struck)
 

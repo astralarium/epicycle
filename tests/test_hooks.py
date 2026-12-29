@@ -403,26 +403,25 @@ class HookCaseTest(unittest.TestCase):
 class PushRefusalTest(unittest.TestCase):
     def test_a_push_is_refused_naming_the_ref_and_the_way_on(self) -> None:
         new, none = "1" * 40, "0" * 40
-        for refs, refusal in (
+        for refs, named in (
             (
                 f"refs/heads/{TASK_BRANCH} {new} refs/heads/{TASK_BRANCH} {none}",
-                f"refusing refs/heads/{TASK_BRANCH} on origin: task branches stay local; run "
-                "`epc task finish`",
+                (f"refs/heads/{TASK_BRANCH} on origin", "`epc task finish <task> -m <message>`"),
             ),
             (
                 f"refs/heads/main {new} refs/heads/main {none}",
-                "refusing an update of main on origin: it is the remote's default branch; "
-                "the user's override is `git push --no-verify`",
+                ("main on origin", "the user", "`--no-verify`"),
             ),
             (
                 "refs/heads/feature garbage",
-                "cannot read pre-push input: refs/heads/feature garbage",
+                ("refs/heads/feature garbage",),
             ),
         ):
             with self.subTest(refs=refs):
-                self.assertEqual(
-                    kit_hooks.push_refusals("origin", f"{refs}\n", lambda: "main"), [refusal]
-                )
+                refusals = kit_hooks.push_refusals("origin", f"{refs}\n", lambda: "main")
+                self.assertEqual(len(refusals), 1, refusals)
+                for value in named:
+                    self.assertIn(value, refusals[0])
 
 
 class ConfigTest(unittest.TestCase):
@@ -454,7 +453,7 @@ class ConfigTest(unittest.TestCase):
         for check in ({}, {"feature": None}):
             with self.subTest(check=check):
                 self.assertIn(
-                    "check holds no command; name commit or feature or pr",
+                    "check has no command; add commit, feature or pr",
                     self.refusal(check=check),
                 )
 
@@ -462,11 +461,11 @@ class ConfigTest(unittest.TestCase):
         self,
     ) -> None:
         self.assertIn(
-            "unknown field 'check.skip'; check holds commit, feature, pr",
+            "unknown field 'check.skip'; check has commit, feature, pr",
             self.refusal(check={"commit": "true", "skip": "*.md"}),
         )
         self.assertIn(
-            "unknown field 'checkout.clean'; checkout holds setup, teardown, prune",
+            "unknown field 'checkout.clean'; checkout has setup, teardown, prune",
             self.refusal(checkout={"setup": "true", "clean": "true"}),
         )
         loaded = kit_config.Config(config(checkout={"setup": "a", "teardown": "b", "prune": "c"}))
@@ -474,7 +473,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self) -> None:
         self.assertIn(
-            "unknown field 'gates'; epicycle.json holds minimum_version, check, checkout",
+            "unknown field 'gates'; epicycle.json has minimum_version, check, checkout",
             self.refusal(gates="true"),
         )
         kit_config.Config(config(checkout={"setup": "true"}))
@@ -761,7 +760,7 @@ class HookTest(unittest.TestCase):
         self.assertIn("pre-push: the message of ", refused.stderr)
         self.assertIn("'acme'", refused.stderr)
         self.assertEqual(held(), before)
-        self.assertIn("rewrite that commit of your branch", refused.stderr)
+        self.assertIn("rewrite that commit", refused.stderr)
         git("commit", "-q", "--amend", "--allow-empty", "-m", "feat: add", cwd=outside)
         passed = push()
         self.assertEqual(passed.returncode, 0, passed.stderr)

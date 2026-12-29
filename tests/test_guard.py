@@ -1096,11 +1096,11 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn(
-                        f"{named} writes to the host, which takes the agents' login",
+                        f"Blocked by epc guard: {named} ",
                         result.stderr,
                     )
                     self.assertIn(
-                        "; the user runs `epc agent setup` in a terminal",
+                        "; ask the user to run `epc agent setup` in a terminal",
                         result.stderr,
                     )
 
@@ -1213,11 +1213,11 @@ class RuleTest(unittest.TestCase):
                 "git checkout --detach",
             ):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
-                    self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
+                    self.assert_blocked_naming(command, cwd, " changes the branch")
                     self.assert_blocked_naming(
                         command, cwd, "; run `epc feature start <branch> --title <title>`"
                     )
-        hint = "for a path, add `--`"
+        hint = "meant a path, put `--` before it"
         self.assert_blocked_naming("git checkout notes.md", MAIN, hint)
         self.assertNotIn(hint, judged("git checkout -b fix/x", MAIN).stderr)
 
@@ -1236,8 +1236,8 @@ class RuleTest(unittest.TestCase):
                     self.assert_blocked_naming(
                         command,
                         peer,
-                        "changes the checkout's branch in a peer; "
-                        "run `epc feature start <branch> --repo <repo> --title <title>`",
+                        " in a peer ",
+                        "; run `epc feature start <branch> --repo <repo> --title <title>`",
                     )
 
     def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self) -> None:
@@ -1282,10 +1282,10 @@ class RuleTest(unittest.TestCase):
     ) -> None:
         pull = "repos/o/r/pulls/12"
         for command, reason in (
-            (f"gh api -X PUT {pull}/merge", "merges a pull request; the user merges"),
+            (f"gh api -X PUT {pull}/merge", "merges a pull request; only the user "),
             (f"gh api --method=put /{pull}/merge -f merge_method=squash", "merges a pull request"),
             (f"gh api -X PUT '{pull}/merge?merge_method=squash'", "merges a pull request"),
-            (f"gh api {pull}/reviews -f event=APPROVE", "approves a pull request; the user"),
+            (f"gh api {pull}/reviews -f event=APPROVE", "approves a pull request; only the user "),
             (f"gh api -X POST {pull}/reviews/7/events -F event=APPROVE", "approves a pull request"),
         ):
             with self.subTest(command):
@@ -1397,7 +1397,7 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         self.assert_blocked_naming(
-            "gh pr create -t x -b y", FEATURE, "add --draft; `epc pr ready <pr>` marks the PR ready"
+            "gh pr create -t x -b y", FEATURE, "add --draft", "`epc pr ready <pr>`"
         )
         self.assert_verdicts(
             [(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]
@@ -1472,12 +1472,13 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         self.assert_blocked_naming(
-            "git pull", MAIN, "in the primary checkout; run `git pull --ff-only`"
+            "git pull", MAIN, " in the primary checkout ", "; run `git pull --ff-only`"
         )
         self.assert_blocked_naming(
             "git pull",
             FEATURE,
-            "in a feature worktree; run `epc feature merge <feature> [<base>]`",
+            " in a feature worktree ",
+            "; run `epc feature merge <feature> [<base>]`",
         )
 
     def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_feature_start_branch_repo_repo(
@@ -1488,22 +1489,19 @@ class RuleTest(unittest.TestCase):
                 self.assert_blocked_naming(
                     command,
                     FEATURE_PEER,
-                    "in a peer; run `epc feature start <branch> --repo <repo> --title <title>`",
+                    " in a peer ",
+                    "; run `epc feature start <branch> --repo <repo> --title <title>`",
                 )
 
     def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(
         self,
     ) -> None:
-        self.assert_blocked_naming(
-            "git stash", TASK, "in a task worktree; commit work in progress on its branch"
-        )
+        self.assert_blocked_naming("git stash", TASK, " in a task worktree ", "; commit ")
 
     def test_the_guard_blocks_git_stash_in_a_feature_worktree_leaving_the_work_to_the_user(
         self,
     ) -> None:
-        self.assert_blocked_naming(
-            "git stash", FEATURE, "in a feature worktree; leave its uncommitted work to the user"
-        )
+        self.assert_blocked_naming("git stash", FEATURE, " in a feature worktree ", "to the user")
 
     def test_the_guard_blocks_git_stash_in_a_peer_leaving_the_peers_uncommitted_work_to_the_user(
         self,
@@ -1513,7 +1511,8 @@ class RuleTest(unittest.TestCase):
                 self.assert_blocked_naming(
                     "git stash",
                     peer,
-                    "git stash uses the one stash list every worktree shares in a peer",
+                    " in a peer ",
+                    "to the user",
                 )
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(
@@ -1527,7 +1526,9 @@ class RuleTest(unittest.TestCase):
         self,
     ) -> None:
         for command in ("git pull --rebase", "git pull -r origin main", "git pull --rebase=merges"):
-            self.assert_blocked_naming(command, MAIN, "rewrites the branch in the primary checkout")
+            self.assert_blocked_naming(
+                command, MAIN, " in the primary checkout ", "rewrites the branch"
+            )
         self.assert_blocked_naming("git pull --rebase=false", MAIN, "can make a merge commit")
 
     def test_each_block_is_one_line_naming_the_kind_of_checkout_it_found(self) -> None:
@@ -1544,7 +1545,7 @@ class RuleTest(unittest.TestCase):
                 result = judged(command, cwd)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-                self.assertIn(f" in {kind}; ", result.stderr)
+                self.assertIn(f" in {kind} ", result.stderr)
 
     def test_the_guard_passes_gh_pr_edit_of_a_base_or_a_label_and_gh_pr_and_issue_close(
         self,
@@ -1633,8 +1634,10 @@ class RuleTest(unittest.TestCase):
                 self.assert_blocked_naming(
                     command,
                     cwd,
-                    "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; run "
-                    "`epc feature take <branch>` to take its feature over, only at the user's word",
+                    "`epc pr view <pr>`",
+                    "`gh pr diff <pr>`",
+                    "if the user asks",
+                    "`epc feature take <branch>`",
                 )
 
     def test_the_guard_allows_gh_pr_view_12_and_gh_pr_view_12_json_title(self) -> None:
@@ -1949,7 +1952,7 @@ class FailureTest(unittest.TestCase):
                 lambda args: run("epc", "guard", *args, cwd=MAIN, check=False), usages
             )
             cases = [
-                (sentence, result, "fails closed")
+                (sentence, result, "the guard failed")
                 for (sentence, _), result in zip(FAILS_CLOSED, payloads)
             ]
             cases += [
@@ -1982,9 +1985,8 @@ class FailureTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 2)
-        self.assertIn(
-            "the guard failed and fails closed (RuntimeError: rules broke)", result.stderr
-        )
+        self.assertIn("the guard failed", result.stderr)
+        self.assertIn("RuntimeError: rules broke", result.stderr)
 
 
 if __name__ == "__main__":

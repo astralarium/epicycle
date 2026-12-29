@@ -151,9 +151,11 @@ def folder_rows(
         elif entry is None:
             continue
         elif branch is not None and entry.branch not in (None, named):
-            apart.append(Row(path, [f"holds {entry.branch} in place of {named}"]))
+            apart.append(Row(path, [f"has {entry.branch} checked out in place of {named}"]))
         elif branch is None and entry.branch is not None and not of_task(entry.branch, place):
-            rows.append(Row(path, [f"holds {entry.branch}, of another task folder"]))
+            rows.append(
+                Row(path, [f"has {entry.branch} checked out, a branch of another task folder"])
+            )
         else:
             rows.append(Row(path, task_fields(layout.path(ws, place.repo), entry, branch)))
     return rows, apart
@@ -208,12 +210,12 @@ def orchestrator_line(ws: layout.Workspace) -> str | None:
     except items.Failure as error:
         return f"orchestrator: {error}"
     if held is None:
-        return "orchestrator: none yet; the first claim of a feature names it"
+        return "orchestrator: none; the first claim of a feature names one"
     try:
         session = provider.session_of(provider.PROVIDERS[0], ws.root)
         return f"orchestrator: {tracking.own_name(session)}"
     except provider.HostError as error:
-        return f"orchestrator: {held}, its login unread: {error}"
+        return f"orchestrator: {held}; cannot read its login: {error}"
 
 
 def other_rows(ws: layout.Workspace) -> list[Row]:
@@ -225,7 +227,7 @@ def other_rows(ws: layout.Workspace) -> list[Row]:
     try:
         session = provider.session_of(host, ws.root)
     except provider.HostError as error:
-        return [Row("open issues", [f"unread: {error}"])]
+        return [Row("open issues", [f"cannot read: {error}"])]
     for repo in epic.workspace_repos(ws.root, host):
         try:
             for issue in session.open_issues(repo):
@@ -236,7 +238,7 @@ def other_rows(ws: layout.Workspace) -> list[Row]:
                     owner = held if orchestrator.names(held) else f"no orchestrator ({held})"
                     rows.append(Row(issue.reference, [owner, f"last change {issue.updated}"]))
         except (provider.HostError, items.Failure) as error:
-            rows.append(Row(repo, [f"its open issues went unread: {error}"]))
+            rows.append(Row(repo, [f"cannot read its open issues: {error}"]))
     return rows
 
 

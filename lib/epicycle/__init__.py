@@ -86,7 +86,7 @@ def guard_status(run: Callable[[], int]) -> int:
     except BaseException as error:
         said = " ".join(f"{type(error).__name__}: {error}".split())
     try:
-        print(f"epc guard: {said} (the guard fails closed)", file=sys.stderr)
+        print(f"epc guard: {said}; blocked, since the guard failed", file=sys.stderr)
     except OSError:
         sys.stderr = None  # Python then has nothing to flush at exit.
     return 2

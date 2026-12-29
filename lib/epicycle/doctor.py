@@ -58,8 +58,8 @@ RUN = re.compile(r"run `([^`]+)`")
 
 def moved_worktrees(workspace: layout.Workspace, repo: str, rel: str) -> list[str]:
     return [
-        f"{rel}: git records the linked worktree {place} at {recorded}, outside the workspace, as after a "
-        "move of the workspace; run `epc sync`"
+        f"{rel}: git has the worktree {place} at {recorded}, outside the workspace, as happens when "
+        "the workspace moves; run `epc sync`"
         for place, recorded in layout.moved_worktrees(workspace, repo)
     ]
 
@@ -69,8 +69,8 @@ def no_note(workspace: layout.Workspace, repo: str) -> str:
         os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)
     ).as_posix()
     return (
-        f"{repo} holds no {CONFIG} and lacks its conventions note {note}; the deliver skill writes it "
-        "before the repo's first feature"
+        f"no {CONFIG} in the default branch, and its conventions note {note} is missing; "
+        "the deliver skill writes the note before the repo's first feature"
     )
 
 
@@ -142,7 +142,7 @@ def repo_settings(
         found = judge(session)
         return Checked(session, host.full_name(session.repo(name), name), judge, found)
     except provider.HostError as error:
-        raise provider.HostError(f"{name}'s settings are unread: {error}") from None
+        raise provider.HostError(f"cannot read {name}'s settings: {error}") from None
 
 
 def unread_lines(name: str, found: provider.Settings) -> list[str]:
@@ -150,7 +150,7 @@ def unread_lines(name: str, found: provider.Settings) -> list[str]:
     for setting, reason in found.unread:
         reasons.setdefault(reason, []).append(setting)
     unread = "; ".join(f"{', '.join(settings)}: {reason}" for reason, settings in reasons.items())
-    return [f"{name}'s settings unread: {unread}"] if unread else []
+    return [f"cannot read some settings of {name}: {unread}"] if unread else []
 
 
 def apply_line(label: str, account: str | None) -> tuple[str, str]:
@@ -172,8 +172,9 @@ def judged_lines(name: str, found: provider.Settings, label: str = "") -> list[t
     admin = any(why.startswith(provider.GitHub.ADMIN_READ) for _, why in found.unread)
     away = admin and environment.REMOTE_SESSION.read()
     kind = style.NEEDS if admin and not away else style.NOTE
-    then = "; run `epc doctor` on the user's machine" if away else ""
-    return lines + [(kind, f"{label}{line}{then}") for line in unread_lines(name, found)]
+    then = "; ask the user to run `epc doctor` on their machine" if away else ""
+    lines += [(kind, f"{label}{line}{then}") for line in unread_lines(name, found)]
+    return [(kind, style.escaped(line)) for kind, line in lines]
 
 
 def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub, str] | None:
@@ -202,9 +203,9 @@ def check_account(login: str) -> None:
     except provider.HostError as error:
         found = provider.Unread(str(error))
     if isinstance(found, provider.Unread) and not isinstance(found, provider.Absent):
-        raise Failure(f"--account {login} is unread: {found.reason}")
+        raise Failure(f"cannot read --account {login}: {found.reason}")
     if not isinstance(found, dict) or found.get("type") != "User":
-        raise Failure(f"--account {login} is no GitHub user; correct it")
+        raise Failure(f"--account {login} is not a GitHub user")
 
 
 def access_checks(
@@ -284,14 +285,17 @@ def fork_lines(
     try:
         parent = user_session(host, sessions, workspace.root).parent(name)
     except provider.HostError as error:
-        return [], [(style.NOTE, f"{rel}: the parent of {name} is unread: {error}")]
+        return [], [(style.NOTE, f"{rel}: cannot read the parent of {name}: {error}")]
     if parent is not None and parent.lower() == upstream.lower():
         return [], []
-    held = f"it forks {parent}" if parent else "it forks none"
-    return [
-        f"{rel}: origin {name} is no fork of upstream {upstream}, {held}; list the repo origin forks as "
-        f"remotes.upstream in the workspace's {CONFIG}, or rename that remote"
-    ], []
+    listed = f"remotes.upstream in the workspace's {CONFIG}"
+    fix = (
+        f"it is a fork of {parent}; list {parent} as {listed}, or rename that remote"
+        if parent
+        else f"it is not a fork; rename {listed}"
+    )
+    problem = f"{rel}: origin {name} is not a fork of upstream {upstream}: {fix}"
+    return [style.escaped(problem)], []
 
 
 def fix(directory: Path, yes: bool, account: str | None) -> int:
@@ -388,18 +392,19 @@ def ask_team(org: Organization) -> provider.Team | None:
     from epicycle import provider
 
     session, host = org.session, org.session.host
+    shown, repos = style.escaped(org.login), style.escaped(", ".join(org.unruled))
     teams = session.org_teams(org.login)
     if isinstance(teams, provider.Unread):
-        style.doctor(style.NOTE, f"{org.login}'s teams are unread: {teams.reason}")
+        style.doctor(style.NOTE, f"cannot read the teams of {shown}: {teams.reason}")
         return None
     names = ", ".join(team.name for team in teams)
-    style.say(f"{org.login}: no team's approval is asked on {', '.join(org.unruled)}", style.NEEDS)
-    style.say(f"  teams of {org.login}: {names or 'none yet'}")
+    style.say(f"{shown}: no team has to approve PRs in {repos}", style.NEEDS)
+    style.say(f"  teams of {shown}: {names or 'none'}")
     style.say(
         "  Name the team of persons that approves their PRs: one of these, or a new name "
         "to make that team. An empty answer skips this."
     )
-    name = typed(f"Team of {org.login} (empty: skip): ")
+    name = typed(f"Team of {shown} (empty: skip): ")
     if not name:
         style.say("skipped")
         return None
@@ -407,7 +412,7 @@ def ask_team(org: Organization) -> provider.Team | None:
     if team is None:
         return new_team(org, name)
     if team.name != name:
-        style.say(f"{name} is the team {team.name} of {org.login}.")
+        style.say(f"{name} is the team {team.name} of {shown}.")
     found = session.team_members(org.login, team, org.agents)
     if not found.changes and (found.differs or found.unread):
         tell([*found.differs, *unread_lines(org.login, found)])
@@ -415,7 +420,8 @@ def ask_team(org: Organization) -> provider.Team | None:
     members, own = session.listed(host.team_members_url(org.login, team.slug)), session.own()
     logins = [] if isinstance(members, provider.Unread) else map(provider.login, members)
     if own and own not in map(str.lower, logins):
-        style.say(f"You, {own}, are not in the team {team.name}: your approval does not count.")
+        you = f"You, {style.escaped(own)},"
+        style.say(f"{you} are not in the team {team.name}: your approval does not count.")
     return team
 
 
@@ -424,8 +430,8 @@ def new_team(org: Organization, name: str) -> provider.Team | None:
     from epicycle import provider
 
     own = org.session.own()
-    you = f"You, {own}," if own else "You"
-    style.say(f"{org.login} has no team {name}. {you} would be one of its members.")
+    you = f"You, {style.escaped(own)}," if own else "You"
+    style.say(f"{style.escaped(org.login)} has no team {name}. {you} would be one of its members.")
     answer = typed("Other members, logins separated by spaces (empty: only you): ")
     logins = [member.removeprefix("@") for member in answer.replace(",", " ").split()]
     members = {login.lower(): login for login in logins if login.lower() != own}
@@ -469,14 +475,14 @@ def settle(
     """Prints each of changes that the host takes; returns a line per other one."""
     done, unmade, unread = session.settle(judge, changes)
     for line in done:
-        style.doctor(style.OK, f"applied: {line}")
+        style.doctor(style.OK, style.escaped(f"applied: {line}"))
     tell(unread)
-    return unmade
+    return [style.escaped(line) for line in unmade]
 
 
 def tell(lines: list[str]) -> None:
     for line in lines:
-        style.doctor(style.NEEDS, line)
+        style.doctor(style.NEEDS, style.escaped(line))
 
 
 def typed(question: str) -> str:
@@ -495,11 +501,13 @@ def agreed(question: str) -> bool:
 def show_change(change: provider.Change) -> None:
     """A change --fix applies: at a terminal its value now and after, and whom it reaches."""
     if not style.styled(sys.stdout):
-        style.doctor(style.OK, f"to apply: {change.line}")
+        style.doctor(style.OK, style.escaped(f"to apply: {change.line}"))
         return
     arrow = style.symbol("→", "->", sys.stdout)
-    style.say(f"{change.setting}: {change.now} {arrow} {change.new}", style.NEEDS)
-    print(style.color(style.render(f"  reaches {change.reach}", sys.stdout), style.DIM))
+    value = style.escaped(f"{change.setting}: {change.now} {arrow} {change.new}")
+    style.say(value, style.NEEDS)
+    reach = style.escaped(f"  reaches {change.reach}")
+    print(style.color(style.render(reach, sys.stdout), style.DIM))
 
 
 def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
@@ -536,13 +544,13 @@ def user_lines(workspace: layout.Workspace) -> list[tuple[str, str]]:
                 notices.append(
                     (
                         style.NEEDS,
-                        f"{rel}: {user} cannot write to {name}, so agents act on no answer of {user} "
+                        f"{rel}: {user} cannot write to {name}, so agents ignore the answers of {user} "
                         f"there; give {user} write access, or correct `user` in the workspace's {CONFIG}",
                     )
                 )
         except provider.HostError as error:
             notices.append(
-                (style.NOTE, f"{rel}: whether {user} can write to {name} is unread: {error}")
+                (style.NOTE, f"{rel}: cannot read whether {user} can write to {name}: {error}")
             )
     return notices
 
@@ -619,13 +627,13 @@ def workspace_doctor(
     notices += [
         (
             style.NEEDS,
-            f"{where} names {login} as the agents' account, which is no GitHub user; correct it",
+            f"{where} names {login} as the agents' account, but {login} is not a GitHub user",
         )
         for login in strangers
     ]
     notices += user_lines(workspace)
     if account and all(account in held.found.readers for held in access.values()):
-        notices.append((style.NOTE, f"{account} can write to none of the repos checked"))
+        notices.append((style.NOTE, f"{account} cannot write to any of the repos checked"))
     for org in organizations.values():
         found = org.judge(org.session)
         notices += judged_lines(org.login, found)
@@ -745,7 +753,7 @@ def lock_problems(directory: Path) -> list[str]:
         return []
     lines = [line.strip() for line in err.splitlines() if line.strip()]
     return [
-        f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {request.returncode}'}"
+        f"the check lock failed: {lines[-1] if lines else f'epc lock -- true exited {request.returncode}'}"
     ]
 
 

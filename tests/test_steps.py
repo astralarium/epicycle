@@ -219,6 +219,7 @@ class SyncStepTest(StepsCase):
         lock = self.ws / ".epicycle" / autopilot.LOCK
         lines = self.epc("next").stdout.splitlines()
         self.assertEqual((len(lines), lines[-1]), (2, steps.NO_AUTOPILOT), lines)
+        self.assertTrue(lines[-1].endswith("run `epc autopilot`"), lines)
         self.assertFalse(lock.exists())
         with autopilot.alone(self.ws):
             self.assertNotIn(steps.NO_AUTOPILOT, self.epc("next").stdout.splitlines())
@@ -516,7 +517,7 @@ class SyncStepTest(StepsCase):
             with self.subTest(message):
                 remove = self.epc("worktree", "remove", "feat/x", ok=False).stderr
                 said = "\n".join([*self.next(), remove, self.epc("sync", ok=False).stdout])
-                self.assertIn("feat/x of repo holds commits", said)
+                self.assertIn("feat/x of repo has commits", said)
                 self.assertNotRegex(said, "`[^`]*(reset|cancel|branch -D|worktree remove)")
         self.assertIn("gh issue reopen 12", said)
         self.assertNotIn("owner/repo#10", said)
@@ -686,7 +687,7 @@ class StaleBaseTest(StepsCase):
         self.make("fix/a", 20)
         self.host.feature("owner/repo", 21, "fix/a")
         run = self.epc("sync", ok=False)
-        self.assertEqual(run.stderr.count("each titled for fix/a"), 1, run.stderr)
+        self.assertEqual(run.stderr.count("have fix/a in their titles"), 1, run.stderr)
         self.assertEqual(self.writes(), [(self.PULL, {"base": "main"})])
 
 
@@ -1401,10 +1402,10 @@ class SquashedParentStepTest(StepsCase):
         self.host.pulls["owner/repo"][11]["head"]["sha"] = "ab" * 20
         env = epc_env({**ENV, **self.host.env(), **self.next_env()})
         with mock.patch.dict(os.environ, env, clear=True):
-            with self.assertRaisesRegex(steps.Unread, "origin of repo went unread.*epc next"):
+            with self.assertRaisesRegex(steps.Unread, "cannot read origin of repo.*epc next"):
                 steps.due(config.load_workspace(self.ws))
             # Each caller of the read gets the same failure, in one line.
-            with self.assertRaisesRegex(worktree.Unread, r"\Aorigin of repo went unread.*\Z"):
+            with self.assertRaisesRegex(worktree.Unread, r"\Acannot read origin of repo.*\Z"):
                 worktree.grafts(
                     config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
                 )
@@ -1616,7 +1617,7 @@ class UpstreamStepTest(StepsCase):
         with self.subTest("the host refuses the read"):
             self.host.deny("/repos/up/repo/pulls", 404)
             (line,) = self.next()
-            self.assertTrue(line.startswith("repo: the upstream PR of feat/x went unread"), line)
+            self.assertTrue(line.startswith("repo: cannot read the upstream PR of feat/x"), line)
 
     def test_epc_next_leaves_a_feature_whose_upstream_pr_goes_unread_and_names_each_other_step(
         self,
@@ -1635,11 +1636,11 @@ class UpstreamStepTest(StepsCase):
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
                 self.host.requests.clear()
                 first, *others = self.next()
-                self.assertTrue(first.startswith("repo: the upstream PR of feat/x went unread"))
+                self.assertTrue(first.startswith("repo: cannot read the upstream PR of feat/x"))
                 if status == 403:
                     reads = [path for path in self.host.requests if "/up/repo/pulls?" in path]
                     self.assertEqual(len(reads), 2, "one for each feature")
-                others = [line for line in others if " went unread: " not in line]
+                others = [line for line in others if "cannot read the upstream PR of" not in line]
                 self.assertEqual(self.commands(others), ["epc feature merge feat/y"])
 
     def test_epc_next_names_epc_sync_where_the_primarys_copy_of_upstreams_branch_is_behind(
@@ -1677,7 +1678,7 @@ class UpstreamStepTest(StepsCase):
         for copy in ("kept", "pruned by epc sync"):
             with self.subTest(copy):
                 (line,) = self.next()
-                self.assertTrue(line.startswith("repo: upstream went unread: "), line)
+                self.assertTrue(line.startswith("repo: cannot read upstream: "), line)
             self.epc("sync", ok=None)
 
     def test_epc_next_names_epc_feature_ready_for_an_outdated_item_send_while_a_pr_is_open(
@@ -1688,7 +1689,9 @@ class UpstreamStepTest(StepsCase):
         git("push", "-q", "origin", "feat/x", cwd=self.checkout)
         sha = git("rev-parse", "HEAD", cwd=self.checkout)
         self.host.pull("owner/repo", 13, "alice", head="feat/x", draft=True, sha=sha)
-        self.assertEqual(self.commands(), ["epc feature ready feat/x"])
+        (line,) = self.next()
+        self.assertIn(f"and origin has {sha[:12]}", line)
+        self.assertEqual(self.commands([line]), ["epc feature ready feat/x"])
 
     def test_epc_next_says_where_a_feature_stands_upstream(self) -> None:
         def said() -> str:
@@ -1730,7 +1733,7 @@ class UnreadUpstreamTest(StepsCase):
         self.advance(repo="lib")
         git("remote", "set-url", "upstream", str(self.ws / "gone.git"), cwd=self.primary)
         first, *others = self.next()
-        self.assertTrue(first.startswith("repo: upstream went unread: "), first)
+        self.assertTrue(first.startswith("repo: cannot read upstream: "), first)
         self.assertIn("gone.git", first)
         self.assertEqual(
             self.commands(others), ["epc feature merge --clean-only feat/y --repo lib"]
@@ -1838,7 +1841,9 @@ class StartableTaskTest(StepsCase):
             self.host.edit("owner/repo", 40, state="closed")
             self.plan(14, "Planned", waits="#40.1")
             self.host.deny("/repos/owner/repo/issues/40", status=500, message="boom")
-            with self.assertRaisesRegex(steps.Unread, "#40 went unread.*run `epc next` again"):
+            with self.assertRaisesRegex(
+                steps.Unread, "cannot read owner/repo#40: .*run `epc next` again"
+            ):
                 self.next()
         with self.subTest("by the tasks' order, past one in progress"):
             self.plan(14, "In progress", "Planned")
@@ -1936,7 +1941,7 @@ class FeatureLineTest(StepsCase):
         git("branch", "task/feat/x/repo-12.4", read, cwd=self.primary)
         feature = git("rev-parse", "feat/x~1", cwd=self.primary)
         done = self.commit(self.ws / "feat/x" / "repo", "feat: six\n\nTask: #12.6", name="six.txt")
-        committed = f"committed as {done[:12]}, its line unwritten"
+        committed = f"committed as {done[:12]}, its line not written"
         started, reviewed, finished = "In progress", "Review 1", "a1b2c3d4e5f6"
         round_1 = "#12.2 round 1"
         cases = (
@@ -1987,7 +1992,7 @@ class FeatureLineTest(StepsCase):
                 "a broken worktree",
                 {3: started},
                 (),
-                "#12.3 in progress, worktree unread, no review",
+                "#12.3 in progress, cannot read the worktree, no review",
             ),
             (
                 "a branch without a worktree",
@@ -2003,7 +2008,7 @@ class FeatureLineTest(StepsCase):
                 "#12.1 in progress, 0 commits, no review",
             ),
             (
-                "committed, its line unwritten",
+                "committed, its line not written",
                 {6: started},
                 (),
                 f"#12.6 in progress, {committed}, no review",
@@ -2152,7 +2157,7 @@ class RefusalTest(StepsCase):
         run = self.epc("next", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertEqual(len(run.stderr.strip().splitlines()), 1, run.stderr)
-        self.assertIn("went unread", run.stderr)
+        self.assertIn("cannot read", run.stderr)
 
     def test_epc_next_names_a_host_left_unread_at_a_features_base_in_one_line_and_exits_1(
         self,
@@ -2165,7 +2170,7 @@ class RefusalTest(StepsCase):
         ):
             with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())
-        self.assertIn("went unread", str(raised.exception))
+        self.assertIn("cannot read", str(raised.exception))
         self.assertEqual(len(str(raised.exception).splitlines()), 1)
         self.assertTrue(str(raised.exception).endswith("run `epc next` again"))
 
@@ -2201,13 +2206,13 @@ class RefusalTest(StepsCase):
         ):
             with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())
-        self.assertIn("repo went unread: git ls-remote origin", str(raised.exception))
+        self.assertIn("cannot read repo: git ls-remote origin", str(raised.exception))
 
     def test_epc_next_names_an_origin_left_unread_in_one_line_and_exits_1(self) -> None:
         git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=self.primary)
         run = self.epc("next", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("repo went unread: git ls-remote origin", run.stderr)
+        self.assertIn("cannot read repo: git ls-remote origin", run.stderr)
 
 
 class TwoReposTest(StepsCase):

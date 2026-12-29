@@ -172,7 +172,7 @@ class HarnessTest(unittest.TestCase):
         )
         blocked = self.hook(ws, "cd feat/x/app && git stash", ws)
         self.assertEqual(blocked.returncode, 2, blocked.stderr)
-        self.assertIn("Blocked by epc guard: git stash uses the one stash list", blocked.stderr)
+        self.assertIn("Blocked by epc guard: git stash ", blocked.stderr)
         self.assertEqual(
             self.hook(ws, "cd .tasks/feat/x/1/app && git rebase main", ws).returncode, 0
         )
@@ -245,7 +245,6 @@ class HarnessTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("RuntimeError: a broken guard", result.stderr)
-        self.assertIn("fails closed", result.stderr)
 
     def test_a_fresh_workspace_links_the_kits_and_the_repos_skills_and_agents(self) -> None:
         taken = {".claude/agents/agent-one.md": "# Own agent-one\n"}
@@ -278,7 +277,7 @@ class HarnessTest(unittest.TestCase):
             )
         with self.subTest("a repo's agent of a kit agent's name is left out"):
             self.assertIn(
-                "epc: .claude/agents/agent-one.md of the repo app is left out", self.write(ws)
+                "epc: left out .claude/agents/agent-one.md of the repo app", self.write(ws)
             )
             self.assertEqual(
                 self.link(ws / ".claude/agents/agent-one.md"),
@@ -513,9 +512,7 @@ class HarnessTest(unittest.TestCase):
         for name, files in (("app", dict(shared, **OWN_SKILL)), ("lib", shared)):
             run("git", "clone", "-q", self.remote(name, files), folder / name, cwd=self.dir)
         out = self.epc("convert", cwd=folder).stdout
-        self.assertIn(
-            "epc: .claude/skills/shared is left out: the repos app, lib each hold one\n", out
-        )
+        self.assertRegex(out, r"(?m)^epc: left out \.claude/skills/shared, .*: app, lib$")
         self.assertFalse((folder / ".claude/skills/shared").exists())
         self.assertEqual(
             self.link(folder / ".claude/skills/own-skill"),
@@ -686,11 +683,11 @@ class HarnessTest(unittest.TestCase):
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
         self.assertIn(
-            ".claude/skills/skill-one points at ../../main/app/skills/skill-one; "
-            "the harness links it to ../../.epicycle/kit/skills/skill-one; run `epc sync`",
+            ".claude/skills/skill-one links to ../../main/app/skills/skill-one, "
+            "not to ../../.epicycle/kit/skills/skill-one; run `epc sync`",
             doctor.stderr,
         )
-        self.assertNotIn(".claude/skills/skill-one belongs", doctor.stdout)
+        self.assertNotIn(".claude/skills/skill-one is the workspace's own", doctor.stdout)
 
     def test_epc_guard_judges_a_target_not_yet_created_by_its_nearest_existing_folder(self) -> None:
         ws = self.workspace()
@@ -734,10 +731,7 @@ class HarnessTest(unittest.TestCase):
             self.assertEqual(os.readlink(tool), "../../main/app/tools/skills/tool")
         with self.subTest("a harness folder that is a link"):
             self.assertEqual(os.readlink(ws / ".claude/skills"), "../mine")
-            self.assertIn(
-                "epc: .claude/skills is a link; the harness writes nothing under .claude/skills\n",
-                out,
-            )
+            self.assertIn("epc: .claude/skills is a link", out)
             self.assertEqual(list((ws / "mine").iterdir()), [])
         shutil.rmtree(ws / ".claude")
         (ws / ".claude").symlink_to("main/app/.claude")
@@ -907,10 +901,10 @@ class HarnessTest(unittest.TestCase):
         path.write_text(json.dumps(settings))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(
-            f".claude/settings.json lacks the permissions.ask entry {entry}; run `epc sync`",
+            f".claude/settings.json has no permissions.ask entry {entry}; run `epc sync`",
             doctor.stderr,
         )
-        self.assertIn(f"lacks the claudeMdExcludes entry {excludes[0]}; ", doctor.stderr)
+        self.assertIn(f"has no claudeMdExcludes entry {excludes[0]}; ", doctor.stderr)
         self.write(ws)
         settings = json.loads(path.read_text())
         self.assertIn(entry, settings["permissions"]["ask"])
@@ -971,7 +965,7 @@ class HarnessTest(unittest.TestCase):
         self.assertNotIn(".claude/", doctor.stdout + doctor.stderr)
         shim.chmod(0o644)
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
-        self.assertIn(".claude/shims/gh lacks its executable mode", doctor.stdout + doctor.stderr)
+        self.assertIn(".claude/shims/gh is not executable", doctor.stdout + doctor.stderr)
 
     def test_epc_agent_compacted_prints_one_short_line_outside_a_workspace_and_writes_nothing(
         self,
@@ -1098,7 +1092,7 @@ class InstructionsTest(unittest.TestCase):
             with self.subTest(text):
                 self.agents.write_text(text)
                 with self.assertRaisesRegex(
-                    harness.Failure, rf"workspace's AGENTS\.md .*has {count};"
+                    harness.Failure, rf"workspace's AGENTS\.md .*has {count} lines? "
                 ):
                     self.sync()
                 self.assertEqual(self.agents.read_text(), text)

@@ -63,12 +63,15 @@ def gates(
     pull: the upstream PR of change (tracking.read_sent).
     A change that issue asks the user to send is judged as a ready PR, any other as a draft."""
     if not change.sha:
-        return [f"origin holds no branch {change.head}: finish a task of {issue.reference}"], []
+        return [f"origin has no branch {change.head}: finish a task of {issue.reference}"], []
     primary = layout.path(ws, repo)
     if pull and pull.state == "merged":
         return [worktree.ended_reason(change.head, pull)], []
     if pull and holds_files(primary, pull, change.sha):
-        return [f"{pull.reference} has its files, so it takes no send before a new commit"], []
+        return [
+            f"{pull.reference} already has these files, so there is nothing to send "
+            f"until {change.head} has a new commit"
+        ], []
     session, sent = issues.session, change.sha == asked(issue)
     if sent:
         change = replace(change, state="open")
@@ -85,7 +88,7 @@ def gates(
     if change.base != default:
         found.append(
             f"its base is {change.base}, not {default}: it can go upstream "
-            f"once upstream merged {change.base}"
+            f"once upstream has merged {change.base}"
         )
     base = worktree.host_base(primary, default)
     found += filter(None, [unmerged(session.host, ws, change, base, primary, pull)])
@@ -99,8 +102,8 @@ def gates(
             except tracking.BASE_FAULTS:
                 others.append(feature.change(ws, repo, other, own_default[0]))
     found += [
-        f"it holds commits of {other.reference}, {other.head}: it can go upstream "
-        "once upstream holds them"
+        f"it has commits of {other.reference}, {other.head}: it can go upstream "
+        "once upstream has them"
         for other in items.holders(session, change, ws.root, others, default)
     ]
     return found, together
@@ -159,7 +162,7 @@ def message_gates(
     its style is the upstream's matter."""
     fix = edit_fix(ws, issue)
     if not message.strip():
-        return [f"{issue.reference} holds no message in a fenced block under `## {SECTION}`: {fix}"]
+        return [f"{issue.reference} has no message in a fenced block under `## {SECTION}`: {fix}"]
     primary, name = layout.path(ws, repo), f"the message under {SECTION}"
     out, tip = [], send_tip(primary, change.head)
     if tip and not same_files(primary, tip, change.sha):
@@ -169,7 +172,9 @@ def message_gates(
         if title in git(*log, cwd=primary).splitlines():
             out.append(f"{name} has the title of an earlier send, `{title}`: {fix}")
     if any(map(tasks.TASK_TRAILER.match, message.splitlines())):
-        out.append(f"{name} holds a `Task:` trailer, whose number is another issue upstream: {fix}")
+        out.append(
+            f"{name} has a `Task:` trailer, whose number means another issue upstream: {fix}"
+        )
     return out
 
 
@@ -222,13 +227,13 @@ def chosen(
     ws = worktree.load(cwd)
     named = worktree.chosen_repos(ws, repos, cwd)
     if len(named) > 1:
-        raise Failure(f"a feature is one repo's; name one of {', '.join(named)}")
+        raise Failure(f"a feature belongs to one repo; name one of {', '.join(named)}")
     repo = named[0]
     if tracking.upstream_of(ws, repo) is None:
-        raise Failure(f"{repo} lists no upstream, so its features have a PR: {fix}")
+        raise Failure(f"{repo} has no upstream, so its features have a PR: {fix}")
     host, own = tracking.served(ws, repo)
     if host is None:
-        raise Failure(f"the origin of {repo} is on a host epc has no provider for")
+        raise Failure(f"the origin of {repo} is not on GitHub")
     return ws, repo, host, own
 
 
@@ -266,14 +271,13 @@ def ready(
                 worktree.fetch_upstream(primary)
             except Failure as error:
                 # The copy last fetched can still fail a gate, which takes the item away.
-                unread = [worktree.one_line(error)]
+                unread = [str(error)]
             change = feature.change(ws, repo, issue)
         except tracking.BASE_FAULTS as error:
             change, found = issue, [f"{error}; name another as its base: {edit_fix(ws, issue)}"]
         except Failure as error:
             raise Failure(
-                f"{issue.reference} stays as it is: {' '.join(str(error).split())}; "
-                f"then run `{again}` again"
+                f"{issue.reference} stays as it is: {error}; fix that, then run `{again}` again"
             ) from None
         else:
             message = next(iter(body.fenced(issue.body, SECTION)), "")
@@ -286,7 +290,7 @@ def ready(
                 if error.lasting:
                     tracking.note_unread(repo, branch, error)
                 else:
-                    unread.append(worktree.one_line(error))
+                    unread.append(str(error))
             sent = holds_files(primary, pull, change.sha)
             found, together = gates(issues, ws, repo, issue, change, pull)
             found += message_gates(ws, repo, issue, change, message)
@@ -482,8 +486,6 @@ def send(
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None
-    except Failure as error:
-        raise Failure(worktree.one_line(error)) from None
     if pull and pull.state != "closed":
         print(f"the PR of {branch}: {host.pull_page(pull.repo, pull.number)}", file=out)
         return 0

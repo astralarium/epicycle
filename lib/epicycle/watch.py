@@ -272,7 +272,7 @@ class Watch:
                     lines += [f"{pull.reference} pr (upstream) {pull.state}: {w}" for w in whats]
             except provider.HostError as error:
                 self.unread.append(
-                    (f"{upstream.repo} unread since {upstream.bound}: {error}", error)
+                    (f"cannot read {upstream.repo} since {upstream.bound}: {error}", error)
                 )
                 upstream.resume = shifted(now, math.ceil(error.wait))
                 upstream.refused = error.paced
@@ -368,7 +368,7 @@ class Watch:
     def host_time(self, moment: str | None) -> str:
         """Refuses an answer without a time."""
         if moment is None:
-            raise Failure("the host's answer holds no Date header; check EPICYCLE_GITHUB_API")
+            raise Failure("the host's answer has no Date header")
         return moment
 
     def trusted(self, details: provider.Details, login: str) -> bool:
@@ -992,7 +992,7 @@ def targets_of(
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if repo_option is not None:
         if not items.REPO.fullmatch(repo_option):
-            raise Failure(f"-R takes <owner>/<repo>: {repo_option!r}")
+            raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
         return [(provider.PROVIDERS[0], Target(repo_option))]
     held = layout.find_workspace(Path(cwd))
     if held is not None:
@@ -1007,7 +1007,7 @@ def targets_of(
         root = layout.checkout_root(Path(cwd))
         if root is None:
             raise Failure(
-                "watches the repos of a workspace or a checkout; run in one, or pass -R <owner>/<repo>"
+                "this folder is not in a checkout or workspace; run from one, or pass -R <owner>/<repo>"
             )
         origins = [(root.name, provider.origin_url(root))]
     out = []
@@ -1015,7 +1015,7 @@ def targets_of(
         host, repo = provider.provider(url)
         if host is None:
             print(
-                f"{label}: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
+                f"{label}: skipped {name}: its origin, {url or 'unset'}, is not on GitHub",
                 file=err,
             )
         else:
@@ -1072,7 +1072,7 @@ class Waiter:
         key = str(line if error is None else error.note if error.limited else error)
         if key not in self.said:
             self.said.add(key)
-            print(f"{self.label}: retrying after {line}", file=self.err)
+            print(f"{self.label}: retrying: {line}", file=self.err)
 
     def attempt(self, action: Callable[..., T], *args: object) -> T:
         while True:
@@ -1101,9 +1101,9 @@ class Waiter:
         bounds: owner/repo of an upstream -> the bound it was last read to."""
         found = targets_of(repo_option, cwd, self.err, self.label)
         if not found:
-            raise Failure(
-                "no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>"
-            )
+            # Only epc watch takes -R.
+            other = ", or pass -R <owner>/<repo>" if self.label == "epc watch" else ""
+            raise Failure(f"no repo left to watch; run in a workspace with a GitHub repo{other}")
         session = self.session = provider.session_of(found[0][0], cwd)
         watch = self.watch = Watch(session, since, cwd)
         for _, target in found:

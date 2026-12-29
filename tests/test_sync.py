@@ -193,7 +193,7 @@ class SyncTest(WorktreeTestCase):
         (ws / "feat/x" / "app" / "draft.txt").write_text("draft\n")
         out = self.sync().stdout
         self.assertIn(f"epc: kept {ws / 'feat/x'}: ", out)
-        self.assertIn(f"{ws / 'feat/x' / 'app'} holds uncommitted changes", out)
+        self.assertIn(f"{ws / 'feat/x' / 'app'} has uncommitted changes", out)
 
     def test_epc_sync_names_the_changes_of_a_task_worktree_whose_branch_is_gone(self) -> None:
         ws = self.workspace("app")
@@ -203,7 +203,7 @@ class SyncTest(WorktreeTestCase):
         git("switch", "-q", "--detach", cwd=checkout)
         git("branch", "-q", "-D", "task/feat/x/app-1.1", cwd=checkout)
         (checkout / "draft.txt").write_text("draft\n")
-        self.assertIn(f"{checkout} holds uncommitted changes", self.sync().stdout)
+        self.assertIn(f"{checkout} has uncommitted changes", self.sync().stdout)
 
     def test_reading_the_work_without_a_fetch_asks_origin_nothing(self) -> None:
         ws = self.workspace("app")
@@ -219,7 +219,7 @@ class SyncTest(WorktreeTestCase):
         broken = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
         (self.admin_of(broken) / "index").write_text("broken")
         result = self.sync(ok=False)
-        self.assertIn(f"app#1.1 in {broken} went unread", result.stderr)
+        self.assertIn(f"app#1.1 in {broken}:", result.stderr)
         self.assertIn("\napp#1.2 in progress: ", result.stdout)
 
     def test_epc_sync_fast_forwards_the_default_branch_under_a_stale_origin_head(self) -> None:
@@ -335,7 +335,7 @@ class SyncTest(WorktreeTestCase):
         before = git("rev-parse", "HEAD", cwd=stray)
         out = self.sync().stdout
         self.assertIn(
-            f"epc: {stray} is a checkout the workspace's epicycle.json omits; kept the checkout",
+            f"epc: {stray} is a checkout that the workspace's epicycle.json does not list",
             out,
         )
         self.assertEqual(git("rev-parse", "HEAD", cwd=stray), before)
@@ -387,7 +387,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertFalse((ws / "feat/x").exists())
         self.assertIn(
-            f"epc: kept {ws / 'feat/y'}: feat/y of app holds commits outside origin/main", out
+            f"epc: kept {ws / 'feat/y'}: feat/y of app has commits that are not on origin/main", out
         )
         self.assertEqual(git("branch", "--show-current", cwd=child), "feat/y")
 
@@ -397,7 +397,7 @@ class SyncTest(WorktreeTestCase):
         self.push_commit("app")
         out = self.sync().stdout
         self.assertIn(
-            f"epc: kept {ws / 'feat/x'}: feat/x of app sits at its start commit: a fresh feature stays",
+            f"epc: kept {ws / 'feat/x'}: feat/x of app has no commits",
             out,
         )
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/x" / "app"), "feat/x")
@@ -416,7 +416,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         for value in (
             f"epc: kept {ws / 'feat/x'}: ",
-            "`git push -u origin feat/x`",
+            f"`git -C {shlex.quote(str(ws / 'main' / 'app'))} push -u origin feat/x`",
             "`epc worktree remove feat/x`",
         ):
             self.assertIn(value, out)
@@ -725,7 +725,7 @@ class SyncTest(WorktreeTestCase):
         )
         out = self.sync().stdout
         self.assertFalse((ws / "feat/x").exists())
-        self.assertIn(f"epc: kept {ws / 'feat/y'}: feat/y of app sits at its start commit", out)
+        self.assertIn(f"epc: kept {ws / 'feat/y'}: feat/y of app has no commits", out)
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat/y" / "app"), "feat/y")
 
     def test_epc_sync_keeps_a_feature_folder_whose_worktree_holds_another_folders_branch(
@@ -736,8 +736,8 @@ class SyncTest(WorktreeTestCase):
         git("switch", "-q", "-c", "feat/z", cwd=feature)
         out = self.sync().stdout
         kept = next(line for line in out.splitlines() if f"kept {ws / 'feat/x'}:" in line)
-        self.assertIn(f"{feature} holds feat/z", kept)
-        self.assertIn("`epc convert --dry-run`", kept)
+        self.assertIn(f"{feature} has feat/z", kept)
+        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", kept)
         self.assertTrue(feature.is_dir())
 
     def test_epc_sync_adds_no_peer_where_the_repos_worktree_sits_in_another_folder(
@@ -769,7 +769,7 @@ class SyncTest(WorktreeTestCase):
         self.merged_feature("feat/x", "app", "--repo", "lib")
         self.commit(ws / "feat/x" / "lib")
         out = self.sync().stdout
-        self.assertIn("feat/x of lib holds commits outside origin/main", out)
+        self.assertIn("feat/x of lib has commits that are not on origin/main", out)
         for repo in ("app", "lib"):
             with self.subTest(repo=repo):
                 self.assertEqual(
@@ -806,7 +806,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         self.assertFalse((ws / "feat/y").exists())
         self.assertIn(
-            f"epc: kept {ws / 'feat/x'}: feat/x of app holds commits outside origin/main", out
+            f"epc: kept {ws / 'feat/x'}: feat/x of app has commits that are not on origin/main", out
         )
 
     def test_epc_sync_keeps_a_worktree_outside_the_layout_merged_branch_included(self) -> None:
@@ -836,7 +836,7 @@ class SyncTest(WorktreeTestCase):
         feature = self.merged_feature()
         (feature / "draft.txt").write_text("draft\n")
         out = self.sync().stdout
-        self.assertIn(f"epc: kept {ws / 'feat/x'}: {feature} holds uncommitted changes", out)
+        self.assertIn(f"epc: kept {ws / 'feat/x'}: {feature} has uncommitted changes", out)
         self.assertTrue((feature / "draft.txt").is_file())
 
     def test_epc_sync_keeps_the_primary_checkouts_uncommitted_changes_and_reports_a_conflicting_fast_forward(
@@ -884,7 +884,7 @@ class SyncTest(WorktreeTestCase):
         )
         git("remote", "remove", "origin", cwd=primary)
         result = self.sync(ok=False)
-        self.assertIn("the removals run against the local refs", result.stderr)
+        self.assertIn("git fetch -q --prune origin: ", result.stderr)
         self.assertFalse((ws / "feat/x").exists())
         self.assertIn(
             f"epc: added the remote origin {self.dir / 'app.git'} to {primary}", result.stdout
@@ -1056,8 +1056,8 @@ class SyncTest(WorktreeTestCase):
         ws = self.moved()
         stderr = self.epc("doctor", cwd=ws, check=False).stderr
         self.assertIn(
-            f"main/app: git records the linked worktree {ws / 'feat/x' / 'app'} at "
-            f"{self.ws / 'feat/x' / 'app'}, outside the workspace, as after a move of the workspace; "
+            f"main/app: git has the worktree {ws / 'feat/x' / 'app'} at "
+            f"{self.ws / 'feat/x' / 'app'}, outside the workspace, as happens when the workspace moves; "
             "run `epc sync`",
             stderr,
         )
