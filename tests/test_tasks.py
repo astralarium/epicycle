@@ -185,7 +185,7 @@ class TaskAddTest(TaskCase):
         data["repos"]["repo"]["remotes"]["origin"] = "https://git.example.invalid/owner/repo.git"
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         said = (
-            "the origin of repo is on a host epc has no provider for; `epc task` works only with a repo "
+            "the origin of repo is not on GitHub; `epc task` works only with a repo "
             "whose origin is on GitHub"
         )
         for args in (
@@ -1174,7 +1174,7 @@ class TaskFinishTest(TaskStartCase):
                 "repo#12.2",
                 "-m",
                 "feat: x",
-                said="repo#12.2 on feat/y has no task folder; run `epc task start repo#12.2`",
+                said="repo#12.2 has no worktree on feat/y; run `epc task start repo#12.2`",
             )
             unfinished()
         holding(state="closed")
@@ -1255,7 +1255,7 @@ class TaskFinishTest(TaskStartCase):
             "repo#12.2",
             "-m",
             "feat: x",
-            said="repo#12.2 on feat/x has no task folder; run `epc task start repo#12.2`",
+            said="repo#12.2 has no worktree on feat/x; run `epc task start repo#12.2`",
         )
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False, env=DOWN)
         self.assertEqual(

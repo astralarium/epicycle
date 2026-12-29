@@ -1365,15 +1365,15 @@ def gone_reason(args: list[str], stdin: BinaryIO) -> str:
     from . import environment
     from . import style
 
-    folders = [environment.copy().get("PWD", "")]
+    pwd = environment.copy().get("PWD", "")
+    folders = [pwd]
     try:
         folders.insert(0, read_payload(args, stdin)[0])
     except (Refusal, FileNotFoundError):
         pass
-    known = [folder for folder in folders if folder]
-    # A folder that exists is the one that is gone only where it was made again: PWD tells.
-    missing = [folder for folder in known if not os.path.isdir(folder)]
-    named = f" {style.escaped((missing or known[-1:])[0])}" if known else ""
+    # The folder of PWD can exist: it was made again. One of the input may be another folder.
+    gone = next((folder for folder in folders if folder and not os.path.isdir(folder)), pwd)
+    named = f" {style.escaped(gone)}" if gone else ""
     return (
         f"the session's folder{named} is gone; ask the user to start a new session in the workspace"
     )

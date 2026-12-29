@@ -51,7 +51,7 @@ def check(header: str) -> list[str]:
         return [f"header must be `type(scope): summary`, got: {header}"]
     scopes = match["scopes"].split(",") if match["scopes"] is not None else []
     errors = [
-        f"scope `{scope}` is not a scope: a scope holds {SCOPE_WORDS}"
+        f"scope `{scope}` is not a scope: a scope has only {SCOPE_WORDS}"
         for scope in scopes
         if not re.fullmatch(SCOPE, scope)
     ]

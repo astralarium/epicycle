@@ -3,7 +3,7 @@
 
 Usage: tests/lint [--fix] [<path>...]
   Another option or a folder is refused with the usage line and exit 2.
-  A path no file holds is skipped.
+  A path without a file is skipped.
   Without paths: each tracked Python, Markdown, shell and workflow file outside
   tests/fixtures; the Python and shell files include the scripts without an extension.
   ruff and ty read Python, mdformat Markdown, ShellCheck shell scripts and actionlint

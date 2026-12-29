@@ -149,7 +149,7 @@ Give a task with its `#`: `<n>.<k>` alone is read as a branch name,
 and so is the name of any branch that exists.
 The line of an unfinished task goes back to Planned.
 Uncommitted work and unmerged commits are never removed,
-except the commits of a PR that was closed without merging."""
+except the commits of a PR that closed unmerged."""
 TASK_ADD = """Add a Planned task to a feature issue, after the --after task, or else last.
 In the task's section, a `- **Waits for**:` line names each task that it waits for
 as `#<n>.<k>`, or `<owner>/<repo>#<n>.<k>` for a task of another repo."""
@@ -189,7 +189,7 @@ and last each open feature that another orchestrator owns,
 with its owner and the date of its last change."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
 `<issue, PR, branch or repo>: <state>; run `<command>``.
-Fix a failed check of a default branch first; its line names no command.
+Fix a failed check of a default branch first; its line does not name a command.
 Notes name an epic to review and close, a feature with no worktree here
 and a feature of another orchestrator that has gone quiet.
 `<repo>#<n>.<k>: can start` names the next task of an epic.
