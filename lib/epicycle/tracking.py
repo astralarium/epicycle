@@ -63,7 +63,6 @@ UNREAD: dict[tuple[str, str], tuple[str, Exception, str | None]] = {}
 # Holds an entry while the caller reports UNREAD itself, so that note_unread prints nothing.
 REPORTED: list[bool] = []
 TOP_ITEM = re.compile(r"- \S")
-NO_PROVIDER = "`epc task` works only with a repo whose origin is on GitHub"
 
 
 def summary(message: str) -> str:
@@ -415,8 +414,7 @@ def feature_issue(
     if host is None:
         reason = f"the origin of {repo} is not on GitHub"
         raise Unread(
-            f"{reason}; "
-            + (f"run `{naming(BRANCH)}`" if command == "feature start" else NO_PROVIDER),
+            f"{reason}; run `{naming(BRANCH)}`" if command == "feature start" else reason,
             f"{repo}#{number}",
             reason,
             host=False,
