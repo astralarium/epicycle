@@ -924,8 +924,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertRegex(
             stderr,
-            "epc: warning: plain has no check; .*`epc issue needs <issue> --ask check <text>`.* "
-            "check.task in the workspace's entry for plain\n",
+            "epc: warning: plain has no check; .*check.task to the workspace's entry for plain",
         )
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: #1.1")
@@ -941,7 +940,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         head = self.head("HEAD", feature)
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertRegex(
-            stderr, r"epc: warning: app has no check; .* check\.task in its epicycle\.json\n"
+            stderr, r"epc: warning: app has no check; .* check\.task to its epicycle\.json\n"
         )
         self.assertEqual(self.head("HEAD~", feature), head)
 
