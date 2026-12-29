@@ -192,6 +192,7 @@ Where a repo names no `check.feature`, has a workflow file in the commit and has
 those two record none, and GitHub's checks on a PR's head are its full check:
 they pass once each workflow run, check run and commit status has finished,
 none has failed and at least one check has succeeded.
+A PR is ready while they run, and returns to draft if they fail or none succeeds.
 A workspace entry's `check` holds no `commit`.
 
 A repo may state the oldest release that works in it, as `minimum_version` of its `epicycle.json`.
@@ -382,6 +383,9 @@ Other lines on GitHub, none of which fails:
   the agents push branches, whose workflows run.
   The note has the number of the secrets: those of the repo,
   and those of each environment that does not deploy from the default branch alone.
+- GitHub's checks are the full check, and the default branch requires none:
+  GitHub then lets a PR merge while its checks run or after they fail.
+  Require your CI checks, except those that a path filter can skip.
 - The account that `--account` names can write to none of the repos.
 
 `epc doctor --fix` sets the first, the third and the fourth limit, at a terminal.
@@ -403,7 +407,6 @@ or excludes the default branch,
 the roles of the agents' account and the permissions of the agents' app.
 
 `epc doctor` does not check this advice.
-Require your CI checks, except those that a path filter can skip.
 The agents' account needs no right to create repos.
 For many repos, use an organization's rulesets.
 

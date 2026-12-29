@@ -86,7 +86,8 @@ DOCTOR = """Check the workspace, the agents' login and the repos on GitHub,
 and name what is missing, out of date or wrong.
 It exits with status 1 where something is broken or the agents' login could merge its own PRs.
 A failed read of whether that login could merge gives status 1 too.
-It also says where GitHub's checks are the full check and none ran on the last merged PR.
+It also says where GitHub's checks are the full check
+and none ran on the last merged PR or the default branch requires none.
 Without --fix, doctor writes nothing in the workspace or on GitHub.
 --fix repairs the worktrees and writes the harness.
 Then, for the user at a terminal, it lists what it would change on GitHub and asks once:
@@ -203,7 +204,7 @@ and how far each open epic is.
 It covers the open features of all the workspace's repos, whichever orchestrator owns them.
 Needs attention: the issues with open items for the workspace's user.
 Ready to merge: the ready PRs without failed checks or a conflict.
-Ready next: the finished features whose PR waits for another PR or for its checks.
+Ready next: the finished features whose PR waits for another PR.
 In progress: the other features that have started,
 and each PR, ready or waiting, that has failed checks or conflicts with its base.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
@@ -237,7 +238,8 @@ It waits as `epc watch` does and prints `ran <command>: <reason>`,
 `failed <command>: <error>` for a failure that is left to you, the other steps
 and the watch's lines. It prints a `can start` line only while no task is in progress.
 A step that is left to you at the start does not end it: run `epc next` first and act on it.
-A new one ends it, and so does any line of the watch, one at the start included.
+A new one ends it, and so does a PR that it returned to draft
+and any line of the watch, one at the start included.
 After each exit, once you have done what it printed, start it again.
 It goes on where the last run stopped, so it does not show again the lines that a session
 ended without reading, or what changed in a repo that a run skipped.
@@ -256,14 +258,12 @@ With an answer as <text>, --done first records it as the Decision <name>."""
 DECIDE = """Write `- **<name>.** <file's text>` under the issue's Decisions,
 in place of the Decision <name> if there is one, else last."""
 READY = """Mark the PR ready to merge and, unless the user opened it, ask for the user's review.
-Its issue turns In review. The PR's checks may still be running.
+Its issue turns In review. GitHub's checks may still run:
+the checks that the branch requires hold the merge,
+and `epc autopilot` returns the PR to draft if one fails.
 A draft that builds on another open PR stays a draft:
 its issue gets `Ready once #<n> merges`, and `epc autopilot` marks the PR ready after that merge.
-Where GitHub's checks are the full check (`epc -h` says when)
-and `epc feature check` has not passed,
-a draft whose checks run gets `Ready once the checks pass`,
-and `epc autopilot` marks it ready once they pass.
-If something is missing, such as a review, a finished task or a passing check,
+If something is missing, such as a review or a finished task, or if a check failed,
 the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""
 DRAFT = """Turn an open PR back into a draft.

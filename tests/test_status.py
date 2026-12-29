@@ -93,18 +93,8 @@ class StatusCommandTest(StatusCase):
         self.issue(18, "Choose a currency", attention("- [ ] One", "- [ ] Two"))
         waiting = attention("- Ready once #12 merges")
         self.issue(15, "`feat/export`: Export an invoice", waiting + tasks(15, COMMIT))
-        checking = attention("- Ready once the checks pass")
-        self.issue(24, "`feat/tax`: Add the tax", checking + tasks(24, COMMIT))
-        self.host.pull(REPO, 25, "alice", head="feat/tax", draft=True, body="- Closes #24")
-        self.host.check_run(REPO, f"{25:040x}", "test", "in_progress")
-        both = attention("- Ready once #12 merges", "- Ready once the checks pass")
-        self.issue(26, "`feat/mail`: Mail an invoice", both + tasks(26, COMMIT))
-        merged = attention("- Ready once #9 merges", "- Ready once the checks pass")
-        self.issue(28, "`feat/round`: Round the total", merged + tasks(28, COMMIT))
-        self.host.pull(REPO, 29, "alice", head="feat/round", draft=True, body="- Closes #28")
-        self.host.check_run(REPO, f"{29:040x}", "test", "in_progress")
-        alone = attention("- Ready once #9 merges")
-        self.issue(32, "`feat/vat`: Show the VAT", alone + tasks(32, COMMIT))
+        merged = attention("- Ready once #9 merges")
+        self.issue(32, "`feat/vat`: Show the VAT", merged + tasks(32, COMMIT))
         self.host.pull(REPO, 33, "alice", head="feat/vat", draft=True, body="- Closes #32")
         self.host.check_run(REPO, f"{33:040x}", "test", "in_progress")
         self.issue(20, "`feat/import`: Import invoices", tasks(20, COMMIT, "Review 1"))
@@ -125,10 +115,7 @@ class StatusCommandTest(StatusCase):
                 "",
                 "Ready next",
                 "  #15  Export an invoice       done, after #12",
-                "  #24  Add the tax             done, checks running",
-                "  #26  Mail an invoice         done, after #12",
-                "  #28  Round the total         done, checks running",
-                "  #32  Show the VAT            done, checks running",
+                "  #32  Show the VAT            done, to be marked ready",
                 "",
                 "In progress",
                 "  #20  Import invoices         1 task open, in fixes after review",
@@ -180,8 +167,8 @@ class OverviewTest(StatusCase):
 
     def test_a_waiting_draft_is_in_progress_where_its_checks_failed_or_it_conflicts(self) -> None:
         self.ready(11, 12, "Total")
-        both = attention("- Ready once #12 merges", "- Ready once the checks pass")
-        self.issue(24, "`feat/tax`: Add the tax", both + tasks(24, COMMIT))
+        waiting = attention("- Ready once #12 merges")
+        self.issue(24, "`feat/tax`: Add the tax", waiting + tasks(24, COMMIT))
         self.host.pull(REPO, 25, "alice", head="feat/tax", draft=True, body="- Closes #24")
         self.host.link()
         sha = f"{25:040x}"

@@ -73,9 +73,11 @@ Fix the typo on the login page
   `epc status` shows both in a terminal, with what is ready next and how far each epic is.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
-- A pull request marked ready has passed its reviews and the full check,
-  on the agents' machine or on GitHub.
-  Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
+- A pull request marked ready has passed its reviews,
+  and the full check where that runs on the agents' machine.
+  GitHub's checks may still run:
+  require them on the default branch, and GitHub allows the merge only once they pass.
+  Read it, then approve and merge it, or comment on what to change.
 - A session keeps the autopilot, `epc autopilot`, running.
   Where no conflict arises, it brings the default branch, or the branch a feature builds on,
   into features before their first task and into draft pull requests;
