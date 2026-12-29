@@ -1,4 +1,4 @@
-"""`epc status`: what waits for a person, what is ready soon and how far the work is."""
+"""`epc status`: what waits for a person, what is ready next and how far the work is."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def lines_of(reading: steps.Reading) -> list[str]:
         else:
             repos.setdefault(own.lower(), (name, own, host))
     # Each row is (number, title, state).
-    asked, ready, soon, started = [], [], [], []
+    asked, ready, later, started = [], [], [], []
     for name, own, host in repos.values():
         session = reading.session(host)
         prefix = name if len(ws.repos) > 1 else ""
@@ -137,14 +137,14 @@ def lines_of(reading: steps.Reading) -> list[str]:
             after = items.awaited(issue.body)
             if after and all(line.rank == fields.DONE for line in tasks_of(issue.body)):
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
-                soon.append((number, title, f"done, after {named}"))
+                later.append((number, title, f"done, after {named}"))
             elif said := progress(issue.body, upstream):
                 started.append((number, title, said))
     lines = laid_out(
         [
             ("Needs attention", asked),
             ("Ready to merge", ready),
-            ("Ready soon", soon),
+            ("Ready next", later),
             ("In progress", started),
         ],
         epic_rows(reading),

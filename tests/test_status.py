@@ -108,7 +108,7 @@ class StatusCommandTest(StatusCase):
                 "Ready to merge",
                 "  #12  Show the invoice total  no checks",
                 "",
-                "Ready soon",
+                "Ready next",
                 "  #15  Export an invoice       done, after #12",
                 "",
                 "In progress",

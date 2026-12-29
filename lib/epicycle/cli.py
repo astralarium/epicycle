@@ -192,12 +192,12 @@ Then list the checkouts that have problems.
 With the agents' login, print first the name that this workspace has in Owner lines,
 and last each open feature that another orchestrator owns,
 with its owner and the date of its last change."""
-STATUS = """Show what needs attention, what is ready to merge or soon will be, what is in progress
+STATUS = """Show what needs attention, what is ready to merge now or next, what is in progress
 and how far each open epic is.
 It covers the open features of all the workspace's repos, whichever orchestrator owns them.
 Needs attention: the issues with open items for the workspace's user.
 Ready to merge: the ready PRs without failed checks or a conflict.
-Ready soon: the finished features whose PR waits for another PR.
+Ready next: the finished features whose PR waits for another PR.
 In progress: the other features that have started,
 and the ready PRs whose checks failed or that conflict with their base.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
