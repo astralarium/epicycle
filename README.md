@@ -70,7 +70,7 @@ Fix the typo on the login page
 - Agents implement, check and review one task at a time, on a draft pull request.
 - The issues assigned to you are what needs you,
   and the ready pull requests are what you can merge.
-  `epc status` shows both in a terminal, with what comes next and how far each epic is.
+  `epc status` shows both in a terminal, with what will be ready soon and how far each epic is.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
 - A pull request marked ready has passed its reviews and the check on the agents' machine.
