@@ -1,9 +1,23 @@
-# Updates the workflows' SHA-pinned actions.
+# Updates the workflows' SHA-pinned actions and the hash-pinned tools that build the wheel.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "ci"
+  # build-requirements.in and build-requirements.txt
+  - package-ecosystem: pip
+    directory: /.github
+    schedule:
+      interval: weekly
+    # The dependencies of the tools too, which Dependabot leaves out by default.
+    allow:
+      - dependency-type: all
+    groups:
+      build-tools:
+        patterns:
+          - "*"
     commit-message:
       prefix: "ci"
