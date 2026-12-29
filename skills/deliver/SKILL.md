@@ -108,12 +108,19 @@ If the next feature is an outline, follow its section An outline that is next.
 
 1. A failed check of a default branch comes first.
    Unless an open issue repairs it already, start a patch for it.
+
 2. A PR's checks, reviews and fixes come before a new task.
-3. Then start tasks of the next few features, in the epic's order: `epc next` names one that can start.
-   Outside an epic, start the first Planned task whose Waits for is over.
+
+3. Then start tasks of the next few features.
+   `epc next` names the next task of each open epic, and of the features outside any epic.
+   The user's direction decides which comes first; record it as a Decision on the epic.
+   Without one, go on with what is in progress, then take the epics, then the rest.
    Start a task of a later feature only if no earlier draft changes the same files
    and no check is waiting for its turn.
-   To leave the task that `epc next` names for later, change the order, add a wait or raise an item.
+   To leave a task that `epc next` names for later, change the order, add a wait or raise an item.
+
+   Tell the user of the open issues that `epc next` says are not planned.
+   Plan one only at their word.
 
 Start a feature with `epc feature start <issue>`.
 Start a patch with `epc feature start <branch> --title <title>`,

@@ -627,7 +627,9 @@ def waited_issue(
     try:
         if (repo, number) not in read:
             assert host is not None  # task's own repo, or one origin_repo found by its owner/repo
-            session = provider.session_of(host, ws.root)
+            # A session of read keeps the permissions it has read.
+            held = (session for session, _ in read.values() if session.host is host)
+            session = next(held, None) or provider.session_of(host, ws.root)
             read[repo, number] = session, session.details(own, number)
         session, issue = read[repo, number]
         trusted = session.trusted(issue.repo, issue.author)
