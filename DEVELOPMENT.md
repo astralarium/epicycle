@@ -410,14 +410,16 @@ the roles of the agents' account and the permissions of the agents' app.
 The agents' account needs no right to create repos.
 For many repos, use an organization's rulesets.
 
-`epc doctor --tips` reads each repo that has `epicycle.json` and is not a fork,
+`epc doctor` says how many recommendations there are:
+each setting below that a repo lacks, and each `check.feature` to delete.
+`epc doctor --recommended` reads each repo that has `epicycle.json` and is not a fork,
 and prints the `gh repo edit` command for the settings it lacks:
 
 - `--delete-branch-on-merge`: GitHub deletes a merged branch, so merged branches do not pile up.
 - `--enable-auto-merge`: you can set a PR to merge itself once it is approved and its checks pass.
 
 GitHub shows both settings only to those who can write to the repo.
-`--tips` also says to delete a `check.feature`, unless the project needs both,
+`--recommended` also says to delete a `check.feature`, unless the project needs both,
 where GitHub's checks would be the full check without it
 and ran on the last PR merged into the default branch.
 

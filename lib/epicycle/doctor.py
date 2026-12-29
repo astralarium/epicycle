@@ -1,4 +1,4 @@
-"""`epc doctor`: finds the workspace's problems, fixes some and prints recommended settings."""
+"""`epc doctor`: finds the workspace's problems, fixes some and gives recommendations."""
 
 from __future__ import annotations
 
@@ -36,12 +36,14 @@ Failure = kit_config.ConfigError
 
 # What unread_line names.
 LAST_MERGED, REQUIRED = "the last merged PR", "the required checks"
+# The command that prints the recommendations.
+SEE_RECOMMENDED = "epc doctor --recommended"
 # What follows where no check is required.
 UNHELD = "so GitHub lets a PR merge while its checks run or after they fail"
 
 # Each recommended setting of a repo: its field in GitHub's answer,
 # the flag of `gh repo edit` that sets it, and what it gives.
-TIPS = (
+RECOMMENDED = (
     (
         "delete_branch_on_merge",
         "--delete-branch-on-merge",
@@ -146,8 +148,8 @@ def unrequired_line(
 def repeated_line(
     workspace: layout.Workspace, repo: str, last: Callable[[], tuple[int, bool] | None]
 ) -> str | None:
-    """The tip for a repo that names a check.feature, where GitHub's checks would be the full
-    check without it and ran on the last merged PR. last is as for unchecked_line."""
+    """The recommendation for a repo that names a check.feature, where GitHub's checks would be
+    the full check without it and ran on the last merged PR. last is as for unchecked_line."""
     from epicycle.feature import host_checks_usable
 
     primary = layout.path(workspace, repo)
@@ -300,15 +302,14 @@ def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub
     return host, name
 
 
-def missing_tips(data: dict[str, Any]) -> list[tuple[str, str]]:
+def missing_settings(data: dict[str, Any]) -> list[tuple[str, str]]:
     """(flag, gain) of each recommended setting that the repo answer data has off.
     GitHub leaves the fields out for those who cannot write to the repo."""
-    return [(flag, gain) for field, flag, gain in TIPS if data.get(field) is False]
+    return [(flag, gain) for field, flag, gain in RECOMMENDED if data.get(field) is False]
 
 
-def tip_lines(name: str, data: dict[str, Any]) -> list[str]:
-    """What --tips prints for the repo name, whose answer is data; none where it lacks no tip."""
-    missing = missing_tips(data)
+def setting_lines(name: str, missing: list[tuple[str, str]]) -> list[str]:
+    """What --recommended prints on the settings missing_settings gives for the repo name."""
     if not missing:
         return []
     command = " ".join(["gh repo edit", name, *(flag for flag, _ in missing)])
@@ -320,47 +321,55 @@ def tip_lines(name: str, data: dict[str, Any]) -> list[str]:
     return [style.escaped(line) for line in lines]
 
 
-def tips(directory: Path) -> int:
-    """Prints tip_lines and repeated_line of each repo holding epicycle.json that is not a fork.
-    Returns 1 where a repo fails to read."""
+def recommendations(
+    workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
+) -> tuple[str, list[tuple[str, str]], str | None, str | None]:
+    """The recommendations of a repo holding epicycle.json that is not a fork, empty for another:
+    (its name on the host, missing_settings, repeated_line, the line on a failed read)."""
     from epicycle import provider
 
+    nothing = "", [], None, None
+    found = access_repo(workspace, repo)
+    if found is None:
+        return nothing
+    host, name = found
+    try:
+        session = user_session(host, sessions, workspace.root)
+        data = session.repo(name)
+    except provider.HostError as error:
+        return name, [], None, style.escaped(f"cannot read {name}: {error}")
+    if host.fork(data):
+        return nothing
+    full = host.full_name(data, name)
+    line = unread = None
+    merged = partial(session.last_merged, full, host.default_branch(data))
+    # An epicycle.json that fails to load is checkout_problems' to name.
+    with contextlib.suppress(Failure):
+        try:
+            line = repeated_line(workspace, repo, merged)
+        except provider.UNREADABLE as error:
+            unread = unread_line(host, LAST_MERGED, full, error)
+    return full, missing_settings(data), line, unread
+
+
+def recommended(directory: Path) -> int:
+    """Prints the recommendations of each repo. Returns 1 where a read fails."""
     place = layout.locate(directory)
     if place is None:
         raise Failure(launcher.OUTSIDE)
     sessions, lines, status = {}, [], 0
     for repo in place.workspace.repos:
-        found = access_repo(place.workspace, repo)
-        if found is None:
-            continue
-        host, name = found
-        try:
-            data = user_session(host, sessions, place.workspace.root).repo(name)
-        except provider.HostError as error:
-            style.error("epc doctor", style.escaped(f"cannot read {name}: {error}"))
+        name, missing, line, unread = recommendations(place.workspace, repo, sessions)
+        lines += setting_lines(name, missing)
+        if line:
+            lines.append(style.escaped(f"{name}: {line}"))
+        if unread:
+            style.error("epc doctor", unread)
             status = 1
-            continue
-        if host.fork(data):
-            continue
-        full = host.full_name(data, name)
-        lines += tip_lines(full, data)
-        with contextlib.suppress(Failure):
-            try:
-                session = user_session(host, sessions, place.workspace.root)
-                line = repeated_line(
-                    place.workspace,
-                    repo,
-                    lambda: session.last_merged(full, host.default_branch(data)),
-                )
-                if line:
-                    lines.append(style.escaped(f"{full}: {line}"))
-            except provider.UNREADABLE as error:
-                style.error("epc doctor", unread_line(host, LAST_MERGED, full, error))
-                status = 1
     for line in lines:
         style.say(line)
     if not lines and not status:
-        style.say("no repo lacks a recommended setting")
+        style.say("no recommendations")
     return status
 
 
@@ -702,7 +711,7 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
         found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
     except Failure as error:
         found(style.FAILED, f"the harness: {error}")
-    sessions = {}
+    sessions, count = {}, 0
     identity = app_lines(workspace)
     # A login that fails is named alone.
     broken = any(finding.kind == style.FAILED for finding in identity)
@@ -730,11 +739,18 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
         found(style.FAILED, *filter(None, [gh_default_problem(primary)]), repo=repo)
         try:
             findings += remarks(workspace, repo, sessions)
+            _, missing, line, _ = recommendations(workspace, repo, sessions)
+            count += len(missing) + bool(line)
         except provider.HostError as error:
             if all(finding.repo != repo for finding in limited):
                 found(style.NOTE, f"cannot read the repo's settings: {error}", repo=repo)
         findings += fork_lines(workspace, repo, sessions)
-    return findings + limited + user_lines(workspace) + identity
+    findings += limited + user_lines(workspace) + identity
+    if count:
+        noun = "recommendation" if count == 1 else "recommendations"
+        line = f"{count} {noun}; run `{SEE_RECOMMENDED}`"
+        findings.append(style.Finding(style.NOTE, line, command=SEE_RECOMMENDED))
+    return findings
 
 
 def app_lines(workspace: layout.Workspace) -> list[style.Finding]:
