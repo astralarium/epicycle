@@ -73,7 +73,8 @@ Fix the typo on the login page
   `epc status` shows both in a terminal, with what is ready next and how far each epic is.
 - A question for you stands under Needs attention, at the top of the issue.
   Answer in the session, or there in a comment, which a running session picks up.
-- A pull request marked ready has passed its reviews and the check on the agents' machine.
+- A pull request marked ready has passed its reviews and the full check,
+  on the agents' machine or on GitHub.
   Once GitHub's checks pass, read it, then approve and merge it, or comment on what to change.
 - In a repo that you added with `epc repo add --fork`, a finished feature has no pull request.
   Its issue has an item `Send`, which links the change to read;

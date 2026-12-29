@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -392,6 +393,79 @@ class TaskGapTest(unittest.TestCase):
                 self.assertEqual(tuple(named), commands or ())
         finished = review.task_gap("repo#1.2", [held("b")], "a")
         self.assertEqual(finished and finished.fix, "")
+
+
+class PrCheckTest(unittest.TestCase):
+    def test_the_hosts_checks_count_once_all_finished_none_failed_and_one_passed(self) -> None:
+        host = provider.GitHub()
+
+        def workflow(suite: int, status: str, conclusion: str | None = None) -> dict[str, Any]:
+            return {
+                "name": "tests",
+                "check_suite_id": suite,
+                "status": status,
+                "conclusion": conclusion,
+                "updated_at": "2026-01-01T00:00:00Z",
+                "workflow_id": 7,
+                "event": "pull_request",
+                "head_branch": "feat/x",
+                "run_number": suite,
+            }
+
+        def head(results: list[str], *workflows: dict[str, Any]) -> provider.Checks:
+            """The counted checks of a head with a check of each result, all in suite 1."""
+            runs = tuple(provider.Check(f"check {n}", r, "", 1) for n, r in enumerate(results))
+            listed = tuple(map(host.workflow_check, workflows))
+            runs += provider.unreported(runs, listed, host.workflow_runs(list(workflows)))
+            found = (
+                provider.ran("1" * 40, runs)
+                if runs
+                else provider.Checks("1" * 40, (), "passed", ("ci.yml",), "")
+            )
+            return replace(found, counted=True)
+
+        def bare(verdict: str) -> provider.Checks:
+            return provider.Checks("1" * 40, (), verdict, ("ci.yml",), "", counted=True)
+
+        passed = head(["success"])
+        done = workflow(1, "completed", "success")
+        failed = workflow(2, "completed", "startup_failure")
+        cases: dict[str, tuple[bool, provider.Checks | None, str]] = {
+            "a local pass": (True, head(["in_progress"]), "passed"),
+            "a local pass alone": (True, None, "passed"),
+            "a feature without a PR": (False, None, "missing"),
+            "checks that do not count": (False, replace(passed, counted=False), "missing"),
+            "workflow runs that the host refuses": (False, replace(passed, unread="no"), "missing"),
+            "a running check": (False, head(["success", "in_progress"]), "waits"),
+            "no check so far": (False, bare("pending"), "waits"),
+            "no check": (False, bare("passed"), "missing"),
+            "skipped and neutral checks": (False, head(["skipped", "neutral"]), "missing"),
+            "a skipped and a passed check": (False, head(["skipped", "success"]), "passed"),
+            "a passed check of a finished workflow": (False, head(["success"], done), "passed"),
+            "a workflow in progress": (
+                False,
+                head(["success"], done, workflow(2, "queued")),
+                "waits",
+            ),
+            "a failed check": (False, head(["success", "failure"]), "passed"),
+            "a conflict": (False, bare("conflicting"), "passed"),
+        }
+        for name, (local, checks, result) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(review.full_check(local, checks), result)
+        # items.gates refuses a failed verdict, naming each failed run.
+        for name, workflows, verdict in (
+            ("a failed workflow without a check", (done, failed), "failed"),
+            (
+                "one that a later run replaced",
+                (failed, workflow(3, "completed", "success")),
+                "passed",
+            ),
+        ):
+            with self.subTest(name):
+                found = head(["success"], *workflows)
+                self.assertEqual(found.verdict, verdict)
+                self.assertEqual("tests startup_failure" in found.described(), verdict == "failed")
 
 
 class ChangeTest(HostCase):

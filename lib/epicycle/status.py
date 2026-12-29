@@ -15,6 +15,7 @@ from . import items
 from . import launcher
 from . import layout
 from . import provider
+from . import review
 from . import steps
 from . import style
 from . import tracking
@@ -62,9 +63,9 @@ def progress(text: str, upstream: bool = False) -> str | None:
     return f"{said}, waits for {blocker}" if blocker else said
 
 
-def checks_words(session: provider.Session, pull: provider.Details) -> str:
-    """The state of a ready PR's head checks, or that it conflicts with its base."""
-    checks = session.checks(pull.repo, pull)
+def checks_words(session: provider.Session, pull: provider.Details, root: Path) -> str:
+    """The state of a PR's head checks, or that it conflicts with its base; root: the workspace."""
+    checks = review.head_checks(session, pull, root)
     # session.checks reads the conflict only for a head without checks.
     if checks.verdict == "conflicting" or session.pull(pull.repo, pull.number).conflicts:
         return CHECKS["conflicting"]
@@ -121,7 +122,7 @@ def lines_of(reading: steps.Reading) -> list[str]:
             if item is not pull and open_items(session, item):
                 continue
             stood.add(item.key)
-            said = checks_words(session, pull)
+            said = checks_words(session, pull, ws.root)
             # The user cannot merge such a PR: the agents still work on it.
             part = started if said in UNMERGEABLE.values() else ready
             part.append((f"{prefix}#{pull.number}", cut(item.title), said))
@@ -134,10 +135,18 @@ def lines_of(reading: steps.Reading) -> list[str]:
                 continue
             if tracking.title_branch(issue.title) is None:
                 continue
-            after = items.awaited(issue.body)
-            if after and all(line.rank == fields.DONE for line in tasks_of(issue.body)):
+            finished = all(line.rank == fields.DONE for line in tasks_of(issue.body))
+            waiting = epic.claims(session, issue, pulls) if items.waits(issue.body) else []
+            numbers = {pull.number for pull in pulls}
+            after = [number for number in items.awaited(issue.body) if number in numbers]
+            said = checks_words(session, waiting[0], ws.root) if finished and waiting else ""
+            if said in UNMERGEABLE.values():
+                started.append((number, title, f"done, {said}"))
+            elif finished and after:
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
                 later.append((number, title, f"done, after {named}"))
+            elif said:
+                later.append((number, title, f"done, {said}"))
             elif said := progress(issue.body, upstream):
                 started.append((number, title, said))
     lines = laid_out(

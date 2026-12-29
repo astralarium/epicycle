@@ -62,7 +62,7 @@ class CheckBaseTest(unittest.TestCase):
         os.environ["EPICYCLE_CHECK_INDEX"] = "inherited"
         self.assertIsNone(check_env("commit", self.primary).get("EPICYCLE_CHECK_INDEX"))
         os.environ["GIT_INDEX_FILE"] = ".git/index"
-        for kind in ("feature", "pr"):
+        for kind in ("task", "feature"):
             self.assertIsNone(check_env(kind, self.primary).get("EPICYCLE_CHECK_INDEX"))
 
     def test_a_task_worktree_measures_from_its_feature_on_a_branch_or_detached(self) -> None:

@@ -153,4 +153,4 @@ A test that needs a repository builds a throwaway one.
 - No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check`, `epc check`,
-`epc check --pr` and `bin/epc doctor`; deleting the temporary directories the tests leave.
+`epc check --feature` and `bin/epc doctor`; deleting the temporary directories the tests leave.

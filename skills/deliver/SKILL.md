@@ -6,7 +6,8 @@ description: Deliver code as features planned in issues, each task implemented, 
 # Deliver
 
 You orchestrate: you brief subagents, finish tasks and keep the issues current.
-Trust a result only after you, or `epc task finish`, ran its check again.
+Take an implementer's report of its runs, and run no check of a task yourself:
+`epc task finish` runs it, and the implementer runs one that the finish leaves out.
 Where `epc` refuses, do what the refusal says.
 In a cloud session, `gh pr` and `gh issue` fail:
 use `epc`, else `gh api repos/<owner>/<repo>/…`, never the session's own GitHub tools.
@@ -81,7 +82,8 @@ Take the rest to its next step, the first in this list that fits:
   wait for the watch to report a review or the merge.
 - `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
-  unless the feature's issue says `Ready once #<n> merges`: the autopilot marks that PR ready.
+  unless the feature's issue says `Ready once #<n> merges` or `Ready once the checks pass`:
+  the autopilot marks that PR ready.
   For a feature that `goes upstream` or has `rework to send to` an upstream PR,
   follow A repo with an upstream.
 
@@ -122,6 +124,7 @@ Take a branch over or remove it only at the user's word.
 
 Before the first task of a new feature, run the plan skill's Plan review if it asks for one.
 Before any first task, the repo's check passes on the base,
+where the repo names no `check.feature` and GitHub checks the default branch, by those checks,
 and the preconditions `AGENTS.md` names hold.
 If `AGENTS.md` names accepted designs, the user first accepts each screen the feature needs;
 the design skill it names proposes a missing one.
@@ -138,8 +141,7 @@ Write a task's section, a fix task's too, from `templates/feature.md.tmpl` of th
 Start the task with `epc task start <task>`; The loop takes it to its finish.
 A feature's first finish opens its draft PR:
 write its title then, by the repo's commit style, with `epc pr edit`.
-Run any check of the task that `epc task finish` leaves out.
-If its Verified by is `user`, raise an item that says what to test.
+If a task's Verified by is `user`, raise an item that says what to test.
 
 - A brief names the task, `<repo>#<n>.<k>`.
 - A review brief gives the goal, the scope, the range in shas that `epc review view` prints
@@ -183,7 +185,8 @@ One fix review of the feature then covers every fix that needs one.
 
 1. Move each Decision that outlives the feature into the repo's docs, through a task.
    If the docs do not fit, move it to the epic with `epc issue decide`.
-2. Run `epc feature check <branch>`.
+2. Run `epc feature check <branch>`;
+   where the repo names no `check.feature`, only if `epc pr ready` or `epc feature ready` names it.
 3. Unless its feature review `left no defect`, have the feature reviewed.
    Settle the findings, suggestions too.
    A patch's task review counts as its feature review.

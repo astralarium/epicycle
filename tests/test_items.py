@@ -2919,25 +2919,25 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.assertIn('"fixes #3"', self.ready_refused())
 
-    def test_a_finish_in_a_repo_with_one_check_passes_the_pr_check_of_its_files(self) -> None:
+    def test_a_finish_in_a_repo_with_one_check_passes_the_feature_check_of_its_files(self) -> None:
         self.own_check()
         self.titled("feat: a thing")
         head = self.finish_task(2)
         self.round()
         out = self.epc("feature", "check", "feat/x").stdout
         self.assertIn(head[:12], out)
-        self.assertIn("epc check --pr", out)
+        self.assertIn("epc check --feature", out)
         self.assertNotIn("running the check", out)
         self.host.pulls[REPO][13]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
         self.ready()
 
-    def test_a_skipped_pr_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
+    def test_a_skipped_feature_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
         self.own_check()
         self.round()
         self.epc("feature", "check", "feat/x")
         git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
-        self.assertIn("epc check --pr", self.epc("feature", "check", "feat/x").stdout)
+        self.assertIn("epc check --feature", self.epc("feature", "check", "feat/x").stdout)
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
         self.assertIn(f"git -C {self.feature} push origin feat/x", self.ready_refused())
@@ -2950,7 +2950,7 @@ class ReadyRecordsTest(ReviewCase):
         git("config", "branch.feat/x.epc-checked", self.start, cwd=self.primary)
         self.assertEqual(
             self.ready_refused(),
-            f"epc pr ready: owner/repo#13 stays as it is: check.pr passed on "
+            f"epc pr ready: owner/repo#13 stays as it is: the local check passed on "
             f"{self.start[:12]}, not the head {head[:12]}: run `epc feature check feat/x`; "
             "run `epc pr ready 13` again once these clear\n",
         )
@@ -2971,11 +2971,11 @@ class ReadyRecordsTest(ReviewCase):
 
         with self.subTest("the same files"):
             pushed("-m", "chore: empty")
-            self.assertNotIn("check.pr passed", self.ready_refused())
+            self.assertNotIn("local check passed", self.ready_refused())
         with self.subTest("a recorded commit git no longer holds"):
             git("config", "branch.feat/x.epc-checked", "1" * 40, cwd=self.primary)
             stderr = self.ready_refused()
-            self.assertIn(f"check.pr passed on {'1' * 12}, not the head", stderr)
+            self.assertIn(f"the local check passed on {'1' * 12}, not the head", stderr)
         with self.subTest("other files"):
             self.epc("feature", "check", "feat/x")
             checked = self.head("feat/x")
@@ -2983,7 +2983,8 @@ class ReadyRecordsTest(ReviewCase):
             git("add", "other.txt", cwd=self.feature)
             head = pushed("-m", "chore: other files")
             self.assertIn(
-                f"check.pr passed on {checked[:12]}, not the head {head[:12]}", self.ready_refused()
+                f"the local check passed on {checked[:12]}, not the head {head[:12]}",
+                self.ready_refused(),
             )
 
     def test_epc_pr_ready_names_the_push_where_the_record_holds_the_local_head_and_the_pr_an_older_one(
@@ -2995,7 +2996,7 @@ class ReadyRecordsTest(ReviewCase):
         self.host.pulls[REPO][13]["head"]["sha"] = self.start
         self.host.commit(REPO, self.start, T1)
         self.assertIn(
-            f"stays as it is: check.pr passed on {head[:12]}, the head of feat/x here, not origin's "
+            f"stays as it is: the local check passed on {head[:12]}, the head of feat/x here, not origin's "
             f"{self.start[:12]}: run `git -C {self.feature} push origin feat/x`;",
             self.ready_refused(),
         )
@@ -3008,7 +3009,7 @@ class ReadyRecordsTest(ReviewCase):
         head = self.head("feat/x")
         stderr = self.ready_refused()
         self.assertIn(
-            f"stays as it is: check.pr passed on {head[:12]}, not the head {'0' * 12}: run `epc feature "
+            f"stays as it is: the local check passed on {head[:12]}, not the head {'0' * 12}: run `epc feature "
             "check feat/x`;",
             stderr,
         )
@@ -3044,11 +3045,11 @@ class ReadyRecordsTest(ReviewCase):
             "`epc feature check feat/x`;",
             stderr,
         )
-        self.assertNotIn("check.pr passed", stderr)
+        self.assertNotIn("local check passed", stderr)
         git("merge", "-q", "--ff-only", "origin/feat/x", cwd=self.feature)
         self.epc("feature", "check", "feat/x")
         stderr = self.ready_refused()
-        self.assertNotIn("check.pr passed", stderr)
+        self.assertNotIn("local check passed", stderr)
         self.assertNotIn("is ahead of", stderr)
 
     def test_epc_pr_ready_names_the_fetch_and_epc_feature_start_where_the_prs_head_is_ahead_and_no_feature_worktree_holds_it(
@@ -4048,6 +4049,14 @@ class PutWaitingTest(unittest.TestCase):
             items.put_waiting(f"{NEEDS}{fenced}\n\n{line}\n\n{rest}", []),
             f"{NEEDS}{fenced}\n\n{rest}",
         )
+
+    def test_put_waiting_replaces_the_lines_for_prs_and_for_the_checks(self) -> None:
+        text = items.put_waiting("## Tasks\n", [13], True)
+        self.assertEqual((items.awaited(text), items.awaits_checks(text)), ([13], True))
+        text = items.put_waiting(text, [], True)
+        self.assertEqual((items.awaited(text), items.awaits_checks(text)), ([], True))
+        text = items.put_waiting(text, [])
+        self.assertEqual((items.waits(text), items.awaits_checks(text)), (False, False))
 
 
 class GateTest(unittest.TestCase):

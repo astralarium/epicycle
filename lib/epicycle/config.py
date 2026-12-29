@@ -117,16 +117,21 @@ BUILT_IN_MODELS = {
 # The shell commands, run from the checkout root.
 CHECK = Field(
     "check",
-    "a command, read as check.feature, or the keys below",
+    "a command, read as check.task, or the keys below",
     OPTIONAL,
     (
         Field("commit", "run on every commit", OPTIONAL),
         Field(
-            "feature",
+            "task",
             "run before a task or a resolved merge of the base goes onto a feature",
             OPTIONAL,
         ),
-        Field("pr", "run before a PR is marked ready; default: feature", OPTIONAL),
+        Field(
+            "feature",
+            "run on this machine before a feature is marked ready; default: GitHub's checks on the PR, "
+            "or check.task in a repo that has no workflow file or has an upstream",
+            OPTIONAL,
+        ),
     ),
     command=True,
 )
@@ -137,7 +142,7 @@ CHECKOUT = Field(
     (
         Field(
             "setup",
-            "run after a checkout is created, and before `epc feature check` runs check.pr",
+            "run after a checkout is created, and before `epc feature check` runs check.feature",
             OPTIONAL,
         ),
         Field("teardown", "run before a checkout is removed", OPTIONAL),
@@ -339,7 +344,7 @@ def no_check(repo: str, root: str | Path) -> str:
     it names what brings the checkout one."""
     lacks = (
         f"{repo} has no check; ask the user to approve one with "
-        "`epc issue needs <issue> --ask check <text>`, then declare it as check.feature in"
+        "`epc issue needs <issue> --ask check <text>`, then declare it as check.task in"
     )
     if (Path(root) / CONFIG).is_file():
         return f"{lacks} its {CONFIG}"
@@ -371,22 +376,23 @@ def warn_no_check(prefix: str, repo: str, root: str | Path) -> None:
 
 class Config:
     """The commands for a checkout, from its epicycle.json or the workspace's entry for the repo.
-    A check not named there is None, but check_pr falls back to check_feature."""
+    A check not named there is None, but check_feature falls back to check_task."""
 
     def __init__(self, data: dict[str, Any]) -> None:
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
         check = data.get("check") or {}
-        check = {"feature": check} if isinstance(check, str) else check
+        check = {"task": check} if isinstance(check, str) else check
         self.check_commit = check.get("commit")
-        self.check_feature = check.get("feature")
-        self.check_pr = check.get("pr") or self.check_feature
+        self.check_task = check.get("task")
+        self.names_feature_check = bool(check.get("feature"))
+        self.check_feature = check.get("feature") or self.check_task
         self.checkout = dict(data.get("checkout") or {})
 
     @property
     def holds_check(self) -> bool:
-        return any((self.check_commit, self.check_feature, self.check_pr))
+        return any((self.check_commit, self.check_task, self.check_feature))
 
 
 class Pairs(dict[str, object]):
@@ -666,6 +672,10 @@ def load_workspace(root: str | Path) -> layout.Workspace:
 def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:
     if (Path(root) / CONFIG).is_file():
         return load(root)
+    return entry_commands(workspace, repo)
+
+
+def entry_commands(workspace: layout.Workspace, repo: str) -> Config:
     if repo not in workspace.repos:
         raise ConfigError(f"the workspace's {CONFIG} has no repo {repo!r}")
     entry = workspace.repos[repo]

@@ -129,8 +129,8 @@ class Autopilot:
     held_failure       the last step and its `failed` line, held until the plan after it says
                        whether the step is still due for the same reason; else None
     branch_tips        what read_branch_tips gave at the last plan; None where it went unread
-    unpassed_branches  the default branches whose checks the last plan read as pending or failed
-                       (steps.broken)
+    unpassed_branches  the default branches and the heads of waiting drafts whose checks
+                       the last plan read as pending or failed (steps.broken, steps.waits)
     plan_times         the host's times at which to plan again though nothing changed (steps.due)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
     process            the step's process while it runs, else None
@@ -381,9 +381,9 @@ class Autopilot:
         return self.branch_tips is None or self.read_branch_tips() != self.branch_tips
 
     def checks_changed(self) -> bool:
-        """Whether an unpassed default branch has a new head or verdict; no watch reports one."""
-        for session, repo, branch, was in self.unpassed_branches:
-            found = self.waiter.attempt(session.branch_checks, repo, branch)
+        """Whether an unpassed branch has a new head or verdict; no watch reports one."""
+        for read, was in self.unpassed_branches:
+            found = self.waiter.attempt(read)
             if found is None or (found.head, found.verdict) != (was.head, was.verdict):
                 return True
         return False

@@ -23,7 +23,8 @@ review only how the conflicts were resolved.
 - Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
   Scratch files go in its Review scratch folder, else in a `mktemp -d` folder.
 - Explore the code yourself; trust only what you verify.
-  To substantiate a finding, run the verify skill's Quick runs, else the tests the range touches.
+  To prove a finding, run the one test or command that shows it.
+  Never run the task's check, nor a whole module to look for failures.
 - Never edit tracked files or commit.
 - Raise no nits.
 - Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.

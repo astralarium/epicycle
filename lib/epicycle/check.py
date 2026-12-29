@@ -38,7 +38,7 @@ def joined_ref(checkout: str | Path) -> str | None:
 
 
 def check_env(kind: str, checkout: str | Path) -> dict[str, str]:
-    """The environment of the check of kind, "commit", "feature" or "pr", in checkout.
+    """The environment of the check of kind, "commit", "task" or "feature", in checkout.
     Its base is the merge base of HEAD and the branch the work joins, read from local refs;
     unset where git names none.
     A commit's check is handed the index git names to the calling hook."""

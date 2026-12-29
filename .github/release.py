@@ -159,7 +159,7 @@ def trial(wheel: Path) -> None:
         }
         app = root / "app"
         app.mkdir()
-        check = {"commit": "touch checked; false", "feature": "true"}
+        check = {"commit": "touch checked; false", "task": "true"}
         (app / "epicycle.json").write_text(
             json.dumps({"minimum_version": f"v{version}", "check": check})
         )

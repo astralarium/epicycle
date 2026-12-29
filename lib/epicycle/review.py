@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Literal
 from typing import NamedTuple
 from typing import TextIO
 
@@ -33,6 +34,8 @@ from . import worktree
 from .feature import CHECKED_KEY
 from .feature import change
 from .feature import change_id
+from .feature import diverged
+from .feature import takes_host_checks
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
@@ -527,11 +530,17 @@ def write(review: Review, comment: int | None, text: str) -> None:
         session.edit_comment(holder.repo, comment, text)
 
 
+def listed_repo(ws: layout.Workspace, own: str) -> str | None:
+    """The name of own in ws, its primary checkout there or not; None for a repo ws lacks."""
+    names = (name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower())
+    return next(names, None)
+
+
 def repo_of(ws: layout.Workspace, own: str) -> str:
-    held = [name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()]
-    if not held:
+    held = listed_repo(ws, own)
+    if held is None:
         raise Failure(f"{worktree.NO_ORIGIN.format(own=own)}; {worktree.ADD_REPO}")
-    return worktree.chosen_repos(ws, held[:1], ws.root)[0]
+    return worktree.chosen_repos(ws, [held], ws.root)[0]
 
 
 def finished_refusal(review: Review) -> str:
@@ -1673,6 +1682,64 @@ def config_gate(primary: Path, pull: provider.Details) -> list[str]:
     return [f"the head {short(pull.sha)}: {problem}" for problem in found]
 
 
+def head_checks(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> provider.Checks:
+    """The Checks of pull's head, counted where the workspace holding cwd
+    takes the host's checks as the full check: by the config of the head, else the repo's entry.
+    None count for a config with problems, which config_gate names,
+    and for a repo without its primary checkout."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return session.checks(pull.repo, pull)
+    ws = config.load_workspace(root)
+    repo = listed_repo(ws, pull.repo)
+    if repo is None or not (primary := layout.path(ws, repo)).is_dir():
+        return session.checks(pull.repo, pull)
+    try:
+        held = head_config(primary, pull)
+        commands = config.entry_commands(ws, repo) if held is None else config.Config(held)
+    except config.ConfigError:
+        return session.checks(pull.repo, pull)
+    if not takes_host_checks(ws, repo, commands, pull.sha):
+        return session.checks(pull.repo, pull)
+    local = commands.check_feature is not None
+    try:
+        return replace(session.checks(pull.repo, pull, whole=True), counted=True, local=local)
+    except provider.HostError as error:
+        if error.limited or error.status not in (403, 404):
+            raise
+        # A refusal of another read repeats here and raises.
+        return replace(
+            session.checks(pull.repo, pull), counted=True, unread=str(error), local=local
+        )
+
+
+def full_check(
+    passed: bool, checks: provider.Checks | None
+) -> Literal["passed", "waits", "missing"]:
+    """What stands of the full check of a PR's head.
+    passed: whether epc recorded a pass of the head's files;
+    checks: the head's, as head_checks gives them; None for a feature without a PR."""
+    if passed:
+        return "passed"
+    if checks is None or not checks.counted or checks.unread:
+        return "missing"
+    if checks.verdict == "pending":
+        return "waits"
+    succeeded = any(run.result == "success" for run in checks.runs)
+    return "missing" if checks.verdict == "passed" and not succeeded else "passed"
+
+
+def waits_for_checks(pull: provider.Details, checks: provider.Checks, cwd: str | Path) -> bool:
+    """Whether pull, a PR that no gate refuses, still waits for checks, those of its head."""
+    place = items.placed(pull, cwd)
+    assert place is not None  # a gate refuses a PR outside a workspace
+    primary = layout.path(*place)
+    checked = branch_config(primary, pull.head, CHECKED_KEY)
+    return full_check(same_files(primary, checked, pull.sha), checks) == "waits"
+
+
 def closing_words(text: str) -> list[str]:
     """Each closing word with the issue after it in text,
     code included: GitHub's docs do not say that it is left out."""
@@ -1714,14 +1781,17 @@ def ready_gates(
     pull: provider.Details,
     issue: provider.Details | None,
     cwd: str | Path,
+    checks: provider.Checks | None = None,
 ) -> list[str]:
     """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
+    checks: as full_check takes them.
     The gates read epc's records and pull's head commit:
     an epicycle.json without problems;
     a draft's title and description (message_gates),
     which the user may edit once it is ready;
-    check.pr passed on the head's files;
+    the local check passed on the head's files, or as full_check says by the host's checks;
+    where those count, no commit of the local branch that the head lacks;
     the feature review's last round holds no defect ruled outside PASSING;
     each first-parent commit past that round passes unreviewed,
     or past the base where feature_due asks for no feature review."""
@@ -1738,30 +1808,39 @@ def ready_gates(
     if pull.kind == "pr" and pull.state == "draft":
         held += message_gates(ws, pull, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
-    local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
+    branch = f"refs/heads/{pull.head}"
+    local = rev(primary, branch) if has_ref(primary, branch) else ""
     fetched = pull.sha and local and has_commit(primary, pull.sha)
-    pushable = (
-        checked
-        and checked == local
-        and checked != pull.sha
-        and fetched
-        and is_ancestor(primary, pull.sha, local)
+    counted = checks is not None and checks.counted
+    # GitHub's checks say nothing of a local commit, so any that origin lacks holds the PR there.
+    unpushed = (
+        (counted or checked == local) and fetched and not is_ancestor(primary, local, pull.sha)
     )
-    behind = (
-        checked != pull.sha
-        and fetched
-        and local != pull.sha
-        and is_ancestor(primary, local, pull.sha)
-    )
+    pushable = unpushed and is_ancestor(primary, pull.sha, local)
+    stands = full_check(same_files(primary, checked, pull.sha), checks)
+    behind = fetched and local != pull.sha and is_ancestor(primary, local, pull.sha)
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
     named = shlex.quote(pull.head)
     if pushable:
-        held.append(
-            f"check.pr passed on {short(checked)}, the head of {pull.head} here, not origin's "
-            f"{short(pull.sha or '')}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`"
+        ahead = (
+            f"the local check passed on {short(checked)}, the head of {pull.head} here, not origin's "
+            f"{short(pull.sha)}"
+            if checked == local
+            else f"{short(local)}, the head of {pull.head} here, is ahead of origin's {short(pull.sha)}"
         )
-    elif behind:
+        held.append(f"{ahead}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`")
+    elif unpushed and counted:
+        held.append(diverged(primary, pull.head, at))
+    elif stands == "missing" and checks and not checks.local:
+        fix = f"name a check.task in {layout.CONFIG}"
+        held.append(
+            f"cannot read the workflow runs of {short(pull.sha)} on GitHub: {checks.unread}; {fix}"
+            if checks.unread
+            else f"GitHub has no passed check on {short(pull.sha)} ({checks.described()}): "
+            f"a check must pass there, or {fix}"
+        )
+    elif stands == "missing" and behind:
         tracked = f"origin/{pull.head}"
         source = (
             tracked
@@ -1782,13 +1861,19 @@ def ready_gates(
             "run "
             + ", then ".join(f"`{command}`" for command in [*forward, f"epc feature check {named}"])
         )
-    elif not same_files(primary, checked, pull.sha):
+    elif stands == "missing":
         passed = (
-            f"on {short(checked)}, not the head {short(pull.sha or '')}"
+            f"the local check passed on {short(checked)}, not the head {short(pull.sha or '')}"
             if checked
-            else f"on no head of {pull.head}"
+            else f"no local check passed on the head {short(pull.sha or '')}"
         )
-        held.append(f"check.pr passed {passed}: run `epc feature check {shlex.quote(pull.head)}`")
+        if checks and counted:
+            passed += (
+                f", and the checks on GitHub do not count: cannot read their workflow runs: {checks.unread}"
+                if checks.unread
+                else f", and GitHub has no passed check on {short(pull.sha)}"
+            )
+        held.append(f"{passed}: run `epc feature check {shlex.quote(pull.head)}`")
     if lacked := worktree.lacked_grafts(ws, repo, pull):
         held.append(
             f"the head {short(pull.sha)} does not have {', '.join(map(short, lacked))}: "

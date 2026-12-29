@@ -117,15 +117,18 @@ The base `send/<branch>` brings the commits that upstream's maintainers added to
 epc merges in a task folder and removes it after the merge.
 If the merge conflicts, epc keeps the folder and names it:
 commit the resolution there and run with --continue, or drop the merge with --abort.
-check.feature runs on a resolved merge, not on a clean one.
+check.task runs on a resolved merge, not on a clean one.
 --clean-only changes nothing if the merge conflicts, and names the conflicting files.
 Run it again to push a finished merge that origin does not have."""
-FEATURE_CHECK = """Run check.pr, by default check.feature, in each feature worktree of <branch>
+FEATURE_CHECK = """Run check.feature, by default check.task, in each feature worktree of <branch>
 that is clean and on that branch, and record the head that passed.
 Where the repo names that check, `checkout.setup` runs first.
 Where the repo's own epicycle.json names that check, epc does not run it again
 on a head whose files already passed it, in this command, a finish
-or `epc feature merge --continue`: it only records the head."""
+or `epc feature merge --continue`: it only records the head.
+Where the repo names no check.feature, has a workflow file and has no upstream,
+only GitHub's checks and a pass of this command count,
+and a PR needs this command only if `epc pr ready` names it."""
 FEATURE_READY = """In a repo with an upstream, ask the user to send the feature upstream.
 The feature has no PR in this repo.
 epc adds the item `Send` to the issue, with a link to the change and the command to run,
@@ -175,7 +178,7 @@ as one checked commit with `Task: #<n>.<k>`.
 Finish pushes the commit, writes it into the task's line, opens the feature's draft PR
 if there is none, and removes the task folder and branch.
 In a repo with an upstream it opens no PR: after the last task, run `epc feature ready`.
-Where the task's checkout names a check.feature,
+Where the task's checkout names a check.task,
 finish holds the machine's check turn until it has pushed.
 On a finished task it commits nothing and only does the steps left undone.
 With the agents' login, the commit's author is that login.
@@ -198,9 +201,9 @@ and how far each open epic is.
 It covers the open features of all the workspace's repos, whichever orchestrator owns them.
 Needs attention: the issues with open items for the workspace's user.
 Ready to merge: the ready PRs without failed checks or a conflict.
-Ready next: the finished features whose PR waits for another PR.
+Ready next: the finished features whose PR waits for another PR or for its checks.
 In progress: the other features that have started,
-and the ready PRs whose checks failed or that conflict with their base.
+and each PR, ready or waiting, that has failed checks or conflicts with its base.
 It leaves out PRs from forks, and PRs and issues by people who cannot write to the repo.
 It writes nothing."""
 NEXT = """Print what to do next in the workspace, one step a line, in the order to do them:
@@ -252,6 +255,11 @@ READY = """Mark the PR ready to merge and, unless the user opened it, ask for th
 Its issue turns In review. The PR's checks may still be running.
 A draft that builds on another open PR stays a draft:
 its issue gets `Ready once #<n> merges`, and `epc autopilot` marks the PR ready after that merge.
+The full check is check.feature. Where the repo names none, it is GitHub's checks,
+or check.task in a repo that has no workflow file or has an upstream.
+Where it is GitHub's checks and `epc feature check` has not passed,
+a draft whose checks run gets `Ready once the checks pass`,
+and `epc autopilot` marks it ready once they pass.
 If something is missing, such as a review, a finished task or a passing check,
 the PR stays as it is and epc names each thing to do.
 The user approves the PR on GitHub last, before the merge."""
@@ -339,11 +347,11 @@ AGENT_SETTINGS = """Print the Claude Code settings that a cloud session needs:
 the kit's hooks, and no attribution lines in commits and PRs.
 Save them in the setup script of the session's environment:
 epc agent settings > ~/.claude/settings.json"""
-CHECK = """Run check.feature, or with --pr check.pr, of the checkout that you are in, from its root.
+CHECK = """Run check.task, or with --feature check.feature, of the checkout that you are in, from its root.
 It waits for the machine's check turn.
 The command comes from the checkout's own epicycle.json,
 or else from the workspace's entry for its repo.
-The check can read EPICYCLE_CHECK_KIND, feature or pr, and EPICYCLE_CHECK_BASE,
+The check can read EPICYCLE_CHECK_KIND, task or feature, and EPICYCLE_CHECK_BASE,
 the commit to measure its change from.
 It exits 1 if the check fails or the lock refuses.
 If the checkout has no check, or lacks the one asked for, epc says so and exits 0."""
@@ -808,7 +816,7 @@ def parser() -> Root:
     command = add_command(
         actions,
         "check",
-        "Run check.pr and record the head it passed on",
+        "Run check.feature and record the head it passed on",
         FEATURE_CHECK,
         run=lambda a: epicycle.feature.check(a.branch, a.repos),
     )
@@ -1239,12 +1247,14 @@ def parser() -> Root:
     command = add_command(
         top,
         "check",
-        "Run check.feature or check.pr in the check turn",
+        "Run check.task or check.feature in the check turn",
         CHECK,
-        run=lambda a: epicycle.turn.check_checkout(a.pr),
+        run=lambda a: epicycle.turn.check_checkout(a.feature),
         writes=False,
     )
-    command.argument("--pr", action="store_true", help="run check.pr in place of check.feature")
+    command.argument(
+        "--feature", action="store_true", help="run check.feature in place of check.task"
+    )
     add_command(
         top,
         "lock",

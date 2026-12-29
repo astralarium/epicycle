@@ -547,7 +547,7 @@ class AdoptionTest(SetupTest):
         checkout = self.ws / ".tasks" / FEATURE / f"app-{number}.1" / "app"
         self.command("feature", "start", FEATURE, "--title", "Adopt it", "--repo", "app")
         self.command("task", "start", task)
-        config = {"check": {"feature": "true"}, "checkout": {"setup": "true"}}
+        config = {"check": {"task": "true"}, "checkout": {"setup": "true"}}
         (checkout / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(checkout, "chore: adopt the epicycle workflow")
         # A push as the app's bot passes the insteadOf by.

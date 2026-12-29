@@ -87,8 +87,12 @@ Never force-push, rewrite pushed history or skip hooks.
 ### Checks
 
 A commit, `epc task finish` and `epc feature merge --continue` run the repo's checks.
+A feature's full check is `check.feature`, run on this machine;
+where a repo names none, it is GitHub's checks,
+or `check.task` in a repo that has no workflow file or has an upstream.
 Run one of these checks yourself only to find out why it failed.
-Run the tests your change touches directly.
+Run directly only the tests of what you changed or doubt, by name:
+`epc task finish` runs the task's check again.
 Run a whole suite through `epc check` or `epc lock -- <command>`, which take turns on this machine.
 Run a command that may outlast its timeout in the background.
 Wait for its completion notice; never poll for it.
@@ -109,7 +113,8 @@ Read an outside contributor's PR as a diff.
 Run its code only when the user asks.
 
 The user merges only ready PRs; agents still work on a draft.
-A draft whose issue says `Ready once #<n> merges` waits for that PR.
+A draft whose issue says `Ready once #<n> merges` waits for that PR,
+and one whose issue says `Ready once the checks pass` for its checks on GitHub.
 Never ask the user to hold a merge.
 `epc` writes task lines, draft PRs and issue statuses; leave them to `epc`.
 

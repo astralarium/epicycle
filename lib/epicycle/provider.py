@@ -157,6 +157,8 @@ class Check:
     result: str  # one of PENDING while it runs, then its conclusion
     time: str  # when it finished; empty while pending
     suite: int = 0  # the check suite of a check run; 0 for a commit status
+    # When it, or else its workflow run, started, while pending; empty where the host gives no time.
+    began: str = ""
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,10 @@ class Checks:
     workflows: tuple[str, ...]  # the workflow files of a head with no checks
     # When the last check finished, a head with none passed, or its conflict began; else empty.
     finished: str
+    # Whether they are the PR's full check (review.head_checks); runs then has workflow runs too.
+    counted: bool = False
+    unread: str = ""  # why the host refused to list the workflow runs of counted checks
+    local: bool = True  # whether `epc feature check` has a check to run on the head
 
     def described(self, shown: bool = True) -> str:
         if self.runs:
@@ -229,6 +235,19 @@ def standing_runs(
         return number >= newest.get((run.name, series), 0)
 
     return tuple(filter(stands, runs))
+
+
+def unreported(
+    runs: tuple[Check, ...], workflow_runs: tuple[Check, ...], placed: Placed
+) -> tuple[Check, ...]:
+    """The standing workflow_runs that are pending or failed, each as a Check,
+    where no check among runs, those of the same head, says so for it."""
+
+    def said(found: Check) -> bool:
+        kinds = [kind for kind in (PENDING, FAILED) if found.result in kind]
+        return not kinds or any(run.suite == found.suite and run.result in kinds[0] for run in runs)
+
+    return tuple(run for run in standing_runs(workflow_runs, lambda: placed) if not said(run))
 
 
 def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
@@ -1376,9 +1395,21 @@ class GitHub:
     def check_run(self, data: dict[str, Any]) -> Check:
         name, suite = data.get("name", ""), (data.get("check_suite") or {}).get("id", 0)
         if data.get("status") != "completed":
-            return Check(name, data.get("status") or "queued", "", suite)
+            began = data.get("started_at") or ""
+            return Check(name, data.get("status") or "queued", "", suite, began)
         return Check(
             name, data.get("conclusion") or "neutral", data.get("completed_at") or "", suite
+        )
+
+    def workflow_check(self, data: dict[str, Any]) -> Check:
+        """A workflow run as a Check, its suite the one that holds its check runs."""
+        return self.check_run(
+            dict(
+                data,
+                check_suite={"id": data["check_suite_id"]},
+                started_at=data.get("run_started_at"),
+                completed_at=data.get("updated_at"),
+            )
         )
 
     def workflow_runs(self, data: list[Any]) -> Placed:
@@ -1396,10 +1427,10 @@ class GitHub:
         }
 
     def status(self, data: dict[str, Any]) -> Check:
-        state = data.get("state", "pending")
-        return Check(
-            data.get("context", ""), state, "" if state == "pending" else data.get("updated_at", "")
-        )
+        name, state = data.get("context", ""), data.get("state", "pending")
+        if state == "pending":
+            return Check(name, state, "", began=data.get("created_at") or "")
+        return Check(name, state, data.get("updated_at", ""))
 
     def commit_time(self, data: dict[str, Any]) -> str:
         return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
@@ -1789,12 +1820,13 @@ class Session:
         found = [edit for edit in titles + bodies if since is None or edit.time >= since]
         return sorted(found, key=lambda edit: edit.time)
 
-    def checks(self, repo: str, pull: Details) -> Checks:
+    def checks(self, repo: str, pull: Details, whole: bool = False) -> Checks:
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
         with none, passed where the head holds no workflow file;
         else conflicting where the PR conflicts with its base, read anew,
-        pending while the host has yet to judge it and for QUIET seconds, then passed."""
-        runs = self.commit_checks(repo, pull.sha)
+        pending while the host has yet to judge it and for QUIET seconds, then passed.
+        whole: as for commit_checks."""
+        runs = self.commit_checks(repo, pull.sha, whole=whole)
         if runs:
             return ran(pull.sha, runs)
         committed, workflows = self.head(repo, pull.sha)
@@ -1811,6 +1843,12 @@ class Session:
         if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
+
+    def pushed(self, pull: Details) -> str:
+        """When the PR's head came to the host, as near as it says:
+        the commit's time, or the PR's opening if that is later."""
+        commit = self.get(self.host.commit_url(pull.repo, pull.sha))[0]
+        return max(self.host.commit_time(commit), pull.created)
 
     def branch_head(self, repo: str, branch: str) -> str | None:
         """The commit the host holds for branch; None where it holds no branch of that name."""
@@ -1890,15 +1928,36 @@ class Session:
         return Session(self.host, self.token)
 
     def commit_checks(
-        self, repo: str, sha: str, status: dict[str, Any] | None = None
+        self,
+        repo: str,
+        sha: str,
+        status: dict[str, Any] | None = None,
+        whole: bool = False,
     ) -> tuple[Check, ...]:
-        """status: the host's combined status of sha, where already read."""
+        """status: the host's combined status of sha, where already read.
+        whole: also the workflow runs that unreported gives; raises where the host refuses them."""
+        listed = (
+            self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else []
+        )
+        reported = tuple(self.host.workflow_check(data) for data in listed)
+        starts = {run.suite: run.began for run in reported}
+        found = [
+            self.host.check_run(data)
+            for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
+        ]
         runs = standing_runs(
             tuple(
-                self.host.check_run(data)
-                for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
+                replace(run, began=run.began or starts.get(run.suite, ""))
+                if run.result in PENDING
+                else run
+                for run in found
             ),
-            lambda: self.workflow_runs(repo, sha),
+            lambda: self.host.workflow_runs(listed) if whole else self.workflow_runs(repo, sha),
+        )
+        runs += unreported(
+            runs,
+            reported,
+            self.host.workflow_runs(listed),
         )
         if status is None:
             status = self.get(self.host.statuses_url(repo, sha))[0]
