@@ -10,7 +10,7 @@ Agentic development with the human outside the loop.
 
 ## Install
 
-Requirements: git 2.54+, Python 3.11+, pipx, gh, openssl.
+Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl.
 Commit and push with the git that `epc` uses:
 another git older than 2.54, or a client without git, runs none of the hooks.
 
@@ -30,7 +30,7 @@ so you see what they wrote and can approve their pull requests.
 Install the app on the repos the agents work in.
 Its key stays on your machine.
 A machine account, a second GitHub login for agents, can take the app's place
-([Agents' login](DEVELOPMENT.md#agents-login)).
+([Agents' login](https://github.com/astralarium/epicycle/blob/main/DEVELOPMENT.md#agents-login)).
 
 Then open a Claude Code session in a repo's clone, a folder of clones or an empty folder,
 and prompt:
@@ -131,6 +131,10 @@ Below, `<account>` is that account's login and `<login>` yours.
 
 1. Connect the machine account.
    Give it the role Write on the repos of the workspace, and access to no other private repo.
+   In a repo of a personal account the machine account replaces the app:
+   take the app off the repo,
+   and add `"agent": {"account": "<account>"}` to the workspace's `epicycle.json`.
+   An organization's repo takes both.
    Then run in a terminal, logging in as the account in the browser:
 
    ```sh

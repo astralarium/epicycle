@@ -356,6 +356,20 @@ class PlanAddTest(unittest.TestCase):
                     "the type one of feat, fix, ",
                 )
 
+    def test_epc_plan_add_takes_a_branch_of_two_slashes_only_where_origin_has_it(self) -> None:
+        files = (self.file("a.md", "`feat/ui/button`: A button"),)
+        for args in (("plan", "add", EPIC), ("plan", "add", "--backlog")):
+            with self.subTest(args=args):
+                run = self.epc(*args, *files, ok=False)
+                self.assert_refused(
+                    run, "a.md: feat/ui/button has more than one `/`; name it <type>/<slug>"
+                )
+        self.host.answers[f"/repos/{REPO}/branches/feat%2Fui%2Fbutton"] = {
+            "commit": {"sha": "0" * 40}
+        }
+        self.post(*files)
+        self.assertEqual(self.entry(34)["title"], "`feat/ui/button`: A button")
+
     def test_epc_plan_add_refuses_before_with_backlog_and_no_epic_naming_its_usage(
         self,
     ) -> None:

@@ -1224,7 +1224,8 @@ def task_fix(
 
 
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
-    """What stands of feature, whose issue is issue: facts alone, and no text of the host.
+    """What stands of feature, whose issue is issue: facts, and of the host's text
+    only the names of the failed checks of the draft PR of a finished feature.
     None for a ready PR, or a feature the user can send, without an open task.
     Else reads the issue's comments, once."""
     tasks = tracking.task_lines(body.lines_of(issue.body)[0], feature.repo)
@@ -1262,12 +1263,22 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         states.append(task_fix(feature, tasks, recorded) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
-        states.append(f"{'ready' if ready else 'draft'} PR #{feature.pull.number}")
+        failed = "" if ready or opened else failed_checks(feature, feature.pull)
+        states.append(f"{'ready' if ready else 'draft'} PR #{feature.pull.number}{failed}")
     elif feature.upstream:
         states.append("ready to send" if feature.ready() else sent_words(feature, issue))
     else:
         states.append("no PR")
     return f"{feature.branch} ({feature.repo}#{issue.number}): {'; '.join(states)}"
+
+
+def failed_checks(feature: Feature, pull: provider.Details) -> str:
+    """What a feature_line adds for the failed checks of pull; empty where none failed."""
+    checks = review.draft_checks(feature.session, pull, feature.ws.root)
+    if checks is None or checks.verdict != "failed":
+        return ""
+    failed = [run for run in checks.runs if run.result in provider.FAILED]
+    return f", checks failed: {provider.listed(failed)}"
 
 
 def in_progress(reading: Reading) -> list[str]:

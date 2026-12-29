@@ -24,6 +24,7 @@ from epicycle import provider
 from epicycle import tasks
 from epicycle import tracking
 from epicycle import worktree
+from epicycle.feature import deep_name
 from epicycle.feature import finishing_merge
 from epicycle.git import task_branch
 from epicycle.membership import key
@@ -786,6 +787,10 @@ def main(
     try:
         plans = with_siblings(placed_in([read_file(path) for path in files], cwd))
         session = provider.session_of(host, cwd)
+        for plan in plans:
+            refusal = deep_name(plan.branch)
+            if refusal and session.branch_head(plan.repo, plan.branch) is None:
+                raise items.Failure(f"{plan.path}: {refusal}")
         with lock.alone("repo", *(plan.repo for plan in plans)):
             post(session, place, plans, ahead, command, out)
     except provider.HostError as error:

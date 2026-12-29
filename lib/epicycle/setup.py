@@ -62,7 +62,7 @@ def login(cwd: Path) -> provider.Session | None:
     if not shutil.which("gh", path=provider.cli_env()["PATH"]):
         step(USER, f"install gh from {GH_INSTALL}")
         return None
-    problem = agent.app_problem(cwd)
+    problem = agent.app_problem(cwd, to_user=True)
     # A missing identity waits for the login, which its setup needs; a broken one does not.
     if problem and agent.has_identity(cwd):
         step(USER, problem)
@@ -78,7 +78,7 @@ def login(cwd: Path) -> provider.Session | None:
                 raise
             session = None
     if session is None:
-        step(USER, provider.login_fix(host.token_fix()))
+        step(USER, provider.login_fix(host.token_fix(), to_user=True))
         return None
     if problem:
         step(USER, problem)
@@ -109,7 +109,8 @@ def workspace(root: Path, session: provider.Session) -> None:
     """The user's step where the workspace names no user;
     else the step of each adoption under way, then a line on the repos without the kit,
     then, where no adoption is under way, the steps of each primary checkout on a work branch,
-    the limits on the agents' login that are not in place and the last step."""
+    the limits on the agents' login that are not in place, what else needs the user
+    and the last step. A finding that stops is the one step after the checkouts'."""
     held = config.load_workspace(root)
     if config.read_object(root).get(config.USER.name) is None:
         step(USER, user_step(root, session))
@@ -155,12 +156,16 @@ def workspace(root: Path, session: provider.Session) -> None:
         if move := work_branch_line(primary, primary, several, default, to_user=True):
             step(USER, f"{name}: {move}", again=False)
     findings = doctor.doctor(root)[0]
+    if stop := next((finding for finding in findings if finding.stops), None):
+        step(USER, stop.text)
+        return
     waits = limit_steps([finding for finding in findings if finding.limit])
-    if any(
-        finding.kind == style.FAILED or finding.kind == style.NEEDS and finding.repo not in kitless
-        for finding in findings
-        if not finding.limit
-    ):
+    others = [finding for finding in findings if not finding.limit]
+    for finding in others:
+        if finding.kind == style.NEEDS and finding.repo not in kitless:
+            text = f"{finding.repo}: {finding.text}" if finding.repo else finding.text
+            step(USER, text, again=False)
+    if any(finding.kind == style.FAILED for finding in others):
         step(AGENT, "run `epc doctor`, and fix what each line names")
     elif not waits:
         tips = "`epc doctor --tips` shows recommended GitHub settings"

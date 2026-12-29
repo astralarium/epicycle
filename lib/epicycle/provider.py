@@ -518,15 +518,16 @@ def includes(held: Sequence[str], scope: str) -> bool:
 CLOUD_SESSIONS = "https://github.com/astralarium/epicycle#cloud-sessions"
 
 
-def login_fix(fix: str, account: str | None = None) -> str:
+def login_fix(fix: str, account: str | None = None, to_user: bool = False) -> str:
     """The fix of a missing identity, login or token: fix,
     but in a cloud session, where no login can be made, the setup of its account."""
     if not environment.REMOTE_SESSION.read():
         return fix
     named = f" {account}" if account else ""
+    follow = f"follow Cloud sessions in the README, {CLOUD_SESSIONS}"
     return (
         f"this cloud session is not connected as the agents' account{named}; "
-        f"ask the user to follow Cloud sessions in the README, {CLOUD_SESSIONS}"
+        f"{style.ask(follow, to_user)}"
     )
 
 

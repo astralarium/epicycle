@@ -64,8 +64,12 @@ def progress(text: str, upstream: bool = False) -> str | None:
 
 
 def checks_words(session: provider.Session, pull: provider.Details, root: Path) -> str:
-    """The state of a PR's head checks, or that it conflicts with its base; root: the workspace."""
-    checks = review.head_checks(session, pull, root)
+    """The state of a PR's head checks, or that it conflicts with its base; root: the workspace.
+    Empty for a draft whose checks the host refuses."""
+    read = review.head_checks if pull.state == steps.READY else review.draft_checks
+    checks = read(session, pull, root)
+    if checks is None:
+        return ""
     # session.checks reads the conflict only for a head without checks.
     if checks.verdict == "conflicting" or session.pull(pull.repo, pull.number).conflicts:
         return CHECKS["conflicting"]
@@ -136,16 +140,17 @@ def lines_of(reading: steps.Reading) -> list[str]:
             if tracking.title_branch(issue.title) is None:
                 continue
             finished = all(line.rank == fields.DONE for line in tasks_of(issue.body))
-            waiting = epic.claims(session, issue, pulls) if items.waits(issue.body) else []
+            claimed = epic.claims(session, issue, pulls) if finished else []
+            drafts = [pull for pull in claimed if pull.state != steps.READY]
             numbers = {pull.number for pull in pulls}
             after = [number for number in items.awaited(issue.body) if number in numbers]
-            said = checks_words(session, waiting[0], ws.root) if finished and waiting else ""
+            said = checks_words(session, drafts[0], ws.root) if drafts else ""
             if said in UNMERGEABLE.values():
                 started.append((number, title, f"done, {said}"))
             elif finished and after:
                 named = ", ".join(f"{prefix}#{pr}" for pr in after)
                 later.append((number, title, f"done, after {named}"))
-            elif said:
+            elif drafts and items.waits(issue.body):
                 later.append((number, title, "done, to be marked ready"))
             elif said := progress(issue.body, upstream):
                 started.append((number, title, said))

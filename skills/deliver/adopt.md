@@ -16,8 +16,8 @@ Its pull request is the adoption's record, and the user's merge approves it.
    - `check` and `checkout`: those of the workspace's entry for the repo.
      Where the entry lacks one, propose `check.task` and `checkout.setup`
      from the repo's CI, scripts and docs.
-     Add `check.commit` where the repo has a source for it,
-     and `check.feature` where the repo needs one:
+     Add `check.commit` where the repo has a source for it.
+     Name a `check.feature` where no workflow runs on pull requests, or where the repo needs one:
      `project.md` beside this file says what each covers and when to name a `check.feature`.
 
    The pull request carries the check:

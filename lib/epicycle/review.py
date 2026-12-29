@@ -1542,6 +1542,18 @@ def head_checks(
         )
 
 
+def draft_checks(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> provider.Checks | None:
+    """head_checks of a draft, whose checks only inform: None where the host refuses them."""
+    try:
+        return head_checks(session, pull, cwd)
+    except provider.HostError as error:
+        if error.limited or error.status not in (403, 404):
+            raise
+        return None
+
+
 def full_check(passed: bool, checks: provider.Checks | None) -> bool:
     """Whether the full check of a PR's head lets the PR be ready:
     epc recorded a pass of the head's files (passed), or the host's checks count and still run
@@ -1647,7 +1659,12 @@ def ready_gates(
     elif unpushed and counted:
         held.append(diverged(primary, pull.head, at))
     elif not stands and checks and not checks.local:
-        fix = f"name a check.task in {layout.CONFIG}"
+        place = (
+            layout.CONFIG
+            if head_config(primary, pull) is not None
+            else f"the entry for {repo} in the workspace's {layout.CONFIG}"
+        )
+        fix = f"name a check.feature in {place}"
         held.append(
             f"cannot read the workflow runs of {short(pull.sha)} on GitHub: {checks.unread}; {fix}"
             if checks.unread
