@@ -112,10 +112,7 @@ def listed_base(
     ):
         return name, ref
     if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
-        raise Failure(
-            f"{primary} has no remote {config.UPSTREAM}, which the workspace's {layout.CONFIG} lists "
-            f"for {repo}; run `epc sync`"
-        )
+        raise Failure(f"{primary} has no remote {config.UPSTREAM}; run `epc sync`")
     if fetch:
         fetch_upstream(primary)
     found = default_branch(config.UPSTREAM, cwd=primary)
@@ -553,7 +550,7 @@ def check_choice(
         held = branch_config(layout.path(ws, repo), branch, PEERS_KEY)
         if held != choice:
             used = f"--peers {held}" if held else "the default peers, every repo"
-            raise Failure(f"{branch} of {repo} already uses {used}; a feature keeps its peers")
+            raise Failure(f"{branch} of {repo} already uses {used}")
 
 
 def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None) -> list[str]:
@@ -625,9 +622,7 @@ def item_repo(
     origins = {name: tracking.served(ws, name) for name in ws.repos}
     given = chosen_repos(ws, repos, cwd) if repos else []
     if len(given) > 1:
-        raise Failure(
-            f"an issue or PR belongs to one repo; pass one repo to --repo, not {','.join(given)}"
-        )
+        raise Failure(f"pass one repo to --repo, not {','.join(given)}")
     here = layout.place(ws, cwd).repo
     if own is not None:
         held = [
@@ -732,7 +727,7 @@ def immovable(admin: Path, held: str | Path, at: Path, trees: Iterable[Path]) ->
     trees: the linked worktrees of all repos. git moves one with another inside it,
     or into another, and loses the inner one with the next move."""
     if (admin / "modules").is_dir():
-        return "it has submodules, and git cannot move such a worktree"
+        return "it has submodules"
     for tree in trees:
         if around(held, tree):
             return f"the worktree {tree} is inside it"

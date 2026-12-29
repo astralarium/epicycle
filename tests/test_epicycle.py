@@ -41,9 +41,10 @@ KIT_BIN = ROOT / "tests" / "bin"
 
 # The folders XDG_CONFIG_HOME and XDG_CACHE_HOME name in isolated_env, empty at first:
 # the tests read no app config and no token cache of the developer.
+# CLAUDE_CONFIG_DIR names a third one, in place of the developer's settings of Claude Code.
 XDG = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
 atexit.register(shutil.rmtree, XDG, True)
-for folder in ("config", "cache"):
+for folder in ("config", "cache", "claude"):
     (XDG / folder).mkdir()
 
 
@@ -63,6 +64,7 @@ def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
         GIT_CONFIG_NOSYSTEM="1",
         XDG_CONFIG_HOME=str(XDG / "config"),
         XDG_CACHE_HOME=str(XDG / "cache"),
+        CLAUDE_CONFIG_DIR=str(XDG / "claude"),
         GIT_AUTHOR_NAME="test",
         GIT_AUTHOR_EMAIL="test@example.invalid",
         GIT_COMMITTER_NAME="test",

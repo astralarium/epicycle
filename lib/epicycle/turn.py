@@ -294,10 +294,10 @@ def run_passing(
 
 
 def refused(what: str, line: str, seen: bool) -> TurnRefused:
-    """The line of epc lock; where that line showed already, a pointer to it;
+    """The line of epc lock; where that line showed already, only what was refused;
     else the exit status."""
     if line and seen:
-        return TurnRefused(f"epc lock refused {what}; see its message above")
+        return TurnRefused(f"epc lock refused {what}")
     return TurnRefused(f"epc lock refused {what}: {line or f'exit {lock.REFUSED}'}")
 
 

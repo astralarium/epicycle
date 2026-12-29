@@ -1390,7 +1390,7 @@ def main(args: list[str], stdin: BinaryIO) -> int:
             checkouts.session = os.path.abspath(cwd)
             reason = check(command, checkouts.session, checkouts)
     except Refusal as error:
-        reason = f"the guard failed, since it cannot read its input ({error})"
+        reason = f"the guard cannot read its input ({error})"
     except Exception as error:
         said = " ".join(f"{type(error).__name__}: {error}".split())
         reason = f"the guard failed ({said})"

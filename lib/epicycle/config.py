@@ -499,7 +499,7 @@ def agent_problems(value: object, prefix: str = "agent.") -> list[str]:
 def no_user(root: Path | None) -> str:
     """The message on a missing user field; root: the workspace, None outside one."""
     if root is None:
-        return "not in a workspace, so there is no user; run `epc setup`"
+        return "not in a workspace; run `epc setup`"
     return (
         f'{root / CONFIG} does not name a user; ask the user to add "user": "<their GitHub login>"'
     )

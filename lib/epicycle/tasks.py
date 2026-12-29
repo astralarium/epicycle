@@ -172,7 +172,7 @@ def entry(text: str, reference: str, task: layout.Task, item: str) -> tuple[int,
 
 
 def open_entry(
-    text: str, reference: str, task: layout.Task, item: str, verb: str
+    text: str, reference: str, task: layout.Task, item: str
 ) -> tuple[int, fields.TaskLine]:
     """Refuses a finished task, naming its commit, and a cancelled task."""
     index, line = entry(text, reference, task, item)
@@ -183,8 +183,7 @@ def open_entry(
         )
     if line.rank == fields.CANCELLED:
         raise ValueError(
-            f"{task} is {line.status}; nothing to {verb}; to do its work, run "
-            f"`epc task add {item} --title <title>`"
+            f"{task} is {line.status}; to do its work, run `epc task add {item} --title <title>`"
         )
     return index, line
 
@@ -245,7 +244,7 @@ def edited(
     title: str | None,
     section: list[str] | None,
 ) -> str:
-    index, line = open_entry(text, reference, task, item, "edit")
+    index, line = open_entry(text, reference, task, item)
     held = Body(text)
     if title is not None:
         span = task_sections(held.lines).get(task.name)
@@ -258,10 +257,8 @@ def edited(
     return held.text()
 
 
-def with_status(
-    text: str, reference: str, task: layout.Task, item: str, status: str, verb: str
-) -> str:
-    index, line = open_entry(text, reference, task, item, verb)
+def with_status(text: str, reference: str, task: layout.Task, item: str, status: str) -> str:
+    index, line = open_entry(text, reference, task, item)
     held = Body(text)
     held.lines[index] = fields.TaskLine(task.name, line.title, status).text()
     return held.text()
@@ -422,7 +419,7 @@ def block(task: str, item: str, cwd: str | Path | None = None, out: TextIO = sys
     status = fields.blocked_status(blocker(item, task, issue))
     item = tracking.fix_item(ws, issue)
     wrote = write(
-        session, issue, Edit(None, with_status, issue.reference, task, item, status, "block"), again
+        session, issue, Edit(None, with_status, issue.reference, task, item, status), again
     )
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
     return 0
@@ -437,10 +434,10 @@ def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) 
     status = fields.STARTED_STATUS if held else fields.PLANNED_STATUS
 
     def unblocked(text: str) -> str:
-        _, line = open_entry(text, issue.reference, task, item, "unblock")
+        _, line = open_entry(text, issue.reference, task, item)
         if not line.blocked:
             raise ValueError(f"{task} is {line.status}, not blocked")
-        return with_status(text, issue.reference, task, item, status, "unblock")
+        return with_status(text, issue.reference, task, item, status)
 
     write(session, issue, Edit(None, unblocked), f"epc task unblock {task}")
     print(f"{issue.reference} task {task}: {status}", file=out)
@@ -475,7 +472,7 @@ def check_going(ws: layout.Workspace, issue: provider.Details, task: layout.Task
         return
     if held[1].rank == fields.CANCELLED:
         raise Failure(
-            f"{task} is {held[1].status}; nothing to finish; to do its work, run "
+            f"{task} is {held[1].status}; to do its work, run "
             f"`epc task add {tracking.fix_item(ws, issue)} --title <title>`"
         )
     blocked(task, held[1].status)
@@ -594,7 +591,7 @@ def endless(
         (parent, "the epic of the task's feature"),
     ):
         if own and membership.key(own) == membership.key(ref):
-            return f"{name}, which closes only after the task"
+            return name
     return None
 
 
@@ -750,9 +747,7 @@ def judge_waits(
             waits.append(read_wait(ws, task, named, read))
         except WaitError as error:
             error.reason = f"waits for {error.task or named or 'an empty entry'} ({error.why})"
-            error.fix = (
-                error.fix or f"run `epc task edit {task} --file <section>` to re-plan the task"
-            )
+            error.fix = error.fix or f"run `epc task edit {task} --file <section>`"
             raise
     return waits, [(waited, line) for waited, _, line in waits if line.rank != fields.DONE]
 
@@ -968,14 +963,14 @@ def start(
         session, issue, branch = found
         fix = tracking.fix_item(ws, issue)
         try:
-            _, line = open_entry(issue.body, issue.reference, task, fix, "start")
+            _, line = open_entry(issue.body, issue.reference, task, fix)
         except ValueError as error:
             raise Failure(str(error)) from None
         blocked(task, line.status)
         check_owner(session, issue, f"{task} goes on {branch}")
         if session.identified() and tracking.owner_of(issue.body) is None:
             raise Failure(
-                f"{issue.reference} has no Owner line, so no orchestrator owns {branch}; "
+                f"{issue.reference} has no Owner line; "
                 f"run `{shlex.join(['epc', 'feature', 'start', fix])}`"
             )
         if line.rank == fields.PLANNED:
@@ -1014,7 +1009,7 @@ def check_trailers(task: str, branch: str | None, message: str | None) -> None:
     ).rstrip()
     shown = kept if "\n" not in kept else tracking.Placeholder("<the message without it>")
     fix = tracking.finish_command(task, branch, shown)
-    raise Failure(f"the message has the trailer `{held[0]}`, which epc adds; run `{fix}`")
+    raise Failure(f"the message has the trailer `{held[0]}`; run `{fix}`")
 
 
 def check_closing(checkout: Path, task: layout.Task, branch: str, message: str) -> None:

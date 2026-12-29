@@ -241,6 +241,15 @@ A project may tell the agents its commit style, its spec, its checks and more:
 [project.md](https://github.com/astralarium/epicycle/blob/main/skills/deliver/project.md)
 lists what they look for, and what follows from each.
 
+In VS Code, put these lines into the workspace's `.vscode/settings.json`,
+and its source control view shows the repos and feature worktrees, without those of tasks:
+
+```json
+"git.autoRepositoryDetection": "subFolders",
+"git.repositoryScanMaxDepth": 3,
+"git.repositoryScanIgnoredFolders": ["node_modules", ".tasks"]
+```
+
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches exactly what it says, as a whole word, ignoring capitals.

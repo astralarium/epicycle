@@ -46,7 +46,6 @@ HARNESS = [
     ".claude",
     ".gitignore",
     ".ignore",
-    ".vscode",
     "AGENTS.md",
     "CLAUDE.md",
 ]
@@ -667,7 +666,7 @@ class ConvertTest(unittest.TestCase):
                 git("commit", "-q", "--allow-empty", "-m", "feat: x", cwd=trees[0])
                 lib = self.checkout(remote if shared else other, folder / "lib")
                 (line,) = self.refused(cwd=folder).splitlines()
-                self.assertIn(f"{bare} is a bare repo, which convert cannot move", line)
+                self.assertIn(f"{bare} is a bare repo", line)
                 self.assertIn(f"{trees[0]}, {trees[1]}", line)
                 *todo, fetch = commands(line)
                 self.assertEqual(todo[-1], "epc setup")
@@ -1164,7 +1163,7 @@ class ConvertTest(unittest.TestCase):
         self.assertNotIn("open sessions", out)
         self.assertEqual(
             result.stderr,
-            "epc convert: the dry run changed nothing; 1 refused, each named above with its fix\n",
+            "epc convert: the dry run changed nothing; 1 refused\n",
         )
         self.assertEqual(snapshot(self.outside), before)
         git("bisect", "reset", cwd=lib)
@@ -1223,7 +1222,7 @@ class ConvertTest(unittest.TestCase):
             self.assertIn(str(value), apart)
         self.assertEqual(
             result.stderr,
-            "epc convert: the dry run changed nothing; 2 refused, each named above with its fix\n",
+            "epc convert: the dry run changed nothing; 2 refused\n",
         )
         self.assertEqual(snapshot(self.outside), before)
 
@@ -1241,7 +1240,7 @@ class ConvertTest(unittest.TestCase):
         self.assertNotIn("no repos", result.stdout)
         self.assertEqual(
             result.stderr,
-            "epc convert: the dry run changed nothing; 1 refused, each named above with its fix\n",
+            "epc convert: the dry run changed nothing; 1 refused\n",
         )
 
     def test_epc_convert_of_several_checkouts_takes_a_plain_main_folder_and_refuses_a_main_file(

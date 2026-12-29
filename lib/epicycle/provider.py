@@ -1823,7 +1823,7 @@ class GitHub:
         return environment.Secret(
             run.stdout,
             "`gh auth token`",
-            "run `gh auth login`, or correct GITHUB_TOKEN where it is set",
+            "run `gh auth login`, or correct GITHUB_TOKEN",
         )
 
     def headers(self, token: environment.Secret | None) -> dict[str, str]:
@@ -2725,7 +2725,7 @@ class Session:
             if team is None:
                 differs.append(
                     f"{repo}'s {branch} requires the approval of team {number}, which is not among "
-                    f"{org}'s teams you see: it is deleted or hidden; name a team of persons in "
+                    f"{org}'s teams you see; name a team of persons in "
                     f"{self.host.ruleset_page(repo, answer[0], ruleset)}"
                 )
                 continue

@@ -37,6 +37,7 @@ from .workspace import finish
 from .workspace import hosted
 from .workspace import is_relative_path
 from .workspace import merged_config
+from .workspace import own_settings_line
 from .workspace import repo_name
 from .workspace import same_path
 from .workspace import spec
@@ -227,7 +228,7 @@ def bare_refusal(common: Path, checkout: Path | None) -> Refusal:
     with contextlib.suppress(Failure):
         trees = [str(found.path) for found in worktree_list(common)]
     held = f" (its worktrees: {', '.join(trees)})" if trees else ""
-    reason = f"{common} is a bare repo, which convert cannot move{held}"
+    reason = f"{common} is a bare repo{held}"
     return Refusal(reason, fresh_fix(common, project))
 
 
@@ -255,7 +256,7 @@ def no_primary(top: Path, to: str = "") -> Refusal:
             f"run `epc convert {shlex.quote(str(common.parent))}{to}`",
         )
     return Refusal(
-        f"{top} is not a primary checkout (its .git is a file), so convert cannot move it",
+        f"{top} is not a primary checkout (its .git is a file)",
         fresh_fix(top, top.parent),
     )
 
@@ -935,8 +936,7 @@ def submodule_refusals(moves: list[Move], rerun: str) -> list[Refusal]:
     where moves move it or the submodule's git dir."""
     return [
         Refusal(
-            f"{path} is a linked worktree of the submodule whose git dir is {git_dir}, "
-            "and convert moves one of them",
+            f"{path} is a linked worktree of the submodule whose git dir is {git_dir}",
             f"run `git -C {shlex.quote(str(path))} worktree remove {shlex.quote(str(path))}`, "
             f"then run `{rerun}` again",
         )
@@ -955,19 +955,6 @@ def moved_path(path: Path, moves: Iterable[Move]) -> Path:
         if path == move.source or move.source in path.parents:
             path = move.target / path.relative_to(move.source)
     return path
-
-
-def repo_only(checkout: Path) -> list[str]:
-    """What of checkout's own agent setup a session at the workspace root does not load."""
-    found = [".mcp.json"] if (checkout / ".mcp.json").is_file() else []
-    folder = checkout / ".claude"
-    if folder.is_dir():
-        found += [
-            f".claude/{entry.name}"
-            for entry in sorted(folder.iterdir())
-            if entry.name not in ("skills", "agents") and not entry.name.startswith(".")
-        ]
-    return found
 
 
 def repo_of(workspace: layout.Workspace, top: Path) -> str | None:
@@ -1101,11 +1088,7 @@ def joined(
             if (main / ".git").exists()
             else f"move it elsewhere, then run `{rerun}` again"
         )
-        refusals.append(
-            Refusal(
-                f"{main} already exists, and the workspace needs it for its primary checkouts", fix
-            )
-        )
+        refusals.append(Refusal(f"{main} already exists", fix))
     return root, workspace, first_into_main(moves, main), refusals
 
 
@@ -1237,7 +1220,7 @@ class Plan:
             for record, folder, owner in sync.shared_records(move.source):
                 out.append(
                     f"{move.target} records the worktree {folder}, which belongs to {owner}; "
-                    "`epc sync` refuses until you delete the stale record "
+                    "delete the stale record "
                     f"{moved_path(record, self.moves)}"
                 )
         for move in moving:
@@ -1248,13 +1231,9 @@ class Plan:
                     f"relative to {move.source}"
                 )
         for move in moving:
-            found = repo_only(move.source)
-            if found:
-                named = " and ".join([", ".join(found[:-1]), found[-1]] if found[1:] else found)
-                out.append(
-                    f"move what the workspace needs from {move.name}'s {named} to {self.root}: "
-                    f"sessions in the workspace do not load {'them' if found[1:] else 'it'}"
-                )
+            line = own_settings_line(move.name, move.source, self.root)
+            if line:
+                out.append(line)
         return [f"after converting, {line}" for line in out]
 
     def setup_lines(self) -> list[str]:
@@ -1332,7 +1311,7 @@ class Plan:
             step = f"merge `{json.dumps(entries)}` into `repos` in {root / CONFIG}, then "
         return (
             f"interrupted: the checkouts are at {at}, but {state}; {step}"
-            f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`, which adds the peers"
+            f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`"
         )
 
     def run(self) -> int:
@@ -1424,9 +1403,7 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
         for line in plan.lines():
             print(f"epc: {line}")
         if plan.refusals:
-            raise Failure(
-                f"the dry run changed nothing; {len(plan.refusals)} refused, each named above with its fix"
-            )
+            raise Failure(f"the dry run changed nothing; {len(plan.refusals)} refused")
         print("epc: dry run: nothing changed")
         return 0
     if plan.refusals:

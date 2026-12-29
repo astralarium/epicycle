@@ -160,21 +160,40 @@ class DoctorTest(KitTest):
             "epc doctor: failed: the harness's .claude/skills/skill-one is missing", result.stderr
         )
         self.assertIn(
-            "epc doctor: failed: the harness's .claude/settings.json has no guard hook `epc guard`",
+            "epc doctor: failed: the harness's .claude/settings.json differs from what epc writes in "
+            "hooks.PreToolUse; run `epc sync`",
             result.stderr,
         )
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
 
-    def test_epc_doctor_names_a_guard_hook_of_another_form(self) -> None:
-        ws = self.consumer().parent.parent
-        path = ws / harness.CLAUDE_SETTINGS
-        other = json.dumps(harness.GUARD_START + '" >&2; exit 2; }; exec epc guard')
-        path.write_text(path.read_text().replace(json.dumps(harness.GUARD), other))
-        lines = self.epc(ws, "doctor", ok=False).stderr.splitlines()
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn(
-            f"{harness.CLAUDE_SETTINGS} has another version of the guard hook `epc guard`", lines[0]
-        )
+    def test_epc_doctor_names_the_settings_file_whose_disableallhooks_counts(self) -> None:
+        path = self.consumer()
+        ws = path.parent.parent.resolve()
+        user = ws.parent / "claude" / "settings.json"
+        user.parent.mkdir()
+        shared, local = ws / harness.CLAUDE_SETTINGS, ws / harness.LOCAL_SETTINGS
+        kits = json.loads(shared.read_text())
+        self.env["CLAUDE_CONFIG_DIR"] = str(user.parent)
+        for states, named in (
+            ({}, None),
+            ({shared: True}, shared),
+            ({shared: False, user: True}, user),
+            ({shared: True, user: False}, None),
+            ({user: True, local: False}, None),
+            ({user: False, local: True}, local),
+        ):
+            with self.subTest([(file.name, state) for file, state in states.items()]):
+                for file in (shared, user, local):
+                    data = dict(kits) if file == shared else {}
+                    if file in states:
+                        data["disableAllHooks"] = states[file]
+                    file.write_text(json.dumps(data))
+                result = self.epc(ws, "doctor", ok=named is None)
+                expected = (
+                    f"epc doctor: failed: {named} sets disableAllHooks to true; "
+                    "delete the key there\n"
+                )
+                self.assertEqual(result.stderr, expected if named else "")
 
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
@@ -440,7 +459,7 @@ class UserTest(HostCase):
 
 
 class AppTest(HostCase):
-    NO_APP = "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup` in a terminal\n"
+    NO_APP = "epc doctor: needs user: no agents' app; ask the user to run `epc agent setup`\n"
 
     def configure(self) -> Path:
         """The key's path."""
