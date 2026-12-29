@@ -6,9 +6,11 @@ import argparse
 import ast
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -208,6 +210,56 @@ class HostFailureTest(unittest.TestCase):
             with self.subTest(type(error).__name__), contextlib.redirect_stderr(err):
                 self.assertEqual(cli.dispatch(args, "pr view"), 1)
                 self.assertEqual(err.getvalue(), f"epc pr view: {error}\n")
+
+
+class RepoFolderTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.outside = Path(folder.name).resolve()
+        self.ws = self.outside / "ws"
+        (self.ws / "main" / "app" / ".git").mkdir(parents=True)
+        origins = {"app": "https://github.com/example/app.git", "lab": "https://example.com/x/lab"}
+        (self.ws / "epicycle.json").write_text(
+            json.dumps({"repos": {n: {"remotes": {"origin": url}} for n, url in origins.items()}})
+        )
+
+    def test_an_item_of_a_repo_folder_reads_as_owner_and_repo_and_other_text_stays(self) -> None:
+        url = "https://github.com/example/app/issues/7"
+        kept = ("owner/app#7", "#7", "7", url, "feat/x", "app#7.1")
+        with contextlib.chdir(self.ws):
+            for text, read in (("app#7", "example/app#7"), *((text, text) for text in kept)):
+                with self.subTest(text):
+                    self.assertEqual(cli.item_name(text), read)
+
+    def test_repo_takes_a_folder_name_and_refuses_one_the_workspace_does_not_have(self) -> None:
+        with contextlib.chdir(self.ws):
+            self.assertEqual(cli.repo_name("app"), "example/app")
+            self.assertEqual(cli.repo_name("owner/app"), "owner/app")
+            for name, said in (("web", ("web", "app, lab")), ("lab", ("lab", "GitHub"))):
+                with self.subTest(name), self.assertRaises(argparse.ArgumentTypeError) as refused:
+                    cli.repo_name(name)
+                for value in (*said, "<owner>/<repo>"):
+                    self.assertIn(value, str(refused.exception))
+
+    def test_a_folder_item_of_a_faulty_workspace_entry_names_the_field(self) -> None:
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {"app": {}}}))
+        run = subprocess.run(
+            [sys.executable, "-B", str(EPC), "issue", "view", "app#7"],
+            cwd=self.ws,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stderr.count("\n")), (1, 1), run.stderr)
+        self.assertIn("repos.app.remotes", run.stderr)
+
+    def test_outside_a_workspace_a_folder_item_is_refused_naming_the_full_form(self) -> None:
+        err = io.StringIO()
+        with contextlib.chdir(self.outside), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                cli.main(["issue", "view", "app#7"])
+        self.assertIn("<owner>/<repo>#7", err.getvalue())
 
 
 class SinceTimeTest(unittest.TestCase):

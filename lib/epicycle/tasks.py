@@ -320,11 +320,6 @@ def add(
     section = section_text(path) if path is not None else None
     named = item_of(feature)
     again = add_command(feature, title, path, after)
-    if short := re.fullmatch(r"([^/#]+)#([0-9]+)", feature):
-        own = tracking.served(ws, chosen_repos(ws, [short[1]], cwd)[0])[1]
-        if own:
-            fix = add_command(f"{own}#{short[2]}", title, path, after)
-            raise Failure(f"{feature} is not an issue; run `{fix}`")
     # The one fix run from another folder, where a relative --file path does not resolve.
     elsewhere = add_command(feature, title, None if path is None else cwd / path, after)
     repo = feature_repo(ws, feature, named, cwd, elsewhere)

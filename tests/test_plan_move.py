@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 import unittest
+from collections.abc import Callable
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,7 @@ sys.path.insert(0, str(HERE))
 from hoststub import NAME  # noqa: E402
 from hoststub import orchestrator  # noqa: E402
 from test_epic import main_here  # noqa: E402
+from test_epicycle import ROOT  # noqa: E402
 from test_tracking import ENV  # noqa: E402
 from test_tracking import REPO  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
@@ -946,6 +949,57 @@ class PlanLocalTest(PlanMoveCase):
         self.assertEqual(
             git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main"
         )
+        self.assertEqual(self.entry(13)["state"], "closed")
+
+    def running(self, *args: str) -> tuple[subprocess.Popen[bytes], Path]:
+        """(the command, started, its stderr file)."""
+        said = self.ws / f"{args[1]}.err"
+        with open(said, "w") as stderr:
+            process = subprocess.Popen(
+                [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
+                cwd=self.ws,
+                env=epc_env({**ENV, **self.host.env()}),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+            )
+        self.addCleanup(process.wait)
+        return process, said
+
+    def until(self, predicate: Callable[[], object]) -> None:
+        deadline = time.monotonic() + 60
+        while not predicate():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+    def test_epc_plan_cancel_waits_for_the_continue_of_the_features_merge(self) -> None:
+        self.commit(self.checkout, "feat: y")
+        source = self.ws / ".remotes" / "repo-source"
+        self.commit(source, "fix: main")
+        git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
+        self.epc("feature", "merge", "feat/y", ok=False)
+        merge = self.ws / ".tasks" / "feat/y" / "merge" / "repo"
+        git("checkout", "-q", "--ours", ".", cwd=merge)
+        git("add", "-A", cwd=merge)
+        git("commit", "-q", "--no-edit", cwd=merge)
+        started, release = self.ws / "started", self.ws / "release"
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["check"] = (
+            f"touch {started}; while [ ! -e {release} ]; do [ -d {self.ws} ] || exit 1; "
+            "sleep 0.02; done"
+        )
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        proceed, proceed_said = self.running("feature", "merge", "--continue", "feat/y")
+        self.addCleanup(release.touch)
+        self.until(lambda: started.exists() or proceed.poll() is not None)
+        cancel, said = self.running("plan", "cancel", "13", "--reason", "x")
+        self.until(lambda: "waiting for" in said.read_text() or cancel.poll() is not None)
+        self.assertIsNone(cancel.poll(), said.read_text())
+        self.assertTrue(merge.is_dir())
+        release.touch()
+        self.assertEqual(proceed.wait(timeout=60), 0, proceed_said.read_text())
+        self.assertEqual(cancel.wait(timeout=60), 0, said.read_text())
+        self.assertFalse((self.ws / "feat/y").exists())
         self.assertEqual(self.entry(13)["state"], "closed")
 
     def test_epc_plan_cancel_failing_partway_leaves_the_issue_open_and_its_rerun_completes(
