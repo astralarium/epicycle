@@ -35,7 +35,7 @@ If a round in the view has a defect ruled `fixed`, check its fix too.
 
 ## Fix
 
-A review round read this work, and the range holds the fixes of its defects.
+A review round read this work, and the range has the fixes of its defects.
 Check that each defect ruled `fixed` is fixed and that nothing regressed; raise nothing new.
 A change that fixes no finding is new: review it by the rules `epc review view --code` prints.
 
@@ -47,7 +47,7 @@ Run no check.
 
 For a new epic, review the order of its features and its Decisions.
 For a feature with its tasks, also try its risky parts, in a prototype in the scratch folder.
-An outline holds a goal, Decisions, open questions and one task section with a Goal:
+An outline has a goal, Decisions, open questions and one task section with a Goal:
 the tasks, files and tests it leaves out are no defect.
 
 Defects:
@@ -56,7 +56,7 @@ Defects:
 - a boundary without a test: a refusal that protects work, an approval or a token,
   or the data a refused or failed run leaves untouched;
 - an acceptance test that breaks a rule on tests in the repo's `AGENTS.md` or `CLAUDE.md`;
-- a task that needs files outside its list, or work a later task holds;
+- a task that needs files outside its list, or work of a later task;
 - a change that breaks an interface and does not say so, or says so and breaks none;
 - a task that uses another task's work which its Waits for line leaves out;
 - a Base in another repo;

@@ -141,7 +141,7 @@ def workspace(root: Path, session: provider.Session) -> None:
             offered.append(name)
     if offered:
         style.say(
-            f"without the kit: {', '.join(offered)}; once the user asks for the kit in a repo, "
+            f"without the kit: {', '.join(offered)}; if the user asks for the kit in a repo, "
             "an agent adopts it there, as `adopt.md` of the deliver skill says"
         )
     if pending:
@@ -151,7 +151,8 @@ def workspace(root: Path, session: provider.Session) -> None:
         if not (primary / ".git").exists():
             continue
         several = name if len(held.repos) > 1 else None
-        if move := work_branch_line(primary, primary, several, origin_default(primary)):
+        default = origin_default(primary)
+        if move := work_branch_line(primary, primary, several, default, to_user=True):
             step(USER, f"{name}: {move}", again=False)
     problems, notices, _ = doctor.doctor(root)
     passed = tuple(f"{layout.PRIMARY}/{name}: " for name in kitless)
@@ -204,7 +205,7 @@ def adoption(
     if branch and session.holds(repo, layout.CONFIG, branch):
         several = name if len(held.repos) > 1 else None
         # `epc sync` leaves a primary on a work branch where it is.
-        move = cloned and work_branch_line(primary, primary, several, branch)
+        move = cloned and work_branch_line(primary, primary, several, branch, to_user=True)
         if move:
             step(USER, f"{name}: {move}")
         else:
@@ -221,7 +222,7 @@ def adoption(
     elif local and pull and pull.state == "closed":
         step(
             USER,
-            f"{name}: {link} was closed without a merge; reopen it, or tell the agent to end the adoption",
+            f"{name}: {link} closed unmerged; reopen it, or tell the agent to end the adoption",
         )
     elif local or pull and pull.state == "draft":
         step(

@@ -530,7 +530,7 @@ def write(review: Review, comment: int | None, text: str) -> None:
 def repo_of(ws: layout.Workspace, own: str) -> str:
     held = [name for name in ws.repos if tracking.served(ws, name)[1].lower() == own.lower()]
     if not held:
-        raise Failure(f"the workspace has no repo with the origin {own}; run `epc repo add <url>`")
+        raise Failure(f"{worktree.NO_ORIGIN.format(own=own)}; {worktree.ADD_REPO}")
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
@@ -1520,7 +1520,7 @@ def keep_change(
     except (provider.HostError, WorkspaceRefusal, lock.Refusal, OSError) as error:
         print(
             f"epc: cannot update the {review.label} to the new base: "
-            f"{worktree.one_line(error)}; epc pr ready names the ruling or the round it asks for",
+            f"{error}; `epc pr ready` names the ruling or the round it asks for",
             flush=True,
         )
 
@@ -1731,7 +1731,7 @@ def ready_gates(
     root = layout.find_workspace(Path(cwd))
     if root is None:
         raise Failure(
-            f"epc pr ready needs the records of the workspace that has {pull.repo}; run it there"
+            f"not in a workspace; run `epc pr ready {shlex.quote(pull.reference)}` in the workspace that has {pull.repo}"
         )
     ws = config.load_workspace(root)
     repo = repo_of(ws, pull.repo)

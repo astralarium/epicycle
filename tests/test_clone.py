@@ -315,6 +315,11 @@ class CloneTest(CloneCase):
         for harness in ("AGENTS.md", "CLAUDE.md", ".claude"):
             with self.subTest(harness=harness):
                 self.assertTrue((ws / harness).exists())
+        with self.subTest("a second init there names the workspace once"):
+            again = run(CHECKOUT_EPC, "init", cwd=ws, env=self.env, check=False)
+            self.assertEqual(again.returncode, 1, again.stdout)
+            self.assertEqual(again.stderr.count(str(ws)), 1, again.stderr)
+            self.assertIn("run `epc repo add <url>`", again.stderr)
 
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
         app = self.configured()

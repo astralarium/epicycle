@@ -95,9 +95,7 @@ def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
     try:
         yield
     except provider.HostError as error:
-        raise Unread(
-            f"cannot read {host.name}: {worktree.one_line(error)}; run `{command}` again", error
-        ) from None
+        raise Unread(f"cannot read {host.name}: {error}; run `{command}` again", error) from None
     except Unread as error:
         raise Unread(f"{error}; run `{command}` again", error.error) from None
 
@@ -629,7 +627,7 @@ def unsent(
         except Failure as error:
             if behind and not isinstance(error, tracking.BASE_FAULTS):
                 return []
-            reasons = [worktree.one_line(error)]
+            reasons = [str(error)]
     if not reasons:
         return []
     held = "; ".join(reasons).replace("`", "'")
@@ -710,16 +708,14 @@ def waits(
 ) -> list[Step]:
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
     judged on what holds now; none while it holds another open PR.
-    The orchestrator takes one whose gate refuses or whose named PR closed without a merge.
+    The orchestrator takes one whose gate refuses or whose named PR closed unmerged.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
         pull = session.details(own, feature.opened_pull.number)
         named = [session.details(own, number) for number in items.awaited(issue.body)]
         closed = [
-            f"{found.reference} closed without a merge"
-            for found in named
-            if found.state == "closed"
+            f"{found.reference} closed unmerged" for found in named if found.state == "closed"
         ]
         reasons = closed + items.held(reading.issues(session, own), pull, ws.root)[0]
         if not reasons and items.holders(session, pull, ws.root):
@@ -899,9 +895,7 @@ def due(
     try:
         found = plan(reading, [] if unpassed_branches is None else unpassed_branches, times)
     except provider.HostError as error:
-        raise Unread(
-            f"cannot read the host: {worktree.one_line(error)}; run `epc next` again", error
-        ) from None
+        raise Unread(f"cannot read the host: {error}; run `epc next` again", error) from None
     finally:
         tracking.REPORTED.pop()
     for line, error, at in tracking.UNREAD.values():
@@ -960,10 +954,9 @@ def plan(
     todo = sync.work(ws, heads, opened=opened)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
-        raise Unread(f"cannot read {repo}: {worktree.one_line(why)}; run `epc next` again")
+        raise Unread(f"cannot read {repo}: {why}; run `epc next` again")
     reading.behind = [
-        f"{repo}: cannot read upstream: {worktree.one_line(why)}; "
-        "the steps use the copy last fetched"
+        f"{repo}: cannot read upstream: {why}; the steps use the copy last fetched"
         for repo, why in todo.behind.items()
     ]
     steps = []

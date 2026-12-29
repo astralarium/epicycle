@@ -1506,6 +1506,13 @@ class FeatureStartTest(WorktreeTestCase):
         self.assertNotIn("warning", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/app-1.1")
 
+    def test_epc_feature_start_prints_a_failed_fetch_on_one_line(self) -> None:
+        ws, missing = self.workspace("app"), self.dir / "missing.git"
+        git("remote", "set-url", "origin", str(missing), cwd=ws / "main" / "app")
+        refused = self.refused_untouched("feat/x", ws)
+        self.assertEqual(len(refused.splitlines()), 1, refused)
+        self.assertIn(str(missing), refused)
+
     def test_epc_feature_start_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         self.assertEqual(
             self.refused("feat/x", cwd=self.outside),

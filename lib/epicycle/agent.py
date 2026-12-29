@@ -380,7 +380,7 @@ def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
         raise Failure("cannot tell which repo to use here; pass -R <owner>/<repo>")
     found = next((repo for host, repo in map(provider.provider, urls) if host is not None), None)
     if found is None:
-        raise Failure(f"{urls[0]} is not on a host that epc supports; pass -R <owner>/<repo>")
+        raise Failure(f"the origin {urls[0]} is not on GitHub; pass -R <owner>/<repo>")
     return found
 
 
@@ -439,12 +439,8 @@ def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProces
     )
 
 
-def answer(error: provider.HostError) -> str:
-    return str(error)
-
-
 def failed(error: provider.HostError, what: str) -> Failure:
-    return Failure(f"cannot read {what}: {answer(error)}", error.status, error.headers)
+    return Failure(f"cannot read {what}: {error}", error.status, error.headers)
 
 
 def missing(app: App) -> Missing:
@@ -466,10 +462,9 @@ def app_entry(app: App, session: provider.Session | None = None) -> dict[str, An
         if error.status == 404:
             raise missing(app) from None
         raise failed(error, "the agents' app") from None
-    slug = data.get("slug") if isinstance(data, dict) else None
     if (
-        not isinstance(slug, str)
-        or not SLUG.fullmatch(slug)
+        not isinstance(data, dict)
+        or not data.get("slug")
         or not isinstance(data.get("owner"), dict)
     ):
         raise Failure(f"{host.base()}/app: malformed answer")
@@ -609,7 +604,7 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
         return ask(covered)
     except provider.HostError as error:
         raise Failure(
-            f"cannot get a token for {repo}: {answer(error)}", error.status, error.headers
+            f"cannot get a token for {repo}: {error}", error.status, error.headers
         ) from None
     except MALFORMED:
         raise Failure(f"cannot get a token for {repo}: malformed answer") from None
@@ -659,7 +654,7 @@ def bot_author(app: App, token: environment.Secret | None = None) -> list[str]:
         )
     except provider.HostError as error:
         raise Failure(
-            f"cannot read the user {login}: {answer(error)}", error.status, error.headers
+            f"cannot read the user {login}: {error}", error.status, error.headers
         ) from None
     except AttributeError:
         number = None
@@ -1142,9 +1137,7 @@ def doctor(
         try:
             found, moved = covering(session, repo, cwd)
         except provider.HostError as error:
-            unread = (
-                f"{label}: cannot read the agents' app's installation on {repo}: {answer(error)}"
-            )
+            unread = f"{label}: cannot read the agents' app's installation on {repo}: {error}"
             notices.append((style.NOTE, unread))
             continue
         if found is None:
@@ -1345,7 +1338,7 @@ def setup(name: str | None) -> int:
     try:
         login = provider.login(session.get(host.user_url())[0])
     except provider.HostError as error:
-        raise Failure(f"cannot read the user of the token: {answer(error)}") from None
+        raise Failure(f"cannot read the user of the token: {error}") from None
     query = redirect_query(login, name)
     code = (query.get("code") or [""])[0]
     if not code:

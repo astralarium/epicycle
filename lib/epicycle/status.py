@@ -18,7 +18,6 @@ from . import provider
 from . import steps
 from . import style
 from . import tracking
-from . import worktree
 from .git import Failure
 
 COMMAND = "epc status"
@@ -87,9 +86,7 @@ def overview(reading: steps.Reading) -> list[str]:
     try:
         return lines_of(reading)
     except provider.HostError as error:
-        raise steps.Unread(
-            f"cannot read GitHub: {worktree.one_line(error)}; run `{COMMAND}` again", error
-        ) from None
+        raise steps.Unread(f"cannot read GitHub: {error}; run `{COMMAND}` again", error) from None
 
 
 def lines_of(reading: steps.Reading) -> list[str]:

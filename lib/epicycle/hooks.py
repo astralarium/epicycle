@@ -16,6 +16,7 @@ from . import style
 from .git import Failure
 from .git import default_branch
 from .git import git
+from .git import one_line
 from .git import read_git
 from .git import run_git
 
@@ -86,8 +87,6 @@ def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
         text=True,
     )
     if run.returncode != 0:
-        from .worktree import one_line  # slow to load, and it imports this module
-
         raise OSError(style.escaped(one_line(run.stderr)))
     pairs = (line.split() for line in run.stdout.splitlines())
     return {name: kind for name, kind in pairs if kind != "missing"}
@@ -221,8 +220,6 @@ def settings(root: str | Path) -> list[Setting]:
     pattern = rf"^hook\.(epc-({names})\..*|({names})\.enabled)$"
     run = run_git(["config", "--show-origin", "-z", "--get-regexp", pattern], root)
     if run.returncode not in (0, 1):
-        from .worktree import one_line  # slow to load, and it imports this module
-
         raise Failure(
             f"cannot read the git config of {root}: {style.escaped(one_line(run.stderr))}"
         )

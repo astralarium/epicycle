@@ -1282,10 +1282,10 @@ class RuleTest(unittest.TestCase):
     ) -> None:
         pull = "repos/o/r/pulls/12"
         for command, reason in (
-            (f"gh api -X PUT {pull}/merge", "merges a pull request; "),
+            (f"gh api -X PUT {pull}/merge", "merges a pull request; only the user "),
             (f"gh api --method=put /{pull}/merge -f merge_method=squash", "merges a pull request"),
             (f"gh api -X PUT '{pull}/merge?merge_method=squash'", "merges a pull request"),
-            (f"gh api {pull}/reviews -f event=APPROVE", "approves a pull request; "),
+            (f"gh api {pull}/reviews -f event=APPROVE", "approves a pull request; only the user "),
             (f"gh api -X POST {pull}/reviews/7/events -F event=APPROVE", "approves a pull request"),
         ):
             with self.subTest(command):

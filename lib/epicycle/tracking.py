@@ -262,7 +262,7 @@ def note_unread(repo: str, branch: str, error: Exception, now: str | None = None
     """Prints once that the upstream PR of branch stays unknown."""
     if (repo, branch) in UNREAD:
         return
-    line = f"{repo}: cannot read the upstream PR of {branch}: {' '.join(str(error).split())}"
+    line = f"{repo}: cannot read the upstream PR of {branch}: {error}"
     if not REPORTED:
         print(f"epc: {line}", file=sys.stderr, flush=True)
     UNREAD[repo, branch] = line, error, now
@@ -413,7 +413,7 @@ def feature_issue(
     naming = naming or (lambda item: f"epc {command} {item}")
     host, own = served(ws, repo)
     if host is None:
-        reason = f"the origin of {repo} is on a host epc has no provider for"
+        reason = f"the origin of {repo} is not on GitHub"
         raise Unread(
             f"{reason}; "
             + (f"run `{naming(BRANCH)}`" if command == "feature start" else NO_PROVIDER),
@@ -1195,9 +1195,7 @@ class Based:
             host, own = served(ws, repo)
             if host is None:
                 if titled is not None:
-                    raise Failure(
-                        f"the origin of {repo} is on a host epc has no provider for; drop --title"
-                    )
+                    raise Failure(f"the origin of {repo} is not on GitHub; drop --title")
                 continue
             try:
                 if named is not None:
