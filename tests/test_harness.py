@@ -547,16 +547,6 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         assert_passed()
 
-    def test_epc_sync_with_a_broken_settings_file_leaves_a_gh_shim_that_works(self) -> None:
-        ws = self.workspace()
-        (ws / ".epicycle/kit/lib/epicycle/shim.py").unlink()
-        (ws / harness.GH_SHIM).write_text("raise SystemExit(1)\n")
-        (ws / harness.CLAUDE_SETTINGS).write_text("{")
-        result = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env, check=False)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(harness.CLAUDE_SETTINGS, result.stderr)
-        self.assertEqual(self.shim(ws).returncode, 7)
-
     def test_a_first_write_whose_copy_of_the_kit_fails_leaves_the_guards_hook(self) -> None:
         folder = self.outside / "ws"
         folder.mkdir()

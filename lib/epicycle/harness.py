@@ -441,7 +441,7 @@ class Harness:
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
-    refused  why a step could not write
+    refused  why AGENTS.md or CLAUDE.md of the root could not be written
     """
 
     def __init__(self, workspace: layout.Workspace, dry: bool = False) -> None:
@@ -666,10 +666,7 @@ class Harness:
         if self.dry:
             self.link(path, value)
         else:
-            try:
-                replace(path, lambda made: made.symlink_to(value), placed)
-            except OSError as error:
-                raise Failure(f"cannot replace {path}: {error}") from None
+            replace(path, lambda made: made.symlink_to(value), placed)
             self.changed.append(KIT_COPY)
 
     def links(self) -> None:
@@ -781,19 +778,16 @@ class Harness:
             )
 
     def write(self) -> Harness:
-        """A step that fails leaves the others to run: without the settings no guard runs."""
-        for step in (
-            self.gh_shim,
-            self.kit,
-            self.settings,
-            self.lock_folder,
-            self.links,
-            self.ignores,
-            self.agents_md,
-            self.claude_md,
-        ):
+        # First, so that a file of the user's that cannot be read leaves the guard in place.
+        self.gh_shim()
+        self.settings()
+        self.lock_folder()
+        self.kit()
+        self.links()
+        self.ignores()
+        for write_instructions in (self.agents_md, self.claude_md):
             try:
-                step()
+                write_instructions()
             except (config.ConfigError, layout.LayoutError) as error:
                 self.refused.append(str(error))
         return self
@@ -824,7 +818,7 @@ def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported,
-    and what cannot be written is refused once all else is written.
+    and one in place of AGENTS.md or CLAUDE.md is refused once all else is written.
     """
     root = Path(root).resolve()
     with alone_where_possible(root):
