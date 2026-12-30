@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import agent
 from . import config
 from . import feature
 from . import harness
@@ -1356,7 +1357,8 @@ class Plan:
             f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`"
         )
 
-    def run(self) -> int:
+    def run(self, user: str | None = None) -> int:
+        """Converts; user is the login that a new workspace's config names."""
         root = self.root
         assert root
         self.placed = False
@@ -1368,8 +1370,7 @@ class Plan:
                     raise Failure("interrupted; nothing moved") from None
                 raise Failure(self.unfinished(root)) from None
             if self.workspace is None:
-                if write_config(root, self.remotes):
-                    print(f"epc: wrote {root / CONFIG}")
+                write_config(root, self.remotes, user)
             elif self.remotes:
                 add_to_config(root, self.remotes)
                 print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
@@ -1450,7 +1451,9 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
         return 0
     if plan.refusals:
         raise Failure("\n".join(map(str, plan.refusals)))
+    # Only a new workspace takes its user; the read comes ahead of any change.
+    user = agent.gh_login(plan.root) if plan.workspace is None and plan.root else None
     for line in plan.lines():
         print(f"epc: {line}")
     sys.stdout.flush()
-    return plan.run()
+    return plan.run(user)

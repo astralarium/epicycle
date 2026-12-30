@@ -1036,6 +1036,28 @@ def find_account(cwd: str | Path) -> Account | None:
     return found if isinstance(found, Account) else None
 
 
+def person_login(session: provider.Session, cwd: str | Path) -> str | None:
+    """The login of session's token where it is a person's and not the agents' account of cwd."""
+    login = session.host.person(session.token_user)
+    account = find_account(cwd)
+    if login is None or account is not None and account.login.lower() == login.lower():
+        return None
+    return login
+
+
+def gh_login(cwd: str | Path) -> str | None:
+    """person_login of the user's own token, for the workspace that cwd is to be.
+    None also without gh or a token, and where GitHub does not answer with the token's user."""
+    host = provider.PROVIDERS[0]
+    if not shutil.which("gh", path=provider.cli_env()["PATH"]):
+        return None
+    try:
+        token = host.token()
+        return None if token is None else person_login(provider.Session(host, token), cwd)
+    except provider.HostError:
+        return None
+
+
 def app_problem(cwd: str | Path, to_user: bool = False) -> str | None:
     """The failure of the config of the agents' identity with its fix; None for a sound one."""
     try:

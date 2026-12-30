@@ -1360,6 +1360,37 @@ class AppTest(AgentCase):
                     self.assertIn(word, found[0])
         self.assertIn("'user'", "; ".join(config.problems({"user": "alice"})))
 
+    def test_gh_login_gives_the_login_of_a_person_and_nothing_else(self) -> None:
+        tools, bare = self.scratch / "tools", self.scratch / "bare"
+        tools.mkdir()
+        bare.mkdir()
+        self.env["PATH"] = self.host.cli(tools)
+        person = self.host.answers["/user"]
+        for row, changed, expected in (
+            ("a person", {}, "alice"),
+            ("a bot", {}, None),
+            ("the agents' account in another case", self.host.account_env("ALICE"), None),
+            ("no gh", {"PATH": str(bare)}, None),
+            ("no token", {"GH_TOKEN": ""}, None),
+            ("a refused token", {"GH_TOKEN": "revoked"}, None),
+            ("a host out of reach", {"EPICYCLE_GITHUB_API": "http://127.0.0.1:9"}, None),
+            ("a malformed answer", {}, None),
+        ):
+            with self.subTest(row=row):
+                self.host.login = "agents[bot]" if row == "a bot" else "alice"
+                self.host.revoked = {"revoked"}
+                self.host.answers["/user"] = (
+                    (lambda params: []) if row == "a malformed answer" else person
+                )
+                said = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, {**self.env, **changed}, clear=True),
+                    contextlib.redirect_stdout(said),
+                    contextlib.redirect_stderr(said),
+                ):
+                    self.assertEqual(agent.gh_login(self.scratch), expected)
+                self.assertEqual(said.getvalue(), "")
+
     def test_the_tests_run_epc_with_no_app_of_the_developers_config_and_no_token_of_its_cache(
         self,
     ) -> None:

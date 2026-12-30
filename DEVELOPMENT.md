@@ -127,6 +127,8 @@ before `epc clone`, `epc convert` and `epc repo add`.
 `user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
 `epc` assigns issues to it and requests its review.
 It gives no trust, and names another login than the agents' account.
+`epc init`, `epc clone` and `epc convert` write it into a workspace they make,
+where `gh` has the login of a person.
 Whom agents write as: Agents' login, below.
 In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep Claude Code
 from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:

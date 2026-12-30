@@ -193,10 +193,7 @@ def limit_steps(findings: list[style.Finding]) -> bool:
 def user_step(root: Path, session: provider.Session) -> str:
     """The step that names the user: with the token's login where it is a person's
     and not the agents' account."""
-    login = session.host.person(session.token_user)
-    account = agent.find_account(root)
-    if login is None or account is not None and account.login.lower() == login.lower():
-        login = "<your GitHub login>"
+    login = agent.person_login(session, root) or "<your GitHub login>"
     return f'add "{config.USER.name}": "{login}" to {root / config.CONFIG}'
 
 

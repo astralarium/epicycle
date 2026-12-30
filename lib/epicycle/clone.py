@@ -88,10 +88,12 @@ def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
             f"{root / CONFIG} already exists and lists no repos; "
             f"move it elsewhere, then run `{again}` again"
         )
+    from . import agent
+
+    user = agent.gh_login(root)
     root.mkdir(parents=True, exist_ok=True)
-    if not write_config(root, {}):
+    if not write_config(root, {}, user):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
-    print(f"epc: wrote {root / CONFIG}")
     return finish(root, [])
 
 
@@ -160,6 +162,9 @@ def clone(
         raise Failure(f"{root} is not a folder; choose another folder with `--dir`")
     if root.exists() and any(root.iterdir()):
         raise Failure(f"{root} is not empty; choose another folder with `--dir`")
+    from . import agent
+
+    user = agent.gh_login(root)
     upstreams = {}
     if fork:
         specs, upstreams = take_forks(specs, cwd, rerun)
@@ -172,7 +177,7 @@ def clone(
         if made:
             drop_folder(root)
         raise
-    if not write_config(root, added):
+    if not write_config(root, added, user):
         found = (
             f"{name}={shlex.quote(remotes[config.UPSTREAM if fork else 'origin'])}"
             for name, remotes in added.items()
@@ -182,7 +187,6 @@ def clone(
             f"move {', '.join(added)} out of there, then run "
             f"`epc repo add {'--fork ' if fork else ''}{' '.join(found)}` in {root}"
         )
-    print(f"epc: wrote {root / CONFIG}")
     # From inside the workspace it made, clone refuses and repo add runs the setups.
     return finish(root, added, add if root == cwd.resolve() else rerun)
 

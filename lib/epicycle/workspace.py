@@ -82,15 +82,24 @@ def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
     return rewritten is not None and url_key(rewritten, cwd) == held
 
 
-def write_config(root: str | Path, repos: dict[str, dict[str, str]]) -> bool:
-    """Writes the workspace's epicycle.json at root: repos, name -> its remotes, remote name -> URL.
-    A config in place is kept; returns whether it wrote one."""
+def write_config(
+    root: str | Path, repos: dict[str, dict[str, str]], user: str | None = None
+) -> bool:
+    """Writes the workspace's epicycle.json at root: user, the user's GitHub login, where given,
+    and repos, name -> its remotes, remote name -> URL.
+    A config in place is kept; returns whether it wrote one, which it prints."""
     path = Path(root) / CONFIG
-    data = {"repos": {name: {"remotes": remotes} for name, remotes in repos.items()}}
+    listed = {name: {"remotes": remotes} for name, remotes in repos.items()}
+    data = {**({config.USER.name: user} if user else {}), "repos": listed}
     with harness.alone_where_possible(root):
         if path.exists():
             return False
         layout.write_whole(path, json.dumps(data, indent=2) + "\n")
+    named = (
+        f'; it names {user} as "{config.USER.name}"; '
+        "if that is not the user's GitHub login, correct it there"
+    )
+    print(f"epc: wrote {path}{named if user else ''}")
     return True
 
 

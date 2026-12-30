@@ -337,6 +337,33 @@ class CloneTest(CloneCase):
             self.assertEqual(again.stderr.count(str(ws)), 1, again.stderr)
             self.assertIn("run `epc repo add <url>`", again.stderr)
 
+    def test_epc_init_and_clone_write_the_login_of_gh_into_the_config_they_make(self) -> None:
+        remote = self.configured()
+        tools = self.dir / "tools"
+        tools.mkdir()
+        with HostStub() as host:
+            host.cli(tools)
+            path = f"{tools}{os.pathsep}{self.env['PATH']}"
+            env = dict(self.env, **host.env(), PATH=path)
+            for command, args, name in (("init", "ws", "ws"), ("clone", remote, "app")):
+                with self.subTest(command=command):
+                    said = run(
+                        sys.executable, "-B", EPC, command, args, cwd=self.outside, env=env
+                    ).stdout
+                    ws = self.outside / name
+                    self.assertEqual(next(iter(self.config(ws).items())), ("user", "alice"))
+                    (line,) = [line for line in said.splitlines() if "alice" in line]
+                    self.assertIn(str(ws.resolve() / "epicycle.json"), line)
+
+    def test_epc_init_with_github_out_of_reach_names_the_user_field_and_its_file(self) -> None:
+        # ENV's API address refuses the connection.
+        env = dict(self.env, GH_TOKEN="token")
+        said = run(sys.executable, "-B", EPC, "init", "ws", cwd=self.outside, env=env).stdout
+        ws = self.outside / "ws"
+        self.assertEqual(self.config(ws), {"repos": {}})
+        (line,) = [line for line in said.splitlines() if '"user": ' in line]
+        self.assertIn(str(ws.resolve() / "epicycle.json"), line)
+
     def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self) -> None:
         app = self.configured()
         lib = self.remote({"checkout": {"setup": SETUP}}, name="lib")
