@@ -703,6 +703,42 @@ class StaleBaseTest(StepsCase):
         self.assertEqual(self.writes(), [(self.PULL, {"base": "main"})])
 
 
+class RefusedRepoTest(StepsCase):
+    def test_epc_next_names_the_fix_only_for_a_lasting_refusal_of_the_repo_itself(self) -> None:
+        limit = {"Retry-After": "60"}
+        cases = (
+            ("/repos/owner/repo", 404, {}, True),
+            ("/repos/owner/repo", 403, {}, True),
+            ("/repos/owner/repo", 403, limit, False),
+            ("/repos/owner/repo", 500, {}, False),
+            ("/repos/owner/repo/pulls", 404, {}, False),
+        )
+        self.make("feat/x", 12)
+        for path, status, headers, named in cases:
+            with self.subTest(path=path, status=status, headers=headers):
+                self.host.deny(path, status, headers=headers)
+                with self.assertRaises(Failure) as raised:
+                    self.next()
+                self.host.deny(path, None)
+                said = str(raised.exception)
+                self.assertEqual("repos.repo.remotes.origin" in said, named, said)
+                self.assertEqual("run `epc next` again" in said, not named, said)
+
+    def test_epc_next_names_no_repo_where_the_host_refuses_the_apps_token(self) -> None:
+        self.host.app(installed=True)
+        path = f"/app/installations/{self.host.installations['owner']['id']}/access_tokens"
+        refusal = {"message": "This installation has been suspended"}
+        self.host.server.posts[path] = lambda data: (403, refusal)
+        with (
+            mock.patch.object(self, "next_env", self.host.app_env),
+            self.assertRaises(Failure) as raised,
+        ):
+            self.next()
+        said = str(raised.exception)
+        self.assertIn(refusal["message"], said)
+        self.assertNotIn("repos.repo", said)
+
+
 class OverTest(unittest.TestCase):
     def test_the_step_of_an_epic_that_is_over_names_what_is_left_up_to_its_close(self) -> None:
         def item(number: int, title: str = "", **fields: Any) -> provider.Details:

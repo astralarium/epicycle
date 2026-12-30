@@ -274,7 +274,7 @@ class Autopilot:
 
     def plan(self) -> list[steps.Step] | None:
         """The due steps; None where the host or origin went unread, noted once.
-        A refused token, a 403 without a limit, a refusal of the workspace
+        A refused token or repo, a 403 without a limit, a refusal of the workspace
         or an origin unread LAST_UNREAD times goes out as a line and stops the run."""
         self.branch_tips = self.read_branch_tips()
         self.unpassed_branches, self.plan_times = [], []
@@ -506,7 +506,10 @@ def main(
             pilot.say("stopped before the watch began; run `epc autopilot` again")
         return 0
     except (watch.Failure, items.Failure, provider.HostError) as error:
-        style.emit(f"epc autopilot: {error}", style.FAILED, err)
+        line: Exception = error
+        with contextlib.suppress(Failure, config.ConfigError, provider.HostError):
+            line = steps.refused_repo(steps.Reading(ws)) or error
+        style.emit(f"epc autopilot: {line}", style.FAILED, err)
         return 1
     finally:
         for number, handler in held.items():

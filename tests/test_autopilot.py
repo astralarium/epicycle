@@ -1577,6 +1577,41 @@ class TwoRepoTest(PilotCase):
         self.assertEqual(out.getvalue(), "owner/repo#13 pr draft: assignees alice\n")
         self.assertEqual(err.getvalue().count("retrying:"), 1, err.getvalue())
 
+    def test_a_repo_that_refuses_its_reads_is_named_with_its_fix_also_without_a_feature_in_it(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        config_file = self.ws / "epicycle.json"
+        wanted = ("cannot read lib: ", "owner/lib", "repos.lib.remotes.origin", str(config_file))
+        # The plan ends the run at a 404, the watch's first read at a 403.
+        for status, exits in ((404, 0), (403, 1)):
+            with self.subTest(status):
+                for path in ("", "/issues", "/pulls"):
+                    self.host.deny(f"/repos/owner/lib{path}", status)
+                run = self.pilot()
+                self.assertEqual((run.status, run.waits), (exits, []), run.err)
+                said = "\n".join(run.lines) if status == 404 else run.err
+                line = said[said.index("epc autopilot: cannot read lib") :].splitlines()[0]
+                refusal = self.epc("next", ok=False).stderr
+                for part in wanted:
+                    self.assertIn(part, line)
+                    self.assertIn(part, refusal)
+                self.assertNotIn("again", line + refusal)
+        data = json.loads(config_file.read_text())
+        del data["repos"]["lib"]
+        config_file.write_text(json.dumps(data))
+        self.epc("next")
+
+
+class OneRepoTest(PilotCase):
+    def test_epc_autopilot_names_the_fix_where_the_only_repo_refuses_its_reads(self) -> None:
+        for path in ("", "/issues", "/pulls"):
+            self.host.deny(f"/repos/{REPO}{path}", 404)
+        run = self.pilot()
+        self.assertEqual((run.status, run.waits), (1, []), run.err)
+        self.assertIn("epc autopilot: cannot read repo: ", run.err)
+        self.assertIn("repos.repo.remotes.origin", run.err)
+
 
 class WaitingCase(PilotCase):
     def waiting(
@@ -1662,6 +1697,14 @@ class WaitingTest(WaitingCase):
             self.assertNotIn("Ready once", self.waiting_body())
             self.assertEqual(git("rev-parse", "feat/b", cwd=self.primary), head)
             self.assertIn(("/repos/owner/repo/pulls/15", {"base": "main"}), self.host.writes)
+
+    def test_epc_autopilot_goes_on_where_a_waiting_line_names_a_missing_issue(self) -> None:
+        self.waiting()
+        text = self.waiting_body() + "\n\n## Needs attention\n\n- Ready once #999 merges"
+        self.host.edit(REPO, 14, body=text)
+        run = self.pilot()
+        self.assertIsNone(run.status, run.lines)
+        self.assertIn("issues/999", run.err)
 
     def test_epc_pr_ready_refused_a_write_keeps_the_waiting_line_and_epc_next_names_it_again(
         self,
