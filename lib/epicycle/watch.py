@@ -1099,7 +1099,7 @@ class Waiter:
             try:
                 result = action(*args)
             except provider.HostError as error:
-                if error.status == 200 or (
+                if isinstance(error, provider.Refused) or (
                     self.session is not None and self.session.host.refused(error)
                 ):
                     raise

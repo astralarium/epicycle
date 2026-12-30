@@ -38,6 +38,7 @@ from test_epicycle import guard_input  # noqa: E402
 from test_epicycle import isolated_env  # noqa: E402
 
 from epicycle import agent  # noqa: E402
+from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import guard  # noqa: E402
 from epicycle import harness  # noqa: E402
@@ -46,6 +47,7 @@ from epicycle import lock  # noqa: E402
 from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import style  # noqa: E402
+from epicycle import tracking  # noqa: E402
 
 REPO = "owner/repo"
 AGENT = "octo-agent"
@@ -513,7 +515,7 @@ class OpenedTest(AgentCase):
             calls.append(args)
             for _ in range(waiting + 1 if len(calls) == 1 else 0):
                 self.assertTrue(begun.acquire(timeout=30))
-            raise agent.Failure("the host is away", 503)
+            raise agent.Failure("away", provider.HostError("the host is away", 503))
 
         with mock.patch.dict(os.environ, self.env, clear=True):
             tokens = agent.Tokens(provider.PROVIDERS[0], ws)
@@ -531,7 +533,7 @@ class OpenedTest(AgentCase):
                 first = pool.submit(lookup, self.ONE)
                 rest = [pool.submit(lookup, self.TWO) for _ in range(waiting)]
                 said = {found.result() for found in (first, *rest)}
-            self.assertEqual(said, {"the host is away"})
+            self.assertEqual(said, {"away"})
             self.assertEqual(len(calls), 1)
             with mock.patch.object(agent, "mint", mint):
                 self.assertEqual(tokens.token(self.ONE, True).reveal(), "ghs_minted1")
@@ -1208,7 +1210,7 @@ class MissingAppTest(AgentCase):
             session = provider.session_of(provider.PROVIDERS[0], self.workspace("repo"))
             with self.assertRaises(provider.HostError) as caught:
                 session.holds(REPO, "README.md", "main")
-        self.assertEqual(caught.exception.status, 200)
+        self.assertIsInstance(caught.exception, provider.Refused)
         self.assertIn("GitHub has no app 1, ", str(caught.exception))
 
     def test_epc_doctor_counts_a_configured_app_the_host_lacks_as_a_problem_naming_epc_agent_setup(
@@ -1324,6 +1326,42 @@ class ListedTest(AgentCase):
                     self.assertIn(repo, refusal)
                     self.assertEqual("run `epc repo add " in refusal, added, refusal)
         self.assertEqual(self.host.minted, [])
+
+    def test_a_refused_write_that_a_command_reports_is_left_out_at_its_end_and_its_twin_is_not(
+        self,
+    ) -> None:
+        refused = mock.patch.object(agent, "REFUSED", [])
+        refused.start()
+        self.addCleanup(refused.stop)
+        session = self.session()[0]
+        pull = provider.Details(
+            *(self.OTHER, 7, "pr", "open", "alice", "title", ""),
+            *((), "", "", False),
+        )
+
+        def end() -> tuple[int, str]:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                return cli.refused_writes("sync", 0), err.getvalue()
+
+        def report() -> None:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                tracking.write_base(session, pull, "main", "done")
+            self.assertIn(self.OTHER, out.getvalue())
+
+        report()
+        self.assertEqual(end(), (0, ""))
+        with self.assertRaises(provider.Refused) as twin:
+            session.comment(self.OTHER, 7, "text")
+        report()
+        self.assertEqual(agent.REFUSED, [twin.exception])
+        status, said = end()
+        self.assertEqual(status, 1)
+        self.assertIn(str(twin.exception), said)
+        # A failure of the host with that text is no refused write.
+        same = provider.HostError(str(twin.exception), 403)
+        self.assertEqual(tracking.unwritten(pull, "repo#7.1", twin.exception, "epc sync"), [])
+        self.assertEqual(len(tracking.unwritten(pull, "repo#7.1", same, "epc sync")), 1)
 
     def test_an_unlisted_repo_is_refused_as_one_after_the_host_refused_the_apps_jwt(self) -> None:
         tokens = self.session()[1]

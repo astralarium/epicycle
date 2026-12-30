@@ -186,7 +186,7 @@ class JudgeTest(unittest.TestCase):
         feature = quiet.Feature(item(12, blocked), ())
         for name, error, raises in (
             ("refused", provider.HostError("denied", 403), False),
-            ("a repo without a token", provider.HostError("no token", 200), False),
+            ("a repo without a token", provider.Refused("no token"), False),
             ("a rate limit", provider.HostError("wait", 403, "rate limit"), True),
             ("a server error", provider.HostError("down", 502), True),
         ):

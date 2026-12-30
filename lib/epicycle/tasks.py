@@ -918,7 +918,8 @@ def check_owner(
         refusal = tracking.owned_body(session, issue)
     except provider.HostError as error:
         if going is None:
-            fix = "fix that, then " if error.status in (200, 401) else ""
+            fixable = isinstance(error, provider.Refused) or error.status == 401
+            fix = "fix that, then " if fixable else ""
             raise Failure(
                 f"cannot read the agents' login: {error}; {fix}run `{rerun}` again"
             ) from None

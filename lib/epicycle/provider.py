@@ -432,8 +432,8 @@ class HostError(Exception):
 
     @property
     def lasting(self) -> bool:
-        """Whether a rerun gets the same refusal. Status 200 stands for a repo without a token."""
-        return not self.limited and self.status in (200, TRANSFERRED, 403, 404, 410)
+        """Whether a rerun gets the same refusal."""
+        return not self.limited and self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
     def paced(self) -> bool:
@@ -452,6 +452,15 @@ class HostError(Exception):
         """The status, the host's reason and the note, for a request whose URL has a secret."""
         said = f"{self.status} {self.reason}".strip()
         return style.escaped(f"{said}: {self.note}" if self.note else said)
+
+
+class Refused(HostError):
+    """A failure that epc itself decides and that a second request does not change:
+    a request it refuses to send, or an answer it cannot use."""
+
+    @property
+    def lasting(self) -> bool:
+        return True
 
 
 class Hidden(HostError):
@@ -1186,8 +1195,9 @@ class GitHub:
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(f"{url}: {message}", 429, detail, headers)
         # An error without a type is the host's own failure, which passes in time.
-        status = 200 if any(error.get("type") for error in errors) else 502
-        return HostError(f"{url}: {message}", status, detail)
+        if any(error.get("type") for error in errors):
+            return Refused(f"{url}: {message}")
+        return HostError(f"{url}: {message}", 502, detail)
 
     def token_fix(self) -> str:
         ahead = "" if environment.agent_session() else "set GH_TOKEN or "
@@ -1237,7 +1247,7 @@ class GitHub:
             held = None if environment.agent_session() else environment.GH_TOKEN.token()
             return held or self.gh_token()
         except ValueError as error:
-            raise HostError(str(error), 200) from None
+            raise Refused(str(error)) from None
 
     def gh_token(self, login: str | None = None) -> environment.Secret | None:
         """The token gh holds for github.com, or None; raises ValueError for a malformed one.
@@ -1576,7 +1586,7 @@ class Session:
                 query = urllib.parse.urlsplit(following).query
                 return answer, urllib.parse.urlsplit(url)._replace(query=query).geturl()
             problem = f"the next page is on another host, {following}"
-        raise HostError(hide(f"{url}: {problem}", secrets), 200)
+        raise Refused(hide(f"{url}: {problem}", secrets))
 
     def request(
         self,
@@ -2031,18 +2041,14 @@ class Session:
     def edit_body(
         self, repo: str, number: int, edit: Callable[[str], str], claim: bool = False
     ) -> bool:
-        """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
-        then checks the write against the edit history:
-        another writer's body written in between takes edit and is written again.
-        Where a newer edit follows, WRITES writes left another's change out,
-        or the history goes unchecked though the host refuses nothing,
-        the write stands and the run is marked.
-        A write with no answer or a server error, which may stand, raises that error,
-        and marks the run where another's change may be lost.
-        This machine's other commands wait from the read to the last write.
-        Where edit refuses, that body is written back and the error raised.
-        Where agents have an identity, a body another orchestrator owns raises tracking.Owned;
-        claim, the write of an Owner line, passes.
+        """Writes edit(body), then checks the write against the edit history:
+        where another writer's body came in between, edit runs again, on that body,
+        and the result is written; where edit then raises, that body is written back.
+        A body that changes only in line endings or trailing whitespace is not written.
+        A write stands, and marks the run, where it may have lost another's change
+        or the history does not show whether it did, though the host refuses nothing.
+        claim: the edit writes an Owner line, so it may change a body
+        that another orchestrator owns, for which any other edit raises tracking.Owned.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):
             return self.edit_held(repo, number, edit, claim)
@@ -2073,7 +2079,9 @@ class Session:
             try:
                 self.get(url, "PATCH", {"body": written})
             except HostError as error:
-                answered = error.status is not None and error.status < 500
+                answered = isinstance(error, Refused) or (
+                    error.status is not None and error.status < 500
+                )
                 if not answered and self.changed(url, before):
                     lost = self.other_body(repo, number, before, written, True) is not None
                 else:
@@ -2141,7 +2149,7 @@ class Session:
         except NoGraphQL:
             return None
         except HostError as error:
-            if not failed and (error.status == 200 or self.host.refused(error)):
+            if not failed and (isinstance(error, Refused) or self.host.refused(error)):
                 print(
                     f"epc: {reference}: cannot check whether this command's edit overwrote another writer's: "
                     f"{error}",
@@ -2188,7 +2196,7 @@ class Session:
         if bool(self.get(self.host.pull_url(repo, number))[0].get("draft")) != ready:
             return
         wanted = "ready" if ready else "a draft"
-        raise HostError(
+        raise type(failed)(
             f"{repo}#{number} is not {wanted}: {failed}; "
             f"mark it {wanted} at {self.host.pull_page(repo, number)}",
             failed.status,
@@ -2406,7 +2414,7 @@ class Session:
     def user_fork(self, upstream: str) -> str | None:
         login = self.token_user.get("login")
         if not login:
-            raise HostError(f"{self.host.user_url()}: the token does not name a user", 200)
+            raise Refused(f"{self.host.user_url()}: the token does not name a user")
         name = f"{login}/{upstream.split('/', 1)[1]}"
         try:
             data = self.get(self.host.repo_url(name))[0]
@@ -2427,7 +2435,7 @@ class Session:
         asked = self.now
         data = self.get(url, "POST", {})[0]
         if not isinstance(data, dict) or not isinstance(data.get("full_name"), str):
-            raise HostError(f"{url}: malformed answer", 200)
+            raise Refused(f"{url}: malformed answer")
         created = data.get("created_at")
         made = not (asked and isinstance(created, str) and created < asked)
         if self.host.parent(data):
@@ -2447,7 +2455,7 @@ class Session:
             url = self.host.repo_url(repo)
             data = self.get(url)[0]
             if not isinstance(data, dict):
-                raise HostError(f"{url}: malformed answer", 200)
+                raise Refused(f"{url}: malformed answer")
             self.repos[repo.lower()] = data
         return self.repos[repo.lower()]
 
@@ -2519,7 +2527,7 @@ class Session:
                 raise
             data = {}
         if not isinstance(data, dict):
-            raise HostError(f"{url}: malformed answer", 200)
+            raise Refused(f"{url}: malformed answer")
         return (
             self.host.writes(data)
             or name == self.own_login()
@@ -2552,7 +2560,7 @@ class Session:
                     raise
                 data = {"owner": None}
             if not isinstance(data, dict):
-                raise HostError(f"{url}: malformed answer", 200)
+                raise Refused(f"{url}: malformed answer")
             found = login(data.get("owner"))
             self.apps[slug.lower()] = None if found == "ghost" else found
         return self.apps[slug.lower()]
@@ -2567,7 +2575,7 @@ class Session:
                 raise
             return {}
         if not isinstance(data, dict) or not isinstance(data.get("login") or "", str):
-            raise HostError(f"{url}: malformed answer", 200)
+            raise Refused(f"{url}: malformed answer")
         return data
 
     @functools.cached_property

@@ -215,7 +215,7 @@ def sent_pulls(
                 ]
         except provider.HostError as error:
             why = f"{error}; look for the PR on {session.host.pulls_page(upstream)}"
-            SENT[key] = provider.HostError(why, error.status) if error.lasting else error
+            SENT[key] = type(error)(why, error.status) if error.lasting else error
     found = SENT[key]
     if isinstance(found, provider.HostError):
         if needed:
@@ -512,7 +512,7 @@ def unread(branch: str, error: Exception, then: str) -> str:
 
 def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> list[str]:
     """The failure, naming the rerun; none for a refused write, as `epc` names it on stderr."""
-    if str(error) in agent.REFUSED:
+    if error in agent.REFUSED:
         return []
     return [
         f"{issue.reference}: cannot write the line of task {task}: {error}; run `{rerun}` again"
@@ -1552,8 +1552,8 @@ def write_base(
         session.set_base(pull.repo, pull.number, base)
     except provider.HostError as error:
         # The line names a refused write; the exit status stays sync's.
-        if str(error) in agent.REFUSED:
-            agent.REFUSED.remove(str(error))
+        if error in agent.REFUSED:
+            agent.REFUSED.remove(error)
         print(
             f"{pull.reference}: {session.host.name} did not set the base {base}{again}: "
             f"{error}; run `{base_command(pull, base)}`",

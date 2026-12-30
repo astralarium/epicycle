@@ -177,11 +177,12 @@ class GivenTextTest(unittest.TestCase):
 
 class NextStepTest(unittest.TestCase):
     def test_a_command_prints_its_next_step_last_only_where_it_exits_0(self) -> None:
+        denied = provider.Refused("denied")
         for name, step, status, refused, printed in (
             ("done", "run `epc next`", 0, [], "work\nnext: run `epc next`\n"),
             ("done without a step", None, 0, [], "work\n"),
             ("failed", "run `epc next`", 1, [], "work\n"),
-            ("a refused write", "run `epc next`", 0, ["denied"], "work\n"),
+            ("a refused write", "run `epc next`", 0, [denied], "work\n"),
         ):
 
             def dispatch(*_: object, step: str | None = step, status: int = status) -> int:

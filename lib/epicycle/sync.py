@@ -136,8 +136,8 @@ def sync_fork(
         sessions[host.name].sync_fork(fork, branch)
     except provider.HostError as error:
         # The note names a refused write; the exit status stays sync's.
-        if str(error) in agent.REFUSED:
-            agent.REFUSED.remove(str(error))
+        if error in agent.REFUSED:
+            agent.REFUSED.remove(error)
         print(
             f"epc: {host.name} did not sync {branch or 'the default branch'} of the fork {fork} with upstream: "
             f"{error}; {fix}"

@@ -1434,7 +1434,7 @@ class EpicOfTest(unittest.TestCase):
             *((), "", "", False),
             parent=("owner/plans", 33),
         )
-        for status, passes in ((403, True), (200, True), (401, False), (429, False), (500, False)):
+        for status, passes in ((403, True), (401, False), (429, False), (500, False)):
             with self.subTest(status=status):
                 error = provider.HostError("refused", status)
                 session = cast(provider.Session, mock.Mock(item=mock.Mock(side_effect=error)))
