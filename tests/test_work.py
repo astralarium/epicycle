@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 from epicycle import git as kit_git  # noqa: E402
 from epicycle import work  # noqa: E402
-from epicycle import workspace  # noqa: E402
 
 
 def setUpModule() -> None:
@@ -37,7 +36,6 @@ class WorkTest(WorktreeTestCase):
         with (
             mock.patch.object(kit_git, "ls_remote", side_effect=AssertionError),
             mock.patch.object(work, "ls_remote", side_effect=AssertionError),
-            mock.patch.object(workspace, "ls_remote", side_effect=AssertionError),
         ):
             work.work(config.load_workspace(ws), fetching=False)
 

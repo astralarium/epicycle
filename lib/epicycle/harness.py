@@ -104,8 +104,8 @@ from pathlib import Path  # noqa: E402
 
 sys.dont_write_bytecode = True
 lib = Path(__file__).resolve().parent.parent.parent / "{KIT_COPY}/lib"
-# Else Python would take another package of this name.
-if not (lib / "epicycle" / "__init__.py").is_file():
+# Without __init__.py, Python would take another package of this name.
+if not all((lib / "epicycle" / name).is_file() for name in ("__init__.py", "shim.py")):
     print("epc: the gh shim cannot find the kit's code in %s; run `epc sync`" % lib, file=sys.stderr)
     sys.exit(1)
 sys.path.insert(0, str(lib))
@@ -115,9 +115,9 @@ refusal = python_refusal()
 if refusal:
     print(refusal, file=sys.stderr)
     sys.exit(1)
-from epicycle import agent  # noqa: E402
+from epicycle import shim  # noqa: E402
 
-sys.exit(agent.gh(sys.argv[1:], __file__))
+sys.exit(shim.gh(sys.argv[1:], __file__))
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
 # CLAUDE.md, which hold the rules, the kit config, each repo's config in every checkout,
