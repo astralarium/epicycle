@@ -9,12 +9,13 @@ from pathlib import Path
 
 from . import agent
 from . import epic
+from . import history
 from . import items
 from . import layout
 from . import orchestrator
 from . import provider
-from . import sync
 from . import tracking
+from . import work
 from . import worktree
 from .git import Failure
 from .git import branch_config
@@ -51,7 +52,7 @@ def ahead(primary: Path, base: str, rev: str | None) -> int:
 def feature_fields(ws: layout.Workspace, repo: str, branch: str) -> list[str]:
     primary = layout.path(ws, repo)
     try:
-        name, ref = worktree.listed_base(ws, repo, *base_ref(primary, repo, branch))
+        name, ref = history.listed_base(ws, repo, *base_ref(primary, repo, branch))
         found = last_task(primary, repo, ref, branch)
         newest = f"task {found[0]}: {found[1]}" if found else "no task finished"
         return [newest, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]
@@ -249,7 +250,7 @@ def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]
         for place in places
         if place.task is not None and place.kind == "task"
     )
-    return None if held else sync.no_branch(folder)
+    return None if held else work.no_branch(folder)
 
 
 def gone_path(root: Path, record: layout.Record) -> str:
@@ -271,7 +272,7 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
     for place in layout.checkouts(ws):
         if place.kind != "primary" and place.folder:
             held.setdefault(place.folder, []).append(place)
-    resolved = sync.feature_folders(ws, listed)
+    resolved = work.feature_folders(ws, listed)
     features, unresolved, apart = [], [], []
     for folder in sorted(held):
         if folder in resolved:

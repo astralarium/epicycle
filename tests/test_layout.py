@@ -29,7 +29,6 @@ from epicycle import config  # noqa: E402
 from epicycle import git as kit_git  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
-from epicycle import sync  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -984,7 +983,7 @@ class RemoteUrlTest(unittest.TestCase):
         url = f"http://alice@{host}/kit.git"  # git names the user it lacks a password for
         reads: dict[str, Callable[[], object]] = {
             "git": lambda: kit_git.git("ls-remote", url, cwd=self.dir),
-            "sync": lambda: sync.ls_remote(self.dir, url),
+            "ls_remote": lambda: kit_git.ls_remote(self.dir, url),
         }
         for name, read in reads.items():
             with self.subTest(name):

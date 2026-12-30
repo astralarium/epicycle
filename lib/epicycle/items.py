@@ -777,7 +777,7 @@ def conflict_gates(
     a PR based on its branch aside.
     A ready PR takes none of the latter: of two that conflict, the one marked first stays ready.
     A commit the primary lacks conflicts with nothing."""
-    from epicycle import worktree
+    from epicycle import history
 
     held = placed(pull, cwd)
     primary = layout.path(*held) if held else None
@@ -790,11 +790,11 @@ def conflict_gates(
     def beside(other: provider.Details) -> str:
         if held is None or primary is None:
             return ""
-        known = worktree.grafts(*held, pull.sha, other.sha)
-        with worktree.replacing(primary, known) as env:
+        known = history.grafts(*held, pull.sha, other.sha)
+        with history.replacing(primary, known) as env:
             return paths(other.sha, env)
 
-    found = paths(worktree.host_base(primary, pull.base)) if primary else ""
+    found = paths(history.host_base(primary, pull.base)) if primary else ""
     if judged or found:
         where = f" in {found}" if found else ""
         return [f"conflicts with {pull.base}{where}: run {merge_command(pull, cwd)}"]
@@ -824,7 +824,7 @@ def holders(
     and one whose head the primary lacks hold nothing back.
     For a feature without a PR, others gives the others and default the default branch,
     each as feature.change does."""
-    from epicycle import worktree
+    from epicycle import history
 
     others = other_pulls(session, pull) if others is None else others
     held = placed(pull, cwd)
@@ -833,15 +833,15 @@ def holders(
     ws, repo = held
     primary = layout.path(ws, repo)
     default = default or session.default_branch(pull.repo)
-    last = worktree.host_base(primary, default)
+    last = history.host_base(primary, default)
     sides = [pull.sha, *(other.sha for other in others), last]
-    known = worktree.grafts(ws, repo, *sides)
+    known = history.grafts(ws, repo, *sides)
 
     def commits(found: provider.Details, own: bool = False) -> set[str]:
         if not has_commit(primary, found.sha):
             return set()
         args = [found.sha, f"^{last}"]
-        base = worktree.host_base(primary, found.base)
+        base = history.host_base(primary, found.base)
         if own and has_ref(primary, base):
             args = ["--first-parent", *args, f"^{base}"]
         return set(git("rev-list", *args, cwd=primary, env=env).split())
@@ -862,7 +862,7 @@ def holders(
             return False
         return pull.number > other.number or not holds(other, pull)
 
-    with worktree.replacing(primary, known) as env:
+    with history.replacing(primary, known) as env:
         return [other for other in others if waits_for(other)]
 
 
@@ -1015,7 +1015,7 @@ def gates(
     pull: a PR, or a feature without one (feature.change); issue: its feature issue.
     together: as feature_waits gives it.
     own: the gates of a PR beside these; checks: a PR's, as review.head_checks gives them.
-    The gates: a finished head or base (worktree.finished), alone, since it takes no fix of another;
+    The gates: a finished head or base (history.finished), alone, since it takes no fix of another;
     each task of the issue finished or cancelled;
     no gate that feature_waits names;
     review.ready_gates, read in the workspace holding cwd;
@@ -1023,17 +1023,17 @@ def gates(
     no failed check, pending ones passing;
     no conflict that conflict_gates names;
     no task worktree of the feature in the workspace, a merge under way included."""
+    from epicycle import history
     from epicycle import review
     from epicycle import tracking
-    from epicycle import worktree
 
     if place := placed(pull, cwd):
-        base = worktree.host_base(layout.path(*place), pull.base)
-        if not pull.fork and (why := worktree.finished(*place, pull.head, pull.sha)):
+        base = history.host_base(layout.path(*place), pull.base)
+        if not pull.fork and (why := history.finished(*place, pull.head, pull.sha)):
             return [why], []
-        if merged := worktree.ending_pull(*place, pull.base, base):
+        if merged := history.ending_pull(*place, pull.base, base):
             fix = f"run `{tracking.base_command(pull, session.default_branch(pull.repo))}`"
-            return [worktree.ended_reason(pull.base, merged, fix)], []
+            return [history.ended_reason(pull.base, merged, fix)], []
     out = list(own)
     if issue and place and (left := unfinished(issue.body, place[1])):
         out.append(
@@ -1161,7 +1161,7 @@ def ready(
         tracking.check_owner(session, details, issues)
         held_in = placed(details, cwd)
         if held_in is not None:
-            from epicycle import worktree
+            from epicycle import history
 
             try:
                 git("fetch", "-q", "origin", cwd=layout.path(*held_in))
@@ -1170,7 +1170,7 @@ def ready(
                     f"{details.reference} stays as it is: {error}; "
                     f"run `{again}` again once origin is reachable"
                 ) from None
-            if worktree.stale(*held_in, details):
+            if history.stale(*held_in, details):
                 # epc sync sets the base of a PR with a feature worktree only.
                 add = (
                     ""

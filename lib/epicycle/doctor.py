@@ -22,6 +22,7 @@ from . import launcher
 from . import layout
 from . import style
 from . import sync
+from . import work
 from .launcher import KIT
 from .workspace import gh_default_problem
 
@@ -728,7 +729,7 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
         findings.extend(style.Finding(kind, line, repo) for line in lines)
 
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos)
-    shared = sync.shared_line(workspace)
+    shared = work.shared_line(workspace)
     if shared is not None:
         return [style.Finding(style.FAILED, shared)]
     config = kit_config.read_object(workspace.root)

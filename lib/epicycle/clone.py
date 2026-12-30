@@ -16,10 +16,10 @@ from typing import Any
 from . import config
 from . import harness
 from . import layout
-from . import sync
 from . import worktree
 from .git import Failure
 from .git import git
+from .git import ls_remote
 from .git import read_git
 from .workspace import CONFIG
 from .workspace import Named
@@ -358,7 +358,7 @@ def set_remote(workspace: layout.Workspace, repo: str, remotes: dict[str, str], 
         check_origin(workspace, repo, remotes["origin"], primary, rerun)
     for url in remotes.values():
         try:
-            sync.ls_remote(primary, url)
+            ls_remote(primary, url)
         except Failure:
             raise Failure(
                 f"git cannot read {url}; once `git ls-remote {shlex.quote(url)}` succeeds, "

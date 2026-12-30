@@ -17,6 +17,7 @@ from . import body
 from . import config
 from . import epic
 from . import fields
+from . import history
 from . import items
 from . import launcher
 from . import layout
@@ -26,9 +27,9 @@ from . import provider
 from . import quiet
 from . import review
 from . import send
-from . import sync
 from . import tasks
 from . import tracking
+from . import work
 from . import worktree
 from .feature import BaseUnread
 from .feature import change
@@ -62,7 +63,7 @@ IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
 NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
-Unread = worktree.Unread
+Unread = history.Unread
 
 
 class Step:
@@ -169,7 +170,7 @@ class Feature:
         if not self.owned or self.pull is None:
             return False
         with unread(self.session.host, command):
-            return worktree.stale(self.ws, self.repo, self.pull)
+            return history.stale(self.ws, self.repo, self.pull)
 
     def base_due(self, reading: Reading) -> str | None:
         """Why epc sync sets the base of the feature's PR; None where it does not,
@@ -556,17 +557,17 @@ def moves(
         with unread(feature.session.host):
             if argument is None:
                 try:
-                    name, ref = worktree.lasting_base(ws, feature.repo, name, ref)
+                    name, ref = history.lasting_base(ws, feature.repo, name, ref)
                 except Unread:
                     raise
                 except Failure:
                     continue
-            elif worktree.finished(ws, feature.repo, name, ref):
+            elif history.finished(ws, feature.repo, name, ref):
                 continue
             if is_ancestor(primary, ref, local):
                 continue
-            known = worktree.grafts(ws, feature.repo, local, ref)
-        with worktree.replacing(primary, known) as env:
+            known = history.grafts(ws, feature.repo, local, ref)
+        with history.replacing(primary, known) as env:
             paths = merge_tree(primary, local, ref, env=env)[1]
         found.append(Move(name, argument, git("rev-parse", ref, cwd=primary), paths))
     return found
@@ -597,7 +598,7 @@ def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     its head lacks a grafted commit of the base, and it holds no other open PR."""
     session, pull = feature.session, feature.opened_pull
     with unread(session.host):
-        return bool(worktree.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
+        return bool(history.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
             session, pull, ws.root
         )
 
@@ -835,7 +836,7 @@ def merges(
         ]
     local = f"refs/heads/{feature.branch}"
     with unread(feature.session.host):
-        why = worktree.finished(ws, feature.repo, feature.branch, local)
+        why = history.finished(ws, feature.repo, feature.branch, local)
     if why:
         return [Step(STANDING, feature.branch, why, [], True)]
     found = moves(ws, feature, ready, left)
@@ -869,12 +870,12 @@ def merges(
     return out
 
 
-def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") -> sync.Left:
+def left_behind(feature: Feature, kept: work.Kept, command: str = "epc next") -> work.Left:
     """(branch, task or repo) -> the merged_text of what kept holds of feature and its tasks,
     where the PR of feature merged; empty where another orchestrator owns the feature,
     and where the merge holds all of it.
     Asks the host only for a kept feature without an open PR.
-    kept: sync.Work's. command: the rerun an unread host's message names."""
+    kept: work.Work's. command: the rerun an unread host's message names."""
     session, issue, out = feature.session, feature.issue, {}
     if feature.pull is not None or feature.moved or feature.branch not in kept:
         return out
@@ -1086,7 +1087,7 @@ def plan(
         for pull in reading.pulls(feature.session, feature.own)
     ]
     opened = {(feature.repo, feature.branch) for feature in features if feature.pull}
-    todo = sync.work(ws, heads, opened=opened)
+    todo = work.work(ws, heads, opened=opened)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
         raise Unread(f"cannot read {repo}: {why}", rerun="epc next")
@@ -1189,10 +1190,10 @@ def task_words(
     rounds: list[list[dict[str, Any]]],
     read: str | None,
 ) -> list[str]:
-    """The state of a task in progress; rounds as for review_words, read as for sync.commits_of."""
+    """The state of a task in progress; rounds as for review_words, read as for work.commits_of."""
     place = layout.path(feature.ws, feature.repo, feature.branch, task)
     try:
-        commits, changed = sync.task_work(feature.primary, place, feature.branch, task, read)
+        commits, changed = work.task_work(feature.primary, place, feature.branch, task, read)
         tree = ["uncommitted changes"] if changed else []
     except Failure:
         commits, tree = None, ["cannot read the worktree"]
@@ -1274,7 +1275,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
             states.append(f"{ranks.count(rank)} {noun}")
     rounds, read = recorded("feature")
     if rounds:
-        commits = sync.commits_of(feature.primary, feature.branch, read=read)
+        commits = work.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
         states.append(task_fix(feature, tasks, recorded) or "no feature review")

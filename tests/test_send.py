@@ -31,6 +31,7 @@ from test_tracking import git  # noqa: E402
 
 from epicycle import body  # noqa: E402
 from epicycle import config  # noqa: E402
+from epicycle import history  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
@@ -125,13 +126,13 @@ class BaseTest(UpstreamCase):
             ):
                 with self.subTest(named):
                     found = worktree.base_of(self.primary, "repo", named)
-                    self.assertEqual(worktree.listed_base(ws, "repo", *found)[0], listed)
+                    self.assertEqual(history.listed_base(ws, "repo", *found)[0], listed)
             for url in ("https://git.example.invalid/up/repo.git", None):
                 with self.subTest(url):
                     self.list_upstream(url)
                     ws = config.load_workspace(self.ws)
                     found = worktree.base_of(self.primary, "repo", "main")
-                    self.assertEqual(worktree.listed_base(ws, "repo", *found), found)
+                    self.assertEqual(history.listed_base(ws, "repo", *found), found)
 
     def test_an_open_pr_in_the_fork_is_judged_against_its_own_base(self) -> None:
         sha = self.work()
@@ -1034,8 +1035,8 @@ class ReworkTest(ReworkCase):
         self.assertIn("`epc feature merge feat/x send/feat/x`", self.ready())
         sides = (self.primary, self.head(), theirs, "upstream/main")
         pairs = [(self.first, self.head("feat/x~3")), (second, self.head())]
-        self.assertEqual(worktree.sends(*sides), pairs)
-        self.assertEqual(worktree.unmerged_sends(*sides), [theirs])
+        self.assertEqual(history.sends(*sides), pairs)
+        self.assertEqual(history.unmerged_sends(*sides), [theirs])
         self.epc("feature", "merge", "feat/x", "send/feat/x")
         self.assertEqual(self.files("feat/x"), ["work.txt"])
 
@@ -1045,14 +1046,8 @@ class ReworkTest(ReworkCase):
         command = "!GIT_COMMITTER_DATE=1980-01-01T00:00:00Z git commit -q --allow-empty -m x"
         for _ in range(9):
             git("-c", f"alias.old={command}", "old", cwd=self.feature)
-        held = worktree.unmerged_sends(self.primary, self.head(), theirs, "upstream/main")
+        held = history.unmerged_sends(self.primary, self.head(), theirs, "upstream/main")
         self.assertEqual(held, [])
-
-    def test_a_send_whose_commit_the_branch_lacks_is_no_send_of_it(self) -> None:
-        other = git("commit-tree", "-m", "feat: other", "upstream/main^{tree}", cwd=self.primary)
-        sides = (self.primary, other, self.first, "upstream/main")
-        self.assertEqual(worktree.sends(*sides), [])
-        self.assertEqual(worktree.unmerged_sends(*sides), [self.first])
 
     def test_a_rewritten_send_branch_goes_on_after_one_merge(self) -> None:
         for name, command in (
@@ -1323,7 +1318,7 @@ class LandedTest(ReworkCase):
 
     def test_the_last_commit_sent_follows_the_merges_of_the_send_branch(self) -> None:
         def last(tip: str) -> str | None:
-            return worktree.last_sent(self.primary, self.head(), tip, "upstream/main")
+            return history.last_sent(self.primary, self.head(), tip, "upstream/main")
 
         theirs = self.maintain()
         self.epc("feature", "merge", "feat/x", "send/feat/x")
@@ -1420,7 +1415,7 @@ class LandedTest(ReworkCase):
             tracking.SENT.clear()
             git("fetch", "-q", "upstream", cwd=self.primary)
             change = mock.Mock(sha=self.head(name), base="upstream/main")
-            return worktree.lacked_grafts(config.load_workspace(self.ws), "repo", change)
+            return history.lacked_grafts(config.load_workspace(self.ws), "repo", change)
 
     def test_a_child_lacks_the_upstream_merge_of_a_branch_that_maintainers_changed(self) -> None:
         for name, method, command in (

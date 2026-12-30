@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from typing import TextIO
 
 from . import config
+from . import history
 from . import items
 from . import launcher
 from . import layout
@@ -23,7 +24,6 @@ from . import steps
 from . import style
 from . import tracking
 from . import watch
-from . import worktree
 from .git import Failure
 
 if TYPE_CHECKING:
@@ -282,13 +282,13 @@ class Autopilot:
         try:
             found = steps.due(self.ws, self.unpassed_branches, self.plan_times, reading)
         except Failure as error:
-            host = error.error if isinstance(error, worktree.Unread) else None
+            host = error.error if isinstance(error, history.Unread) else None
             if host is not None:
                 ends = host.status in (401, 403) and not host.limited
             else:
                 self.unread_plans += 1
                 ends = self.unread_plans == LAST_UNREAD
-            if ends or not isinstance(error, worktree.Unread):
+            if ends or not isinstance(error, history.Unread):
                 self.say(f"epc autopilot: {error}")
                 raise Stop from None
             self.branch_tips = None

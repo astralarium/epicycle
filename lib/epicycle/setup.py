@@ -15,7 +15,7 @@ from . import provider
 from . import style
 from .git import Failure as GitFailure
 from .git import has_ref
-from .sync import origin_default
+from .git import origin_default
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.

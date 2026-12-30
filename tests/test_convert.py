@@ -34,9 +34,10 @@ from test_worktree import follow
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import convert  # noqa: E402
+from epicycle import git as kit_git  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import launcher  # noqa: E402
-from epicycle import sync  # noqa: E402
+from epicycle import work  # noqa: E402
 from epicycle.convert import Plan  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.workspace import spec  # noqa: E402
@@ -1803,7 +1804,7 @@ class ConvertTest(unittest.TestCase):
             shutil.rmtree(line.rpartition(" ")[2])
             self.assertEqual(git("status", "--porcelain", cwd=tree), "A  staged.txt")
         self.assertEqual(git("status", "--porcelain", cwd=own), "")
-        self.assertEqual(list(sync.shared_records(copy / "main" / "app")), [])
+        self.assertEqual(list(work.shared_records(copy / "main" / "app")), [])
 
     def test_epc_convert_reads_worktrees_recorded_under_the_symlinked_name_of_a_folder(
         self,
@@ -1872,8 +1873,8 @@ class ConvertTest(unittest.TestCase):
         around = self.worktree(lib, "feat/x", folder / "feat/x")
         above = self.worktree(app, "fix/deep/y", folder / "fix")
         (around / "lib").mkdir()
-        for work in (around / "lib" / "work.txt", above / "work.txt"):
-            work.write_text("work\n")
+        for draft in (around / "lib" / "work.txt", above / "work.txt"):
+            draft.write_text("work\n")
         (folder / "feat/x-1").mkdir()
         self.follow_steps(self.convert("app", "lib", cwd=folder).stdout)
         self.follow_steps(self.convert("--dry-run", cwd=folder).stdout)
@@ -1997,7 +1998,7 @@ class ConvertTest(unittest.TestCase):
         for name in ("a", "b"):
             self.worktree(app, f"feat/{name}", self.outside / name)
         root, moves, refusals = convert.in_place(app, "epc convert")
-        with mock.patch.object(sync, "ls_remote", wraps=sync.ls_remote) as asked:
+        with mock.patch.object(kit_git, "ls_remote", wraps=kit_git.ls_remote) as asked:
             convert.Plan(root, None, moves, refusals, "epc convert")
         self.assertEqual(asked.call_count, 1)
 

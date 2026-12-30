@@ -274,14 +274,14 @@ def branch_pulls(
     origin's, and that of read_sent, as a PR of the branch
     whose sha is the last commit of the branch sent into it.
     Raises HostError for origin's; of, needed: as for read_sent."""
-    from . import worktree
+    from . import history
 
     branch = of if isinstance(of, str) else str(title_branch(of.title))
     pulls = session.head_pulls(repo, branch)
     place = repo_of(session, repo)
     pull = read_sent(session, *place, of, needed)[1] if place else None
     if place and pull:
-        sha = worktree.sent_commit(*place, branch, pull) or pull.sha
+        sha = history.sent_commit(*place, branch, pull) or pull.sha
         pulls.append(replace(pull, head=branch, fork=False, sha=sha))
     return sorted(pulls, key=lambda pull: pull.created)
 
@@ -1464,7 +1464,7 @@ def task_commits(
     Follows first parents only: the commits of a merged branch belong to another feature.
     A merged PR's commits count as base's. Raises HostError and Failure.
     base: a ref, or a list of refs whose commits stay out."""
-    from . import worktree
+    from . import history
 
     primary = layout.path(ws, repo)
     tip = head or f"refs/heads/{branch}"
@@ -1482,10 +1482,10 @@ def task_commits(
     found = read({})
     # Read where they could take a commit out: one task alone is its own by its name.
     shared = found and task is None
-    known = worktree.grafts(ws, repo, tip, *bases) if shared else []
+    known = history.grafts(ws, repo, tip, *bases) if shared else []
     if not known:
         return found
-    with worktree.replacing(primary, known) as env:
+    with history.replacing(primary, known) as env:
         return read(env)
 
 
@@ -1694,7 +1694,7 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
     Where its merged upstream PR lacks commits of the branch, names the commits.
     elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
-    from . import worktree
+    from . import history
 
     found, failed, titled = [], [], {}
     for repo in issues.repos:
@@ -1724,7 +1724,7 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
                 continue
             place = repo_of(issues.session, repo)
             sent = place and upstream_of(*place)
-            left = worktree.past_sends(*place, branch, pull) if place and sent else []
+            left = history.past_sends(*place, branch, pull) if place and sent else []
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: cannot read its PRs: {error}; run `epc sync` again")
             continue

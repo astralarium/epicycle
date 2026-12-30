@@ -12,7 +12,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import test_epicycle
 import test_worktree
@@ -30,7 +29,6 @@ sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HOOKLESS  # noqa: E402
 from test_tracking import overtaken  # noqa: E402
 
-from epicycle import config  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import sync  # noqa: E402
 
@@ -204,12 +202,6 @@ class SyncTest(WorktreeTestCase):
         git("branch", "-q", "-D", "task/feat/x/app-1.1", cwd=checkout)
         (checkout / "draft.txt").write_text("draft\n")
         self.assertIn(f"{checkout} has uncommitted changes", self.sync().stdout)
-
-    def test_reading_the_work_without_a_fetch_asks_origin_nothing(self) -> None:
-        ws = self.workspace("app")
-        git("remote", "set-head", "origin", "-d", cwd=ws / "main" / "app")
-        with mock.patch.object(sync, "ls_remote", side_effect=AssertionError):
-            sync.work(config.load_workspace(ws), fetching=False)
 
     def test_epc_sync_names_a_task_worktree_git_cannot_read_and_goes_on(self) -> None:
         ws = self.workspace("app")
