@@ -43,18 +43,24 @@ SEE_RECOMMENDED = "epc doctor --recommended"
 # What follows where no check is required.
 UNHELD = "so GitHub lets a PR merge while its checks run or after they fail"
 
-# Each recommended setting of a repo: its field in GitHub's answer,
-# the flag of `gh repo edit` that sets it, and what it gives.
+# Each recommendation on a repo's settings: what it gives, then for each field of GitHub's answer
+# the value it recommends and the flag of `gh repo edit` that sets it.
 RECOMMENDED = (
     (
-        "delete_branch_on_merge",
-        "--delete-branch-on-merge",
         "GitHub deletes a merged branch, so merged branches do not pile up",
+        {"delete_branch_on_merge": (True, "--delete-branch-on-merge")},
     ),
     (
-        "allow_auto_merge",
-        "--enable-auto-merge",
         "you can set a PR to merge itself once it is approved and its checks pass",
+        {"allow_auto_merge": (True, "--enable-auto-merge")},
+    ),
+    (
+        "a PR merges by squash only, so its many commits become one on the default branch",
+        {
+            "allow_squash_merge": (True, "--enable-squash-merge"),
+            "allow_merge_commit": (False, "--enable-merge-commit=false"),
+            "allow_rebase_merge": (False, "--enable-rebase-merge=false"),
+        },
     ),
 )
 
@@ -336,16 +342,23 @@ def access_repo(workspace: layout.Workspace, repo: str) -> tuple[provider.GitHub
 
 
 def missing_settings(data: dict[str, Any]) -> list[tuple[str, str]]:
-    """(flag, gain) of each recommended setting that the repo answer data has off.
+    """(flags, gain) of each recommendation that the repo answer data does not follow.
     GitHub leaves the fields out for those who cannot write to the repo."""
-    return [(flag, gain) for field, flag, gain in RECOMMENDED if data.get(field) is False]
+    missing = []
+    for gain, settings in RECOMMENDED:
+        flags = [
+            flag for field, (value, flag) in settings.items() if data.get(field) is (not value)
+        ]
+        if flags:
+            missing.append((" ".join(flags), gain))
+    return missing
 
 
 def setting_lines(name: str, missing: list[tuple[str, str]]) -> list[str]:
     """What --recommended prints on the settings missing_settings gives for the repo name."""
     if not missing:
         return []
-    command = " ".join(["gh repo edit", name, *(flag for flag, _ in missing)])
+    command = " ".join(["gh repo edit", name, *(flags for flags, _ in missing)])
     lines = [
         f"with the recommended settings for {name}:",
         *(f"  - {gain}" for _, gain in missing),

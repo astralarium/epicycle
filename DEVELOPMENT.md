@@ -420,8 +420,12 @@ and prints the `gh repo edit` command for the settings it lacks:
 
 - `--delete-branch-on-merge`: GitHub deletes each merged branch.
 - `--enable-auto-merge`: you can set a PR to merge itself once it is approved and its checks pass.
+- `--enable-squash-merge --enable-merge-commit=false --enable-rebase-merge=false`:
+  PRs merge by squash only.
+  A feature's branch has a commit for each task and each merge of its base,
+  and a squash makes them one commit on the default branch.
 
-GitHub shows both settings only to those who can write to the repo.
+GitHub shows these settings only to those who can write to the repo.
 `--recommended` also says to delete a `check.feature`, unless the project needs both,
 where GitHub's checks would be the full check without it
 and ran on the last PR merged into the default branch.
