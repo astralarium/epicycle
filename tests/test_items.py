@@ -11,10 +11,11 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from collections.abc import Callable
+from collections.abc import Generator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1894,6 +1895,17 @@ def minutes(count: int) -> str:
 FEATURE = f"/repos/{REPO}/issues/108"
 
 
+def judged(host: HostStub, ws: Path, number: int) -> tuple[list[str], provider.Checks]:
+    """(gates, checks) as items.held gives them for the PR number in the workspace ws."""
+    with mock.patch.dict(os.environ, epc_env({**ENV, **host.env()}), clear=True):
+        provider.MERGED.clear()
+        tracking.SENT.clear()
+        session = provider.session_of(provider.PROVIDERS[0], ws)
+        issues = tracking.Issues(session, [REPO])
+        gates, checks, *_ = items.held(issues, session.details(REPO, number), ws)
+    return gates, checks
+
+
 class ReadyTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()
@@ -1936,15 +1948,229 @@ class ReadyTest(WriteCase):
     def draft(self) -> bool:
         return self.host.pulls[REPO][8]["draft"]
 
-    def test_epc_pr_ready_refuses_while_an_item_under_needs_attention_is_unchecked_naming_it(
-        self,
-    ) -> None:
-        self.pull(8, draft=True, issue={"body": f"{NEEDS}- [x] Old\n- [ ] Choose the name"})
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("Needs attention of owner/repo#108: Choose the name;", run.stderr)
-        self.assertNotIn("Old", run.stderr)
+    def judged(self, number: int = 8) -> tuple[list[str], provider.Checks]:
+        return judged(self.host, self.scratch, number)
+
+    def fresh(self, **fields: Any) -> None:
+        """The draft PR 8, which no gate holds, its head without a check:
+        with its issue, all that the host has in the repo."""
+        for held in (self.host.issues, self.host.pulls):
+            held.pop(REPO, None)
+        self.host.answers.pop(f"/repos/{REPO}/contents/.github/workflows", None)
+        commit = f"/repos/{REPO}/commits/{self.sha}"
+        for path in (f"{commit}/check-runs", f"{commit}/status", f"/repos/{REPO}/issues/8/events"):
+            self.host.answers.pop(path, None)
+        self.pull(8, draft=True, **fields)
+
+    def test_a_failed_check_holds_a_pr_and_a_running_one_does_not(self) -> None:
+        running, passed = ("in_progress", ""), ("completed", "success")
+        # (the check runs, the commit statuses, the gate)
+        cases: dict[str, tuple[dict[str, tuple[str, str]], dict[str, str], str | None]] = {
+            "running": ({"build": running, "lint": ("queued", "")}, {"deploy": "pending"}, None),
+            "passed": ({"build": passed}, {"deploy": "success"}, None),
+            "failed": ({"build": running, "lint": ("completed", "failure")}, {}, "lint failure"),
+            "cancelled": ({"build": ("completed", "cancelled")}, {}, "build cancelled"),
+            "a failed status": ({"build": passed}, {"deploy": "failure"}, "deploy failure"),
+        }
+        for name, (runs, statuses, failed) in cases.items():
+            with self.subTest(name):
+                self.fresh()
+                for run, (status, conclusion) in runs.items():
+                    self.host.check_run(REPO, self.sha, run, status, conclusion, T1)
+                for context, state in statuses.items():
+                    self.host.status(REPO, self.sha, context, state, T1)
+                self.assertEqual(self.judged()[0], [f"checks failed: {failed}"] if failed else [])
+
+    def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
+        started, over = "none so far; workflows ", "none in 10 minutes; workflows "
+        # (minute of the PR's opening, of its reopening, of the read, the verdict, its words)
+        for name, opened, reopened, now, verdict, words in (
+            ("no workflow file", 0, None, 0, "passed", "none; the head has no workflow file"),
+            ("9 minutes", 0, None, 9, "pending", f"{started}.github/workflows/ci.yml"),
+            ("10 minutes", 0, None, 10, "passed", f"{over}.github/workflows/ci.yml"),
+            ("opened later", 20, None, 25, "pending", started),
+            ("reopened later", 20, 30, 35, "pending", started),
+            ("10 minutes after the reopening", 20, 30, 40, "passed", over),
+        ):
+            with self.subTest(name):
+                self.host.now = minutes(opened)
+                self.fresh()
+                if name != "no workflow file":
+                    self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
+                if reopened:
+                    self.host.event(REPO, 8, "reopened", minutes(reopened))
+                self.host.now = minutes(now)
+                gates, checks = self.judged()
+                self.assertEqual((gates, checks.verdict), ([], verdict))
+                self.assertIn(words, checks.described())
+
+    def test_a_conflict_that_the_host_judges_holds_a_pr(self) -> None:
+        # What each read of the PR answers, the last one again and again.
+        for reads, conflicts in (
+            ([True], False),
+            ([None], False),
+            ([False], True),
+            ([None, False], True),
+        ):
+            with self.subTest(reads):
+                self.host.now = minutes(0)
+                self.fresh()
+                self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
+                self.host.now = minutes(20)
+                pull, left = self.host.pulls[REPO][8], list(reads)
+                self.host.answers[f"/repos/{REPO}/pulls/8"] = lambda params: dict(
+                    pull, mergeable=left.pop(0) if len(left) > 1 else left[0]
+                )
+                gate = "conflicts with main: run `epc feature merge feat/one`"
+                self.assertEqual(self.judged()[0], [gate] if conflicts else [])
+
+    def test_a_pr_needs_its_one_open_feature_issue(self) -> None:
+        title = "`feat/one`: a feature"
+        for name, fields, second, fix in (
+            ("open", {}, False, None),
+            ("closed", {"state": "closed"}, False, f"gh api -X PATCH repos/{REPO}/issues/108 -f"),
+            ("retitled", {"title": "A parser"}, False, "epc feature take feat/one --title"),
+            ("two", {}, True, "epc plan cancel <n> --reason <text>"),
+        ):
+            with self.subTest(name):
+                self.fresh()
+                self.host.edit(REPO, 108, **fields)
+                if second:
+                    self.host.issue(REPO, 6, "alice", title=title)
+                gates = self.judged()[0]
+                self.assertEqual(len(gates), 1 if fix else 0, gates)
+                for gate in gates:
+                    self.assertIn(str(fix), gate)
+        self.host.deny(f"/repos/{REPO}/issues", 500)
+        with self.subTest("unread"), self.assertRaisesRegex(provider.HostError, "500"):
+            self.judged()
+
+    def test_what_its_issue_leaves_open_holds_a_pr(self) -> None:
+        self.workspace("repo", "second")
+        self.host.permission("owner/second", "alice", "write")
+        self.host.issue("owner/second", 5, "alice", title="`feat/two`: a feature")
+        done = (
+            f"## Tasks\n\n- [x] `#108.1` One: {self.sha[:12]}\n- ~~`#108.2` Two~~: Cancelled: x\n"
+        )
+        waits = "\n## `#108.1` One\n\n- **Waits for**: owner/second#5.1\n"
+        # (the issue's text, what the gate names, what it leaves out)
+        for name, text, named, lacks in (
+            ("ended tasks", done, "", ""),
+            ("a planned task", f"{done}- [ ] `#108.3` Three: Planned\n", "3 Planned", "108.1"),
+            (
+                "a task under way",
+                f"{done}- [ ] `#108.3` T: In progress\n",
+                "3 In progress",
+                "108.2",
+            ),
+            ("checked items", f"{NEEDS}- [x] Old\n", "", ""),
+            ("an unchecked item", f"{NEEDS}- [x] Old\n- [ ] A name", "#108: A name", "Old"),
+            ("a wait", f"{done}{waits}", "owner/second#5 is open", "circle"),
+        ):
+            with self.subTest(name):
+                self.fresh()
+                self.host.edit(REPO, 108, body=text)
+                gates = self.judged()[0]
+                self.assertEqual(len(gates), 1 if named else 0, gates)
+                for gate in gates:
+                    self.assertIn(named, gate)
+                    self.assertNotIn(lacks, gate)
+
+    def test_a_base_branch_without_an_open_pr_of_a_core_author_holds_a_pr(self) -> None:
+        no_pr = "its base feat/a has no open PR"
+        retarget = f"run `gh api -X PATCH repos/{REPO}/pulls/8 -f base=main`"
+        cancel = "`epc plan cancel <n> --reason <text>`"
+        # (the base, the issues of feat/a, whether it has an open PR, what the gate names)
+        cases: dict[str, tuple[str, tuple[int, ...], bool, tuple[str, ...]]] = {
+            "the default branch": ("main", (), False, ()),
+            "no feature issue": ("feat/a", (), False, (f"{no_pr} and no feature issue", retarget)),
+            "a feature issue": ("feat/a", (12,), False, (no_pr, f"finish a task of {REPO}#12 ")),
+            "two feature issues": (
+                "feat/a",
+                (12, 13),
+                False,
+                (no_pr, f"{REPO}#12", f"{REPO}#13", cancel),
+            ),
+            "an open PR": ("feat/a", (12,), True, ()),
+        }
+        for name, (base, issues, opened, named) in cases.items():
+            with self.subTest(name):
+                self.fresh(base=base)
+                self.host.pull(REPO, 39, "mallory", head="feat/a")
+                self.host.pull(REPO, 40, "alice", head="feat/a", state="closed")
+                for number in issues:
+                    self.host.issue(REPO, number, "alice", title="`feat/a`: a feature")
+                if opened:
+                    self.host.pull(REPO, 41, "alice", head="feat/a", draft=True)
+                gates = self.judged()[0]
+                self.assertEqual(len(gates), 1 if named else 0, gates)
+                for value in named:
+                    self.assertIn(value, gates[0])
+
+    def test_the_gates_of_a_pr_are_read_in_a_workspace_alone(self) -> None:
+        self.fresh()
+        with tempfile.TemporaryDirectory(prefix="epicycle-") as outside:
+            with self.assertRaisesRegex(items.Failure, f"`epc pr ready '{REPO}#8'`"):
+                judged(self.host, Path(outside), 8)
+
+    def test_epc_pr_ready_joins_its_gates_in_one_line_and_writes_nothing(self) -> None:
+        self.pull(8, draft=True, issue={"body": f"{NEEDS}- [ ] **name.** Choose the name"})
+        self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
+        self.assertEqual(
+            self.ready("8", "-R", REPO, ok=False).stderr,
+            "epc pr ready: owner/repo#8 stays as it is: unchecked under Needs attention of "
+            "owner/repo#108: **name.** Choose the name; checks failed: lint failure; "
+            "run `epc pr ready 8 -R owner/repo` again once these clear\n",
+        )
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_names_the_pr_that_goes_with_it_in_another_repo(self) -> None:
+        self.workspace("repo", "second")
+        other = "owner/second"
+        self.host.permission(other, "alice", "write")
+
+        def text(number: int, line: str, wait: str) -> str:
+            task = f"`#{number}.1`"
+            return f"## Tasks\n\n- {line}\n\n## {task} T\n\n- **Waits for**: {wait}"
+
+        self.host.issue(
+            other,
+            5,
+            "alice",
+            title="`feat/two`: a feature",
+            body=text(5, "[ ] `#5.1` T: Planned", f"{REPO}#108.1"),
+        )
+        done = f"[x] `#108.1` T: {self.sha[:12]}"
+        self.pull(8, draft=True, issue={"body": text(108, done, f"{other}#5.1")})
+        said = self.ready(f"{REPO}#8").stdout
+        self.assertIn(f"merges together with {other}#5", said)
+        self.assertFalse(self.draft())
+        self.host.edit(REPO, 8, draft=True)
+        listed = self.scratch / "epicycle.json"
+        data = json.loads(listed.read_text())
+        data["repos"]["second"]["remotes"]["upstream"] = "https://github.com/up/second.git"
+        listed.write_text(json.dumps(data))
+        said = self.ready(f"{REPO}#8").stdout
+        self.assertIn(f"{other}#5, ", said)
+        self.assertIn("goes upstream on its own", said)
+        self.assertFalse(self.draft())
+
+    def test_epc_pr_ready_marks_a_pr_ready_beside_its_pending_checks_naming_each(self) -> None:
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
+        self.host.check_run(REPO, self.sha, "lint", status="queued")
+        self.host.status(REPO, self.sha, "deploy", "pending")
+        self.host.check_run(REPO, self.sha, "docs", time=T1)
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertEqual(
+            run.stdout.splitlines()[:2],
+            [
+                "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)",
+                "owner/repo#8 ready",
+            ],
+        )
 
     def test_epc_pr_ready_leaves_a_description_without_the_footer_and_its_other_text_as_it_was(
         self,
@@ -1964,132 +2190,6 @@ class ReadyTest(WriteCase):
         self.host.between(PULL, lambda: self.host.edit(REPO, 8, body=text, editor="bob"))
         self.ready(f"{REPO}#8")
         self.assertEqual(self.body(), "One.\n\nBob's paragraph.")
-
-    def test_epc_pr_ready_refuses_a_pr_without_its_one_open_issue_naming_the_fix(self) -> None:
-        issue = {"title": "`feat/a`: a feature", "body": f"{NEEDS}- [ ] **q.** Which?"}
-        take = "epc feature take feat/a --title"
-
-        def refused(case: str, said: str) -> None:
-            with self.subTest(case):
-                run = self.ready(f"{REPO}#8", ok=False)
-                self.assertIn(said, run.stderr)
-                self.assertTrue(self.draft())
-                self.assertEqual(self.host.writes, [])
-
-        self.host.issue(REPO, 7, "alice", **issue)
-        self.pull(8, head="feat/a", draft=True)
-        self.host.edit(REPO, 7, state="closed")
-        refused("closed", f"gh api -X PATCH repos/{REPO}/issues/7 -f state=open")
-        self.host.edit(REPO, 7, state="open", title="A parser")
-        refused("retitled", take)
-        self.host.edit(REPO, 7, **issue)
-        self.host.issue(REPO, 6, "alice", **issue)
-        refused("two issues", "epc plan cancel <n> --reason <text>")
-        self.host.deny(f"/repos/{REPO}/issues", 500)
-        refused("unread", "500")
-
-    def test_epc_pr_ready_refuses_while_a_task_is_neither_finished_nor_cancelled_naming_it(
-        self,
-    ) -> None:
-        done = (
-            f"## Tasks\n\n- [x] `#108.1` One: {self.sha[:12]}\n- ~~`#108.2` Two~~: Cancelled: x\n"
-        )
-        for left in ("Planned", "In progress"):
-            with self.subTest(left):
-                self.pull(8, draft=True)
-                self.host.edit(REPO, 108, body=f"{done}- [ ] `#108.3` Three: {left}\n")
-                run = self.ready("8", ok=False)
-                self.assertIn(f"repo#108.3 {left}", run.stderr)
-                self.assertNotRegex(run.stderr, r"#108\.[12]")
-                self.assertEqual(self.host.writes, [])
-        self.host.edit(REPO, 108, body=done)
-        self.ready("8")
-
-    def test_epc_pr_ready_refuses_a_pr_waiting_for_another_repos_open_issue_until_it_closes(
-        self,
-    ) -> None:
-        self.workspace("repo", "second")
-        other = "owner/second"
-        self.host.permission(other, "alice", "write")
-        self.host.issue(other, 5, "alice", title="`feat/two`: a feature")
-        section = f"## `#108.1` One\n\n- **Waits for**: {other}#5.1"
-        body = f"## Tasks\n\n- [x] `#108.1` One: {self.sha[:12]}\n\n{section}\n"
-        self.pull(8, draft=True, issue={"body": body})
-
-        def refused(said: str) -> None:
-            run = self.ready(f"{REPO}#8", ok=False)
-            self.assertIn(said, run.stderr)
-            self.assertIn(f"epc pr ready '{REPO}#8'", run.stderr)
-            self.assertTrue(self.draft())
-            self.assertEqual(self.host.writes, [])
-
-        refused(f"{other}#5 is open")
-        self.host.deny(f"/repos/{other}/issues/5", 500)
-        refused(f"/repos/{other}/issues/5")
-        self.host.deny(f"/repos/{other}/issues/5", 404)
-        refused("epc issue edit owner/repo#108")
-        self.host.deny(f"/repos/{other}/issues/5", None)
-        back = (
-            f"## Tasks\n\n- [ ] `#5.1` T: Planned\n\n## `#5.1` T\n\n- **Waits for**: {REPO}#108.1"
-        )
-        self.host.edit(other, 5, body=back)
-        run = self.ready(f"{REPO}#8")
-        self.assertIn(f"merges together with {other}#5", run.stdout)
-        self.assertFalse(self.draft())
-        self.host.edit(REPO, 8, draft=True)
-        listed = self.scratch / "epicycle.json"
-        data = json.loads(listed.read_text())
-        data["repos"]["second"]["remotes"]["upstream"] = "https://github.com/up/second.git"
-        listed.write_text(json.dumps(data))
-        said = self.ready(f"{REPO}#8").stdout
-        self.assertIn(f"{other}#5, ", said)
-        self.assertIn("goes upstream on its own", said)
-        self.assertFalse(self.draft())
-        self.host.edit(REPO, 8, draft=True)
-        self.host.edit(other, 5, body="", state="closed")
-        self.assertNotIn(other, self.ready(f"{REPO}#8").stdout)
-
-    def test_epc_pr_ready_marks_ready_a_pr_whose_check_is_pending_naming_the_job(self) -> None:
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", status="in_progress")
-        self.host.check_run(REPO, self.sha, "lint", time=T1)
-        started = time.monotonic()
-        run = self.ready(f"{REPO}#8")
-        self.assertLess(time.monotonic() - started, 15)
-        self.assertFalse(self.draft())
-        self.assertEqual(
-            run.stdout.splitlines()[:2],
-            ["owner/repo#8 checks pending (build in_progress)", "owner/repo#8 ready"],
-        )
-
-    def test_epc_pr_ready_names_each_pending_check(self) -> None:
-        self.host.pull(REPO, 7, "alice", head="feat/x", draft=True)
-        self.pull(8, draft=True, base="feat/x")
-        self.host.check_run(REPO, self.sha, "build", status="in_progress")
-        self.host.check_run(REPO, self.sha, "lint", status="queued")
-        self.host.status(REPO, self.sha, "deploy", "pending")
-        self.host.check_run(REPO, self.sha, "docs", time=T1)
-        run = self.ready(f"{REPO}#8")
-        self.assertEqual(
-            run.stdout.splitlines()[0],
-            "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)",
-        )
-
-    def test_epc_pr_ready_refuses_a_failed_check_beside_a_pending_one(self) -> None:
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", status="in_progress")
-        self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks failed: lint failure;", run.stderr)
-        self.assertTrue(self.draft())
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_ready_refuses_a_pr_whose_check_was_cancelled(self) -> None:
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", conclusion="cancelled", time=T1)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks failed: build cancelled;", run.stderr)
-        self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_ready_a_pr_whose_checks_had_all_passed_before_it_ran(self) -> None:
         self.pull(8, draft=True)
@@ -2116,96 +2216,6 @@ class ReadyTest(WriteCase):
             run.stdout,
         )
         self.assertFalse(self.draft())
-
-    def test_epc_pr_ready_marks_ready_a_pr_with_no_checks_10_minutes_after_its_head_commit_in_a_repo_whose_workflows_run_on_workflow_dispatch_alone_with_a_note_naming_the_heads_workflow_files(
-        self,
-    ) -> None:
-        self.host.now = minutes(0)
-        self.pull(8, draft=True)
-        self.host.commit(
-            REPO,
-            self.sha,
-            minutes(0),
-            workflows={
-                "dispatch.yml": "name: release\non: workflow_dispatch\njobs:\n  release:\n    runs-on: ubuntu-latest\n"
-                "    steps:\n      - run: true\n"
-            },
-        )
-        self.host.now = minutes(10)
-        run = self.ready(f"{REPO}#8")
-        self.assertFalse(self.draft())
-        self.assertIn(
-            "owner/repo#8 checks passed (none in 10 minutes; workflows .github/workflows/dispatch.yml)",
-            run.stdout,
-        )
-
-    def test_epc_pr_ready_counts_the_10_minutes_from_the_prs_creation_and_from_its_reopening_where_that_is_later_than_the_head_commit(
-        self,
-    ) -> None:
-        self.host.now = minutes(20)
-        self.pull(8, draft=True)
-        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
-        self.host.now = minutes(25)
-        self.assertIn("checks pending (none so far", self.ready(f"{REPO}#8").stdout)
-        self.host.edit(REPO, 8, draft=True)
-        self.host.event(REPO, 8, "reopened", minutes(30))
-        self.host.now = minutes(35)
-        self.assertIn("checks pending (none so far", self.ready(f"{REPO}#8").stdout)
-        self.host.edit(REPO, 8, draft=True)
-        self.host.now = minutes(40)
-        self.assertIn("checks passed (none in 10 minutes", self.ready(f"{REPO}#8").stdout)
-        self.assertFalse(self.draft())
-
-    def test_epc_pr_ready_marks_ready_at_once_a_pr_with_no_checks_whose_head_holds_no_workflow_file(
-        self,
-    ) -> None:
-        self.host.now = minutes(0)
-        self.pull(8, draft=True)
-        run = self.ready(f"{REPO}#8")
-        self.assertFalse(self.draft())
-        self.assertIn(
-            "owner/repo#8 checks passed (none; the head has no workflow file)", run.stdout
-        )
-
-    def test_epc_pr_ready_refuses_a_conflicting_pr_naming_the_merge(self) -> None:
-        self.pull(8, draft=True, mergeable=False)
-        self.host.check_run(REPO, self.sha, "build", time=T1)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("conflicts with main: run `epc feature merge feat/one`", run.stderr)
-        self.assertTrue(self.draft())
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_ready_refuses_a_pr_the_host_judges_conflicting_between_its_two_reads(
-        self,
-    ) -> None:
-        self.host.now = minutes(0)
-        self.pull(8, draft=True, mergeable=None)
-        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
-        self.host.now = minutes(20)
-        reads = [None]
-        pull = self.host.pulls[REPO][8]
-        self.host.answers[f"/repos/{REPO}/pulls/8"] = lambda params: dict(
-            pull, mergeable=reads.pop(0) if reads else False
-        )
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("conflicts with main: run `epc feature merge feat/one`", run.stderr)
-        self.assertTrue(self.draft())
-
-    def test_epc_pr_ready_marks_ready_a_pr_the_host_has_yet_to_judge(self) -> None:
-        self.host.now = minutes(0)
-        self.pull(8, draft=True, mergeable=None)
-        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
-        self.host.now = minutes(20)
-        self.ready(f"{REPO}#8")
-        self.assertFalse(self.draft())
-
-    def test_epc_pr_ready_refuses_a_pr_whose_commit_status_failed_naming_it(self) -> None:
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", time=T1)
-        self.host.status(REPO, self.sha, "deploy", "failure", T1)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks failed: deploy failure;", run.stderr)
-        self.assertTrue(self.draft())
 
     def test_epc_pr_ready_and_epc_pr_draft_leave_the_descriptions_text_and_the_answered_items(
         self,
@@ -2271,49 +2281,18 @@ class ReadyTest(WriteCase):
             draft=True,
             issue={"body": f"{NEEDS}Nothing open.\n"},
         )
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
         for args in (("--ask", "q", "Which?"), ("--done", "q")):
             run = self.epc("issue", "needs", "141", "-R", REPO, *args, env={"PATH": self.path})
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         waiting = f"{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges\n"
         for _ in range(2):
             run = self.ready("41", "-R", REPO)
-            self.assertIn("owner/repo#40", run.stdout)
+            pending, stays = run.stdout.splitlines()
+            self.assertEqual(pending, "owner/repo#41 checks pending (build in_progress)")
+            self.assertIn("owner/repo#40", stays)
             self.assertTrue(self.host.pulls[REPO][41]["draft"])
             self.assertEqual(self.body(f"/repos/{REPO}/issues/141"), waiting)
-
-    def test_epc_pr_ready_refuses_a_pr_into_feat_a_where_feat_a_has_no_open_pr_naming_feat_as_feature_issue(
-        self,
-    ) -> None:
-        self.host.issue(REPO, 12, "alice", title="`feat/a`: a feature")
-        self.host.pull(REPO, 40, "alice", head="feat/a", state="closed")
-        self.host.pull(REPO, 39, "mallory", head="feat/a")
-        self.pull(41, head="feat/b", base="feat/a", draft=True)
-        run = self.ready("41", "-R", REPO, ok=False)
-        self.assertEqual(
-            run.stderr,
-            "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: finish "
-            "a task of owner/repo#12 to open the PR of feat/a; run `epc pr ready 41 -R owner/repo` again once these clear\n",
-        )
-        self.assertTrue(self.host.pulls[REPO][41]["draft"])
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_ready_refuses_a_pr_whose_base_branch_has_no_open_pr_and_no_feature_issue_naming_the_retarget(
-        self,
-    ) -> None:
-        self.pull(41, head="feat/b", base="feat/a", draft=True)
-        run = self.ready("41", "-R", REPO, ok=False)
-        self.assertIn(
-            "its base feat/a has no open PR and no feature issue; run `gh api -X PATCH "
-            "repos/owner/repo/pulls/41 -f base=main`;",
-            run.stderr,
-        )
-
-    def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self) -> None:
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
-        self.host.set_status(REPO, 18, "In progress")
-        self.pull(8, head="feat/x", draft=True, body="- Closes #18")
-        self.ready(f"{REPO}#8")
-        self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
     def test_a_done_feature_issue_keeps_its_status_when_a_pr_of_it_is_marked_ready(self) -> None:
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
@@ -2767,646 +2746,396 @@ class DraftTest(WriteCase):
 
 
 class ReadyRecordsTest(ReviewCase):
+    """The draft PR 13 of issue 12, which plans two tasks; its head is one commit past main."""
+
     def setUp(self) -> None:
         super().setUp()
         self.host.permission(REPO, "mallory", "read")
         stubs = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
         self.path = self.host.cli(stubs)
-        self.host.issue(
-            REPO,
-            12,
-            "alice",
-            title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] `#12.2` Second: Planned\n- [ ] `#12.3` Third: Planned\n",
-        )
-        self.host.pull(
-            REPO,
-            13,
-            "alice",
-            head="feat/x",
-            base="main",
-            draft=True,
-            body="- Closes #12",
-        )
+        self.planned()
+        self.host.pull(REPO, 13, "alice", head="feat/x", draft=True, body="- Closes #12")
         self.epc("feature", "start", "feat/x")
         self.feature = self.ws / "feat/x" / "repo"
         self.start = self.head("main")
-        self.commit(self.feature, "feat: work", name="feature.txt")
+        self.work = self.commit(self.feature, "feat: work", name="feature.txt")
 
-    def round(self, *outputs: tuple[str, str]) -> None:
-        args = [
-            arg
-            for at, (size, text) in enumerate(outputs or [("md", CLEAN)])
-            for arg in (f"--{size}", self.file(f"{size}-{at}", text))
-        ]
-        self.epc("review", "record", "12", "--commit", self.head("feat/x"), *args)
+    def planned(self) -> None:
+        tasks = "- [ ] `#12.2` Second: Planned\n- [ ] `#12.3` Third: Planned\n"
+        self.feature_issue(f"## Tasks\n\n{tasks}", number=12)
 
-    def checked(self) -> str:
-        """Returns the head the PR moves to."""
-        self.epc("feature", "check", "feat/x")
+    def fresh(self) -> None:
+        """Puts back the commits, the issue and the PR of setUp,
+        its tasks finished and its head reviewed and checked: no gate holds it."""
+        git("reset", "-q", "--hard", self.work, cwd=self.feature)
+        git("reset", "-q", "--hard", self.start, cwd=self.primary)
+        git("push", "-qf", "origin", "main", cwd=self.primary)
+        self.planned()
+        self.host.end_tasks(REPO, 12)
+        self.host.pull(REPO, 13, "alice", head="feat/x", draft=True, body="- Closes #12")
+        self.host.workflow_runs.clear()
+        self.host.deny(f"/repos/{REPO}/actions/runs", None)
+        self.comments(12).clear()
+        self.rounds([])
+        self.moved()
+
+    def rounds(self, *findings: list[Json], review: str = "feature", **fields: str) -> None:
+        """The record of review, with a round of each findings, which read setUp's commit.
+        fields: more fields of each round, and its author."""
+        author = fields.pop("author", "alice")
+        read = [{"repo": REPO, "from": self.start, "to": self.work}]
+        held = [{"ranges": read, "findings": found, "size": "md", **fields} for found in findings]
+        text = json.dumps({"review": review, "rounds": held})
+        self.host.comment(REPO, 12, author, f"<!-- epc-review {text} -->\n### A review\n", T1)
+
+    def moved(self, checked: str | None = None, pushed: str | None = None) -> str:
+        """Makes pushed the PR's head and checked the commit its check passed on,
+        each the head of feat/x by default; returns that head."""
         head = self.head("feat/x")
-        self.host.pulls[REPO][13]["head"]["sha"] = head
-        self.host.commit(REPO, head, T1)
+        git("config", "branch.feat/x.epc-checked", checked or head, cwd=self.primary)
+        self.host.pulls[REPO][13]["head"]["sha"] = pushed or head
+        self.host.commit(REPO, pushed or head, T1)
+        checks = self.host.answers[f"/repos/{REPO}/commits/{pushed or head}/check-runs"]
+        checks.update(total_count=0, check_runs=[])
         return head
 
-    def ready(self, ok: bool = True) -> subprocess.CompletedProcess[str]:
-        self.host.end_tasks(REPO, 12)
-        run = self.epc("pr", "ready", "13", ok=ok, env={"PATH": self.path})
-        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
-        self.assertNotIn("Traceback", run.stderr)
-        return run
+    def finished(self, k: int, findings: list[Json] | None) -> str:
+        """The commit of task k on feat/x, which its line names;
+        findings: those of its review's one round, None without a review."""
+        head = self.commit(self.feature, f"feat: task {k}\n\nTask: #12.{k}", name=f"{k}.txt")
+        text = self.host.issues[REPO][12]["body"]
+        done = re.sub(rf"(`#12\.{k}` \w+: )\w+", rf"\g<1>{head[:12]}", text)
+        self.host.edit(REPO, 12, body=done)
+        if findings is not None:
+            change = review.commit_change(self.primary, head)
+            self.rounds(findings, review=f"#12.{k}", change=change)
+        return head
 
-    def ready_refused(self) -> str:
-        stderr = self.ready(ok=False).stderr
-        self.assertTrue(self.host.pulls[REPO][13]["draft"])
-        return stderr
+    def assert_gates(self, *named: Sequence[str]) -> list[str]:
+        """Checks that PR 13 has one gate for each of named, which has each of its values;
+        returns the gates."""
+        gates = judged(self.host, self.ws, 13)[0]
+        self.assertEqual(len(gates), len(named), gates)
+        for gate, values in zip(gates, named):
+            for value in values:
+                self.assertIn(value, gate)
+        return gates
 
-    def finish_task(self, k: int | str, output: str | None = None, ruled: str = "") -> str:
-        """Returns the task commit."""
-        self.task(k, number=12)
-        if output is not None:
-            read = self.head(f"task/feat/x/repo-12.{k}")
-            path = self.file(f"task-{k}", output)
-            self.epc("review", "record", f"repo#12.{k}", "--commit", read, "--md", path)
-        if ruled:
-            self.rule(f"repo#12.{k}", ruled)
-        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
-        return self.head("feat/x")
-
-    def own_check(self) -> None:
-        """Gives the feature an epicycle.json naming its check."""
-        (self.feature / "epicycle.json").write_text('{"check": "true"}')
-        git("add", "epicycle.json", cwd=self.feature)
-        git("commit", "-qm", "chore: name the check", cwd=self.feature)
-
-    def main_moves(self) -> None:
-        self.commit(self.primary, "chore: main moves", name="feature.txt")
-        git("push", "-q", "origin", "main", cwd=self.primary)
-
-    def titled(self, title: str, body: str | None = None, number: int = 13) -> None:
-        held = {"title": title, **({} if body is None else {"body": body})}
-        self.host.pulls[REPO][number].update(held)
-        self.host.issues[REPO][number].update(held)
-
-    def test_epc_pr_ready_refuses_closing_words_outside_a_closes_line_naming_them(self) -> None:
-        self.own_check()
-        self.titled(
-            "feat: a thing, fixes #3",
-            "- Closes #12\n\nIt fixes #2.1.\nIt resolves owner/repo#2.\n\n```\n- Closes #3\n```\n",
-        )
-        self.round()
-        self.checked()
-        refused = self.ready_refused()
-        for part in (
-            '"fixes #3"',
-            "`epc pr edit 13 --title <old> <new>`",
-            '"fixes #2.1", "resolves owner/repo#2", "Closes #3"',
-            "`epc pr edit 13 --old <file> --new <file>`",
-        ):
-            self.assertIn(part, refused)
-
-    def test_epc_pr_ready_takes_a_closes_line_anywhere_in_the_description_or_none(self) -> None:
-        self.own_check()
-        self.round()
-        self.checked()
-        for text in (
-            "- Closes #12\n\nIt follows #2.1.\n",
-            "## A thing\n\nIt parses.\n\n- Closes #12\n- Closes #14\n",
-            "It parses.\n",
-        ):
-            with self.subTest(text):
-                self.host.edit(REPO, 13, draft=True)
-                self.titled("feat: a thing", text)
-                self.ready()
-                self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_takes_a_title_of_any_style(self) -> None:
-        self.own_check()
-        self.titled("Improve the parser. " + "a" * 60)
-        self.round()
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_takes_closing_words_in_a_repo_without_epicycle_json(self) -> None:
-        self.titled("fixes #3")
-        self.round()
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_reads_closing_words_by_the_heads_epicycle_json_not_the_primarys(
-        self,
-    ) -> None:
-        self.titled("fixes #3")
-        self.own_check()
-        self.round()
-        self.checked()
-        self.assertIn('"fixes #3"', self.ready_refused())
-
-    def test_a_finish_in_a_repo_with_one_check_passes_the_feature_check_of_its_files(self) -> None:
-        self.own_check()
-        self.titled("feat: a thing")
-        head = self.finish_task(2)
-        self.round()
-        out = self.epc("feature", "check", "feat/x").stdout
-        self.assertIn(head[:12], out)
-        self.assertIn("epc check --feature", out)
-        self.assertNotIn("running the check", out)
-        self.host.pulls[REPO][13]["head"]["sha"] = head
-        self.host.commit(REPO, head, T1)
-        self.ready()
-
-    def test_a_skipped_feature_check_records_the_head_so_epc_pr_ready_names_its_push(self) -> None:
-        self.own_check()
-        self.round()
-        self.epc("feature", "check", "feat/x")
-        git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
-        self.assertIn("epc check --feature", self.epc("feature", "check", "feat/x").stdout)
-        self.host.pulls[REPO][13]["head"]["sha"] = self.start
-        self.host.commit(REPO, self.start, T1)
-        self.assertIn(f"git -C {self.feature} push origin feat/x", self.ready_refused())
-
-    def test_epc_pr_ready_refuses_a_head_differing_from_the_record_naming_epc_feature_check(
-        self,
-    ) -> None:
-        self.round()
-        head = self.checked()
-        git("config", "branch.feat/x.epc-checked", self.start, cwd=self.primary)
-        self.assertEqual(
-            self.ready_refused(),
-            f"epc pr ready: owner/repo#13 stays as it is: the local check passed on "
-            f"{self.start[:12]}, not the head {head[:12]}: run `epc feature check feat/x`; "
-            "run `epc pr ready 13` again once these clear\n",
-        )
-
-    def test_epc_pr_ready_takes_a_check_of_another_commit_with_the_same_files_alone(
-        self,
-    ) -> None:
-        self.round()
-        self.epc("feature", "check", "feat/x")
-
-        def pushed(*commit: str) -> str:
-            git("commit", "-q", "--allow-empty", *commit, cwd=self.feature)
-            git("push", "-q", "origin", "feat/x", cwd=self.feature)
-            head = self.head("feat/x")
-            self.host.pulls[REPO][13]["head"]["sha"] = head
-            self.host.commit(REPO, head, T1)
-            return head
-
-        with self.subTest("the same files"):
-            pushed("-m", "chore: empty")
-            self.assertNotIn("local check passed", self.ready_refused())
-        with self.subTest("a recorded commit git no longer holds"):
-            git("config", "branch.feat/x.epc-checked", "1" * 40, cwd=self.primary)
-            stderr = self.ready_refused()
-            self.assertIn(f"the local check passed on {'1' * 12}, not the head", stderr)
-        with self.subTest("other files"):
-            self.epc("feature", "check", "feat/x")
-            checked = self.head("feat/x")
-            (self.feature / "other.txt").write_text("other\n")
-            git("add", "other.txt", cwd=self.feature)
-            head = pushed("-m", "chore: other files")
-            self.assertIn(
-                f"the local check passed on {checked[:12]}, not the head {head[:12]}",
-                self.ready_refused(),
-            )
-
-    def test_epc_pr_ready_names_the_push_where_the_record_holds_the_local_head_and_the_pr_an_older_one(
-        self,
-    ) -> None:
-        self.round()
-        self.epc("feature", "check", "feat/x")
-        head = self.head("feat/x")
-        self.host.pulls[REPO][13]["head"]["sha"] = self.start
-        self.host.commit(REPO, self.start, T1)
-        self.assertIn(
-            f"stays as it is: the local check passed on {head[:12]}, the head of feat/x here, not origin's "
-            f"{self.start[:12]}: run `git -C {self.feature} push origin feat/x`;",
-            self.ready_refused(),
-        )
-
-    def test_epc_pr_ready_names_epc_feature_check_where_the_prs_head_is_no_ancestor_of_the_checked_local_head(
-        self,
-    ) -> None:
-        self.round()
-        self.epc("feature", "check", "feat/x")
-        head = self.head("feat/x")
-        stderr = self.ready_refused()
-        self.assertIn(
-            f"stays as it is: the local check passed on {head[:12]}, not the head {'0' * 12}: run `epc feature "
-            "check feat/x`;",
-            stderr,
-        )
-        self.assertNotIn("push origin", stderr)
-
-    def test_epc_pr_ready_names_the_fast_forward_where_the_prs_head_is_ahead_of_the_checked_local_head(
-        self,
-    ) -> None:
-        self.round()
-        git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.epc("feature", "check", "feat/x")
-        local = self.head("feat/x")
-        clone = self.ws / ".remotes" / "repo-clone"
-        git(
-            "clone",
-            "-q",
-            "-b",
-            "feat/x",
-            str(self.ws / ".remotes" / "repo.git"),
-            str(clone),
-            cwd=self.ws,
-        )
-        self.commit(clone, "chore: update the branch", name="update.txt")
-        git("push", "-q", "origin", "feat/x", cwd=clone)
-        git("fetch", "-q", "origin", cwd=self.primary)
-        ahead = self.head("origin/feat/x")
-        self.host.pulls[REPO][13]["head"]["sha"] = ahead
-        self.host.commit(REPO, ahead, T1)
-        stderr = self.ready_refused()
-        self.assertIn(
-            f"stays as it is: origin's {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
-            f"run `git -C {self.feature} merge --ff-only origin/feat/x`, then "
-            "`epc feature check feat/x`;",
-            stderr,
-        )
-        self.assertNotIn("local check passed", stderr)
-        git("merge", "-q", "--ff-only", "origin/feat/x", cwd=self.feature)
-        self.epc("feature", "check", "feat/x")
-        stderr = self.ready_refused()
-        self.assertNotIn("local check passed", stderr)
-        self.assertNotIn("is ahead of", stderr)
-
-    def test_epc_pr_ready_names_the_fetch_and_epc_feature_start_where_the_prs_head_is_ahead_and_no_feature_worktree_holds_it(
-        self,
-    ) -> None:
-        self.round()
-        git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.epc("feature", "check", "feat/x")
-        local = self.head("feat/x")
-        git("worktree", "remove", str(self.feature), cwd=self.primary)
-        clone = self.ws / ".remotes" / "repo-clone"
-        git(
-            "clone",
-            "-q",
-            "-b",
-            "feat/x",
-            str(self.ws / ".remotes" / "repo.git"),
-            str(clone),
-            cwd=self.ws,
-        )
-        self.commit(clone, "chore: update the branch", name="update.txt")
-        git("push", "-q", "origin", "feat/x", cwd=clone)
-        git("fetch", "-q", "origin", cwd=self.primary)
-        ahead = self.head("origin/feat/x")
-        self.host.pulls[REPO][13]["head"]["sha"] = ahead
-        self.host.commit(REPO, ahead, T1)
-        self.assertIn(
-            f"stays as it is: origin's {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
-            f"run `git -C {self.primary} fetch origin feat/x:feat/x`, then `epc "
-            "feature start feat/x --repo repo`, then `epc feature check feat/x`;",
-            self.ready_refused(),
-        )
-
-    def test_epc_pr_ready_refuses_a_feature_without_a_review_round_naming_epc_review_record(
-        self,
-    ) -> None:
-        self.checked()
-        self.assertIn(
-            "stays as it is: no feature review round: run `epc review record 12 --commit <sha> --lg <file> "
-            "--md <file>`;",
-            self.ready_refused(),
-        )
-
-    def test_epc_pr_ready_refuses_an_unruled_defect_finding_of_a_feature_review_naming_the_round_and_epc_review_record_n_round_k_file_rulings(
-        self,
-    ) -> None:
-        self.round(("lg", FINDINGS))
-        self.checked()
-        refused = self.ready_refused()
-        for part in (
-            "round 1 of the feature review has unpassed defects (finding 1 unruled)",
-            "`epc review record 12 --round 1 --file <rulings>`",
-            *review.RULINGS,
-        ):
-            self.assertIn(part, refused)
-        # epc review record refuses a round before the ruling.
-        self.assertNotIn("epc review record 12 --commit", refused)
-
-    def test_epc_pr_ready_refuses_a_last_round_whose_defect_is_ruled_fixed_naming_epc_review_record_n(
-        self,
-    ) -> None:
-        self.round(("lg", FINDINGS))
-        self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "1. fixed\n")
-        )
-        self.checked()
-        refused = self.ready_refused()
-        with self.subTest("the round and the commands that settle it"):
-            for part in (
-                "round 1 of the feature review has unpassed defects (finding 1 ruled fixed)",
-                "`epc review record 12 --commit <sha> --lg <file>`",
-                "`epc review record 12 --round 1 --file <rulings>`",
-            ):
-                self.assertIn(part, refused)
-        with self.subTest("the ruling's command once"):
-            self.assertEqual(
-                len([line for line in refused.splitlines() if "--round 1 --file" in line]), 1
-            )
-        with self.subTest("the confirmed ruling"):
-            self.assertIn("<n>. confirmed:", refused)
-
-    def test_epc_pr_ready_passes_a_round_on_the_same_head_confirming_each_defect_ruled_fixed(
-        self,
-    ) -> None:
-        self.round(("lg", FINDINGS))
-        self.epc(
-            "review", "record", "12", "--round", "1", "--file", self.file("rulings", "1. fixed\n")
-        )
-        self.round(("lg", "Defects: 0, suggestions: 0\n"))
-        self.assertEqual(len(self.record(12, "feature")[1]["rounds"]), 2)
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_with_a_core_record_whose_finding_kind_is_a_list_works(self) -> None:
-        self.round()
-        for kind in ([], {}):
-            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
-            self.host.comment(
-                REPO,
-                12,
-                "alice",
-                f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
-                T4,
-            )
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_passes_each_finished_task_past_the_feature_review_whose_own_review_passed(
-        self,
-    ) -> None:
-        self.round()
-        self.finish_task("2", CLEAN)
-        self.finish_task("3", FINDINGS, "1. refuted: moot\n")
-        self.checked()
-        del self.host.requests[:]
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+    def assert_read_once(self) -> None:
+        """Checks that the host answered one read of issue 12's comments and one of the issues."""
         for once in ("/issues/12/comments", "/issues?state=open"):
             read = [path for path in self.host.requests if f"/repos/{REPO}{once}" in path]
             self.assertEqual(len(read), 1, read)
 
-    def test_epc_pr_ready_refuses_a_finished_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_ruled_fixed(
-        self,
-    ) -> None:
-        self.round()
-        second = self.finish_task("2")
-        third = self.finish_task("3", FINDINGS, "1. refuted: moot\n")
-        self.rule("repo#12.3", "1. fixed\n")
-        self.checked()
-        refused = self.ready_refused()
-        for part in (
-            f"{second[:12]} (repo#12.2, no task review recorded)",
-            f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: finding 1 ruled fixed",
-            "`epc review record repo#12.3 --round 1 --file <rulings>`",
-            "`epc review record 12 --commit <sha> --md <file>`",
-        ):
-            self.assertIn(part, refused)
+    @contextlib.contextmanager
+    def case(self, name: str) -> Generator[None]:
+        with self.subTest(name):
+            self.fresh()
+            yield
 
-    def test_epc_pr_ready_passes_a_merge_of_the_base_whose_tree_equals_git_merge_tree_of_its_parents(
-        self,
-    ) -> None:
-        self.round()
-        self.commit(self.primary, "chore: main moves", name="main.txt")
+    def ready(self) -> subprocess.CompletedProcess[str]:
+        self.host.end_tasks(REPO, 12)
+        return self.epc("pr", "ready", "13", env={"PATH": self.path})
+
+    def own_check(self) -> str:
+        """Gives the feature an epicycle.json naming its check."""
+        (self.feature / "epicycle.json").write_text('{"check": "true"}')
+        git("add", "epicycle.json", cwd=self.feature)
+        git("commit", "-qm", "chore: name the check", cwd=self.feature)
+        return self.head("feat/x")
+
+    def main_moves(self, name: str = "feature.txt") -> str:
+        head = self.commit(self.primary, "chore: main moves", name=name)
         git("push", "-q", "origin", "main", cwd=self.primary)
-        self.epc("feature", "merge", "feat/x")
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+        return head
 
-    def test_epc_pr_ready_passes_a_merge_of_origins_base_where_the_primarys_local_base_lags_behind(
+    def test_closing_words_outside_a_closes_line_hold_a_draft_whose_head_has_an_epicycle_json(
         self,
     ) -> None:
-        self.round()
-        clone = self.ws / ".remotes" / "repo-clone"
-        git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
-        self.commit(clone, "chore: main moves", name="main.txt")
-        git("push", "-q", "origin", "main", cwd=clone)
-        self.epc("feature", "merge", "feat/x")
-        self.assertNotEqual(self.head("main"), self.head("origin/main"))
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_passes_a_stacked_childs_merge_of_its_parent_once_the_parent_merged_and_the_pr_retargeted_main(
-        self,
-    ) -> None:
-        git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.host.pull(REPO, 14, "alice", head="feat/y", base="feat/x", draft=True)
-        self.start_unissued("feat/y", "--base", "feat/x")
-        self.host.issue(REPO, 15, "alice", title="`feat/y`: a child")
-        child = self.ws / "feat/y" / "repo"
-        self.commit(child, "feat: child", name="child.txt")
-        read = self.head("feat/y")
-        self.epc("review", "record", "15", "--commit", read, "--md", self.file("child", CLEAN))
-        self.commit(self.feature, "feat: more", name="more.txt")
-        git("push", "-q", "origin", "feat/x", cwd=self.feature)
-        self.epc("feature", "merge", "feat/y")
-        clone = self.ws / ".remotes" / "repo-clone"
-        git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
-        git("merge", "-q", "--no-ff", "-m", "Merge feat/x", "origin/feat/x", cwd=clone)
-        git("push", "-q", "origin", "main", cwd=clone)
-        git("fetch", "-q", "origin", cwd=self.primary)
-        self.host.pulls[REPO][14]["base"]["ref"] = "main"
-        self.epc("feature", "check", "feat/y")
-        head = self.head("feat/y")
-        self.host.pulls[REPO][14]["head"]["sha"] = head
-        self.host.commit(REPO, head, T1)
-        run = self.epc("pr", "ready", "14", env={"PATH": self.path})
-        self.assertIn("owner/repo#14 ready\n", run.stdout)
-
-    def test_epc_pr_ready_refuses_a_merge_of_the_base_whose_tree_differs_from_git_merge_tree_of_its_parents_naming_epc_review_record_n(
-        self,
-    ) -> None:
-        self.round()
-        self.main_moves()
-        self.assertEqual(self.epc("feature", "merge", "feat/x", ok=False).returncode, 1)
-        checkout = self.ws / ".tasks" / "feat/x" / "merge" / "repo"
-        (checkout / "feature.txt").write_text("both\n")
-        git("add", "feature.txt", cwd=checkout)
-        git("commit", "-q", "--no-edit", cwd=checkout)
-        self.epc("feature", "merge", "--continue", "feat/x")
-        head = self.checked()
-        self.assertIn(
-            f"commits past round 1 of the feature review: {head[:12]} (a merge of main that differs from "
-            "git merge-tree's): run `epc review record 12 --commit <sha> --md <file>`;",
-            self.ready_refused(),
+        title, closes = "feat: a thing", "- Closes #12\n"
+        words = "feat: a thing, fixes #3"
+        text = f"{closes}\nIt fixes #2.1.\nIt resolves owner/repo#2.\n\n```\n- Closes #3\n```\n"
+        of_title = ('"fixes #3"', "`epc pr edit 13 --title <old> <new>`")
+        of_text = (
+            '"fixes #2.1", "resolves owner/repo#2", "Closes #3"',
+            "`epc pr edit 13 --old <file> --new <file>`",
         )
+        for name, (own, draft, head, description, *named) in {
+            "both": (True, True, words, text, of_title, of_text),
+            "a ready PR": (True, False, words, text),
+            "no epicycle.json": (False, True, words, text),
+            "a reference": (True, True, title, f"{closes}\nIt follows #2.1.\n"),
+            "Closes lines last": (True, True, title, f"## A thing\n\n{closes}- Closes #14\n"),
+            "no Closes line": (True, True, title, "It parses.\n"),
+            "a title of another style": (True, True, "Improve it. " + "a" * 70, closes),
+        }.items():
+            with self.case(name):
+                if own:
+                    self.rounds_at(self.own_check())
+                self.moved()
+                self.host.edit(REPO, 13, title=head, body=description, draft=draft)
+                self.assert_gates(*named)
 
-    def test_epc_pr_ready_refuses_a_commit_past_the_reviewed_range_that_is_neither_a_task_commit_nor_a_merge_of_the_base(
-        self,
-    ) -> None:
-        self.round()
-        head = self.commit(self.feature, "feat: more", name="more.txt")
-        self.checked()
-        self.assertIn(
-            f"commits past round 1 of the feature review: {head[:12]} (neither a task commit nor a merge of "
-            "main): run `epc review record 12",
-            self.ready_refused(),
-        )
-
-    def test_epc_pr_ready_reads_a_trailer_naming_the_repos_folder_as_no_task_commit(
-        self,
-    ) -> None:
-        self.round()
-        head = self.commit(self.feature, "feat: more\n\nTask: repo#12.2", name="more.txt")
-        self.checked()
-        self.assertIn(f"{head[:12]} (neither a task commit nor a merge of ", self.ready_refused())
-
-    def test_epc_pr_ready_marks_the_pr_ready_where_defects_are_refuted_or_answered_and_every_item_is_checked(
-        self,
-    ) -> None:
-        self.round(
-            ("lg", FINDINGS),
-            ("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n"),
-        )
-        self.epc(
-            "review",
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("rulings", "1. refuted: out of scope\n3. answered: kept\n"),
-        )
-        self.host.edit(REPO, 12, body=f"{NEEDS}- [x] **name.** Choose the name\n")
-        self.checked()
-        self.assertIn("owner/repo#13 ready\n", self.ready().stdout)
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_passes_a_feature_review_whose_last_round_holds_a_defect_ruled_documented(
-        self,
-    ) -> None:
-        self.round(("lg", FINDINGS))
-        self.epc(
-            "review",
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("rulings", "1. documented: the README states it\n"),
-        )
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_reads_no_review_record_of_an_author_outside_core(self) -> None:
-        head = self.checked()
-        data = {
-            "review": "feature",
-            "rounds": [
-                {"ranges": [{"repo": REPO, "from": self.start, "to": head}], "findings": []}
-            ],
-        }
-        self.host.comment(
-            REPO, 12, "mallory", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T1
-        )
-        self.assertIn(
-            "stays as it is: no feature review round: run `epc review record", self.ready_refused()
-        )
-
-    def retitled_check(self, later: str = "feat/x") -> None:
-        """A title check that failed on feat/x, then passed in a later run of its workflow
-        on the branch later."""
-        self.round()
-        head = self.checked()
-        for suite, conclusion, branch in ((1, "failure", "feat/x"), (2, "success", later)):
-            self.host.check_run(REPO, head, "title", conclusion=conclusion, suite=suite)
-            self.host.workflow_run(REPO, head, suite, 7, suite, "pull_request", branch)
-
-    def test_epc_pr_ready_passes_a_check_that_a_later_run_of_its_workflow_passed(self) -> None:
-        self.retitled_check()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
-    def test_epc_pr_ready_counts_a_failed_check_that_another_branch_of_the_head_passed(
-        self,
-    ) -> None:
-        self.retitled_check(later="release/2.x")
-        self.assertIn("checks failed: title failure;", self.ready_refused())
-
-    def test_epc_pr_ready_counts_every_run_where_the_workflow_runs_go_unread(self) -> None:
-        self.retitled_check()
-        self.host.deny(f"/repos/{REPO}/actions/runs", 403)
-        self.assertIn("checks failed: title failure;", self.ready_refused())
-
-    def test_epc_pr_ready_refuses_an_unchecked_item_and_a_failed_check(self) -> None:
-        self.round()
-        head = self.checked()
-        self.host.edit(REPO, 12, body=f"{NEEDS}- [ ] **name.** Choose the name\n")
-        self.host.check_run(REPO, head, "lint", conclusion="failure", time=T1)
-        self.assertEqual(
-            self.ready_refused(),
-            "epc pr ready: owner/repo#13 stays as it is: unchecked under Needs attention of "
-            "owner/repo#12: **name.** Choose the name; checks failed: lint failure; run `epc pr ready 13` "
-            "again once these clear\n",
-        )
-
-    def test_epc_pr_ready_refuses_on_each_held_gate_naming_a_task_worktrees_finish_and_cancel(
-        self,
-    ) -> None:
-        self.round()
-        self.checked()
-        self.task("3", number=12)
-        self.host.check_run(REPO, self.head("feat/x"), "build", conclusion="failure", time=T2)
-        details = self.host.pulls[REPO][13]
-        with mock.patch.dict(os.environ, self.host.env()):
-            session = provider.session_of(provider.PROVIDERS[0], self.ws)
-            self.host.end_tasks(REPO, 12)
-            issues = tracking.Issues(session, [REPO])
-            gates, *_ = items.held(issues, session.details(REPO, 13), self.ws)
-        stderr = self.ready_refused()
-        with self.subTest("the refusal holds the gates items.held names and no other"):
-            self.assertEqual(len(gates), 2, gates)
-            self.assertEqual(
-                stderr,
-                f"epc pr ready: owner/repo#13 stays as it is: {'; '.join(gates)}; "
-                "run `epc pr ready 13` again once these clear\n",
+    def test_a_pr_needs_a_pass_of_the_check_on_the_files_of_its_head(self) -> None:
+        again = "run `epc feature check feat/x`"
+        work, start = self.work[:12], self.start[:12]
+        with self.case("no pass"):
+            git("config", "--unset", "branch.feat/x.epc-checked", cwd=self.primary)
+            self.assert_gates((f"no local check passed on the head {work}: {again}",))
+        with self.case("a pass on other files"):
+            self.moved(checked=self.start)
+            self.assert_gates((f"the local check passed on {start}, not the head {work}: {again}",))
+        with self.case("a pass on a commit that git does not have"):
+            self.moved(checked="1" * 40)
+            self.assert_gates((f"passed on {'1' * 12}, not the head {work}: {again}",))
+        with self.case("a pass on another commit with the same files"):
+            git("commit", "-q", "--amend", "-m", "feat: the same", cwd=self.feature)
+            self.rounds_at(self.head("feat/x"))
+            self.moved(checked=self.work)
+            self.assert_gates()
+        with self.case("a head that the primary does not have"):
+            self.moved(pushed="2" * 40)
+            self.assert_gates(
+                (f"passed on {work}, not the head {'2' * 12}: {again}",),
+                (f"no head of feat/x, {'2' * 12}", f"`git -C {self.primary} fetch origin`"),
             )
-            self.assertTrue(details["draft"])
-        with self.subTest("a task worktree names its finish and its cancel"):
-            self.assertIn("task repo#12.3 of feat/x has a worktree at ", stderr)
-            self.assertIn("epc task finish repo#12.3", stderr)
-            self.assertIn("epc task cancel repo#12.3 --reason <text>", stderr)
 
-    def test_epc_pr_ready_refuses_a_pr_whose_feature_holds_a_merge_under_way_naming_epc_feature_merge_continue_of_its_branch(
-        self,
-    ) -> None:
-        self.round()
+    def test_a_pr_whose_head_is_not_the_local_one_names_the_push_or_the_fast_forward(self) -> None:
+        local, again = self.work, "`epc feature check feat/x`"
+        with self.case("a checked commit that origin lacks"):
+            head = self.commit(self.feature, "feat: more", name="more.txt")
+            self.rounds_at(self.work)
+            self.moved(pushed=self.work)
+            self.assert_gates(
+                (
+                    f"passed on {head[:12]}, the head of feat/x here, not origin's {local[:12]}: ",
+                    f"run `git -C {self.feature} push origin feat/x`",
+                )
+            )
+        with self.case("a commit of origin that the local branch lacks"):
+            ahead = self.commit(self.feature, "chore: update the branch", name="update.txt")
+            git("push", "-qf", "origin", "feat/x", cwd=self.feature)
+            self.rounds_at(ahead)
+            git("reset", "-q", "--hard", local, cwd=self.feature)
+            self.moved(pushed=ahead)
+            behind = f"origin's {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
+            forward = f"`git -C {self.feature} merge --ff-only origin/feat/x`"
+            self.assert_gates((f"{behind}run {forward}, then {again}",))
+            git("worktree", "remove", str(self.feature), cwd=self.primary)
+            fetch = f"`git -C {self.primary} fetch origin feat/x:feat/x`"
+            add = "`epc feature start feat/x --repo repo`"
+            self.assert_gates((f"{behind}run {fetch}, then {add}, then {again}",))
+            git("worktree", "add", "-q", str(self.feature), "feat/x", cwd=self.primary)
+            git("merge", "-q", "--ff-only", "origin/feat/x", cwd=self.feature)
+            self.moved()
+            self.assert_gates()
+
+    def rounds_at(self, head: str) -> None:
+        """Puts a clean round that read up to head in place of the reviews of issue 12."""
+        self.host.review_record(REPO, 12, head)
+
+    def test_the_last_round_of_the_feature_review_passes_with_each_defect_settled(self) -> None:
+        def defect(ruling: str) -> Json:
+            return {"kind": "defect", "ruling": ruling}
+
+        unruled, fixed = {"kind": "defect"}, defect("fixed")
+        ruling = "`epc review record 12 --round 1 --file <rulings>`"
+        again = "`epc review record 12 --commit <sha> --md <file>`"
+        none = ("no feature review round: run `epc review record 12 --commit <sha> --lg <file> ",)
+        cases: dict[str, tuple[list[list[Json]], tuple[str, ...]]] = {
+            "no round": ([], none),
+            "unruled": ([[unruled]], ("(finding 1 unruled)", ruling, *review.RULINGS)),
+            "fixed": ([[fixed]], ("(finding 1 ruled fixed)", again, ruling, "<n>. confirmed:")),
+            "fixed, then a clean round": ([[fixed], []], ()),
+            "a clean round, then a defect": ([[], [unruled]], ("round 2 of the", "finding 1")),
+            "refuted": ([[defect("refuted")]], ()),
+            "documented": ([[defect("documented")]], ()),
+            "answered": ([[defect("answered")]], ()),
+            "confirmed": ([[defect("confirmed")]], ()),
+        }
+        for name, (rounds, named) in cases.items():
+            with self.case(name):
+                self.comments(12).clear()
+                if rounds:
+                    self.rounds(*rounds)
+                gates = self.assert_gates(*([named] if named else []))
+                if name == "unruled":
+                    # epc review record refuses a round before the ruling.
+                    self.assertNotIn("epc review record 12 --commit", gates[0])
+        with self.case("a record of an author outside core"):
+            self.comments(12).clear()
+            self.rounds([], author="mallory")
+            self.assert_gates(none)
+        with self.case("records with a finding of no kind"):
+            for kind in ([], {}):
+                self.rounds([{"kind": kind}])
+            self.assert_gates()
+
+    def test_a_task_finished_past_the_feature_review_passes_by_its_own_review(self) -> None:
+        refuted, fixed = ({"kind": "defect", "ruling": ruled} for ruled in ("refuted", "fixed"))
+        with self.case("reviewed tasks"):
+            self.finished(2, [])
+            self.finished(3, [refuted])
+            self.moved()
+            self.host.requests.clear()
+            self.assert_gates()
+            self.assert_read_once()
+        with self.case("no review, and a defect ruled fixed"):
+            second, third = self.finished(2, None), self.finished(3, [fixed])
+            self.moved()
+            self.assert_gates(
+                (
+                    f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: "
+                    "finding 1 ruled fixed",
+                    "`epc review record repo#12.3 --round 1 --file <rulings>`",
+                ),
+                (
+                    f"{second[:12]} (repo#12.2, no task review recorded)",
+                    "`epc review record 12 --commit <sha> --md <file>`",
+                ),
+            )
+        with self.case("a second commit that names the task"):
+            self.finished(2, [])
+            more = self.commit(self.feature, "feat: more\n\nTask: #12.2", name="more.txt")
+            self.moved()
+            self.assert_gates((f"{more[:12]} (repo#12.2, not the finish its line",))
+        with self.case("two records of one task review"):
+            second = self.finished(2, [])
+            self.rounds([], review="#12.2")
+            self.moved()
+            self.assert_gates((f"{second[:12]} (repo#12.2, cannot read its record: ",))
+
+    def test_a_commit_past_the_feature_review_is_a_task_or_a_clean_merge_of_the_base(self) -> None:
+        again = "run `epc review record 12 --commit <sha> --md <file>`"
+        past = "commits past round 1 of the feature review: "
+        neither = "(neither a task commit nor a merge of main)"
+
+        def merge(ref: str) -> str:
+            git("merge", "-q", "--no-ff", "-m", f"Merge {ref}", ref, cwd=self.feature)
+            return self.moved()[:12]
+
+        # The kit reads `#12.2`, not the name with the repo's folder.
+        for message in ("feat: more", "feat: more\n\nTask: repo#12.2"):
+            with self.case(message):
+                self.commit(self.feature, message, name="more.txt")
+                head = self.moved()[:12]
+                self.assert_gates((f"{past}{head} {neither}: {again}",))
+        with self.case("a merge of origin's main, which the local main lags behind"):
+            self.main_moves("main.txt")
+            git("reset", "-q", "--hard", self.start, cwd=self.primary)
+            merge("origin/main")
+            self.assert_gates()
+        with self.case("a merge with a change of its own"):
+            self.main_moves("main.txt")
+            merge("origin/main")
+            (self.feature / "main.txt").write_text("both\n")
+            git("commit", "-qa", "--amend", "--no-edit", cwd=self.feature)
+            head = self.moved()[:12]
+            differs = "(a merge of main that differs from git merge-tree's)"
+            self.assert_gates((f"{past}{head} {differs}: {again}",))
+        with self.case("a merge of the branch it is stacked on, until main has that branch"):
+            git("checkout", "-q", "-B", "feat/parent", cwd=self.primary)
+            self.commit(self.primary, "feat: parent", name="parent.txt")
+            git("checkout", "-q", "main", cwd=self.primary)
+            head = merge("feat/parent")
+            other = "(a merge of a branch other than main)"
+            self.assert_gates((f"{past}{head} {other}: {again}",))
+            git("merge", "-q", "--no-ff", "-m", "Merge it", "feat/parent", cwd=self.primary)
+            git("push", "-q", "origin", "main", cwd=self.primary)
+            self.assert_gates()
+
+    def test_a_one_task_feature_without_a_feature_review_needs_the_base_of_its_pr(self) -> None:
+        with self.case("a base that the primary does not have, then has"):
+            text = self.host.issues[REPO][12]["body"]
+            self.host.edit(REPO, 12, body=re.sub(r"(?m)^.*Third.*\n", "", text))
+            self.comments(12).clear()
+            self.host.pull(REPO, 14, "alice", head="feat/parent", draft=True)
+            self.host.pulls[REPO][13]["base"]["ref"] = "feat/parent"
+            fetch = f"run `git -C {self.primary} fetch origin`"
+            self.assert_gates((f"{self.primary} has no origin/feat/parent: {fetch}",))
+            git("push", "-q", "origin", "feat/x:feat/parent", cwd=self.primary)
+            self.assert_gates()
+
+    def test_the_last_run_of_a_workflow_on_the_prs_branch_counts(self) -> None:
+        failed = ("checks failed: title failure",)
+        for name, later, denied, named in (
+            ("a later run on the PR's branch", "feat/x", False, ()),
+            ("a later run on another branch of the head", "release/2.x", False, (failed,)),
+            ("workflow runs that the host refuses", "feat/x", True, (failed,)),
+        ):
+            with self.case(name):
+                for suite, conclusion, branch in ((1, "failure", "feat/x"), (2, "success", later)):
+                    self.host.check_run(
+                        REPO, self.work, "title", conclusion=conclusion, suite=suite
+                    )
+                    self.host.workflow_run(REPO, self.work, suite, 7, suite, "pull_request", branch)
+                if denied:
+                    self.host.deny(f"/repos/{REPO}/actions/runs", 403)
+                self.assert_gates(*named)
+
+    def test_a_task_worktree_and_a_merge_under_way_hold_the_pr_of_their_feature(self) -> None:
+        self.fresh()
+        self.assert_gates()
+        self.planned()
+        self.epc("task", "start", "repo#12.3", "feat/x")
         self.main_moves()
         self.epc("feature", "merge", "feat/x", ok=False)
-        self.checked()
-        stderr = self.ready_refused()
-        self.assertIn("a merge of feat/x has a worktree at ", stderr)
-        self.assertIn("`epc feature merge --continue feat/x`", stderr)
-        self.assertIn("`epc feature merge --abort feat/x`", stderr)
-
-    def test_epc_pr_ready_of_a_pr_whose_feature_the_workspace_lacks_reads_no_task_worktree(
-        self,
-    ) -> None:
-        self.round()
-        self.task("3", number=12)
-        self.host.pull(
-            REPO, 14, "alice", head="feat/other", base="main", draft=True, body="- Closes #12"
+        self.host.end_tasks(REPO, 12)
+        self.assert_gates(
+            (
+                "a merge of feat/x has a worktree at ",
+                "`epc feature merge --continue feat/x`",
+                "`epc feature merge --abort feat/x`",
+            ),
+            (
+                "task repo#12.3 of feat/x has a worktree at ",
+                "epc task finish repo#12.3",
+                "epc task cancel repo#12.3 --reason <text>",
+            ),
+            ("conflicts with main in feature.txt: run `epc feature merge feat/x`",),
         )
-        with mock.patch.dict(os.environ, self.host.env()):
+        self.host.pull(REPO, 14, "alice", head="feat/other")
+        with mock.patch.dict(os.environ, epc_env({**ENV, **self.host.env()}), clear=True):
             session = provider.session_of(provider.PROVIDERS[0], self.ws)
-            self.assertEqual(items.task_gates(session.details(REPO, 14), self.ws), [])
-            self.assertEqual(len(items.task_gates(session.details(REPO, 13), self.ws)), 1)
+            other = session.details(REPO, 14)
+            self.assertEqual(items.task_gates(other, self.ws), [])
+            folder = self.ws / "feat/other" / "repo"
+            git("worktree", "add", "-q", "-b", "feat/other", str(folder), cwd=self.primary)
+            self.assertEqual(items.task_gates(other, self.ws), [])
+
+    def test_a_reviewed_and_checked_draft_is_marked_ready(self) -> None:
+        found = self.file("lg", FINDINGS)
+        second = self.file("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n")
+        self.epc("review", "record", "12", "--lg", found, "--md", second)
+        self.rule("12", "1. refuted: out of scope\n3. answered: kept\n")
+        self.epc("feature", "check", "feat/x")
+        head = self.head("feat/x")
+        self.host.pulls[REPO][13]["head"]["sha"] = head
+        self.host.commit(REPO, head, T1)
+        self.host.edit(REPO, 12, body=f"{NEEDS}- [x] **name.** Choose the name\n")
+        self.host.requests.clear()
+        self.assertIn("owner/repo#13 ready\n", self.ready().stdout)
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+        self.assert_read_once()
+
+    def test_the_pass_of_a_finish_is_the_feature_check_of_its_files(self) -> None:
+        self.own_check()
+        self.task("2", number=12)
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
+        finished = self.head("feat/x")
+        self.rounds_at(finished)
+        git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
+        out = self.epc("feature", "check", "feat/x").stdout
+        self.assertIn(finished[:12], out)
+        self.assertIn("epc check --feature", out)
+        self.assertNotIn("running the check", out)
+        # The skipped check records the head it judged, which origin lacks.
+        self.host.pulls[REPO][13]["head"]["sha"] = finished
+        self.host.commit(REPO, finished, T1)
+        self.assert_gates((f"git -C {self.feature} push origin feat/x",))
+        git("reset", "-q", "--hard", finished, cwd=self.feature)
+        self.assert_gates()
 
 
 INSTALL = "https://github.com/apps/agents/installations/new"
