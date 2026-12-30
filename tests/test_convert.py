@@ -22,6 +22,7 @@ from typing import Any
 from typing import NoReturn
 from unittest import mock
 
+from hoststub import HostStub
 from test_clone import SETUP
 from test_clone import snapshot
 from test_epicycle import ENV
@@ -37,6 +38,7 @@ from epicycle import convert  # noqa: E402
 from epicycle import git as kit_git  # noqa: E402
 from epicycle import hooks  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle import provider  # noqa: E402
 from epicycle import work  # noqa: E402
 from epicycle.convert import Plan  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
@@ -954,6 +956,32 @@ class ConvertTest(unittest.TestCase):
                 for value in (*named, "git -C main/<the name that prints> fetch"):
                     self.assertIn(str(value), refused)
                 self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_writes_the_login_of_gh_into_the_config_it_makes(self) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        tools = self.dir / "tools"
+        tools.mkdir()
+        with HostStub() as host:
+            host.cli(tools)
+            path = f"{tools}{os.pathsep}{self.env['PATH']}"
+            said = self.convert(cwd=app, env=dict(self.env, **host.env(), PATH=path)).stdout
+        self.assertEqual(self.config(app)["user"], "alice")
+        (line,) = [line for line in said.splitlines() if "alice" in line]
+        self.assertIn(str(app / "epicycle.json"), line)
+
+    def test_an_interrupt_while_convert_reads_the_login_leaves_the_clone_where_it_was(
+        self,
+    ) -> None:
+        app = self.checkout(self.remote(), self.outside / "app")
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(provider.GitHub, "token", side_effect=KeyboardInterrupt),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                convert.convert([str(app)])
+        self.assertEqual([p.name for p in self.outside.iterdir()], ["app"])
+        self.assertTrue((app / ".git").is_dir())
+        self.assertFalse((app / "epicycle.json").exists())
 
     def test_an_interrupted_convert_names_that_it_moved_none(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")

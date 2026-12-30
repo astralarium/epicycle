@@ -70,6 +70,10 @@ def steps(out: str) -> list[str]:
     return [line for line in out.splitlines() if line.startswith(("user: ", "agent: "))]
 
 
+def questions(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("ask the user: ")]
+
+
 class SetupTest(KitTest):
     def setUp(self) -> None:
         super().setUp()
@@ -199,27 +203,96 @@ class LoginTest(SetupTest):
 
 
 class FolderTest(SetupTest):
-    def test_the_folder_decides_the_step_to_a_workspace(self) -> None:
-        empty, files, lone, several = (
-            self.outside / name for name in ("empty", "files", "lone", "several")
-        )
-        for folder in (empty, files, several):
+    def test_each_folder_gets_its_questions_then_one_step_that_names_the_command(self) -> None:
+        # The folder -> (its clones by name, those of them that lack epicycle.json).
+        folders: dict[str, tuple[list[str], list[str]]] = {
+            "empty": ([], []),
+            "files": ([], []),
+            "lone": (["app"], ["app"]),
+            "two": (["lib", "web"], ["lib", "web"]),
+            "adopted": (["core", "docs"], ["docs"]),
+            "refused": (["refused"], ["refused"]),
+            "one-refused": (["api", "cli"], ["api", "cli"]),
+            "bare-refused": (["site", "tool"], ["site", "tool"]),
+        }
+        for name, (clones, kitless) in folders.items():
+            folder = self.outside / name
+            if name in ("lone", "refused"):
+                self.clone(self.source(clones[0]), folder)
+                continue
             folder.mkdir()
-        (files / "notes.txt").write_text("x\n")
-        self.clone(self.source("app"), lone)
-        self.clone(self.source("lib"), several / "lib")
-        self.clone(self.source("web"), several / "web")
-        rows = [
-            (empty, "`epc init`"),
-            (files, "`epc init`"),
-            (lone, "`epc convert`"),
-            (several, "`epc convert`"),
-        ]
-        for folder, command in rows:
+            for clone in clones:
+                self.clone(self.source(clone), folder / clone)
+                if clone not in kitless:
+                    (folder / clone / "epicycle.json").write_text('{"check": {"task": "true"}}\n')
+        (self.outside / "files" / "notes.txt").write_text("x\n")
+        bare = self.outside / "bare-refused" / "old.git"
+        run("git", "clone", "-q", "--bare", self.source("old"), bare, cwd=self.dir)
+        for checkout in (self.outside / "refused", self.outside / "one-refused" / "cli"):
+            git("remote", "remove", "origin", cwd=checkout)
+        for name, (clones, kitless) in folders.items():
+            with self.subTest(folder=name):
+                folder = self.outside / name
+                before = snapshot(folder)
+                out = self.printed(folder)
+                self.assertEqual(snapshot(folder), before)
+                (line,) = steps(out)
+                asked = questions(out)
+                self.assertTrue(line.startswith("agent: ask in one message"), line)
+                self.assertLess(out.index(asked[-1]), out.index(line))
+                self.assertNotIn("login", "".join(asked))
+                (adopt,) = [found for found in asked if "adopt epicycle" in found]
+                if not clones:
+                    self.assertEqual(len(asked), 2, out)
+                    self.assertIn("by URL", asked[0])
+                    self.assertIn("`epc init`, then `epc repo add <url>...`", line)
+                    continue
+                (move,) = [found for found in asked if " move " in found]
+                for clone in clones:
+                    self.assertRegex(move, rf"\b{clone}\b")
+                    if len(clones) > 1:
+                        self.assertIn(f"{clone} to main/{clone}", move)
+                        self.assertIn(f"move {folder / clone} to {folder / 'main' / clone}\n", out)
+                    self.assertEqual(bool(re.search(rf"\b{clone}\b", adopt)), clone in kitless)
+                if "refused" not in name:
+                    self.assertIn("`epc convert`", line)
+                else:
+                    self.assertIn("refused: ", out)
+                    self.assertIn("fixes", line)
+                self.assertEqual("`epc convert " in line, len(clones) > 1, line)
+        # A folder's refusal keeps every clone where it is.
+        folder = self.outside / "bare-refused"
+        before = snapshot(folder)
+        result = run(EPC, "convert", cwd=folder, env=self.env, check=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(snapshot(folder), before)
+
+    def test_a_folder_asks_for_the_login_that_gh_does_not_give(self) -> None:
+        self.host.login = "ci[bot]"
+        lone = self.clone(self.source("app"), self.outside / "lone")
+        empty = self.outside / "empty"
+        empty.mkdir()
+        for folder in (empty, lone):
             with self.subTest(folder=folder.name):
-                line = self.step(folder)
-                self.assertTrue(line.startswith("agent: once the user agrees"), line)
-                self.assertIn(command, line)
+                out = self.printed(folder)
+                (login,) = [found for found in questions(out) if "login" in found]
+                (line,) = steps(out)
+                self.assertLess(out.index(login), out.index(line))
+
+    def test_the_command_for_some_clones_moves_each_to_the_place_its_line_names(self) -> None:
+        folder = self.outside / "several"
+        folder.mkdir()
+        # The folder of the clone server differs from the name of its origin.
+        self.clone(self.source("api"), folder / "server")
+        self.clone(self.source("lib"), folder / "lib")
+        out = self.printed(folder)
+        (command,) = re.findall(r"`(epc convert [^`]+)`", steps(out)[0])
+        args = [arg for arg in shlex.split(command)[1:] if not arg.startswith("lib=")]
+        run(EPC, *args, cwd=folder, env=self.env)
+        self.assertIn(f"move {folder / 'server'} to {folder / 'main' / 'server'}\n", out)
+        self.assertTrue((folder / "main" / "server" / ".git").is_dir())
+        self.assertTrue((folder / "lib" / ".git").is_dir())
+        self.assertEqual(list(config.load_workspace(folder).repos), ["server"])
 
     def test_the_commands_epc_names_lead_from_a_clone_to_a_workspace(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")
@@ -235,16 +308,6 @@ class FolderTest(SetupTest):
                 command = found[0]
         self.assertEqual(ran, ["epc setup", "epc convert"])
         self.assertEqual(list(config.load_workspace(clone).repos), ["app"])
-
-    def test_a_folder_convert_refuses_prints_the_refusal_with_its_fix_and_exits_0(self) -> None:
-        clone = self.clone(self.source("app"), self.outside / "app")
-        git("remote", "remove", "origin", cwd=clone)
-        before = snapshot(clone)
-        result = run(EPC, "setup", cwd=clone, env=self.env)
-        self.assertIn(f"refused: {clone} has no origin; run `git -C {clone} remote", result.stdout)
-        (line,) = steps(result.stdout)
-        self.assertTrue(line.startswith("agent: once the user agrees"), line)
-        self.assertEqual(snapshot(clone), before)
 
 
 class WorkspaceTest(SetupTest):
@@ -280,30 +343,33 @@ class WorkspaceTest(SetupTest):
         self.harness(self.ws / "main" / "consumer")
         return self.ws
 
-    def test_a_workspace_without_repos_asks_the_agent_for_urls(self) -> None:
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}, "user": "alice"}))
-        line = self.step(self.ws)
-        self.assertTrue(line.startswith("agent: "), line)
-        self.assertIn("`epc repo add <url>...`", line)
-
-    def test_a_workspace_without_a_user_gets_the_login_of_a_person_proposed(self) -> None:
+    def test_a_login_gh_gives_is_written_and_any_other_is_asked_for(self) -> None:
         path = self.ws / "epicycle.json"
         data = json.loads(path.read_text())
         del data["user"]
         # The environment's app counts for nothing beside an account.
-        for login, held, proposed in (
+        for login, held, given in (
             ("dana", None, True),
             ("ci[bot]", None, False),
             ("dana", {"account": "Dana"}, False),
         ):
-            with self.subTest(login=login, held=held):
-                self.host.login = login
-                path.write_text(json.dumps({**data, **({"agent": held} if held else {})}))
-                line = self.step(self.ws)
-                self.assertTrue(line.startswith("user: "), line)
-                self.assertIn(str(path), line)
-                self.assertIn('"user": ', line)
-                self.assertEqual(f'"{login}"' in line, proposed, line)
+            for repos in (data["repos"], {}):
+                with self.subTest(login=login, held=held, repos=list(repos)):
+                    self.host.login = login
+                    entry = {"agent": held} if held else {}
+                    path.write_text(json.dumps({**data, "repos": repos, **entry}))
+                    out = self.printed(self.ws)
+                    asked, lines = questions(out), steps(out)
+                    self.assertEqual(any("login" in found for found in asked), not given, out)
+                    self.assertEqual(any("by URL" in found for found in asked), not repos, out)
+                    self.assertEqual(len(asked), 2 * (not repos) + (not given), out)
+                    self.assertEqual(len(lines), 1 if repos else 2, out)
+                    self.assertTrue(all(line.startswith("agent: ") for line in lines), out)
+                    self.assertIn(str(path), lines[0])
+                    self.assertIn('"user": ', lines[0])
+                    self.assertEqual(f'"{login}"' in lines[0], given, out)
+                    if not repos:
+                        self.assertIn("`epc repo add <url>...`", lines[1])
 
     def test_github_decides_each_adoption_step(self) -> None:
         def pull(name: str, **fields: object) -> None:
@@ -374,6 +440,7 @@ class WorkspaceTest(SetupTest):
             self.assertIn(f"{name}: without the kit: {reason}\n", out)
         (offer,) = [line for line in out.splitlines() if "`adopt.md`" in line]
         self.assertTrue(offer.startswith("without the kit: app, closed; "), offer)
+        self.assertEqual(questions(out), [])
         self.is_set_up(steps(out))
 
     def test_a_merged_adoption_of_a_repo_the_login_cannot_push_to_gets_its_step(self) -> None:
@@ -469,21 +536,77 @@ class WorkspaceTest(SetupTest):
                 for line in users:
                     self.assertNotIn("ask the user", line)
 
-    def test_a_missing_limit_is_the_users_step_until_the_four_hold(self) -> None:
+    def test_a_missing_limit_and_a_lacking_setting_give_one_command(self) -> None:
         ws = self.laid_out()
         self.host.settings("alice/consumer", limits=None, actions_approve=True)
-        line = self.step(ws)
-        self.assertTrue(line.startswith("user: "), line)
-        for value in ("consumer", "`epc doctor --fix`", "`epc setup` again"):
-            self.assertIn(value, line)
-        self.host.settings("alice/consumer")
-        line = self.step(ws)
-        self.is_set_up([line])
-        self.assertNotIn("--recommended", line)
         self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
-        line = self.step(ws)
-        self.is_set_up([line])
-        self.assertIn("`epc doctor --recommended`", line)
+        out = self.printed(ws)
+        (line,) = steps(out)
+        self.assertTrue(line.startswith("user: "), line)
+        self.assertIn(f"`cd {shlex.quote(str(ws))} && epc doctor --fix --recommended`", line)
+        self.assertIn("`epc setup` again", line)
+        self.assertNotIn("adoption", line)
+        (required,) = [found for found in out.splitlines() if found.startswith("required: ")]
+        self.assertIn("consumer", required)
+        (advised,) = [found for found in out.splitlines() if found.startswith("recommended: ")]
+        self.assertIn("consumer", advised)
+
+        self.host.settings("alice/consumer")
+        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
+        out = self.printed(ws)
+        self.is_set_up(steps(out))
+        self.assertIn(
+            f"`cd {shlex.quote(str(ws))} && epc doctor --fix --recommended`", steps(out)[0]
+        )
+        self.assertIn("recommended: consumer: ", out)
+        self.assertNotIn("required: ", out)
+        self.assertNotIn("adoption", steps(out)[0])
+
+        # A repo that can still be adopted: the command waits for it.
+        self.add("lib")
+        self.laid_out()
+        out = self.printed(ws)
+        (line,) = steps(out)
+        self.assertIn("after each adoption", line)
+        self.assertIn(f"`cd {shlex.quote(str(ws))} && epc doctor --fix --recommended`", line)
+
+        self.host.settings("alice/consumer")
+        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = True
+        out = self.printed(ws)
+        self.is_set_up(steps(out))
+        self.assertNotIn("recommended", out)
+        self.assertNotIn("`epc doctor", out)
+
+    def test_a_check_to_require_is_one_recommendation_with_the_one_command(self) -> None:
+        ws = self.laid_out()
+        primary = ws / "main" / "consumer"
+        workflows = primary / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: pull_request\n")
+        commit(primary, "ci: add a workflow")
+        self.host.pull("alice/consumer", 1, "alice", merged=True)
+        self.host.check_run("alice/consumer", f"{1:040x}", "test")
+        self.host.answers["/repos/alice/consumer/branches/main"] = {
+            "protection": {"required_status_checks": {"contexts": []}}
+        }
+        out = self.printed(ws)
+        (advised,) = [line for line in out.splitlines() if line.startswith("recommended: ")]
+        self.assertIn("`test`", advised)
+        self.is_set_up(steps(out))
+        self.assertIn(
+            f"`cd {shlex.quote(str(ws))} && epc doctor --fix --recommended`", steps(out)[0]
+        )
+        self.assertNotIn("settings/rules", out)
+
+        # Where the offer's reads alone fail, the step with the page stays.
+        self.host.pull("alice/consumer", 2, "alice", merged=True)
+        self.host.check_run("alice/consumer", f"{2:040x}", "test")
+        self.host.answers["/repos/alice/consumer/pulls/1"]["merged_at"] = "2026-01-01T00:00:00Z"
+        self.host.deny(f"/repos/alice/consumer/commits/{1:040x}/check-runs", 500, "the reason")
+        out = self.printed(ws)
+        user, _ = steps(out)
+        self.assertTrue(user.startswith("user: consumer: main requires no check"), out)
+        self.assertIn("https://github.com/alice/consumer/settings/rules", user)
 
     def test_a_limit_epc_cannot_set_gives_its_page_as_the_users_step(self) -> None:
         ws = self.laid_out()
@@ -498,7 +621,9 @@ class WorkspaceTest(SetupTest):
         ws = self.laid_out()
         self.host.settings("alice/consumer", limits=None)
         self.host.answers["/repos/alice/consumer"]["permissions"]["admin"] = False
+        self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = False
         out = self.printed(ws)
+        self.assertNotIn("recommended", out)
         *notes, last = out.splitlines()
         self.is_set_up([last])
         self.assertEqual(steps(out), [last])
@@ -526,7 +651,7 @@ class WorkspaceTest(SetupTest):
         self.host.settings("alice/consumer", actions_approve=True)
         user, agents = steps(self.printed(self.ws))
         self.assertTrue(user.startswith("user: "), user)
-        self.assertIn("`epc doctor --fix`", user)
+        self.assertIn("&& epc doctor --fix --recommended`", user)
         self.assertTrue(agents.startswith("agent: "), agents)
         self.assertIn("`epc doctor`", agents)
 
@@ -539,16 +664,67 @@ class WorkspaceTest(SetupTest):
         self.assertIn("user: app: read and merge", app)
         self.assertIn("agent: lib: go on with its adoption", lib)
 
-    def test_an_agent_session_without_epicycle_agent_reads_of_a_new_session_first(self) -> None:
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}, "user": "alice"}))
+    def test_a_session_whose_start_hook_did_not_run_hands_over_to_a_new_one(self) -> None:
+        path = self.laid_out() / "epicycle.json"
+        listed = path.read_text()
+        session = dict(self.env, CLAUDECODE="1")
+        self.host.stored = "token"
+        path.write_text(json.dumps({"repos": {}, "user": "alice"}))
+        (add,) = steps(self.printed(self.ws, session))
+        self.assertIn("`epc repo add <url>...`", add)
+        path.write_text(listed)
+        out = self.printed(self.ws, session)
+        agents, user = steps(out)
+        self.assertTrue(agents.startswith("agent: "), agents)
+        self.assertIn("`epc doctor`", agents)
+        self.assertTrue(user.startswith("user: "), user)
+        self.assertIn(f"cd {shlex.quote(str(self.ws))} && claude", user)
+        self.assertIn(f"\n  {setup.PROMPT}\n", out)
+        for env in (self.env, dict(session, EPICYCLE_AGENT="1")):
+            out = self.printed(self.ws, env)
+            self.assertNotIn(setup.PROMPT, out)
+            self.is_set_up(steps(out))
+        agent.ACCOUNT_USERS.clear()
+        self.host.permission("alice/consumer", "octo-agent", "write")
+        cloud = {**self.env, **self.host.cloud_env("cse_first")}
+        cloud.update(CLAUDECODE="1", EPICYCLE_AGENT="")
+        out = self.printed(self.ws, cloud)
+        (line,) = steps(out)
+        self.assertIn("environment's setup script", line)
+        self.assertNotIn(setup.PROMPT, out)
+
+    def test_a_repo_to_adopt_that_the_agents_app_leaves_out_is_named_ahead_of_the_new_session(
+        self,
+    ) -> None:
+        self.add("lib")
+        self.host.deny("/repos/alice/lib/installation", 404)
         self.host.stored = "token"
         out = self.printed(self.ws, dict(self.env, CLAUDECODE="1"))
-        new, add = f"new session in {self.ws}", "`epc repo add"
-        self.assertIn(add, out[out.index(new) :])
-        for env in (self.env, dict(self.env, CLAUDECODE="1", EPICYCLE_AGENT="1")):
-            out = self.printed(self.ws, env)
-            self.assertNotIn(new, out)
-            self.assertIn(add, out)
+        app, _, user = steps(out)
+        self.assertTrue(app.startswith("user: "), app)
+        self.assertIn("alice/lib", app)
+        self.assertNotIn("alice/consumer", app)
+        self.assertIn("/installations/new", app)
+        self.assertIn("open a new session", user)
+
+    def test_a_repeated_check_is_recommended_without_a_command(self) -> None:
+        primary = self.laid_out() / "main" / "consumer"
+        workflows = primary / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: pull_request\n")
+        held = json.loads((primary / "epicycle.json").read_text())
+        held["check"] = {"task": "true", "feature": "true"}
+        (primary / "epicycle.json").write_text(json.dumps(held) + "\n")
+        commit(primary, "ci: add a workflow")
+        self.host.pull("alice/consumer", 7, "alice", merged=True)
+        self.host.status("alice/consumer", f"{7:040x}", "ci", "success")
+        out = self.printed(self.ws)
+        (line,) = [line for line in out.splitlines() if line.startswith("recommended: consumer: ")]
+        self.assertIn("check.feature", line)
+        self.assertIn("if the user asks", line)
+        done = steps(out)[-1]
+        self.is_set_up([done])
+        self.assertNotIn("`epc doctor", out)
 
 
 class AdoptionTest(SetupTest):
@@ -575,6 +751,7 @@ class AdoptionTest(SetupTest):
         folder, writes = snapshot(self.ws), len(self.host.writes)
         result = run(EPC, "setup", cwd=self.ws, env=self.hosted_env())
         self.assertEqual(result.stderr, "")
+        self.out = result.stdout
         self.assertEqual(snapshot(self.ws), folder)
         self.assertEqual(
             [path for path, _ in self.host.writes[writes:] if not MINT.fullmatch(path)], []
@@ -684,21 +861,52 @@ class AdoptionTest(SetupTest):
         self.assertEqual(titles, ["`feat/x`: First", "`feat/y`: Second"])
 
     def test_the_printed_steps_lead_from_a_lone_clone_to_set_up(self) -> None:
+        self.host.settings("alice/app", limits=None)
         (line,) = self.setup_steps()
         self.assertIn("`epc convert`", line)
+        self.assertIn("adopt epicycle?", self.out)
         self.command("convert")
+        self.adopt_to_set_up()
+
+    def test_the_printed_steps_lead_from_an_empty_folder_to_set_up(self) -> None:
+        self.host.settings("alice/app", limits=None)
+        self.ws = self.outside / "empty"
+        self.ws.mkdir()
+        (line,) = self.setup_steps()
+        self.assertIn("`epc init`, then `epc repo add <url>...`", line)
+        self.assertIn("adopt epicycle?", self.out)
+        self.command("init")
+        (line,) = self.setup_steps()
+        self.assertIn("`epc repo add <url>...`", line)
+        self.command("repo", "add", "https://github.com/alice/app.git")
+        self.adopt_to_set_up()
+
+    def adopt_to_set_up(self) -> None:
+        """The printed steps from a workspace of app, whose limits are missing."""
         self.on_github()
 
-        self.is_set_up(self.setup_steps())
+        def doctor_step() -> str:
+            (line,) = self.setup_steps()
+            self.assertTrue(line.startswith("user: "), line)
+            command = f"cd {shlex.quote(str(self.ws))} && epc doctor --fix --recommended"
+            self.assertIn(f"`{command}`", line)
+            self.assertNotIn("ask the user:", self.out)
+            return line
+
+        self.assertIn("after each adoption", doctor_step())
         self.adopt()
         (line,) = self.setup_steps()
         self.assertIn("agent: app: go on with its adoption, as `adopt.md`", line)
+        self.assertNotIn("--recommended", self.out)
         self.merge()
 
         (line,) = self.setup_steps()
         self.assertIn("`epc sync`", line)
         self.command("sync")
 
+        self.assertNotIn("adoption", doctor_step())
+        # What the command leaves on GitHub.
+        self.host.settings("alice/app")
         self.is_set_up(self.setup_steps())
 
     def test_an_adoption_ended_as_adopt_md_says_leaves_the_folder_set_up(self) -> None:

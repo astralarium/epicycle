@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import agent
 from . import config
 from . import feature
 from . import harness
@@ -327,7 +328,8 @@ def in_place(
 ) -> tuple[Path, list[Move], list[Refusal]]:
     """(the workspace root, a Move per primary checkout, the Refusals found).
     Converts the checkout holding target in place, named name where given,
-    or the folder of checkouts target."""
+    or the folder of checkouts target.
+    Beside the Refusals of a folder stand the moves of its checkouts."""
     top = layout.checkout_root(target)
     common = bare_repo(top, target)
     if common:
@@ -356,10 +358,8 @@ def in_place(
         return top, [Move(name, top, top / layout.PRIMARY / name)], []
     main = target / layout.PRIMARY
     refusals = bare_in_folder(target) + folder_refusals(target, rerun)
-    if refusals:
-        return target, [], refusals
     held = held_checkouts(target)
-    if not held:
+    if not held and not refusals:
         return (
             target,
             [],
@@ -370,7 +370,7 @@ def in_place(
                 )
             ],
         )
-    return target, first_into_main([Move(f.name, f, main / f.name) for f in held], main), []
+    return target, first_into_main([Move(f.name, f, main / f.name) for f in held], main), refusals
 
 
 def first_into_main(moves: list[Move], main: Path) -> list[Move]:
@@ -1356,7 +1356,8 @@ class Plan:
             f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`"
         )
 
-    def run(self) -> int:
+    def run(self, user: str | None = None) -> int:
+        """Converts; user is the login that a new workspace's config names."""
         root = self.root
         assert root
         self.placed = False
@@ -1368,8 +1369,7 @@ class Plan:
                     raise Failure("interrupted; nothing moved") from None
                 raise Failure(self.unfinished(root)) from None
             if self.workspace is None:
-                if write_config(root, self.remotes):
-                    print(f"epc: wrote {root / CONFIG}")
+                write_config(root, self.remotes, user)
             elif self.remotes:
                 add_to_config(root, self.remotes)
                 print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
@@ -1420,11 +1420,9 @@ def relay(held: Path, target: Path, rerun: str) -> Plan:
     return Plan(held, workspace, moves, refusals, rerun, relay=True)
 
 
-def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bool = False) -> int:
-    """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
-    One path without directory becomes a workspace in place; several, or a directory, join one.
-    A linked worktree outside the layout stays where it is.
-    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
+def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
+    """The Plan of a convert of the [<name>=]<path> arguments paths, default the current directory,
+    into the folder directory, where given."""
     cwd = Path.cwd()
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     flags = [] if directory is None else ["--dir", directory]
@@ -1441,6 +1439,15 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
             plan = Plan(root, None, moves, refusals, rerun)
     else:
         plan = Plan(*joined(specs, directory, cwd, rerun), rerun)
+    return plan
+
+
+def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bool = False) -> int:
+    """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
+    One path without directory becomes a workspace in place; several, or a directory, join one.
+    A linked worktree outside the layout stays where it is.
+    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
+    plan = planned(paths, directory)
     if dry_run:
         for line in plan.lines():
             print(f"epc: {line}")
@@ -1450,7 +1457,9 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
         return 0
     if plan.refusals:
         raise Failure("\n".join(map(str, plan.refusals)))
+    # Only a new workspace takes its user; the read comes ahead of any change.
+    user = agent.gh_login(plan.root) if plan.workspace is None and plan.root else None
     for line in plan.lines():
         print(f"epc: {line}")
     sys.stdout.flush()
-    return plan.run()
+    return plan.run(user)

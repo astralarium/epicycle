@@ -1095,13 +1095,13 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         self.assertEqual((ws / "AGENTS.md").read_text(), agents)
 
-    def test_a_fresh_workspace_asks_before_config_edits_and_hides_tasks(
+    def test_a_fresh_workspace_asks_before_settings_edits_and_hides_tasks(
         self,
     ) -> None:
         ws = self.workspace()
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         with self.subTest(
-            "asks before an edit of the kit's files and the agent settings, and before the commands that add a repo"
+            "asks before edits of .epicycle, instructions and settings, and before adding a repo"
         ):
             self.assertEqual(
                 ask,
@@ -1109,8 +1109,6 @@ class HarnessTest(unittest.TestCase):
                     "Edit(/.epicycle/**)",
                     "Edit(/AGENTS.md)",
                     "Edit(/CLAUDE.md)",
-                    "Edit(/epicycle.json)",
-                    "Edit(/**/epicycle.json)",
                     "Edit(/.claude/settings.json)",
                     "Edit(/.claude/settings.local.json)",
                     "Bash(epc clone:*)",

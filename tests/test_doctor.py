@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -27,9 +28,11 @@ from test_epicycle import git_reporting
 from test_epicycle import release_epc
 from test_epicycle import run
 from test_provider import REPO
+from test_provider import TOKEN
 from test_provider import holds
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import config as kit_config  # noqa: E402
 from epicycle import doctor  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import hooks  # noqa: E402
@@ -338,6 +341,36 @@ class DoctorTest(KitTest):
                     "delete the key there\n"
                 )
                 self.assertEqual(result.stderr, expected if named else "")
+
+    def test_epc_doctor_in_a_session_whose_start_hook_did_not_run_says_what_to_check(self) -> None:
+        ws = self.consumer().parent.parent.resolve()
+        # The folder itself, not a path inside it.
+        folder = re.escape(str(ws)) + r"(?![\w/])"
+        usual = run(EPC, "doctor", cwd=ws, env=self.env, check=False)
+        env = dict(self.env, CLAUDECODE="1")
+        found = run(EPC, "doctor", cwd=ws, env=env, check=False)
+        self.assertEqual(found.returncode, usual.returncode, found.stdout + found.stderr)
+        (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
+        self.assertIn("needs user: ", line)
+        self.assertIn("`PATH`", line)
+        self.assertRegex(line, folder)
+        checked_out = run(EPC, "doctor", cwd=ws / "main" / "consumer", env=env, check=False)
+        (line,) = [line for line in checked_out.stdout.splitlines() if "start hook" in line]
+        self.assertRegex(line, folder)
+        hooked = run(EPC, "doctor", cwd=ws, env=dict(env, EPICYCLE_AGENT="1"), check=False)
+        self.assertNotIn("start hook", hooked.stdout)
+        cloud = dict(env, CLAUDE_CODE_REMOTE_SESSION_ID="cse_first")
+        found = run(EPC, "doctor", cwd=ws, env=cloud, check=False)
+        (line,) = [line for line in found.stdout.splitlines() if "hooks do not run" in line]
+        self.assertIn("`epc agent settings > ~/.claude/settings.json`", line)
+        self.assertNotIn("`PATH`", line)
+        settings = ws / ".claude" / "settings.local.json"
+        settings.write_text('{"disableAllHooks": true}\n')
+        found = run(EPC, "doctor", cwd=ws, env=env, check=False)
+        (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
+        self.assertIn(str(settings), line)
+        self.assertRegex(line, folder)
+        self.assertNotIn("`PATH`", line)
 
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
@@ -945,6 +978,53 @@ class MergedChecksTest(DoctorCase):
         self.assertIn("note: main/consumer: ", line)
         self.assertNotIn("403", line)
 
+    def test_a_check_that_can_be_required_is_a_recommendation_of_an_admin(self) -> None:
+        self.merge()
+        sha = f"{7:040x}"
+        self.host.check_run(REPO, sha, "test")
+        rules, branch = f"/repos/{REPO}/rules/branches/main", f"/repos/{REPO}/branches/main"
+        protection = {"required_status_checks": {"contexts": []}}
+        self.host.answers.update({rules: [], branch: {"protection": protection}})
+        page = f"https://github.com/{REPO}/settings/rules"
+
+        lines = self.doctor_lines()
+        (line,) = [line for line in lines if "--recommended" in line]
+        self.assertIn("1 recommendation;", line)
+        self.assertNotIn("requires no check", "\n".join(lines))
+        run = self.epc(self.ws, "doctor", "--recommended")
+        for value in (REPO, "`test`", "`epc doctor --fix --recommended`", page):
+            self.assertIn(value, run.stdout)
+
+        self.host.deny(f"/repos/{REPO}/commits/{sha}/check-runs", 500, "the reason")
+        run = self.epc(self.ws, "doctor", "--recommended", ok=False)
+        self.assertEqual(run.returncode, 1)
+        holds(run.stderr.splitlines(), REPO, "the reason")
+        self.host.deny(f"/repos/{REPO}/commits/{sha}/check-runs", None)
+
+        # A failed read of the offer alone, on a PR merged before the last.
+        self.host.pull(REPO, 6, "alice", merged=True)
+        self.host.answers[f"/repos/{REPO}/pulls/6"]["merged_at"] = "2026-01-01T00:00:00Z"
+        older = f"/repos/{REPO}/commits/{6:040x}/check-runs"
+        self.host.deny(older, 500, "the reason")
+        lines = self.doctor_lines()
+        (line,) = [line for line in lines if "requires no check" in line]
+        self.assertIn("needs user: ", line)
+        self.assertIn(page, line)
+        holds([line for line in lines if "required checks" in line], REPO, "the reason")
+        self.host.deny(older, None)
+        self.host.check_run(REPO, f"{6:040x}", "test")
+
+        for name, conclusion, admin in (
+            ("no check qualifies", "failure", True),
+            ("not an admin", "success", False),
+        ):
+            with self.subTest(name):
+                self.host.check_run(REPO, sha, "test", conclusion=conclusion)
+                self.host.answers[f"/repos/{REPO}"]["permissions"]["admin"] = admin
+                (line,) = [line for line in self.doctor_lines() if "requires no check" in line]
+                self.assertIn(page, line)
+                self.assertNotIn(page, self.epc(self.ws, "doctor", "--recommended").stdout)
+
     def test_epc_doctor_counts_the_recommendations_of_all_repos(self) -> None:
         self.second_repo()
         self.host.permission(REPO, AGENT, "write")
@@ -1002,6 +1082,63 @@ class MergedChecksTest(DoctorCase):
         self.assertEqual(run.returncode, 1)
         holds(run.stderr.splitlines(), REPO, "404")
         self.assertIn("--delete-branch-on-merge", run.stdout)
+
+
+class UnrequiredChecksTest(DoctorCase):
+    def test_a_change_is_made_only_where_no_check_is_required_and_one_qualifies(self) -> None:
+        workflows = self.primary / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.primary)
+        git("commit", "-qm", "ci: add a workflow", cwd=self.primary)
+        self.host.pull(REPO, 7, "alice", merged=True)
+        rules, branch = f"/repos/{REPO}/rules/branches/main", f"/repos/{REPO}/branches/main"
+        rulesets = f"/repos/{REPO}/rulesets"
+        required = {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "ci"}]},
+        }
+        off = [{"id": 3, "name": "required checks", "enforcement": "disabled"}]
+
+        def answer(path: str, data: object) -> Callable[[], None]:
+            return lambda: self.host.answers.update({path: data})
+
+        def protected(*contexts: str) -> dict[str, object]:
+            return {"protection": {"required_status_checks": {"contexts": list(contexts)}}}
+
+        def planless() -> None:
+            self.host.deny(rules, 403, "Upgrade to GitHub Pro or make this repository public")
+
+        def failed() -> None:
+            self.host.check_run(REPO, f"{7:040x}", "test", conclusion="failure")
+
+        def named() -> None:
+            self.edit_config(self.primary, check={"task": "true", "feature": "true"})
+
+        # (what holds, what sets it up, whether there is a change, whether the PRs are read)
+        rows: tuple[tuple[str, Callable[[], None], bool, bool], ...] = (
+            ("nothing in the way", lambda: None, True, True),
+            ("a required check in a ruleset", answer(rules, [required]), False, False),
+            ("the classic protection", answer(branch, protected("ci")), False, False),
+            ("a merge queue", answer(rules, [{"type": "merge_queue"}]), False, True),
+            ("a disabled ruleset of the name", answer(rulesets, off), False, True),
+            ("a plan without rulesets", planless, False, False),
+            ("no check that qualifies", failed, False, True),
+            ("a check.feature", named, False, False),
+        )
+        for name, arrange, change, read in rows:
+            self.host.answers.update({rules: [], branch: protected(), rulesets: []})
+            self.host.deny(rules, None)
+            self.host.check_run(REPO, f"{7:040x}", "test")
+            arrange()
+            self.host.requests.clear()
+            agents = mock.patch.dict(os.environ, self.env)
+            with self.subTest(name), agents:
+                session = provider.Session(provider.GitHub(), TOKEN)
+                place = kit_config.load_workspace(self.ws)
+                held = doctor.unrequired_checks(place, "consumer", session, REPO, "main")
+                self.assertEqual(bool(held and held.change), change)
+                self.assertEqual(any("/pulls" in path for path in self.host.requests), read)
 
 
 class ForkTest(HostCase):

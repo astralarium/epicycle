@@ -39,15 +39,18 @@ and prompt:
 Use `epc setup` to set up this folder
 ```
 
-The agent takes the steps and tells you each one that is yours.
+The agent asks which repos to add, or for clones whether they may move to `main/<repo>`,
+and which of them adopt epicycle.
+It takes the steps and tells you each one that is yours:
+
+1. Open a new session in the folder and paste the prompt that the agent gives you.
+2. Merge the pull request of each adoption.
+3. Run `epc doctor --fix --recommended` in a terminal, in the workspace's folder.
+   It sets on GitHub what keeps agents from merging and what the kit recommends, and asks first.
 
 The folder becomes a workspace.
-Its `epicycle.json` names you, as `"user": "<your GitHub login>"`:
+Its `epicycle.json` names you, as `"user": "<your GitHub login>"`, with the login that `gh` has:
 `epc` assigns you what needs you and requests your review.
-Ask the agent to adopt epicycle in the repos you choose:
-each takes it through a pull request that you merge.
-Then run `epc doctor --fix` in a terminal.
-It sets on GitHub what keeps agents from merging, and asks before it changes anything there.
 Commit messages and pull request titles follow each repo's own style.
 
 To join a project that uses epicycle, install as above, once a machine,
@@ -77,6 +80,8 @@ Fix the typo on the login page
   and the full check where that runs on the agents' machine.
   GitHub's checks may still run:
   require them on the default branch, and GitHub allows the merge only once they pass.
+  Where GitHub's checks are the full check, `epc doctor --fix --recommended` does that;
+  elsewhere require them on GitHub's page.
   Read it, then approve and merge it, or comment on what to change.
 - A session keeps the autopilot, `epc autopilot`, running.
   Where no conflict arises, it brings the default branch, or the branch a feature builds on,
@@ -99,7 +104,8 @@ Fix the typo on the login page
 
 `epc sync` brings the workspace up to date and removes the worktrees of merged features.
 `epc doctor` names what is wrong and how to fix it.
-`epc doctor --recommended` prints what it recommends for your repos, such as GitHub settings.
+`epc doctor --recommended` prints what it recommends for your repos, such as GitHub settings;
+`epc doctor --fix --recommended` also sets those settings, after it asks.
 To take a new release, run `pipx install --force epicycle`,
 then `epc sync` in each workspace.
 The [releases page](https://github.com/astralarium/epicycle/releases)

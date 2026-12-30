@@ -56,8 +56,10 @@ and the repo names no `check.task` or `check.feature`.
   or `check.task` in a repo that has no workflow file or has an upstream.
 - Name a `check.feature` if GitHub's checks leave out part of the project,
   or do not run on draft pull requests.
-  `epc doctor` warns where GitHub's checks are the full check
-  and none ran on the last merged PR or the default branch requires none.
+  `epc doctor` warns where GitHub's checks are the full check and none ran on the last merged PR.
+  Where the default branch requires none, `epc doctor` warns with the page to require them on.
+  If `epc` can require checks that passed on the merged PRs,
+  `epc doctor --recommended` names them to an admin of the repo in place of that warning.
 - Where `check.task` would be the full check,
   name a `check.feature` if `check.task` runs only some of the tests or reads `EPICYCLE_CHECK_KIND`:
   where both are one command, a finish's pass counts for the feature too.

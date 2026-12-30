@@ -487,7 +487,8 @@ def no_user(root: Path | None) -> str:
     if root is None:
         return "not in a workspace; run `epc setup`"
     return (
-        f'{root / CONFIG} does not name a user; ask the user to add "user": "<their GitHub login>"'
+        f"{root / CONFIG} does not name a user; ask the user for their GitHub login, "
+        'then add "user": "<login>" to it'
     )
 
 

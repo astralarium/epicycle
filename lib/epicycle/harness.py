@@ -120,8 +120,7 @@ from epicycle import shim  # noqa: E402
 sys.exit(shim.gh(sys.argv[1:], __file__))
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
-# CLAUDE.md, which hold the rules, the kit config, each repo's config in every checkout,
-# and the agent settings. An Edit rule covers every edit tool.
+# CLAUDE.md, which hold the rules, and the agent settings. An Edit rule covers every edit tool.
 # And before the commands that add a repo, whose setup, hooks and agent instructions run here.
 ASK = (
     *(
@@ -130,8 +129,6 @@ ASK = (
             "/.epicycle/**",
             f"/{AGENTS_MD}",
             f"/{CLAUDE_MD}",
-            "/epicycle.json",
-            "/**/epicycle.json",
             f"/{CLAUDE_SETTINGS}",
             f"/{LOCAL_SETTINGS}",
         )
