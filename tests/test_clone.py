@@ -1,4 +1,4 @@
-"""epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote."""
+"""epc clone (bin/epc, lib/epicycle/clone.py): a workspace built from a remote."""
 
 from __future__ import annotations
 
