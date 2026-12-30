@@ -4108,7 +4108,8 @@ class GateTest(unittest.TestCase):
 class FeatureWaitsTest(unittest.TestCase):
     """items.feature_waits of the issue a#1, over issues given as {reference: (state, tasks)},
     a task as (whether cancelled, the entries it waits for).
-    A state that is a number is the status the host refuses the read with."""
+    A state that is a number is the status the host refuses the read with;
+    one that is an error is what the read raises."""
 
     def judged(self, issues: dict[str, Any]) -> tuple[list[list[str]], list[str], list[str]]:
         """(the issues and commands each gate names, those that merge together, those read)."""
@@ -4134,6 +4135,8 @@ class FeatureWaitsTest(unittest.TestCase):
         def details(repo: str, number: int) -> SimpleNamespace:
             read.append(f"{repo}#{number}")
             issue = found[repo, number]
+            if isinstance(issue.state, Exception):
+                raise issue.state
             if isinstance(issue.state, int):
                 raise provider.HostError(f"{issue.state} from {repo}#{number}", issue.state)
             return issue
@@ -4228,7 +4231,12 @@ class FeatureWaitsTest(unittest.TestCase):
                 [],
             ),
             ("refused for good", {"a#1": on_b, "b#2": (404, [])}, unread_by_a, []),
-            ("a repo without a token", {"a#1": on_b, "b#2": (200, [])}, unread_by_a, []),
+            (
+                "a repo without a token",
+                {"a#1": on_b, "b#2": (provider.Refused("no token"), [])},
+                unread_by_a,
+                [],
+            ),
             (
                 "the other of the two waits for an unreadable issue",
                 {"a#1": on_b, "b#2": back_and_c, "c#3": (403, [])},
