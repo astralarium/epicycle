@@ -787,13 +787,27 @@ class DoctorAccountTest(DoctorCase):
 
 
 class SettingLinesTest(unittest.TestCase):
-    def test_the_command_has_the_flags_of_the_settings_that_are_off(self) -> None:
+    def test_the_command_has_the_flags_of_the_settings_that_differ(self) -> None:
         delete, auto = "--delete-branch-on-merge", "--enable-auto-merge"
+        squash, no_merge = "--enable-squash-merge", "--enable-merge-commit=false"
+        no_rebase = "--enable-rebase-merge=false"
+
+        def methods(squash: bool, merge: bool, rebase: bool) -> dict[str, bool]:
+            return {
+                "allow_squash_merge": squash,
+                "allow_merge_commit": merge,
+                "allow_rebase_merge": rebase,
+            }
+
         for data, flags in (
             ({"delete_branch_on_merge": False, "allow_auto_merge": False}, f"{delete} {auto}"),
             ({"delete_branch_on_merge": False, "allow_auto_merge": True}, delete),
             ({"delete_branch_on_merge": True, "allow_auto_merge": False}, auto),
             ({"delete_branch_on_merge": True, "allow_auto_merge": True}, ""),
+            (methods(True, True, True), f"{no_merge} {no_rebase}"),
+            (methods(True, False, True), no_rebase),
+            (methods(False, True, False), f"{squash} {no_merge}"),
+            (methods(True, False, False), ""),
             ({}, ""),
         ):
             with self.subTest(data=data):
@@ -956,6 +970,12 @@ class MergedChecksTest(DoctorCase):
 
         self.edit_config(self.primary, check={"task": "true"})
         self.assertNotIn("recommendation", "\n".join(self.doctor_lines()))
+
+        self.host.settings(
+            REPO, allow_squash_merge=False, allow_merge_commit=True, allow_rebase_merge=True
+        )
+        (line,) = [line for line in self.doctor_lines() if "--recommended" in line]
+        self.assertIn("1 recommendation;", line)
 
     def doctor_lines(self) -> list[str]:
         """The lines of a doctor that finds no failure."""
