@@ -294,7 +294,7 @@ class Autopilot:
             self.branch_tips = None
             self.retry_wait = host.wait if host else 0.0
             # The autopilot reads again by itself.
-            self.waiter.retrying(str(error).removesuffix("; run `epc next` again"), host)
+            self.waiter.retrying(error.cause, host)
             return None
         for line in reading.behind:
             self.waiter.retrying(line, None)
@@ -329,14 +329,9 @@ class Autopilot:
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while a step is left to the orchestrator,
-        except a failed default branch, a note or a task that can start.
+        A clean merge waits while there is news or a step holds it back (Step.holds).
         A failed step holds back only its own command."""
-        aside = {step.item for step in found if step.kind in (steps.BROKEN, steps.NOTE)}
-        waits = self.has_news or any(
-            step.for_orchestrator and step.kind != steps.START and step.item not in aside
-            for step in found
-        )
+        waits = self.has_news or any(step.holds for step in found)
         for step in found:
             if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
                 continue

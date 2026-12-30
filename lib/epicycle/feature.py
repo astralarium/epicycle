@@ -1806,7 +1806,7 @@ def check_at_work(
     if not now:
         gone = [pull for pull in pulls if pull.state == "merged" and pull.number in opened] + gone
     if gone:
-        raise Failure(merged_text(ws, repo, gone[-1], task, f"`{rerun}`"))
+        raise Failure(merged_text(ws, repo, gone[-1], task, f"`{rerun}`")[0])
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, was closed meanwhile; "

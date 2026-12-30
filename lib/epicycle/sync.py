@@ -279,7 +279,7 @@ def folder_removals(
     def lost(found: worktree.Removal, name: str, removed: str) -> list[Refusal]:
         record = None if found.peer else worktree.gone_at(ws, found.repo, found.target)
         remove = f"epc worktree remove {shlex.quote(removed)}"
-        return [(name, layout.gone_line(found.primary, record, remove))] if record else []
+        return [(name, worktree.Gone(found.primary, record, remove))] if record else []
 
     for task in task_names(ws, branch, listed):
         for repo in listed:
@@ -1056,11 +1056,16 @@ def sync(cwd: str | Path | None = None) -> int:
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)
-    kept = "; ".join(str(error) for refusals in todo.kept.values() for _, error in refusals)
+    named = {
+        error.recorded
+        for refusals in todo.kept.values()
+        for _, error in refusals
+        if isinstance(error, worktree.Gone)
+    }
     for repo, primary in primaries.items():
         for record in layout.missed_worktrees(ws, repo):
             # A kept folder's reason has named its record already.
-            if f"a worktree at {record.recorded}, " not in kept:
+            if record.recorded not in named:
                 print(f"epc: {layout.gone_line(primary, record)}")
     sys.stdout.flush()
     for repo, primary in primaries.items():

@@ -55,8 +55,8 @@ if TYPE_CHECKING:
     Unpassed = tuple[Callable[[], provider.Checks | None], provider.Checks]
 
 
-# A NOTE is a line for the orchestrator that holds no clean merge back.
-SYNC, BROKEN, NOTE, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
+# A STANDING step stays until someone acts; the text of a NOTE changes with each step taken.
+SYNC, STANDING, NOTE, DRAFT, MARK, CONTINUE, CONFLICT, CLEAN, START = range(1, 10)
 READY = "open"
 IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
@@ -86,6 +86,11 @@ class Step:
         self.kind, self.item, self.reason, self.args = kind, item, reason, args
         self.for_orchestrator = for_orchestrator
 
+    @property
+    def holds(self) -> bool:
+        """Whether it holds back the clean merges."""
+        return self.for_orchestrator and self.kind in (DRAFT, MARK, CONTINUE, CONFLICT)
+
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
 
@@ -99,9 +104,9 @@ def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
     try:
         yield
     except provider.HostError as error:
-        raise Unread(f"cannot read {host.name}: {error}; run `{command}` again", error) from None
+        raise Unread(f"cannot read {host.name}: {error}", error, command) from None
     except Unread as error:
-        raise Unread(f"{error}; run `{command}` again", error.error) from None
+        raise Unread(str(error), error.error, command) from None
 
 
 class Feature:
@@ -528,10 +533,8 @@ def moves(
         if name not in left:
             heads.append((name, None, ref))
     except BaseUnread as error:
-        raise Unread(
-            f"cannot read the base of {error.feature}: {error.why}; run `epc next` again",
-            error.error,
-        ) from None
+        cause = f"cannot read the base of {error.feature}: {error.why}"
+        raise Unread(cause, error.error, "epc next") from None
     except Failure:
         pass
     for pull in ready:
@@ -733,7 +736,7 @@ def broken(
             if found.verdict == "failed":
                 failed = [run for run in found.runs if run.result in provider.FAILED]
                 held = f"checks failed on {branch} at {found.head[:12]}: {provider.listed(failed)}"
-                out.append(Step(BROKEN, repo, held, [], True))
+                out.append(Step(STANDING, repo, held, [], True))
     return out
 
 
@@ -741,13 +744,12 @@ def unissued(reading: Reading, feature: Feature) -> Step:
     """The orchestrator's step for a feature without its one issue."""
     pull = feature.pull
     name = pull.reference if pull else feature.branch
-    # BROKEN: the standing line of a BROKEN step holds no other feature's clean merge.
     if feature.doubled:
-        return Step(BROKEN, name, str(feature.doubled), [], True)
+        return Step(STANDING, name, str(feature.doubled), [], True)
     with unread(feature.session.host):
         issues = reading.issues(feature.session, feature.own)
         why = tracking.no_feature(issues, feature.opened_pull, "")
-    return Step(BROKEN, name, why, [], True)
+    return Step(STANDING, name, why, [], True)
 
 
 def untitled(reading: Reading, feature: Feature) -> Step | None:
@@ -767,7 +769,7 @@ def untitled(reading: Reading, feature: Feature) -> Step | None:
         return None
     fix = tracking.retitle_command(found[0], feature.branch)
     why = f"has no open feature issue; run `{fix}`"
-    return Step(BROKEN, feature.branch, why, [], True)
+    return Step(STANDING, feature.branch, why, [], True)
 
 
 def waits(
@@ -835,8 +837,7 @@ def merges(
     with unread(feature.session.host):
         why = worktree.finished(ws, feature.repo, feature.branch, local)
     if why:
-        # A clean merge of another feature waits for no BROKEN step.
-        return [Step(BROKEN, feature.branch, why, [], True)]
+        return [Step(STANDING, feature.branch, why, [], True)]
     found = moves(ws, feature, ready, left)
     # A conflict with the base comes first; ready PRs are judged after its merge.
     found = [move for move in found if move.argument is None and move.paths] or found
@@ -888,8 +889,8 @@ def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") ->
         if (task.repo if task else name) == feature.repo and not out.get((feature.branch, name)):
             named = owned and (task or isinstance(error, worktree.Kept))
             args = feature.ws, feature.repo, pull, task, f"`{command}`", issue is not None
-            text = worktree.merged_text(*args) if named else ""
-            out[feature.branch, name] = "" if text.endswith(worktree.NEW_BRANCH) else text
+            text, more = worktree.merged_text(*args) if named else ("", False)
+            out[feature.branch, name] = text if more else ""
     return out
 
 
@@ -957,8 +958,8 @@ def startable(
                     named = True
             except tasks.WaitError as error:
                 if error.unread:
-                    raise Unread(f"{error.why}; run `epc next` again", error.error) from None
-                stuck.append(Step(BROKEN, str(task), f"{error.reason}; {error.fix}", [], True))
+                    raise Unread(error.why, error.error, "epc next") from None
+                stuck.append(Step(STANDING, str(task), f"{error.reason}; {error.fix}", [], True))
     return first, stuck
 
 
@@ -1026,7 +1027,7 @@ def due(
     try:
         found = plan(reading, [] if unpassed_branches is None else unpassed_branches, times)
     except provider.HostError as error:
-        raise Unread(f"cannot read the host: {error}; run `epc next` again", error) from None
+        raise Unread(f"cannot read the host: {error}", error, "epc next") from None
     finally:
         tracking.REPORTED.pop()
     for line, error, at in tracking.UNREAD.values():
@@ -1088,7 +1089,7 @@ def plan(
     todo = sync.work(ws, heads, opened=opened)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
-        raise Unread(f"cannot read {repo}: {why}; run `epc next` again")
+        raise Unread(f"cannot read {repo}: {why}", rerun="epc next")
     reading.behind = [
         f"{repo}: cannot read upstream: {why}; the steps use the copy last fetched"
         for repo, why in todo.behind.items()
@@ -1118,7 +1119,7 @@ def plan(
         for (branch, name), why in left_behind(feature, todo.kept).items():
             if why:
                 merged.add(feature)
-                steps.append(Step(BROKEN, layout.task(name) or branch, why, [], True))
+                steps.append(Step(STANDING, layout.task(name) or branch, why, [], True))
     steps += broken(ws, reading, unpassed_branches)
     steps += notes(ws, reading, epics, plan_times)
     # The gates of a PR whose head the primary lacks, or whose base epc sync sets, wait for it.

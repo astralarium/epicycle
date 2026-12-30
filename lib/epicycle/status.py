@@ -90,7 +90,7 @@ def overview(reading: steps.Reading) -> list[str]:
     try:
         return lines_of(reading)
     except provider.HostError as error:
-        raise steps.Unread(f"cannot read GitHub: {error}; run `{COMMAND}` again", error) from None
+        raise steps.Unread(f"cannot read GitHub: {error}", error, COMMAND) from None
 
 
 def lines_of(reading: steps.Reading) -> list[str]:
