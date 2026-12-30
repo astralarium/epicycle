@@ -46,8 +46,11 @@ if TYPE_CHECKING:
     import epicycle.watch
     import epicycle.worktree
 
-SETUP = """Print the state of this folder and the next step, and who does that step.
+SETUP = """Print the state of this folder and the next steps, and who takes each.
 Setup changes nothing: run it again after each step.
+Ask the lines `ask the user:` together, before you change anything,
+and show the user the lines above a question that refers to them.
+Take the steps of `agent:`; give the user those of `user:`, with the lines above them.
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Create an empty workspace."""
 CLONE = """Create a workspace in --dir and clone each repo to `main/<name>` in it.

@@ -32,7 +32,8 @@ Its pull request is the adoption's record, and the user's merge approves it.
    such as a contributing guide or a design folder.
 
 4. Go on as with any patch.
-   After the merge, run `epc setup` again.
+   After the merge, run `epc setup` again, take its steps
+   and give the user what it prints for them.
 
 ## An adoption that stopped midway
 

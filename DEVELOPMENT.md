@@ -165,6 +165,10 @@ and for each send the ref `refs/epicycle/sent/<commit>`, which points at the fea
 Once the feature ended, the user deletes the two branches on GitHub's page of the fork's branches.
 The refs hold no work of their own and can stay.
 `epc setup` names each step from a folder to a set-up workspace, and changes nothing.
+It prints what the agent asks the user in lines `ask the user:`, ahead of the step that needs them.
+In a session that started before the workspace, its last step hands over to a new session.
+It passes on what `epc doctor` finds: the limits that are missing and the recommended settings,
+with the command that applies both.
 It names the repos without the kit, which the user may ask an agent to adopt.
 An adoption is the patch `chore/epicycle`, which adds the repo's `epicycle.json` with its check
 (`skills/deliver/adopt.md`).

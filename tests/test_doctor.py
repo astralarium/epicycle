@@ -339,6 +339,29 @@ class DoctorTest(KitTest):
                 )
                 self.assertEqual(result.stderr, expected if named else "")
 
+    def test_epc_doctor_in_a_session_whose_start_hook_did_not_run_says_what_to_check(self) -> None:
+        ws = self.consumer().parent.parent.resolve()
+        usual = run(EPC, "doctor", cwd=ws, env=self.env, check=False)
+        env = dict(self.env, CLAUDECODE="1")
+        found = run(EPC, "doctor", cwd=ws, env=env, check=False)
+        self.assertEqual(found.returncode, usual.returncode, found.stdout + found.stderr)
+        (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
+        self.assertIn("needs user: ", line)
+        self.assertIn("`PATH`", line)
+        hooked = run(EPC, "doctor", cwd=ws, env=dict(env, EPICYCLE_AGENT="1"), check=False)
+        self.assertNotIn("start hook", hooked.stdout)
+        cloud = dict(env, CLAUDE_CODE_REMOTE_SESSION_ID="cse_first")
+        found = run(EPC, "doctor", cwd=ws, env=cloud, check=False)
+        (line,) = [line for line in found.stdout.splitlines() if "hooks do not run" in line]
+        self.assertIn("`epc agent settings > ~/.claude/settings.json`", line)
+        self.assertNotIn("`PATH`", line)
+        settings = ws / ".claude" / "settings.local.json"
+        settings.write_text('{"disableAllHooks": true}\n')
+        found = run(EPC, "doctor", cwd=ws, env=env, check=False)
+        (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
+        self.assertIn(str(settings), line)
+        self.assertNotIn("`PATH`", line)
+
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
         config = path.parent.parent / "epicycle.json"

@@ -940,14 +940,30 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     problems = kit_config.workspace_problems(config)
     found(style.FAILED, *(f"the workspace's {CONFIG}: {problem}" for problem in problems))
     found(style.FAILED, *filter(None, [kit_config.git_problem()]))
+    hooks_off = None
     try:
         dry = harness.Harness(workspace, dry=True).write()
         found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
         found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
-        found(style.FAILED, *filter(None, [harness.hooks_problem(workspace.root)]))
+        hooks_off = harness.hooks_problem(workspace.root)
+        found(style.FAILED, *filter(None, [hooks_off]))
         found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
     except Failure as error:
         found(style.FAILED, f"the harness: {error}")
+    # A harness without EPICYCLE_AGENT: its session ran no start hook of the workspace.
+    if environment.session_harness() and not environment.AGENT.read().strip():
+        unhooked = "this session's start hook did not run:"
+        if hooks_off:
+            text = f"{unhooked} {hooks_off}, then ask the user to open a new session"
+        elif environment.REMOTE_SESSION.read():
+            text = sync.NO_HOOKS.removeprefix("epc: ")
+        else:
+            text = (
+                f"{unhooked} ask the user to check that `epc` is on the `PATH` of the program "
+                "that starts the session and that the session loads the project's settings, "
+                "then to open a new session"
+            )
+        found(style.NEEDS, text)
     sessions, advice = {}, []
     identity = app_lines(workspace)
     # A login that fails is named alone.

@@ -328,7 +328,8 @@ def in_place(
 ) -> tuple[Path, list[Move], list[Refusal]]:
     """(the workspace root, a Move per primary checkout, the Refusals found).
     Converts the checkout holding target in place, named name where given,
-    or the folder of checkouts target."""
+    or the folder of checkouts target.
+    Beside the Refusals of a folder stand the moves of its checkouts."""
     top = layout.checkout_root(target)
     common = bare_repo(top, target)
     if common:
@@ -357,10 +358,8 @@ def in_place(
         return top, [Move(name, top, top / layout.PRIMARY / name)], []
     main = target / layout.PRIMARY
     refusals = bare_in_folder(target) + folder_refusals(target, rerun)
-    if refusals:
-        return target, [], refusals
     held = held_checkouts(target)
-    if not held:
+    if not held and not refusals:
         return (
             target,
             [],
@@ -371,7 +370,7 @@ def in_place(
                 )
             ],
         )
-    return target, first_into_main([Move(f.name, f, main / f.name) for f in held], main), []
+    return target, first_into_main([Move(f.name, f, main / f.name) for f in held], main), refusals
 
 
 def first_into_main(moves: list[Move], main: Path) -> list[Move]:
@@ -1421,11 +1420,9 @@ def relay(held: Path, target: Path, rerun: str) -> Plan:
     return Plan(held, workspace, moves, refusals, rerun, relay=True)
 
 
-def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bool = False) -> int:
-    """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
-    One path without directory becomes a workspace in place; several, or a directory, join one.
-    A linked worktree outside the layout stays where it is.
-    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
+def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
+    """The Plan of a convert of the [<name>=]<path> arguments paths, default the current directory,
+    into the folder directory, where given."""
     cwd = Path.cwd()
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     flags = [] if directory is None else ["--dir", directory]
@@ -1442,6 +1439,15 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
             plan = Plan(root, None, moves, refusals, rerun)
     else:
         plan = Plan(*joined(specs, directory, cwd, rerun), rerun)
+    return plan
+
+
+def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bool = False) -> int:
+    """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
+    One path without directory becomes a workspace in place; several, or a directory, join one.
+    A linked worktree outside the layout stays where it is.
+    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
+    plan = planned(paths, directory)
     if dry_run:
         for line in plan.lines():
             print(f"epc: {line}")
