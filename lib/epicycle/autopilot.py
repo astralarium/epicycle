@@ -274,7 +274,7 @@ class Autopilot:
 
     def plan(self) -> list[steps.Step] | None:
         """The due steps; None where the host or origin went unread, noted once.
-        A refused token, a 403 without a limit, a refusal of the workspace
+        A refused token or repo, a 403 without a limit, a refusal of the workspace
         or an origin unread LAST_UNREAD times goes out as a line and stops the run."""
         self.branch_tips = self.read_branch_tips()
         self.unpassed_branches, self.plan_times = [], []
@@ -294,7 +294,7 @@ class Autopilot:
             self.branch_tips = None
             self.retry_wait = host.wait if host else 0.0
             # The autopilot reads again by itself.
-            self.waiter.retrying(str(error).removesuffix("; run `epc next` again"), host)
+            self.waiter.retrying(error.cause, host)
             return None
         for line in reading.behind:
             self.waiter.retrying(line, None)
@@ -329,14 +329,9 @@ class Autopilot:
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while a step is left to the orchestrator,
-        except a failed default branch, a note or a task that can start.
+        A clean merge waits while there is news or a step holds it back (Step.holds).
         A failed step holds back only its own command."""
-        aside = {step.item for step in found if step.kind in (steps.BROKEN, steps.NOTE)}
-        waits = self.has_news or any(
-            step.for_orchestrator and step.kind != steps.START and step.item not in aside
-            for step in found
-        )
+        waits = self.has_news or any(step.holds for step in found)
         for step in found:
             if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
                 continue
@@ -506,7 +501,10 @@ def main(
             pilot.say("stopped before the watch began; run `epc autopilot` again")
         return 0
     except (watch.Failure, items.Failure, provider.HostError) as error:
-        style.emit(f"epc autopilot: {error}", style.FAILED, err)
+        line: Exception = error
+        with contextlib.suppress(Failure, config.ConfigError, provider.HostError):
+            line = steps.refused_repo(steps.Reading(ws)) or error
+        style.emit(f"epc autopilot: {line}", style.FAILED, err)
         return 1
     finally:
         for number, handler in held.items():

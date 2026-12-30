@@ -44,6 +44,7 @@ from epicycle import autopilot  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
@@ -1180,6 +1181,23 @@ class FailureTest(PilotCase):
         self.assertTrue(self.contains("feat/y", base))
 
 
+class HoldTest(unittest.TestCase):
+    def test_a_clean_merge_waits_for_the_orchestrators_draft_mark_continue_and_conflict(
+        self,
+    ) -> None:
+        held = {steps.DRAFT, steps.MARK, steps.CONTINUE, steps.CONFLICT}
+        ws = layout.Workspace(Path(), {})
+        pilot = autopilot.Autopilot(ws, mock.Mock(), io.StringIO(), io.StringIO(), [])
+        for kind in range(steps.SYNC, steps.START + 1):
+            for owned in (True, False):
+                for item in ("feat/x", "feat/y"):
+                    with self.subTest(kind=kind, owned=owned, item=item):
+                        step = steps.Step(kind, "feat/x", "due", [], owned)
+                        clean = steps.Step(steps.CLEAN, item, "due", ["feature", "merge"])
+                        waits = owned and kind in held
+                        self.assertEqual(pilot.runnable([clean, step]) is not clean, waits)
+
+
 class StateTest(PilotCase):
     def test_epc_autopilot_runs_no_step_from_a_plan_that_leaves_the_host_unread_notes_the_error_once_and_plans_again_at_the_next_poll(
         self,
@@ -1193,6 +1211,7 @@ class StateTest(PilotCase):
         self.host.deny(subs, 500)
         run = self.pilot(lambda: None, lambda: self.host.deny(subs, None), polls=2)
         self.assertEqual(run.err.count("epc autopilot: retrying:"), 1, run.err)
+        self.assertNotIn("run `epc next` again", run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
     def test_epc_autopilot_ends_at_the_third_plan_in_a_row_that_leaves_origin_unread(self) -> None:
@@ -1577,6 +1596,41 @@ class TwoRepoTest(PilotCase):
         self.assertEqual(out.getvalue(), "owner/repo#13 pr draft: assignees alice\n")
         self.assertEqual(err.getvalue().count("retrying:"), 1, err.getvalue())
 
+    def test_a_repo_that_refuses_its_reads_is_named_with_its_fix_also_without_a_feature_in_it(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        config_file = self.ws / "epicycle.json"
+        wanted = ("cannot read lib: ", "owner/lib", "repos.lib.remotes.origin", str(config_file))
+        # The plan ends the run at a 404, the watch's first read at a 403.
+        for status, exits in ((404, 0), (403, 1)):
+            with self.subTest(status):
+                for path in ("", "/issues", "/pulls"):
+                    self.host.deny(f"/repos/owner/lib{path}", status)
+                run = self.pilot()
+                self.assertEqual((run.status, run.waits), (exits, []), run.err)
+                said = "\n".join(run.lines) if status == 404 else run.err
+                line = said[said.index("epc autopilot: cannot read lib") :].splitlines()[0]
+                refusal = self.epc("next", ok=False).stderr
+                for part in wanted:
+                    self.assertIn(part, line)
+                    self.assertIn(part, refusal)
+                self.assertNotIn("again", line + refusal)
+        data = json.loads(config_file.read_text())
+        del data["repos"]["lib"]
+        config_file.write_text(json.dumps(data))
+        self.epc("next")
+
+
+class OneRepoTest(PilotCase):
+    def test_epc_autopilot_names_the_fix_where_the_only_repo_refuses_its_reads(self) -> None:
+        for path in ("", "/issues", "/pulls"):
+            self.host.deny(f"/repos/{REPO}{path}", 404)
+        run = self.pilot()
+        self.assertEqual((run.status, run.waits), (1, []), run.err)
+        self.assertIn("epc autopilot: cannot read repo: ", run.err)
+        self.assertIn("repos.repo.remotes.origin", run.err)
+
 
 class WaitingCase(PilotCase):
     def waiting(
@@ -1662,6 +1716,14 @@ class WaitingTest(WaitingCase):
             self.assertNotIn("Ready once", self.waiting_body())
             self.assertEqual(git("rev-parse", "feat/b", cwd=self.primary), head)
             self.assertIn(("/repos/owner/repo/pulls/15", {"base": "main"}), self.host.writes)
+
+    def test_epc_autopilot_goes_on_where_a_waiting_line_names_a_missing_issue(self) -> None:
+        self.waiting()
+        text = self.waiting_body() + "\n\n## Needs attention\n\n- Ready once #999 merges"
+        self.host.edit(REPO, 14, body=text)
+        run = self.pilot()
+        self.assertIsNone(run.status, run.lines)
+        self.assertIn("issues/999", run.err)
 
     def test_epc_pr_ready_refused_a_write_keeps_the_waiting_line_and_epc_next_names_it_again(
         self,
