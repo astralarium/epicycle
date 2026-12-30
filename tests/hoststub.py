@@ -1267,8 +1267,12 @@ sys.exit(answer["status"])
         conclusion: str = "success",
         time: str | None = None,
         suite: int = 0,
+        app: str = "github-actions",
+        started: str = "2026-01-01T00:00:00Z",
     ) -> None:
-        """Updates the run of name in the check suite, else adds one."""
+        """Updates the run of name in the check suite, else adds one.
+        app: the slug of the app that ran it.
+        started: by default before a merged PR's merge."""
         runs = self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["check_runs"]
         held: Json = {"name": name, "check_suite": {"id": suite}}
         run: Json | None = next((run for run in runs if held.items() <= run.items()), None)
@@ -1277,6 +1281,8 @@ sys.exit(answer["status"])
             runs.append(run)
             self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["total_count"] = len(runs)
         run.update(
+            app={"id": 15368 if app == "github-actions" else 99, "slug": app},
+            started_at=started,
             status=status,
             conclusion=conclusion if status == "completed" else None,
             completed_at=(time or self.now) if status == "completed" else None,
@@ -1753,6 +1759,7 @@ sys.exit(answer["status"])
         self.answers.setdefault(f"/repos/{repo}/rules/branches/{branch}", []).append(rule)
         self.answers[f"/repos/{repo}/rulesets/{ruleset}"] = {
             "id": ruleset,
+            "name": f"team {team}",
             "source_type": "Repository",
             "enforcement": "active",
             "target": "branch",

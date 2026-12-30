@@ -156,6 +156,17 @@ class Check:
     result: str  # one of PENDING while it runs, then its conclusion
     time: str  # when it finished; empty while pending
     suite: int = 0  # the check suite of a check run; 0 for a commit status
+    app: int = 0  # the app of GitHub Actions, for a check run of it; else 0
+    started: str = ""  # when a check run started
+
+
+@dataclass(frozen=True)
+class Passing:
+    """The checks of GitHub Actions that passed on each of the judged merged PRs."""
+
+    checks: tuple[tuple[str, int], ...]  # (name, app), by name
+    judged: int
+    others: tuple[str, ...]  # the other check runs of the PR merged last, by name
 
 
 @dataclass(frozen=True)
@@ -820,6 +831,50 @@ class GitHub:
         verb = "correct" if held else "create"
         return f"{repo}: {verb} the ruleset `{self.AGENT_RULESET}`: {said}"
 
+    REQUIRED_RULESET = "required checks"
+
+    def checks_gain(self, branch: str, passing: Passing) -> str:
+        """What requiring the checks of passing on branch gives, as the user agrees to it."""
+
+        def named(names: Sequence[str]) -> str:
+            *rest, last = (f"`{name}`" for name in names)
+            return f"{', '.join(rest)} and {last}" if rest else last
+
+        names = [name for name, _ in passing.checks]
+        judged = (
+            "the last merged PR"
+            if passing.judged == 1
+            else f"each of the last {passing.judged} merged PRs"
+        )
+        verb = "passes" if len(names) == 1 else "pass"
+        said = [f"{branch} takes a change only once {named(names)} {verb}, as on {judged}"]
+        if passing.others:
+            said.append(f"it does not require {named(passing.others)}")
+        said.append(f"it creates the ruleset `{self.REQUIRED_RULESET}`, which holds for admins too")
+        return style.escaped("; ".join(said))
+
+    def checks_change(self, repo: str, gain: str, passing: Passing) -> Change:
+        """The change that creates the ruleset that requires the checks of passing, giving gain."""
+        required = [{"context": name, "integration_id": app} for name, app in passing.checks]
+        ruleset = {
+            "name": self.REQUIRED_RULESET,
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [
+                {
+                    "type": "required_status_checks",
+                    "parameters": {
+                        "strict_required_status_checks_policy": False,
+                        "required_status_checks": required,
+                    },
+                }
+            ],
+        }
+        request = ("POST", self.rulesets_url(repo), ruleset)
+        return Change(style.escaped(f"{repo}: {gain}"), request, recommended=True)
+
     def approves(self, rule: dict[str, Any]) -> bool:
         parameters = rule.get("parameters") if rule.get("type") == "pull_request" else None
         if not isinstance(parameters, dict):
@@ -1436,11 +1491,13 @@ class GitHub:
 
     def check_run(self, data: dict[str, Any]) -> Check:
         name, suite = data.get("name", ""), (data.get("check_suite") or {}).get("id", 0)
+        by = data.get("app") or {}
+        app = by.get("id", 0) if by.get("slug") == "github-actions" else 0
+        started = data.get("started_at") or ""
         if data.get("status") != "completed":
-            return Check(name, data.get("status") or "queued", "", suite)
-        return Check(
-            name, data.get("conclusion") or "neutral", data.get("completed_at") or "", suite
-        )
+            return Check(name, data.get("status") or "queued", "", suite, app, started)
+        result, time = data.get("conclusion") or "neutral", data.get("completed_at") or ""
+        return Check(name, result, time, suite, app, started)
 
     def workflow_check(self, data: dict[str, Any]) -> Check:
         """A workflow run as a Check, its suite the one that holds its check runs."""
@@ -1976,13 +2033,8 @@ class Session:
             self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else []
         )
         reported = tuple(self.host.workflow_check(data) for data in listed)
-        runs = standing_runs(
-            tuple(
-                self.host.check_run(data)
-                for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
-            ),
-            lambda: self.host.workflow_runs(listed) if whole else self.workflow_runs(repo, sha),
-        )
+        placed = partial(self.host.workflow_runs, listed) if whole else None
+        runs = self.check_runs(repo, sha, placed)
         runs += unreported(
             runs,
             reported,
@@ -1992,16 +2044,64 @@ class Session:
             status = self.get(self.host.statuses_url(repo, sha))[0]
         return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
 
-    def last_merged(self, repo: str, branch: str) -> tuple[int, bool] | None:
-        """(number, whether its head has a check) of the PR merged last into branch
-        among the closed PRs of the list's first page; None where none there is."""
+    def check_runs(
+        self,
+        repo: str,
+        sha: str,
+        placed: Callable[[], Placed] | None = None,
+        before: str = "",
+    ) -> tuple[Check, ...]:
+        """The standing check runs of sha; with before, of those started by that time.
+        placed gives the workflow runs of sha, where already read."""
+        runs = (
+            self.host.check_run(data)
+            for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
+        )
+        return standing_runs(
+            tuple(run for run in runs if not before or run.started <= before),
+            placed or (lambda: self.workflow_runs(repo, sha)),
+        )
+
+    def merged_last(self, repo: str, branch: str) -> list[dict[str, Any]]:
+        """The PRs merged into branch among the closed PRs of the list's first page,
+        the one merged last first."""
         entries = self.get(self.host.closed_pulls_url(repo))[0]
         merged = [
             entry for entry in entries if entry.get("merged_at") and entry["base"]["ref"] == branch
         ]
+        return sorted(merged, key=lambda entry: entry["merged_at"], reverse=True)
+
+    def passing_checks(self, repo: str, branch: str) -> Passing:
+        """The checks to require on branch, judged on the five PRs merged last into it,
+        less the oldest ones without a check of GitHub Actions."""
+        heads = [
+            self.check_runs(repo, entry["head"]["sha"], before=entry["merged_at"])
+            for entry in self.merged_last(repo, branch)[:5]
+        ]
+        while heads and not any(run.app for run in heads[-1]):
+            heads.pop()
+        if not heads:
+            return Passing((), 0, ())
+
+        def passed(name: str, runs: tuple[Check, ...]) -> bool:
+            named = [run for run in runs if run.name == name]
+            return any(run.app for run in named) and all(run.result == "success" for run in named)
+
+        found = {
+            run.name: run.app
+            for run in heads[0]
+            if run.app and all(passed(run.name, runs) for runs in heads)
+        }
+        others = {run.name for run in heads[0]} - set(found)
+        return Passing(tuple(sorted(found.items())), len(heads), tuple(sorted(others)))
+
+    def last_merged(self, repo: str, branch: str) -> tuple[int, bool] | None:
+        """(number, whether its head has a check) of the PR merged last into branch
+        among the closed PRs of the list's first page; None where none there is."""
+        merged = self.merged_last(repo, branch)
         if not merged:
             return None
-        last = max(merged, key=lambda entry: entry["merged_at"])
+        last = merged[0]
         return last["number"], bool(self.commit_checks(repo, last["head"]["sha"]))
 
     def requires_check(self, repo: str, branch: str) -> bool:
@@ -2014,6 +2114,14 @@ class Session:
                 return True
         protection = self.get(self.host.branch_url(repo, branch))[0]["protection"]
         return bool(protection["required_status_checks"]["contexts"])
+
+    def merge_queue(self, repo: str, branch: str) -> bool:
+        rules = self.pages(self.host.rules_url(repo, branch))
+        return any(rule["type"] == "merge_queue" for rule in rules)
+
+    def has_ruleset(self, repo: str, name: str) -> bool:
+        """Whether repo has a ruleset of its own of that name, in force or not."""
+        return any(entry["name"] == name for entry in self.pages(self.host.ruleset_list_url(repo)))
 
     def lacks_rulesets(self, repo: str, branch: str) -> bool:
         """Whether the repo's plan has no rulesets; False where the read fails otherwise."""

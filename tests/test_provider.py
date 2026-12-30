@@ -11,6 +11,7 @@ import urllib.parse
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import hoststub
@@ -344,6 +345,57 @@ class LastMergedTest(SessionCase):
         self.host.pull(REPO, 4, "alice", base="release", merged=True)
         self.host.pulls[REPO][4]["merged_at"] = "2026-04-01T00:00:00Z"
         self.assertEqual(self.session.last_merged(REPO, "main"), (2, True))
+
+
+class PassingChecksTest(SessionCase):
+    def merged(self, repo: str, number: int, runs: list[tuple[str, dict[str, Any]]]) -> None:
+        """A PR merged into main of repo, the later the higher its number, with runs on its head."""
+        self.host.pull(repo, number, "alice", merged=True)
+        self.host.pulls[repo][number]["merged_at"] = f"2026-02-0{number}T00:00:00Z"
+        sha = f"{number:040x}"
+        for name, fields in runs:
+            if name == "status":
+                self.host.status(repo, sha, "ci/status", "success")
+                continue
+            self.host.check_run(repo, sha, name, **fields)
+            if suite := fields.get("suite"):
+                self.host.workflow_run(repo, sha, suite, 9, suite, "pull_request", "feature")
+
+    def test_a_check_qualifies_where_actions_passed_it_on_each_judged_pr(self) -> None:
+        test, lint = ("test", {}), ("lint", {})
+        both = [test, lint]
+
+        def lint_as(conclusion: str) -> list[tuple[str, dict[str, Any]]]:
+            return [test, ("lint", {"conclusion": conclusion})]
+
+        replaced = [("test", {"conclusion": "failure", "suite": 1}), ("test", {"suite": 2})]
+        late = [test, ("deploy", {"started": "2026-03-01T00:00:00Z"})]
+        other = [test, ("scan", {"app": "scanner"}), ("status", {})]
+        # (the runs of each merged PR, the oldest first; qualifying; others; judged PRs)
+        rows = (
+            ("no merged PR", [], [], [], 0),
+            ("one PR", [both], ["lint", "test"], [], 1),
+            ("five of six", [[test], *[both] * 5], ["lint", "test"], [], 5),
+            ("missing on one", [both, [test], both, both, both], ["test"], ["lint"], 5),
+            ("failed on one", [lint_as("failure"), both], ["test"], ["lint"], 2),
+            ("skipped on one", [lint_as("skipped"), both], ["test"], ["lint"], 2),
+            ("neutral", [lint_as("neutral")], ["test"], ["lint"], 1),
+            ("replaced by a later run", [replaced], ["test"], [], 1),
+            ("another app and a status", [other], ["test"], ["scan"], 1),
+            ("started after the merge", [late], ["test"], [], 1),
+            ("older PRs without a check", [[], [("status", {})], both], ["lint", "test"], [], 1),
+            ("a last PR without a check", [both, []], [], [], 2),
+        )
+        for number, (name, prs, checks, others, judged) in enumerate(rows):
+            repo = f"owner/row{number}"
+            self.host.repo(repo)
+            for pr, runs in enumerate(prs, start=1):
+                self.merged(repo, pr, runs)
+            with self.subTest(name):
+                found = self.session.passing_checks(repo, "main")
+                self.assertEqual([check for check, _ in found.checks], checks)
+                self.assertEqual({app for _, app in found.checks}, {15368} if checks else set())
+                self.assertEqual((list(found.others), found.judged), (others, judged))
 
 
 class RequiresCheckTest(SessionCase):

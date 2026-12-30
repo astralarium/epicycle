@@ -157,6 +157,57 @@ def unrequired_line(
     return f"{branch} requires no check, {UNHELD}; require them at {page}"
 
 
+@dataclass(frozen=True)
+class Unrequired:
+    """A default branch that requires no check, where GitHub's checks are the full check."""
+
+    line: str  # what doctor says without a change to make
+    gain: str = ""  # what change gives
+    change: provider.Change | None = None  # what requires the checks that pass
+    planless: bool = False  # the repo's plan cannot require checks
+    unread: Exception | None = None  # what failed to read while choosing the change
+
+
+def unrequired_checks(
+    workspace: layout.Workspace,
+    repo: str,
+    session: provider.Session,
+    name: str,
+    branch: str,
+    offer: bool = True,
+) -> Unrequired | None:
+    """None where branch requires a check, or GitHub's checks are not the full check.
+    Where not offer, the merged PRs are not read and there is no change.
+    Raises what provider.UNREADABLE holds where the read of what branch requires fails;
+    a failed read after it is in unread."""
+    from epicycle import provider
+
+    host = session.host
+    requires = partial(session.requires_check, name, branch)
+    try:
+        line = unrequired_line(workspace, repo, branch, host.rulesets_page(name), requires)
+    except provider.HostError as error:
+        if not host.plan_lacks(error):
+            raise
+        return Unrequired(f"the repo's plan cannot require checks, {UNHELD}", planless=True)
+    if line is None:
+        return None
+    if not offer:
+        return Unrequired(line)
+    try:
+        passing = session.passing_checks(name, branch)
+        if (
+            not passing.checks
+            or session.merge_queue(name, branch)
+            or session.has_ruleset(name, host.REQUIRED_RULESET)
+        ):
+            return Unrequired(line)
+    except provider.UNREADABLE as error:
+        return Unrequired(line, unread=error)
+    gain = host.checks_gain(branch, passing)
+    return Unrequired(line, gain, host.checks_change(name, gain, passing))
+
+
 def repeated_line(
     workspace: layout.Workspace, repo: str, last: Callable[[], tuple[int, bool] | None]
 ) -> str | None:
@@ -214,29 +265,50 @@ def remarks(
             line = style.escaped(host.secrets_note(name, branch, count))
             findings.append(style.Finding(style.NOTE, line, repo))
     if not fork:
-        merged = partial(session.last_merged, name, branch)
-        requires = partial(session.requires_check, name, branch)
-        page = host.rulesets_page(name)
-        # An epicycle.json that fails to load is checkout_problems' to name.
-        with contextlib.suppress(Failure):
-            for what, find in (
-                (LAST_MERGED, partial(unchecked_line, workspace, repo, merged)),
-                (REQUIRED, partial(unrequired_line, workspace, repo, branch, page, requires)),
-            ):
-                try:
-                    line = find()
-                except provider.UNREADABLE as error:
-                    lacks = isinstance(error, provider.HostError) and host.plan_lacks(error)
-                    note = (
-                        f"the repo's plan cannot require checks, {UNHELD}"
-                        if lacks
-                        else unread_line(host, what, name, error)
-                    )
-                    findings.append(style.Finding(style.NOTE, note, repo))
-                    continue
-                if line:
-                    findings.append(style.Finding(style.NEEDS, style.escaped(line), repo))
-                    break
+        findings += check_findings(workspace, repo, session, name, branch, host.admin(data))
+    return findings
+
+
+def check_findings(
+    workspace: layout.Workspace,
+    repo: str,
+    session: provider.Session,
+    name: str,
+    branch: str,
+    admin: bool,
+) -> list[style.Finding]:
+    """The finding on the checks of the repo name, whose default branch is branch:
+    that GitHub ran none, else that branch requires none."""
+    from epicycle import provider
+
+    what = LAST_MERGED
+    findings = []
+    # An epicycle.json that fails to load is checkout_problems' to name.
+    with contextlib.suppress(Failure):
+        try:
+            line = unchecked_line(workspace, repo, partial(session.last_merged, name, branch))
+            if line:
+                return [style.Finding(style.NEEDS, style.escaped(line), repo)]
+        except provider.UNREADABLE as error:
+            findings.append(
+                style.Finding(style.NOTE, unread_line(session.host, what, name, error), repo)
+            )
+        what = REQUIRED
+        try:
+            held = unrequired_checks(workspace, repo, session, name, branch, offer=admin)
+        except provider.UNREADABLE as error:
+            note = unread_line(session.host, what, name, error)
+            return [*findings, style.Finding(style.NOTE, note, repo)]
+        if held is None:
+            return findings
+        if held.unread:
+            note = unread_line(session.host, what, name, held.unread)
+            findings.append(style.Finding(style.NOTE, note, repo))
+        if held.change:
+            advice = style.Finding(style.ADVICE, held.gain, repo, APPLY_RECOMMENDED, admin=True)
+            return [*findings, advice]
+        kind = style.NOTE if held.planless else style.NEEDS
+        findings.append(style.Finding(kind, style.escaped(held.line), repo))
     return findings
 
 
@@ -415,34 +487,50 @@ def setting_lines(name: str, missing: list[tuple[str, str]]) -> list[str]:
 
 def setting_changes(
     workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
-) -> tuple[bool, list[provider.Change]]:
-    """(whether the user administers the repo, what sets the recommended settings that it lacks).
+) -> tuple[bool, list[provider.Change], provider.HostError | None]:
+    """(whether the user administers the repo, what sets the recommended settings that it lacks
+    and requires its checks, the failed read of its checks).
     No change for a fork, and one with epicycle.json neither in the primary checkout
-    nor on its default branch. Raises provider.HostError where a read fails."""
+    nor on its default branch. Raises provider.HostError where another read fails."""
+    from epicycle import provider
+
     found = access_repo(workspace, repo)
     if found is None:
-        return False, []
+        return False, [], None
     host, name = found
     session = user_session(host, sessions, workspace.root)
     data = session.repo(name)
     if host.fork(data):
-        return False, []
+        return False, [], None
     name = host.full_name(data, name)
     missing = offered(session, name, data)
-    if not missing:
-        return False, []
     branch = host.default_branch(data)
     if not holds_kit(workspace, repo) and not (branch and session.holds(name, CONFIG, branch)):
-        return False, []
-    return host.admin(data), [
+        return False, [], None
+    changes = [
         host.settings_change(name, gain, {field: value for field, (value, _) in differ.items()})
         for gain, differ in missing
     ]
+    failed = None
+    try:
+        with contextlib.suppress(Failure):
+            held = None
+            # Without its primary checkout, a repo has no workflows to judge by.
+            if branch and layout.path(workspace, repo).is_dir():
+                held = unrequired_checks(workspace, repo, session, name, branch)
+            if held and held.unread:
+                raise held.unread
+            if held and held.change:
+                changes.append(held.change)
+    except provider.UNREADABLE as error:
+        known = isinstance(error, provider.HostError)
+        failed = error if known else provider.HostError(host.why(error))
+    return host.admin(data), changes, failed
 
 
 @dataclass
 class Settings:
-    """The recommended settings that the adopted repos of a workspace lack."""
+    """The recommended settings that the adopted repos of a workspace lack, their checks too."""
 
     # Of the repos that the user administers.
     changes: list[provider.Change] = field(default_factory=list)
@@ -460,10 +548,12 @@ def settings_in_reach(
     found = Settings()
     for repo in workspace.repos:
         try:
-            admin, changes = setting_changes(workspace, repo, sessions)
+            admin, changes, failed = setting_changes(workspace, repo, sessions)
         except provider.HostError as error:
             found.unread[repo] = error
             continue
+        if failed:
+            found.unread[repo] = failed
         found.lacking |= bool(changes)
         found.changes += changes if admin else []
     return found
@@ -520,20 +610,58 @@ def recommendations(
     return full, flagged(offered(session, full, data)), line, unread, host.admin(data)
 
 
+def check_lines(
+    workspace: layout.Workspace,
+    repo: str,
+    sessions: dict[str, provider.Session | str],
+    name: str,
+) -> list[str]:
+    """What --recommended prints on the checks to require in the repo name.
+    Raises what provider.UNREADABLE holds where a read fails."""
+    found = access_repo(workspace, repo)
+    assert found is not None
+    host = found[0]
+    session = user_session(host, sessions, workspace.root)
+    branch = host.default_branch(session.repo(name))
+    held = None
+    # An epicycle.json that fails to load is checkout_problems' to name.
+    with contextlib.suppress(Failure):
+        held = unrequired_checks(workspace, repo, session, name, branch) if branch else None
+    if held and held.unread:
+        raise held.unread
+    if not held or not held.change:
+        return []
+    lines = [
+        f"with the required checks for {name}:",
+        f"  - {held.gain}",
+        f"  run `{APPLY_RECOMMENDED}`, or require them at {host.rulesets_page(name)}",
+    ]
+    return [style.escaped(line) for line in lines]
+
+
 def recommended(directory: Path) -> int:
     """Prints the recommendations of each repo. Returns 1 where a read fails."""
+    from epicycle import provider
+
     place = layout.locate(directory)
     if place is None:
         raise Failure(launcher.OUTSIDE)
     sessions, lines, status = {}, [], 0
     for repo in place.workspace.repos:
-        name, missing, line, unread, _ = recommendations(place.workspace, repo, sessions)
+        name, missing, line, unread, admin = recommendations(place.workspace, repo, sessions)
         lines += setting_lines(name, missing)
         if line:
             lines.append(style.escaped(f"{name}: {line}"))
         if unread:
             style.error("epc doctor", unread)
             status = 1
+        if admin:
+            try:
+                lines += check_lines(place.workspace, repo, sessions, name)
+            except provider.UNREADABLE as error:
+                host = provider.PROVIDERS[0]
+                style.error("epc doctor", unread_line(host, REQUIRED, name, error))
+                status = 1
     for line in lines:
         style.say(line)
     if not lines and not status:
@@ -784,7 +912,7 @@ def set_limits(
 def send(session: provider.Session, change: provider.Change) -> dict[str, Any] | None:
     """Makes the change and prints what came of it.
     Returns GitHub's answer, empty where it has none, and None for a change not made:
-    one refused, or a recommended one whose values the answer lacks."""
+    one refused, or a recommended one that the answer does not show."""
     from epicycle import provider
 
     method, url, data = change.request
@@ -794,11 +922,25 @@ def send(session: provider.Session, change: provider.Change) -> dict[str, Any] |
         refuse(f"not made: {change.line}: {session.host.why(error)}")
         return None
     answer = answer or {}
-    if change.recommended and any(answer.get(field) is not value for field, value in data.items()):
-        refuse(f"not made: {change.line}: GitHub left the setting as it was")
+    if change.recommended and not shows(answer, data):
+        refuse(f"not made: {change.line}: GitHub's answer does not show it")
         return None
     style.doctor(style.OK, style.escaped(f"made: {change.line}"))
     return answer
+
+
+def shows(answer: object, sent: object) -> bool:
+    """Whether answer has all that was sent, at every depth; it may have more,
+    except where an empty list was sent, which asks for none."""
+    if isinstance(sent, dict):
+        return isinstance(answer, dict) and all(
+            field in answer and shows(answer[field], value) for field, value in sent.items()
+        )
+    if isinstance(sent, list):
+        if not isinstance(answer, list) or (answer and not sent):
+            return False
+        return all(any(shows(found, entry) for found in answer) for entry in sent)
+    return type(answer) is type(sent) and answer == sent
 
 
 def refuse(line: str) -> None:

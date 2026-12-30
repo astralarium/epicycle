@@ -395,6 +395,8 @@ Other lines on GitHub, none of which fails:
 - GitHub's checks are the full check, and the default branch requires none:
   GitHub then lets a PR merge while its checks run or after they fail.
   Require your CI checks, except those that a path filter can skip.
+  The line names the page only where no check qualifies, as below, or you do not administer the repo.
+  Where one does, the line is a recommendation.
 - The account that `--account` names can write to none of the repos.
 
 `epc doctor --fix` sets the first, the third and the fourth limit, at a terminal.
@@ -423,7 +425,8 @@ The agents' account needs no right to create repos.
 For many repos, use an organization's rulesets.
 
 `epc doctor` says how many recommendations there are:
-each setting below that a repo lacks, and each `check.feature` to delete.
+each setting below that a repo lacks, each default branch that can require checks,
+and each `check.feature` to delete.
 `epc doctor --recommended` reads each repo that has `epicycle.json` and is not a fork,
 and prints the `gh repo edit` command for the settings it lacks:
 
@@ -440,7 +443,22 @@ GitHub shows these settings only to those who can write to the repo.
 `epc doctor --fix --recommended` sets them in each repo that the user administers,
 also in one whose `epicycle.json` is on the default branch on GitHub
 and not in the primary checkout.
-A setting that GitHub leaves as it was is not reported as made.
+A change that GitHub's answer does not show is not reported as made.
+
+Where GitHub's checks are the full check and the default branch requires none,
+`--recommended` also gives the checks to require, in a repo that you administer.
+A check qualifies if GitHub Actions ran it and it passed on each of the last five merged PRs,
+or on as many as there are; PRs from before the repo had CI do not count.
+A check of another app and a commit status do not qualify.
+There is no recommendation where the branch has a merge queue
+or the repo has a ruleset named `required checks`, also one that is turned off.
+`epc doctor --fix --recommended` creates that ruleset on the default branch.
+It requires the checks from GitHub Actions, a PR need not be up to date with its base,
+and nobody can bypass it, admins included.
+A direct push of a commit without these checks is refused too, an admin's included.
+Who renames or removes a required job edits the ruleset as well,
+else no PR merges: GitHub waits for the old name on every PR.
+Require a check that a path filter can skip only once its workflow always runs.
 `--recommended` also says to delete a `check.feature`, unless the project needs both,
 where GitHub's checks would be the full check without it
 and ran on the last PR merged into the default branch.

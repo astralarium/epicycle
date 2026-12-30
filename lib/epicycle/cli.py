@@ -99,10 +99,11 @@ In an organization it first asks which team approves the agents' PRs, one there 
 and gives it the role Write.
 --account also checks whether a machine account could merge.
 --recommended prints only the recommendations: the GitHub settings each repo lacks,
-the command that sets them, and a check.feature that GitHub's checks probably repeat.
+the checks to require on its default branch, the command that sets both,
+and a check.feature that GitHub's checks probably repeat.
 Without it, doctor says how many there are.
-With both, the one question also lists the settings in each repo you administer,
-and marks each change required or recommended."""
+With both, the one question also lists, in each repo you administer, the settings
+and the ruleset `required checks`, and marks each change required or recommended."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.

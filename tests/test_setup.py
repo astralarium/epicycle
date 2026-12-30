@@ -577,6 +577,37 @@ class WorkspaceTest(SetupTest):
         self.assertNotIn("recommended", out)
         self.assertNotIn("`epc doctor", out)
 
+    def test_a_check_to_require_is_one_recommendation_with_the_one_command(self) -> None:
+        ws = self.laid_out()
+        primary = ws / "main" / "consumer"
+        workflows = primary / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ci.yml").write_text("on: pull_request\n")
+        commit(primary, "ci: add a workflow")
+        self.host.pull("alice/consumer", 1, "alice", merged=True)
+        self.host.check_run("alice/consumer", f"{1:040x}", "test")
+        self.host.answers["/repos/alice/consumer/branches/main"] = {
+            "protection": {"required_status_checks": {"contexts": []}}
+        }
+        out = self.printed(ws)
+        (advised,) = [line for line in out.splitlines() if line.startswith("recommended: ")]
+        self.assertIn("`test`", advised)
+        self.is_set_up(steps(out))
+        self.assertIn(
+            f"`cd {shlex.quote(str(ws))} && epc doctor --fix --recommended`", steps(out)[0]
+        )
+        self.assertNotIn("settings/rules", out)
+
+        # Where the offer's reads alone fail, the step with the page stays.
+        self.host.pull("alice/consumer", 2, "alice", merged=True)
+        self.host.check_run("alice/consumer", f"{2:040x}", "test")
+        self.host.answers["/repos/alice/consumer/pulls/1"]["merged_at"] = "2026-01-01T00:00:00Z"
+        self.host.deny(f"/repos/alice/consumer/commits/{1:040x}/check-runs", 500, "the reason")
+        out = self.printed(ws)
+        user, _ = steps(out)
+        self.assertTrue(user.startswith("user: consumer: main requires no check"), out)
+        self.assertIn("https://github.com/alice/consumer/settings/rules", user)
+
     def test_a_limit_epc_cannot_set_gives_its_page_as_the_users_step(self) -> None:
         ws = self.laid_out()
         self.host.settings("alice/consumer", approval=None)

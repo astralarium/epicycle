@@ -58,6 +58,16 @@ def tearDownModule() -> None:
     test_epicycle.tearDownModule()
 
 
+def add_workflow(primary: Path, init: bool = False) -> None:
+    """Commits a workflow that checks PRs in primary, a new repo where init."""
+    (primary / ".github" / "workflows").mkdir(parents=True)
+    (primary / ".github" / "workflows" / "ci.yml").write_text("on: pull_request\n")
+    if init:
+        git("init", "-q", "-b", "main", cwd=primary)
+    git("add", ".github", cwd=primary)
+    git("commit", "-qm", "ci: add a workflow", cwd=primary)
+
+
 class LimitsCase(SessionCase):
     """An organization's repo with the four limits in place, where agents write as the app."""
 
@@ -942,6 +952,17 @@ class SettingsFixTest(FixCase):
         self.fix("y", recommended=True)
         self.assertEqual(self.written(), [(self.REPO_PATH, {name: True}) for name in self.SENT])
 
+    def test_a_repo_without_its_primary_checkout_gets_its_settings_and_limits(self) -> None:
+        shutil.rmtree(self.kit.parent)
+        self.host.file(REPO, "epicycle.json", "{}")
+        self.three_missing()
+        self.lacking()
+        self.fix("captains", "y", recommended=True)
+        written = self.written()
+        self.assertIn(f"/repos/{REPO}/rulesets", [path for path, _ in written])
+        for name in self.SENT:
+            self.assertIn((self.REPO_PATH, {name: True}), written)
+
     def test_the_agents_account_sets_no_setting_and_is_told_the_login_to_switch_to(self) -> None:
         self.as_account()
         path = self.root / "epicycle.json"
@@ -976,9 +997,123 @@ class SettingsFixTest(FixCase):
             self.host.answers[self.REPO_PATH],
         )
         shown = self.fix("y", recommended=True)
-        lines = [line for line in shown.splitlines() if "left the setting as it was" in line]
+        lines = [line for line in shown.splitlines() if "does not show it" in line]
         self.assertEqual(len(lines), 2, shown)
         self.assertNotIn("made: owner", shown.replace("not made: ", ""))
+
+
+class RequiredChecksFixTest(FixCase):
+    """The ruleset that requires the repo's checks, as the user at a terminal has it created."""
+
+    RULESETS = f"/repos/{REPO}/rulesets"
+    CREATED = {
+        "name": "required checks",
+        "target": "branch",
+        "enforcement": "active",
+        "bypass_actors": [],
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        "rules": [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": False,
+                    "required_status_checks": [{"context": "test", "integration_id": 15368}],
+                },
+            }
+        ],
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        add_workflow(self.kit.parent, init=True)
+        # For the read of the workflows.
+        os.environ["PATH"] += os.pathsep + test_epicycle.ENV["PATH"]
+        self.host.answers[f"/repos/{REPO}/branches/main"] = {
+            "protection": {"required_status_checks": {"contexts": []}}
+        }
+        self.merged(1)
+
+    def merged(self, number: int, conclusion: str = "success") -> None:
+        self.host.pull(REPO, number, "alice", merged=True)
+        self.host.check_run(REPO, f"{number:040x}", "test", conclusion=conclusion)
+
+    def test_one_yes_creates_the_ruleset_and_the_next_run_lists_nothing(self) -> None:
+        limits = dict(self.host.answers[RULESET])
+        shown = self.fix("y", recommended=True)
+        self.assertIn("`test`", shown)
+        self.assertEqual(self.written(), [(self.RULESETS, self.CREATED)])
+        self.assertEqual(self.host.answers[RULESET], limits)
+        self.assertEqual(self.fix(recommended=True), "")
+
+    def test_the_checks_are_listed_as_recommended_and_made_after_the_limits(self) -> None:
+        self.three_missing()
+        self.host.answers[f"/repos/{REPO}"]["delete_branch_on_merge"] = False
+        shown = self.fix("captains", "y", recommended=True)
+        (line,) = [line for line in shown.splitlines() if "`test`" in line and "made" not in line]
+        self.assertTrue(line.strip().startswith("recommended: "), line)
+        written = self.written()
+        self.assertEqual(written[-1], (self.RULESETS, self.CREATED))
+        self.assertEqual([path for path, _ in written].count(self.RULESETS), 2)
+
+    def test_fix_alone_and_a_no_create_no_ruleset(self) -> None:
+        self.host.requests.clear()
+        self.assertEqual(self.fix(), "")
+        self.assertFalse([path for path in self.host.requests if "/pulls" in path])
+        self.assertIn("`test`", self.fix("n", recommended=True))
+        self.assertEqual(self.written(), [])
+
+    def test_a_change_of_the_checks_while_the_question_is_open_creates_nothing(self) -> None:
+        required = {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "ci"}]},
+            "ruleset_id": 9,
+        }
+        rules = list(self.host.answers[BRANCH])
+        for name, meanwhile in (
+            ("a check is required", lambda: self.host.answers.update({BRANCH: [*rules, required]})),
+            ("one more PR passed", lambda: self.merged(2)),
+            ("a PR failed the check", lambda: self.merged(3, "failure")),
+        ):
+            with self.subTest(name):
+                self.host.pulls[REPO].clear()
+                self.host.answers[BRANCH] = rules
+                self.merged(1)
+                self.fix("y", meanwhile=meanwhile, recommended=True)
+                self.assertEqual(self.written(), [])
+
+    def test_an_answer_without_what_was_sent_is_not_reported_as_made(self) -> None:
+        for name, differs in (
+            ("without the rule", {"rules": []}),
+            ("with a bypass", {"bypass_actors": [ADMINS]}),
+        ):
+            with self.subTest(name):
+
+                def answered(data: Json, differs: Json = differs) -> tuple[int, Json]:
+                    return 201, {**data, "id": 5, **differs}
+
+                self.host.server.posts[self.RULESETS] = answered
+                shown = self.fix("y", recommended=True)
+                self.assertIn("not made: ", shown)
+                self.assertNotIn("made: owner", shown.replace("not made: ", ""))
+
+    def test_an_adoption_merged_on_github_alone_gets_the_ruleset(self) -> None:
+        self.kit.unlink()
+        self.host.file(REPO, "epicycle.json", "{}")
+        self.fix("y", recommended=True)
+        self.assertEqual(self.written(), [(self.RULESETS, self.CREATED)])
+
+    def test_a_failed_read_of_the_checks_keeps_the_settings_and_names_the_repo(self) -> None:
+        self.host.answers[f"/repos/{REPO}"]["delete_branch_on_merge"] = False
+        for name, arrange in (
+            ("refused", lambda: self.host.deny(f"/repos/{REPO}/pulls", 500, "the reason")),
+            ("malformed", lambda: self.host.answers.update({self.RULESETS: [{}]})),
+        ):
+            with self.subTest(name):
+                self.host.deny(f"/repos/{REPO}/pulls", None)
+                arrange()
+                found = doctor.settings_in_reach(config.load_workspace(self.root), {})
+                self.assertEqual([change.request[0] for change in found.changes], ["PATCH"])
+                self.assertEqual(list(found.unread), ["consumer"])
 
 
 class RulesetTest(unittest.TestCase):
@@ -1200,6 +1335,35 @@ class DoctorFixTest(DoctorCase):
                 self.assertIn(f"ask the user to run `{asked}`", shown)
                 self.assertLessEqual({path for path, _ in self.host.writes}, {"/stub/gh"})
                 self.assertEqual(hooks.problems(primary), [])
+
+    def test_an_agent_session_and_a_missing_terminal_create_no_ruleset_for_the_checks(
+        self,
+    ) -> None:
+        self.host.settings(REPO)
+        self.host.team_approval(REPO, 1)
+        add_workflow(self.ws / "main" / "consumer")
+        self.host.pull(REPO, 1, "alice", merged=True)
+        self.host.check_run(REPO, f"{1:040x}", "test")
+        self.host.answers[f"/repos/{REPO}/branches/main"] = {
+            "protection": {"required_status_checks": {"contexts": []}}
+        }
+        # An agent session has the user's token from gh alone.
+        self.host.stored = "token"
+        self.env["PATH"] = f"{self.host.cli(self.dir)}:{self.env['PATH']}"
+        command = [*self.command, "--recommended"]
+        for name, extra in (("no terminal", {}), ("an agent session", {"EPICYCLE_AGENT": "1"})):
+            with self.subTest(name):
+                run = subprocess.run(
+                    command,
+                    cwd=self.ws,
+                    env={**self.env, **extra},
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertIn("ask the user to run `epc doctor --fix --recommended`", run.stdout)
+                self.assertLessEqual({path for path, _ in self.host.writes}, {"/stub/gh"})
 
     def test_without_a_terminal_only_the_agents_login_is_taken_to_hide_who_administers(
         self,
