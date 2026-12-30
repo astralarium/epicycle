@@ -34,6 +34,8 @@ TYPED_TASK = re.compile(
 TASK_FORM = "<repo>#<n>.<k>"
 # The folder of epc's own files in the workspace.
 LOCAL = ".epicycle"
+# The folder of the workspace that leads an agent's PATH.
+SHIMS = f"{LOCAL}/shims"
 # The lock reason of a peer.
 PEER_LOCK = "epicycle peer"
 # The lock reason of a worktree epc has yet to finish, its setup included, before epc's pid.

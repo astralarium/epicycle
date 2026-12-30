@@ -1222,7 +1222,7 @@ def env(cwd: str | Path) -> int:
         if root is None:
             raise
     if root is not None:
-        print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
+        print(f'export PATH={shlex.quote(str(Path(root) / layout.SHIMS))}:"$PATH"')
     found = environment.session_harness()
     data = {}
     if root is not None and found:

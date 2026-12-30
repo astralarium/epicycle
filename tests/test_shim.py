@@ -324,7 +324,6 @@ class ShimTest(AgentCase):
         shim.parent.mkdir(parents=True)
         shim.write_text(harness.GH_SHIM_TEXT)
         shim.chmod(0o755)
-        (self.ws / ".epicycle").mkdir()
         (self.ws / harness.KIT_COPY).symlink_to(ROOT)
         tools = self.scratch / "tools"
         tools.mkdir()

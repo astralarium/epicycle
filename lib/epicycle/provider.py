@@ -1481,15 +1481,12 @@ class GitHub:
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
 
 
-SHIMS = os.path.join(".claude", "shims")
-
-
 def cli_env() -> dict[str, str]:
     env = environment.copy()
     env["PATH"] = os.pathsep.join(
         folder
         for folder in env.get("PATH", "").split(os.pathsep)
-        if not os.path.normpath(folder).endswith(os.sep + SHIMS)
+        if not os.path.normpath(folder).endswith(os.sep + layout.SHIMS)
     )
     return env
 

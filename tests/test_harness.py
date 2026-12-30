@@ -463,7 +463,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(tree(copy), before)
                 self.assertEqual(self.written(ws, dry=True).stale, [])
         self.assertEqual(tree(own), {"own.md": (False, False, b"# Own\n")})
-        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["kit"])
+        self.assertEqual(sorted(p.name for p in (ws / ".epicycle").iterdir()), ["kit", "shims"])
 
     def test_epc_doctor_names_a_changed_copy_in_one_line_and_epc_sync_restores_it(self) -> None:
         ws = self.workspace()
@@ -481,15 +481,33 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         self.assertEqual(tree(copy), before)
 
-    def test_epc_sync_writes_the_kits_copy_through_a_linked_epicycle_folder(self) -> None:
+    def test_what_keeps_the_gh_shim_from_its_place_fails_sync_and_doctor(self) -> None:
         ws = self.workspace()
-        (ws / ".epicycle").rename(self.dir / "elsewhere")
-        (ws / ".epicycle").symlink_to(self.dir / "elsewhere")
-        shutil.rmtree(self.dir / "elsewhere/kit")
+        elsewhere = self.dir / "elsewhere"
+        for name, linked in (
+            (".epicycle", True),
+            (".epicycle/shims", True),
+            (".epicycle/shims", False),
+            (harness.GH_SHIM, True),
+        ):
+            with self.subTest(name, linked=linked):
+                path = ws / name
+                path.rename(elsewhere)
+                if linked:
+                    path.symlink_to(elsewhere)
+                else:
+                    path.write_text("")
+                for command in ("sync", "doctor"):
+                    result = run(
+                        sys.executable, "-B", EPC, command, cwd=ws, env=self.env, check=False
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(
+                        f"{name} is a {'link' if linked else 'file'}", result.stdout + result.stderr
+                    )
+                path.unlink()
+                elsewhere.rename(path)
         self.epc("sync", cwd=ws)
-        self.assertTrue((ws / ".epicycle").is_symlink())
-        self.link(ws / ".claude/skills/skill-one")
-        self.assertTrue((self.dir / "elsewhere/kit/release").is_file())
 
     def shim(self, ws: Path) -> subprocess.CompletedProcess[str]:
         """Runs the gh shim of ws ahead of a gh that prints its arguments and exits 7,
@@ -547,17 +565,35 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         assert_passed()
 
-    def test_a_first_write_whose_copy_of_the_kit_fails_leaves_the_guards_hook(self) -> None:
-        folder = self.outside / "ws"
-        folder.mkdir()
-        (folder / "epicycle.json").write_text('{"repos": {}}')
-        (folder / ".epicycle").symlink_to(self.outside / "missing")
-        result = run(sys.executable, "-B", EPC, "sync", cwd=folder, env=self.env, check=False)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(".epicycle/kit", result.stderr)
-        settings = json.loads((folder / harness.CLAUDE_SETTINGS).read_text())
-        self.assertIn("PreToolUse", settings["hooks"])
-        self.assertTrue((folder / harness.GH_SHIM).is_file())
+    def test_a_first_write_that_fails_in_epicycles_folder_leaves_the_guards_hook(self) -> None:
+        for mode in (0o555, 0o000):
+            with self.subTest(oct(mode)):
+                folder = self.outside / f"ws-{mode}"
+                (folder / ".epicycle").mkdir(parents=True)
+                (folder / "epicycle.json").write_text('{"repos": {}}')
+                (folder / ".epicycle").chmod(mode)
+                self.addCleanup((folder / ".epicycle").chmod, 0o755)
+                result = run(
+                    sys.executable, "-B", EPC, "sync", cwd=folder, env=self.env, check=False
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(".epicycle", result.stderr)
+                settings = json.loads((folder / harness.CLAUDE_SETTINGS).read_text())
+                self.assertIn("PreToolUse", settings["hooks"])
+
+    def test_a_copy_of_the_kit_that_fails_leaves_the_gh_shim_and_the_guards_hook(self) -> None:
+        ws = self.workspace()
+        written = [ws / harness.GH_SHIM, ws / harness.CLAUDE_SETTINGS]
+        held = [path.read_text() for path in written]
+        for path in written:
+            path.unlink()
+        (ws / ".epicycle/kit/release").write_text("v0.1.0\n")
+        with (
+            mock.patch.object(harness, "compile_library", side_effect=OSError("full")),
+            self.assertRaises(harness.Failure),
+        ):
+            self.written(ws)
+        self.assertEqual([path.read_text() for path in written], held)
 
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"
@@ -669,7 +705,9 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(copy.is_symlink(), linked)
                 self.assertEqual(self.written(ws, dry=True).stale, [])
                 self.assertEqual(snapshot(kit), before)
-                self.assertEqual([path.name for path in (ws / ".epicycle").iterdir()], ["kit"])
+                self.assertEqual(
+                    sorted(path.name for path in (ws / ".epicycle").iterdir()), ["kit", "shims"]
+                )
 
     def kit_workspace(self) -> Path:
         """A workspace whose checkout of a kit, with the agents planner and reviewer, runs."""
@@ -1075,7 +1113,6 @@ class HarnessTest(unittest.TestCase):
                     "Edit(/**/epicycle.json)",
                     "Edit(/.claude/settings.json)",
                     "Edit(/.claude/settings.local.json)",
-                    "Edit(/.claude/shims/gh)",
                     "Bash(epc clone:*)",
                     "Bash(epc convert:*)",
                     "Bash(epc repo add:*)",
@@ -1181,10 +1218,11 @@ class HarnessTest(unittest.TestCase):
             path = f"{failing}{os.pathsep}{self.env['PATH']}"
             run("sh", "-c", hooks[2][2], cwd=ws, env=dict(self.env, PATH=path))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
-        self.assertNotIn(".claude/", doctor.stdout + doctor.stderr)
+        for folder in (".claude/", ".epicycle/"):
+            self.assertNotIn(folder, doctor.stdout + doctor.stderr)
         shim.chmod(0o644)
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
-        self.assertIn(".claude/shims/gh is not executable", doctor.stdout + doctor.stderr)
+        self.assertIn(".epicycle/shims/gh is not executable", doctor.stdout + doctor.stderr)
 
     def test_epc_agent_compacted_prints_one_short_line_outside_a_workspace_and_writes_nothing(
         self,
