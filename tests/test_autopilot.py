@@ -44,6 +44,7 @@ from epicycle import autopilot  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import items  # noqa: E402
 from epicycle import launcher  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
@@ -1180,6 +1181,23 @@ class FailureTest(PilotCase):
         self.assertTrue(self.contains("feat/y", base))
 
 
+class HoldTest(unittest.TestCase):
+    def test_a_clean_merge_waits_for_the_orchestrators_draft_mark_continue_and_conflict(
+        self,
+    ) -> None:
+        held = {steps.DRAFT, steps.MARK, steps.CONTINUE, steps.CONFLICT}
+        ws = layout.Workspace(Path(), {})
+        pilot = autopilot.Autopilot(ws, mock.Mock(), io.StringIO(), io.StringIO(), [])
+        for kind in range(steps.SYNC, steps.START + 1):
+            for owned in (True, False):
+                for item in ("feat/x", "feat/y"):
+                    with self.subTest(kind=kind, owned=owned, item=item):
+                        step = steps.Step(kind, "feat/x", "due", [], owned)
+                        clean = steps.Step(steps.CLEAN, item, "due", ["feature", "merge"])
+                        waits = owned and kind in held
+                        self.assertEqual(pilot.runnable([clean, step]) is not clean, waits)
+
+
 class StateTest(PilotCase):
     def test_epc_autopilot_runs_no_step_from_a_plan_that_leaves_the_host_unread_notes_the_error_once_and_plans_again_at_the_next_poll(
         self,
@@ -1193,6 +1211,7 @@ class StateTest(PilotCase):
         self.host.deny(subs, 500)
         run = self.pilot(lambda: None, lambda: self.host.deny(subs, None), polls=2)
         self.assertEqual(run.err.count("epc autopilot: retrying:"), 1, run.err)
+        self.assertNotIn("run `epc next` again", run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
 
     def test_epc_autopilot_ends_at_the_third_plan_in_a_row_that_leaves_origin_unread(self) -> None:

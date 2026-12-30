@@ -913,6 +913,14 @@ class Kept(Failure):
         self.reason, self.heads = reason, heads
 
 
+class Gone(Failure):
+    """The refusal of a worktree whose folder is gone, which git records at recorded."""
+
+    def __init__(self, primary: Path, record: layout.Record, remove: str) -> None:
+        super().__init__(layout.gone_line(primary, record, remove))
+        self.recorded = record.recorded
+
+
 class Refusals(Failure):
     def __init__(self, errors: Sequence[Failure | str]) -> None:
         super().__init__("; ".join(map(str, errors)))
@@ -1202,7 +1210,7 @@ def removal(
             text = None
             if "closed" in ended:  # epc sync names the way out itself.
                 if brought:
-                    text = merged_text(ws, repo, brought)
+                    text = merged_text(ws, repo, brought)[0]
                 elif merged:
                     text = late_text(ws, repo, branch)
         except (provider.HostError, Failure) as error:
@@ -1261,7 +1269,7 @@ def late_text(ws: layout.Workspace, repo: str, branch: str) -> str | None:
     assert host is not None
     issues = tracking.Issues(provider.session_of(host, ws.root), [own])
     pull, issue = tracking.merged_work(issues, issues.feature(branch, own), own, branch)
-    return merged_text(ws, repo, pull, known=issue is not None) if pull else None
+    return merged_text(ws, repo, pull, known=issue is not None)[0] if pull else None
 
 
 def discard_step(primary: Path, target: Path, branch: str) -> str:
@@ -1349,8 +1357,9 @@ def merged_text(
     task: layout.Task | None = None,
     rerun: str = "the command",
     known: bool = True,
-) -> str:
-    """That pull merged, and the way out for what its head lacks of task,
+) -> tuple[str, bool]:
+    """(a text, whether it names anything left to handle).
+    The text says that pull merged, and the way out for what its head lacks of task,
     or of its feature branch where nothing of task stands here:
     each last commit, and the task's worktree with uncommitted changes.
     rerun: what a failed fetch says to run again.
@@ -1384,8 +1393,10 @@ def merged_text(
     merged = f"{pull.reference}, the PR of {pull.head}, merged"
     if left:
         merged += f" without {' and '.join(left)}; take what you need of that into a new feature"
-        return f"{merged}, then run `{clear}`" if known else merged
-    return f"{merged}; run `{clear}`" if task and known else f"{merged}; {NEW_BRANCH}"
+        return (f"{merged}, then run `{clear}`" if known else merged), True
+    if task and known:
+        return f"{merged}; run `{clear}`", True
+    return f"{merged}; {NEW_BRANCH}", False
 
 
 def merged_by(
@@ -1415,7 +1426,7 @@ def check_going_on(
     again = f"`{rerun}`" if rerun else "the command"
     pull = merged_by(found, rerun)
     if pull:
-        raise Failure(merged_text(ws, repo, pull, task, again))
+        raise Failure(merged_text(ws, repo, pull, task, again)[0])
     if taker and found[1].state != "open":
         raise Failure(
             f"{found[1].reference} is closed; {taker} takes an open feature issue: "
@@ -1836,7 +1847,7 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
         # An unread host leaves the refusal as it is.
         with contextlib.suppress(Failure):
             pull = merged_by(tracking.feature_issue(ws, repo, task.number, command=None))
-            merged = merged_text(ws, repo, pull, task) if pull else None
+            merged = merged_text(ws, repo, pull, task)[0] if pull else None
         errors = error.errors if isinstance(error, Refusals) else [error]
         raise Failure(kept_text(errors, merged)) from None
     if commit is None:
@@ -2378,11 +2389,15 @@ def same_change(at: Path, feature: str, branch: str, commit: str) -> bool:
 
 class Unread(Failure):
     """The host, an origin or a base went unread; a rerun may succeed.
-    error: the host's, None for an origin."""
+    cause: what went unread and why.
+    error: the host's, None for an origin.
+    rerun: the command to run again; empty where cause says what to do, or nothing does."""
 
-    def __init__(self, message: str, error: provider.HostError | None = None) -> None:
-        super().__init__(message)
-        self.error = error
+    def __init__(
+        self, cause: str, error: provider.HostError | None = None, rerun: str = ""
+    ) -> None:
+        super().__init__(f"{cause}; run `{rerun}` again" if rerun else cause)
+        self.cause, self.error, self.rerun = cause, error, rerun
 
 
 # git reads replacement refs under here only where replacing names a folder of it.
