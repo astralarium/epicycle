@@ -34,8 +34,8 @@ from test_tracking import overtaken
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import agent  # noqa: E402
+from epicycle import clone  # noqa: E402
 from epicycle import hooks  # noqa: E402
-from epicycle import workspace  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
 UPSTREAM = "https://github.com/up/lib.git"
@@ -654,11 +654,11 @@ class ForkTest(RepoAddCase):
             with (
                 self.subTest(case),
                 mock.patch.dict(os.environ, self.env, clear=True),
-                mock.patch.object(workspace, "FORK_WAIT", 0),
+                mock.patch.object(clone, "FORK_WAIT", 0),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 with self.assertRaises(Failure) as caught:
-                    workspace.repo_add([UPSTREAM], cwd=self.ws, fork=True)
+                    clone.repo_add([UPSTREAM], cwd=self.ws, fork=True)
                 said = str(caught.exception)
                 self.assertIn("alice/lib of up/lib", said)
                 self.assertIn(f"run `epc repo add --fork {UPSTREAM}` again", said)
@@ -1018,11 +1018,11 @@ class ForkTest(RepoAddCase):
         self.host.forkable("up/lib", "alice/lib", unserved=10**6)
         with (
             mock.patch.dict(os.environ, self.env, clear=True),
-            mock.patch.object(workspace, "FORK_WAIT", 0),
+            mock.patch.object(clone, "FORK_WAIT", 0),
             contextlib.redirect_stdout(io.StringIO()),
             self.assertRaises(Failure),
         ):
-            workspace.repo_add([UPSTREAM], cwd=self.ws, fork=True)
+            clone.repo_add([UPSTREAM], cwd=self.ws, fork=True)
         self.host.served("alice/lib")
         out = self.add()
         self.assertNotIn("made the fork", out)

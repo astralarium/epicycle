@@ -26,6 +26,7 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     import epicycle.agent
     import epicycle.autopilot
+    import epicycle.clone
     import epicycle.convert
     import epicycle.doctor
     import epicycle.feature
@@ -43,7 +44,6 @@ if TYPE_CHECKING:
     import epicycle.tasks
     import epicycle.turn
     import epicycle.watch
-    import epicycle.workspace
     import epicycle.worktree
 
 SETUP = """Print the state of this folder and the next step, and who does that step.
@@ -667,14 +667,14 @@ def parser() -> Root:
         "init",
         "Initialize an empty workspace",
         INIT,
-        run=lambda a: epicycle.workspace.init(a.dir),
+        run=lambda a: epicycle.clone.init(a.dir),
     ).argument("dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here")
     command = add_command(
         top,
         "clone",
         "Clone git repos into a new workspace",
         CLONE,
-        run=lambda a: epicycle.workspace.clone(a.urls, a.dir, fork=a.fork),
+        run=lambda a: epicycle.clone.clone(a.urls, a.dir, fork=a.fork),
     )
     command.argument(
         "urls",
@@ -713,7 +713,7 @@ def parser() -> Root:
         "add",
         "Add repos to the workspace",
         REPO_ADD,
-        run=lambda a: epicycle.workspace.repo_add(a.urls, fork=a.fork),
+        run=lambda a: epicycle.clone.repo_add(a.urls, fork=a.fork),
     )
     command.argument(
         "urls",
