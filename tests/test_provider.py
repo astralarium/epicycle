@@ -259,6 +259,23 @@ class RefusalTest(SessionCase):
         self.assertTrue(said.isprintable())
 
 
+class LastingTest(SessionCase):
+    def test_a_failure_lasts_where_epc_decides_it_or_the_host_refuses_for_good(self) -> None:
+        self.host.server.answers[f"/repos/{REPO}"] = []
+        with self.assertRaises(provider.HostError) as malformed:
+            self.session.repo(REPO)
+        for name, error, lasting in (
+            ("a refusal", provider.Refused("no token"), True),
+            ("a refused write", provider.Refused("agents cannot write", 403), True),
+            ("a malformed answer", malformed.exception, True),
+            ("a limit", provider.HostError("wait", 403, "rate limit"), False),
+            ("403", provider.HostError("denied", 403), True),
+            ("500", provider.HostError("down", 500), False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(error.lasting, lasting)
+
+
 class ScopeFixTest(unittest.TestCase):
     def setUp(self) -> None:
         kept = mock.patch.dict(os.environ)
