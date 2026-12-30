@@ -73,8 +73,6 @@ class Step:
     reason            why it is due
     args              the arguments of its epc command, none where no one command is its fix
     for_orchestrator  whether the orchestrator takes it
-    first_while_idle  for a task that can start, whether the autopilot takes it:
-                      the first one named, while no task is in progress
     """
 
     def __init__(
@@ -84,10 +82,9 @@ class Step:
         reason: str,
         args: list[str],
         for_orchestrator: bool = False,
-        first_while_idle: bool = False,
     ) -> None:
         self.kind, self.item, self.reason, self.args = kind, item, reason, args
-        self.for_orchestrator, self.first_while_idle = for_orchestrator, first_while_idle
+        self.for_orchestrator = for_orchestrator
 
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
@@ -875,18 +872,6 @@ def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") ->
     return out
 
 
-def busy(feature: Feature) -> bool:
-    """Whether the workspace holds a task worktree of the feature whose task is not blocked.
-    A feature another orchestrator owns counts none."""
-    if not feature.owned and (feature.issue or feature.pull):
-        return False
-    held = {place.task for place in feature.tasks} - {worktree.MERGE_TASK}
-    if feature.issue:
-        lines = tracking.task_lines(body.lines_of(feature.issue.body)[0], feature.repo)
-        held -= {worktree.task_folder(task) for task, (_, line) in lines.items() if line.blocked}
-    return bool(held)
-
-
 def startable(
     ws: layout.Workspace, reading: Reading, epics: list[Epic]
 ) -> tuple[list[tuple[layout.Task, str]], list[Step]]:
@@ -952,7 +937,7 @@ def startable(
             except tasks.WaitError as error:
                 if error.unread:
                     raise Unread(f"{error.why}; run `epc next` again", error.error) from None
-                stuck.append(Step(NOTE, str(task), f"{error.reason}; {error.fix}", [], True))
+                stuck.append(Step(BROKEN, str(task), f"{error.reason}; {error.fix}", [], True))
     return first, stuck
 
 
@@ -1156,11 +1141,7 @@ def plan(
         steps = [step for step in steps if step.kind != CLEAN]
     first, stuck = startable(ws, reading, epics)
     steps += stuck
-    idle = not any(map(busy, features))
-    steps += [
-        Step(START, str(task), f"can start ({words})", [], True, idle and not at)
-        for at, (task, words) in enumerate(first)
-    ]
+    steps += [Step(START, str(task), f"can start ({words})", [], True) for task, words in first]
     steps += [Step(NOTE, found.branch, found.moved, [], True) for found in features if found.moved]
     return sorted(steps, key=lambda step: step.kind)
 
@@ -1307,6 +1288,12 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.OUTSIDE)
+    show(root, out)
+    return 0
+
+
+def show(root: Path, out: TextIO) -> list[Step]:
+    """Prints what `epc next` prints in the workspace at root; returns the plan it printed."""
     # autopilot imports this module.
     from . import autopilot
 
@@ -1328,4 +1315,4 @@ def main(cwd: str | Path | None = None, out: TextIO = sys.stdout) -> int:
         print(issues, file=out)
     if not autopilot.running(root):
         print(NO_AUTOPILOT, file=out)
-    return 0
+    return found

@@ -236,18 +236,12 @@ and of another orchestrator's only that a PR merged or closed.
 `owner <name>` says that an Owner line no longer names this workspace,
 `title edited` and `description edited` that a person of the core level edited the text.
 Watch writes nothing."""
-AUTOPILOT = """Run the steps of `epc next` that need no judgement,
-and exit 0 once the orchestrator has something to do.
-It waits as `epc watch` does and prints `ran <command>: <reason>`,
-`failed <command>: <error>` for a failure that is left to you, the other steps
-and the watch's lines.
-It prints only the first `can start` line, and only while no task is in progress.
-A step that is left to you at the start does not end it: run `epc next` first and act on it.
-A new one ends it, and so does a PR that it returned to draft
-and any line of the watch, one at the start included.
-After each exit, once you have done what it printed, start it again.
-It goes on where the last run stopped, so it does not show again the lines that a session
-ended without reading, or what changed in a repo that a run skipped.
+AUTOPILOT = """Do the routine steps of `epc next` and wait; end when something needs you.
+It prints `ran <command>: <reason>`, `failed <command>: <error>` and the lines of `epc watch`,
+and at its end what `epc next` prints.
+It ends at a line of the watch, a PR that it returned to draft,
+or a step or failure that its last output did not show.
+After each exit, do what it printed, then start it again: it goes on where the last run stopped.
 A workspace has one at a time."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (who can write to the repo, and the bots of their apps),

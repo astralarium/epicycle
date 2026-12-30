@@ -90,10 +90,10 @@ Take the rest to its next step, the first in this list that fits:
 While you wait for an answer, an agent or a check, work on what does not depend on it.
 In a cloud session, finish the open task before you wait for the user.
 
-The autopilot exits when it needs you:
-act on its lines, and where one says that a PR merged, raise the user's steps that waited for it.
-Do the steps `epc next` prints, then start it again.
-The last line of `epc next` says if none runs.
+The autopilot ends once there is something for you that its last output did not show,
+and prints last what `epc next` prints:
+do what it printed, then start it again.
+Where a line says that a PR merged, raise the user's steps that waited for it.
 If another session of the workspace runs it, run `epc watch` instead.
 If the harness has no background commands, run `epc next` after each change.
 

@@ -266,7 +266,7 @@ class QuietStepTest(PilotCase):
         self.assertEqual((early.status, early.lines), (None, []))
         run = self.pilot(polls=5)
         self.assertEqual((run.status, run.ran()), (0, []))
-        self.assertTrue(run.lines[0].startswith(f"{REPO}#12: "), run.lines)
+        self.assertTrue((run.next or [""])[0].startswith(f"{REPO}#12: "), run.next)
 
     def test_epc_next_reads_an_item_a_feature_waits_for_only_once_its_day_is_over(self) -> None:
         self.host.issue(REPO, 50, "alice", title="A blocker")
