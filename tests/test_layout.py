@@ -370,6 +370,25 @@ class LayoutTest(unittest.TestCase):
         for inside in (self.ws / "feat" / "data" / "app", self.ws / "main" / "app"):
             self.assertIsNone(layout.stray_workspace(inside), inside)
 
+    def test_the_primary_checkout_of_a_linked_worktree_is_its_repos_and_of_any_other_folder_itself(
+        self,
+    ) -> None:
+        build(self.ws, ["app"])
+        primary, other = self.ws / "main" / "app", self.tmp / "other"
+        of_other = self.tmp / "of-other"
+        git("clone", "-q", str(primary), str(other), cwd=self.tmp)
+        git("worktree", "add", "-q", "--detach", str(of_other), cwd=other)
+        workspace = layout.read_workspace(self.ws)
+        for folder, wanted in (
+            (primary, primary),
+            (self.ws / "feat/data/app", primary),
+            (self.ws / ".tasks/feat/data/1.1/app", primary),
+            (of_other, of_other),
+            (self.tmp, self.tmp),
+        ):
+            with self.subTest(folder):
+                self.assertEqual(layout.primary_of(workspace, folder), wanted)
+
     def test_the_layout_lists_every_checkout_of_a_workspace_with_its_place(self) -> None:
         build(self.ws, ["app", "lib"])
         (self.ws / ".notes" / "scratch").mkdir(parents=True)
@@ -437,9 +456,7 @@ class LayoutTest(unittest.TestCase):
         (repo / "linked" / "main").mkdir(parents=True)
         (repo / "linked" / "main" / "app").symlink_to("../..")
         for name in ("app", "../..", str(repo)):
-            (repo / "linked" / "epicycle.json").write_text(
-                json.dumps({"version": "main", "repos": {name: {}}})
-            )
+            (repo / "linked" / "epicycle.json").write_text(json.dumps({"repos": {name: {}}}))
             self.assertIsNone(layout.locate(repo / "linked"), name)
         kit_fixture = ROOT / "tests" / "fixtures" / "workspace"
         self.assertNotEqual(layout.find_workspace(kit_fixture), kit_fixture)
@@ -593,7 +610,7 @@ class LayoutTest(unittest.TestCase):
         cases = [
             (
                 dict(FIXTURE, peers=["lib"]),
-                "unknown field 'peers'; the workspace's epicycle.json has repos, version",
+                "unknown field 'peers'; the workspace's epicycle.json has repos, user",
             ),
             (
                 dict(FIXTURE, repos={"lib": {"remotes": {"origin": "u"}, "upstream": "v"}}),
@@ -640,15 +657,6 @@ class LayoutTest(unittest.TestCase):
             with self.subTest(named=named), self.assertRaises(config.ConfigError) as raised:
                 write_workspace(self.ws, data)
             self.assertIn(named, str(raised.exception))
-
-    def test_a_workspace_version_other_than_main_is_refused_with_the_field_to_delete(self) -> None:
-        for version in ("v0.9.0", "", None, 7):
-            with (
-                self.subTest(version=version),
-                self.assertRaisesRegex(config.ConfigError, "version .*delete the field"),
-            ):
-                write_workspace(self.ws, dict(FIXTURE, version=version))
-        self.assertEqual(write_workspace(self.ws, dict(FIXTURE, version="main")).version, "main")
 
     def test_a_repo_name_holding_a_character_outside_letters_digits_dot_underscore_and_hyphen_is_refused(
         self,

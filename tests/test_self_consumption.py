@@ -75,9 +75,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.kit = workspace(self.dir / "ws", "kit")
         config = self.dir / "ws" / "epicycle.json"
-        config.write_text(
-            json.dumps({**json.loads(config.read_text()), "version": "main", "user": "alice"})
-        )
+        config.write_text(json.dumps({**json.loads(config.read_text()), "user": "alice"}))
         copy_kit(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
         write_harness(self.dir / "ws", self.kit / "bin" / "epc", self.env)
@@ -105,26 +103,28 @@ class SelfConsumptionTest(unittest.TestCase):
     def assert_ok(self, result: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_epc_doctor_passes_in_a_workspace_that_runs_main(self) -> None:
-        git(
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/x",
-            self.kit.parent.parent / "feat/x" / "kit",
-            cwd=self.kit,
-        )
-        for cwd in (self.kit.parent.parent, self.kit, self.kit.parent.parent / "feat/x" / "kit"):
-            with self.subTest(cwd=cwd):
-                result = self.epc("doctor", cwd=cwd)
+    def test_epc_doctor_passes_in_the_workspace_of_the_checkout_it_runs_from_and_from_its_worktree(
+        self,
+    ) -> None:
+        ws = self.kit.parent.parent
+        feature = ws / "feat/x" / "kit"
+        git("worktree", "add", "-q", "-b", "feat/x", feature, cwd=self.kit)
+        (feature / "skills/fresh").mkdir()
+        (feature / "skills/fresh/SKILL.md").write_text("# Fresh\n")
+        for kit, cwd in (
+            (self.kit, ws),
+            (self.kit, self.kit),
+            (self.kit, feature),
+            (feature, feature),
+        ):
+            with self.subTest(kit=kit, cwd=cwd):
+                result = run(kit / "bin/epc", "doctor", cwd=cwd, env=self.env, check=False)
                 self.assert_ok(result)
                 self.assertEqual(
-                    result.stdout,
-                    f"epc doctor: ok: the kit's working tree at {self.kit.resolve()}\n",
+                    result.stdout, f"epc doctor: ok: the kit's working tree at {kit.resolve()}\n"
                 )
 
-    def test_a_workspace_that_runs_main_takes_a_repo_of_any_minimum_version(
+    def test_an_epc_that_runs_from_a_checkout_takes_a_repo_of_any_minimum_version(
         self,
     ) -> None:
         ws = self.kit.parent.parent
@@ -259,15 +259,6 @@ class SelfConsumptionTest(unittest.TestCase):
         )
         self.assertNotIn("epc: by the new code", result.stdout)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
-
-    def test_a_commit_in_the_kit_runs_the_hooks_of_its_working_tree(self) -> None:
-        run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
-        (self.kit / "lib" / "epicycle" / "check.py").write_text(
-            "def run():\n    print('working tree pre-commit')\n    return 1\n"
-        )
-        result = self.commit("feat(hooks): change a hook")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("working tree pre-commit", result.stdout + result.stderr)
 
     def test_the_kits_guard_blocks_skipping_the_hooks(self) -> None:
         result = run(

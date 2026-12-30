@@ -1,14 +1,12 @@
-"""The kit that serves a command, and its release."""
+"""The running kit and its release, and the git hooks it runs."""
 
 from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from . import HELP
 from . import environment
 from . import layout
 
@@ -17,9 +15,6 @@ KIT = Path(__file__).resolve().parents[2]
 COMMAND = Path("bin") / "epc"
 # The folder of the kit in the installed package, as pyproject.toml names it.
 PACKAGE = "epicycle_kit"
-HOOK = "hook"
-LOCK = "lock"
-GUARD = "guard"
 # vMAJOR.MINOR.PATCH, or with rc<run number> the trial wheel of a release run, on no index.
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:rc([1-9][0-9]*))?")
 
@@ -51,31 +46,21 @@ def release_key(version: object) -> tuple[int, ...] | None:
     return (*map(int, numbers), *((0, int(trial)) if trial else (1,)))
 
 
-def installed_version(kit: Path) -> str | None:
-    """The version of the installed package that holds kit; None for a checkout."""
-    if kit.name != PACKAGE:
+def installed_version() -> str | None:
+    """The version of the installed package that holds this kit; None for a checkout."""
+    if KIT.name != PACKAGE:
         return None
     from importlib import metadata
 
-    found = metadata.distributions(name="epicycle", path=[str(kit.parent)])
+    found = metadata.distributions(name="epicycle", path=[str(KIT.parent)])
     return next((package.version for package in found), None)
 
 
-def own_release(kit: Path | None = None) -> str | None:
-    """The release that kit, by default this one, is; None for a checkout
+def own_release() -> str | None:
+    """The release that this kit is; None for a checkout
     and for a package built from any other commit."""
-    version = f"v{installed_version(kit or KIT)}"
+    version = f"v{installed_version()}"
     return version if release_key(version) else None
-
-
-def is_kit(root: Path) -> bool:
-    return (root / COMMAND).is_file() and (root / layout.CONFIG).is_file()
-
-
-def kit_primary(workspace: layout.Workspace) -> Path | None:
-    """The first listed primary checkout of the kit; None where none is there."""
-    primaries = (layout.path(workspace, repo) for repo in workspace.repos)
-    return next((root for root in primaries if is_kit(root)), None)
 
 
 def hook_place(directory: str | Path) -> layout.Place | None:
@@ -113,58 +98,16 @@ def epc_argv() -> list[str]:
     return [sys.executable, str(KIT / COMMAND)]
 
 
-def kit_tree(directory: Path, command: str | None) -> Path:
-    """The kit whose bin/epc runs command in directory: this one,
-    but in a workspace that runs main the kit's primary checkout,
-    and there for a hook in a checkout of the kit's repo that checkout.
-    This one also runs, and reports what is wrong, where the workspace's config cannot be read
-    or the checkout is missing."""
-    place = None
+def refuse_gone_folder() -> None:
+    """Refuses where the current folder no longer exists."""
     try:
-        if command == HOOK:
-            place = hook_place(directory)
-            root = place.workspace.root if place else None
-        else:
-            root = layout.find_workspace(directory)
-        workspace = layout.read_workspace(root) if root else None
-    except (Failure, layout.LayoutError):
-        return KIT
-    if workspace is None or workspace.version != layout.MAIN:
-        return KIT
-    primary = kit_primary(workspace)
-    if primary is None:
-        return KIT
-    own = place.root if place and place.repo == primary.name else None
-    return own if own and is_kit(own) else primary
-
-
-def run_checkout(argv: list[str]) -> int | None:
-    """Runs argv with the kit's checkout that serves it; None where this kit does.
-    The guard runs as a child, whose exit status is returned; any other command in this process.
-    This kit serves lock and --version, whatever the checkout's commit knows of them."""
-    name = argv[0] if argv else None
-    if name in (LOCK, "--version"):
-        return None
-    try:
-        directory = Path.cwd()
+        Path.cwd()
     except FileNotFoundError:
-        if name == GUARD and argv[1:] not in HELP:
-            return None  # It blocks every command there, and its reason names the folder.
         from . import style
 
         gone = environment.copy().get("PWD", "")
         named = f" {style.escaped(gone)}" if gone else ""
         raise Failure(f"the current folder{named} is gone; cd to another folder") from None
-    tree = kit_tree(directory, name)
-    if tree == KIT:
-        return None
-    command = str(tree / COMMAND)
-    try:
-        if name == GUARD:
-            return subprocess.run([command, *argv]).returncode
-        os.execv(command, [command, *argv])
-    except OSError as error:
-        raise Failure(f"cannot run {command}: {error.strerror}") from None
 
 
 def run_hook(arguments: list[str]) -> int:
@@ -193,19 +136,18 @@ def run_hook(arguments: list[str]) -> int:
 
 
 def print_version() -> int:
-    version = installed_version(KIT)
+    version = installed_version()
     print(f"epc {version}" if version else f"epc, from {KIT}")
     return 0
 
 
 def ask_sync() -> None:
     """Prints a line where the workspace's copy of the kit is missing or of another release
-    than this kit. Asks for nothing in a workspace that runs main, which has no copy,
-    and where this kit is no release, as a checkout run by hand."""
+    than this kit. Asks for nothing where this kit is no release."""
     own = own_release()
     try:
         root = layout.find_workspace(Path.cwd()) if own else None
-        if root is None or layout.read_workspace(root).version == layout.MAIN:
+        if root is None:
             return
         synced = root / SYNCED
         held = synced.read_text(encoding="utf-8").strip() if synced.is_file() else NO_RELEASE

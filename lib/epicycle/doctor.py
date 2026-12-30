@@ -727,7 +727,7 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     def found(kind: str, *lines: str, repo: str | None = None) -> None:
         findings.extend(style.Finding(kind, line, repo) for line in lines)
 
-    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version)
+    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos)
     shared = sync.shared_line(workspace)
     if shared is not None:
         return [style.Finding(style.FAILED, shared)]
@@ -736,7 +736,7 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     found(style.FAILED, *(f"the workspace's {CONFIG}: {problem}" for problem in problems))
     found(style.FAILED, *filter(None, [kit_config.git_problem()]))
     try:
-        dry = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write()
+        dry = harness.Harness(workspace, dry=True).write()
         found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
         found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
         found(style.FAILED, *filter(None, [harness.hooks_problem(workspace.root)]))

@@ -625,11 +625,6 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
 
 def write_harness(ws: layout.Workspace) -> list[str]:
     try:
-        harness.kit_tree(ws)
-    except harness.Failure as error:
-        print(f"epc: left the harness files as they are: {error}")
-        return []
-    try:
         harness.write(ws.root)
     except (config.ConfigError, layout.LayoutError) as error:
         return [f"the harness: {error}"]
@@ -1025,7 +1020,7 @@ def sync(cwd: str | Path | None = None) -> int:
     left = todo.leave(ws, newer)
     primaries = {repo: primary for repo, primary in primaries.items() if repo not in newer}
     entries = {repo: entry for repo, entry in ws.repos.items() if repo not in newer}
-    whole, ws = ws, layout.Workspace(ws.root, entries, ws.version)
+    whole, ws = ws, layout.Workspace(ws.root, entries)
     listed, folders = todo.listed, todo.folders
     features = {
         folder: task_names(ws, folder, listed) for folder, why in folders.items() if why is None

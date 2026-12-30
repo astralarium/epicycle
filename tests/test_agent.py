@@ -1626,7 +1626,7 @@ class EnvTest(AgentCase):
 
     def test_the_workspace_config_names_harness_among_the_fields_it_holds(self) -> None:
         found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
-        self.assertIn("repos, version, user, agent, harness", found)
+        self.assertIn("repos, user, agent, harness", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(
         self,
@@ -1850,8 +1850,10 @@ class ShimTest(AgentCase):
         self.ws = self.workspace("one", "other/thing", "elsewhere").resolve()
         shim = self.ws / harness.GH_SHIM
         shim.parent.mkdir(parents=True)
-        shim.write_text(harness.GH_SHIM_TEXT.format(lib=os.path.relpath(ROOT / "lib", self.ws)))
+        shim.write_text(harness.GH_SHIM_TEXT)
         shim.chmod(0o755)
+        (self.ws / ".epicycle").mkdir()
+        (self.ws / harness.KIT_COPY).symlink_to(ROOT)
         tools = self.scratch / "tools"
         tools.mkdir()
         (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$GH_TOKEN" "$*"\n')

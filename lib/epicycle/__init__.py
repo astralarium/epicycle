@@ -47,10 +47,11 @@ def serve(argv: list[str], asks: bool) -> int:
         return guard.main(rest, sys.stdin.buffer)
     from . import launcher
 
-    if name == "hook" and rest not in HELP:
-        return launcher.run_hook(rest)
     if argv == ["--version"]:
         return launcher.print_version()
+    launcher.refuse_gone_folder()
+    if name == "hook" and rest not in HELP:
+        return launcher.run_hook(rest)
     from . import cli
 
     status = cli.main(argv)
@@ -94,26 +95,16 @@ def guard_status(run: Callable[[], int]) -> int:
 
 def main(argv: list[str], installed: bool = False) -> int:
     """Runs an epc command, each one of them, and returns its exit status.
-    installed: the kit's checkout runs the command in a workspace that says so,
-    and after an upgrade the command asks for epc sync."""
+    installed: after an upgrade the command asks for epc sync."""
     refusal = python_refusal()
     if refusal:
         print(refusal, file=sys.stderr)
         return refused_status(argv)
 
-    def run() -> int:
-        if installed:
-            from . import launcher
-
-            status = launcher.run_checkout(argv)
-            if status is not None:
-                return status
-        return serve(argv, asks=installed)
-
     if argv[:1] == ["guard"] and argv[1:] not in HELP:
-        return guard_status(run)
+        return guard_status(lambda: serve(argv, asks=installed))
     try:
-        return run()
+        return serve(argv, asks=installed)
     except KeyboardInterrupt:
         return 130
     except Exception as error:

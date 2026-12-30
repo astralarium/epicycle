@@ -75,7 +75,7 @@ class HostCase(KitTest):
 
 def workspace_of(root: Path, entry: Mapping[str, object]) -> layout.Workspace:
     """A workspace at root whose one repo, consumer, has entry."""
-    return layout.Workspace(root, {"consumer": dict(entry)}, "main")
+    return layout.Workspace(root, {"consumer": dict(entry)})
 
 
 def on_terminal(
@@ -387,14 +387,8 @@ class DoctorTest(KitTest):
         entry = dict(held["repos"]["consumer"], check=3)
         for case, data, field, command in (
             ("check", dict(held, repos={"consumer": entry}), "check", ("doctor", "--fix")),
-            (
-                "version --fix",
-                dict(held, version=7),
-                "version .*delete the field",
-                ("doctor", "--fix"),
-            ),
             ("entry", dict(held, repos={"consumer": 3}), "consumer", ("doctor", "--fix")),
-            ("version", dict(held, version="v0.9.0"), "version .*delete the field", ("doctor",)),
+            ("unknown field", dict(held, future=1), "'future'.*delete the field", ("doctor",)),
         ):
             with self.subTest(case=case):
                 config.write_text(json.dumps(data))
