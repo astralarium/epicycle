@@ -40,6 +40,10 @@ LOCK = "autopilot.lock"
 # The end of the window whose lines were printed, which the next run reads on from,
 # then a line `<owner>/<repo> <time>` for each upstream, whose own end can be earlier.
 SINCE = "autopilot.since"
+# What the last output showed the orchestrator, one key a line (Autopilot.shown).
+SHOWN = "autopilot.shown"
+# What a line of `epc sync` stands under in SHOWN.
+SYNCED = "epc sync: "
 # A line that opens with an item (owner/repo#<n>) or a branch (<type>/<slug>),
 # a colon or a space after it.
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
@@ -50,7 +54,7 @@ TASK_COMMITS = re.compile(r"^[0-9a-f]+(?=\trefs/heads/task/)|^HEAD .*\n", re.MUL
 
 
 class Stop(Exception):
-    """SIGTERM, SIGHUP or SIGINT arrived."""
+    """SIGTERM, SIGHUP or SIGINT arrived, or a plan met a refusal that no retry clears."""
 
 
 @contextlib.contextmanager
@@ -109,11 +113,28 @@ def kept_since(root: str | Path) -> tuple[str | None, dict[str, str]]:
 
 def keep_since(root: str | Path, moment: str, upstreams: Mapping[str, str]) -> None:
     """Only the holder of the autopilot's lock calls it."""
-    path = Path(root) / layout.LOCAL / SINCE
-    new = path.with_name(f"{SINCE}.new")
     lines = [moment, *(f"{repo} {bound}" for repo, bound in upstreams.items())]
-    new.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    replace(root, SINCE, "".join(f"{line}\n" for line in lines))
+
+
+def kept_shown(root: str | Path) -> set[str]:
+    """What SHOWN has; empty where it is missing or unreadable."""
+    try:
+        return set((Path(root) / layout.LOCAL / SHOWN).read_text(encoding="utf-8").splitlines())
+    except (OSError, ValueError):
+        return set()
+
+
+def replace(root: str | Path, name: str, text: str) -> None:
+    path = Path(root) / layout.LOCAL / name
+    new = path.with_name(f"{name}.new")
+    new.write_text(text, encoding="utf-8")
     os.replace(new, path)
+
+
+def failed(command: str) -> str:
+    """How the `failed` line of command starts."""
+    return f"failed `{command}`: "
 
 
 def error_of(stderr: str, code: int) -> str:
@@ -121,13 +142,23 @@ def error_of(stderr: str, code: int) -> str:
     return lines[-1] if lines else f"exited {code}"
 
 
+def key_of(step: steps.Step) -> str:
+    """What a step for the orchestrator stands under in SHOWN.
+    A note's text changes with each step taken, and so can the epic of a task that can start."""
+    if step.kind == steps.NOTE:
+        return step.item
+    return f"{step.item}: can start" if step.kind == steps.START else step.line()
+
+
 class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
-    standing           line -> its item or branch, for each line printed whose item is still due;
-                       a note stands under its item, since its text changes with each step taken
-    failures           command -> the `failed` line printed for it, for each command still due
-    relayed            the lines of steps' output printed in this run
+    The run ends once `epc next` would show a step that the last output did not show.
+
+    shown              what the last output or this run showed: the key of each step (key_of),
+                       the `failed` line of each command still due,
+                       and SYNCED with each line of the last sync, the times left out
+    lines              the `failed` lines and sync lines of shown, with those this run found
     last_reason        command -> the reason of its last run, for each command still due
     held_lines         the lines a step printed, held until the plan after it
     held_failure       the last step and its `failed` line, held until the plan after it says
@@ -143,8 +174,6 @@ class Autopilot:
 
     Its flags:
 
-    caught_up       whether the run is past its first round of due steps;
-                    from then on a new line ends it
     has_news        whether something new came for the orchestrator:
                     the run ends once no step is left to run, and starts no clean merge
     step_running    whether a step runs: a signal goes to it, and the run stops after it
@@ -156,14 +185,15 @@ class Autopilot:
         self, ws: layout.Workspace, waiter: Waiter, out: TextIO, err: TextIO, epc: list[str]
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
-        self.standing, self.last_reason, self.held_lines, self.relayed = {}, {}, [], set()
-        self.failures: dict[str, str] = {}
+        self.last_reason, self.held_lines = {}, []
+        self.shown: set[str] = set()
+        self.lines: set[str] = set()
         self.unpassed_branches, self.plan_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
         self.retry_wait = 0.0
         self.unread_plans = 0
         self.branch_tips = self.process = self.early_signal = None
-        self.caught_up = self.has_news = False
+        self.has_news = False
         self.step_running = self.signal_came = self.ignore_signals = False
 
     @property
@@ -174,16 +204,33 @@ class Autopilot:
     def say(self, text: str) -> None:
         print(text, file=self.out, flush=True)
 
-    def notice(self, item: str, line: str, known: str | None = None) -> None:
-        """Prints a line for the orchestrator once; one not due at the start ends the run.
-        known: what the line stands under, else the line itself."""
-        known = known or line
-        if known in self.standing:
-            return
-        # A signal between the two prints the line twice rather than never.
-        self.say(line)
-        self.standing[known] = item
-        self.has_news = self.has_news or self.caught_up
+    def relay(self, line: str, key: str) -> None:
+        """Prints a line for the orchestrator unless it was shown."""
+        key = re.sub(r"\d{4}-\d\d-\d\dT[\d:]+Z", "", key)  # The end of a limit moves.
+        self.lines.add(key)
+        if key not in self.shown:
+            # A signal between the two prints the line twice rather than never.
+            self.say(line)
+            self.shown.add(key)
+            self.has_news = True
+
+    def left(self, found: list[steps.Step]) -> set[str]:
+        """What stands for the orchestrator beside the plan found, as in shown."""
+        still = (SYNCED, *(failed(step.command()) for step in found))
+        lines = {line for line in self.lines if line.startswith(still)}
+        return lines | {key_of(step) for step in found if step.for_orchestrator}
+
+    def keep(self, shown: set[str]) -> None:
+        self.shown = shown
+        replace(self.ws.root, SHOWN, "".join(f"{key}\n" for key in sorted(shown)))
+
+    def settle(self, found: list[steps.Step]) -> None:
+        """Compares a plan without a step to run with what was shown."""
+        left = self.left(found)
+        self.lines &= left
+        self.has_news = self.has_news or not left <= self.shown
+        if not self.has_news:
+            self.keep(left)
 
     def report(self, lines: Sequence[str]) -> None:
         """Prints the watch's lines, which end the run, then keeps how far they reach."""
@@ -226,9 +273,9 @@ class Autopilot:
         return "\n".join(found)
 
     def plan(self) -> list[steps.Step] | None:
-        """The due steps; None where the host or origin went unread, noted once,
-        or where a refused token, a 403 without a limit, a refusal of the workspace
-        or an origin unread LAST_UNREAD times went out as a line that ends the run."""
+        """The due steps; None where the host or origin went unread, noted once.
+        A refused token, a 403 without a limit, a refusal of the workspace
+        or an origin unread LAST_UNREAD times goes out as a line and stops the run."""
         self.branch_tips = self.read_branch_tips()
         self.unpassed_branches, self.plan_times = [], []
         reading = steps.Reading(self.ws)
@@ -242,8 +289,8 @@ class Autopilot:
                 self.unread_plans += 1
                 ends = self.unread_plans == LAST_UNREAD
             if ends or not isinstance(error, worktree.Unread):
-                self.report([f"epc autopilot: {error}"])
-                return None
+                self.say(f"epc autopilot: {error}")
+                raise Stop from None
             self.branch_tips = None
             self.retry_wait = host.wait if host else 0.0
             # The autopilot reads again by itself.
@@ -255,68 +302,45 @@ class Autopilot:
         self.unread_plans = 0
         return found
 
-    def forget_done(self, found: list[steps.Step]) -> None:
-        items_of = {step.item for step in found}
-        commands = {step.command() for step in found}
-        self.standing = {line: item for line, item in self.standing.items() if item in items_of}
-        self.last_reason = {
-            command: reason for command, reason in self.last_reason.items() if command in commands
-        }
-        self.failures = {
-            command: line for command, line in self.failures.items() if command in commands
-        }
-
-    def print_due(self, found: list[steps.Step]) -> None:
-        """Prints the lines held and the failure held that no due step stands for,
-        then each step left."""
+    def print_done(self, found: list[steps.Step]) -> None:
+        """Prints the lines held, and the failure held unless no due step stands for it."""
         if self.held_failure is not None:
-            failed, line = self.held_failure
+            step, line = self.held_failure
             due = [
-                step.reason
-                for step in found
-                if step.command() == failed.command() and not step.for_orchestrator
+                other.reason
+                for other in found
+                if other.command() == step.command() and not other.for_orchestrator
             ]
             # Work a sync left undone is due again, or another process did it.
             # Another step may be done but for its follow-up, which no plan names.
-            if failed.reason not in due if due else failed.kind == steps.SYNC:
+            if step.reason not in due if due else step.kind == steps.SYNC:
                 print(line, file=self.err)
                 self.held_failure = None
         self.print_held()
-        for step in found:
-            if step.for_orchestrator and (step.first_while_idle or step.kind != steps.START):
-                known = step.item if step.kind == steps.NOTE else None
-                if step.kind == steps.START:
-                    # Its line names its epic, which can change.
-                    known = f"{step.item}: can start"
-                self.notice(step.item, step.line(), known)
 
     def print_held(self) -> None:
         """Prints the lines and the failure held."""
-        for line, item in self.held_lines:
-            if line not in self.relayed:
-                self.notice(item, line)
-                self.relayed.add(line)
+        for line in self.held_lines:
+            self.relay(line, SYNCED + line)
         if self.held_failure is not None:
-            failed, line = self.held_failure
-            command = failed.command()
-            if self.failures.get(command) != line:
-                self.say(line)
-                self.failures[command] = line
-                self.has_news = self.has_news or self.caught_up
+            _, line = self.held_failure
+            self.relay(line, line)
         self.held_lines, self.held_failure = [], None
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while a printed line stands, except that of a failed default branch,
-        of a note, of a task that can start or of a failed step:
-        a failure holds back only its own command."""
-        aside = {
-            step.item for step in found if step.kind in (steps.BROKEN, steps.NOTE, steps.START)
-        }
+        A clean merge waits while a step is left to the orchestrator,
+        except a failed default branch, a note or a task that can start.
+        A failed step holds back only its own command."""
+        aside = {step.item for step in found if step.kind in (steps.BROKEN, steps.NOTE)}
+        waits = self.has_news or any(
+            step.for_orchestrator and step.kind != steps.START and step.item not in aside
+            for step in found
+        )
         for step in found:
             if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
                 continue
-            if step.kind == steps.CLEAN and (self.has_news or set(self.standing.values()) - aside):
+            if step.kind == steps.CLEAN and waits:
                 continue
             return step
         return None
@@ -329,10 +353,16 @@ class Autopilot:
             if found is None:
                 self.print_held()
                 return
-            self.forget_done(found)
-            self.print_due(found)
+            commands = {step.command() for step in found}
+            self.last_reason = {
+                command: reason
+                for command, reason in self.last_reason.items()
+                if command in commands
+            }
+            self.print_done(found)
             step = self.runnable(found)
             if step is None:
+                self.settle(found)
                 return
             if step.kind == steps.CLEAN and not polled:
                 polled = True
@@ -370,19 +400,21 @@ class Autopilot:
     def read(self, step: steps.Step, stdout: str, stderr: str, code: int) -> None:
         """Holds the step's lines for the orchestrator; the rest of its output goes to stderr."""
         for line in stdout.splitlines():
-            opening = OPENING.match(line) if step.kind == steps.SYNC else None
-            if opening:
-                self.held_lines.append((line, opening.group(1)))
+            if step.kind == steps.SYNC and OPENING.match(line):
+                self.held_lines.append(line)
             else:
                 print(line, file=self.err)
         print(stderr, end="", file=self.err)
+        # A sync that failed can lack lines that still hold.
+        over = (failed(step.command()), *([SYNCED] if step.kind == steps.SYNC and not code else []))
+        self.lines = {line for line in self.lines if not line.startswith(over)}
         if code == 0:
             self.say(f"ran `{step.command()}`: {step.reason}")
             # The watch can have no line for what the full check says.
             if step.args[:2] == ["pr", "draft"]:
-                self.has_news = self.has_news or self.caught_up
+                self.has_news = True
         else:
-            self.held_failure = step, f"failed `{step.command()}`: {error_of(stderr, code)}"
+            self.held_failure = step, failed(step.command()) + error_of(stderr, code)
 
     def signalled(self, number: int, frame: FrameType | None) -> None:
         if self.ignore_signals:
@@ -412,11 +444,12 @@ class Autopilot:
         return bool(self.plan_times) and (self.watch.session.now or "") >= min(self.plan_times)
 
     def run(self) -> None:
+        self.shown = kept_shown(self.ws.root)
+        self.lines = {line for line in self.shown if line.startswith((SYNCED, "failed `"))}
         since, bounds = kept_since(self.ws.root)
         lines = self.waiter.open(None, since, str(self.ws.root), bounds)
         self.report(lines)
         self.run_due_steps()
-        self.caught_up = True
         while not self.has_news:
             self.waiter.pause(self.retry_wait)
             lines = self.waiter.attempt(self.watch.poll)
@@ -439,7 +472,7 @@ def main(
     epc: list[str] | None = None,
     built: Callable[[Autopilot], object] | None = None,
 ) -> int:
-    """The exit status: 0 once the orchestrator has something to do,
+    """The exit status: 0 once the orchestrator has something to do, or after a signal;
     1 where the host refuses the watch.
     epc: the command prefix of each step; built receives the Autopilot."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
@@ -468,7 +501,6 @@ def main(
                 pilot.ignore_signals = True
         finally:
             pilot.print_held()
-        return 0
     except Stop:
         if pilot.waiter.watch is None or pilot.waiter.watch.window is None:
             pilot.say("stopped before the watch began; run `epc autopilot` again")
@@ -479,3 +511,8 @@ def main(
     finally:
         for number, handler in held.items():
             signal.signal(number, handler)
+    found = steps.show(root, out)
+    out.flush()
+    # Kept last, so that the next run shows again what a killed one did not print.
+    pilot.keep(pilot.left(found))
+    return 0
