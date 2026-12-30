@@ -392,7 +392,10 @@ Other lines on GitHub, none of which fails:
 - The account that `--account` names can write to none of the repos.
 
 `epc doctor --fix` sets the first, the third and the fourth limit, at a terminal.
-It lists its changes, asks once, reads GitHub again and makes those that are still due:
+It lists its changes, asks once, reads GitHub again and makes those that are still due.
+With `--recommended`, the list also has the recommended settings, below,
+and marks each change required or recommended.
+The changes on the limits:
 
 - It creates the ruleset `agent limits`, or corrects the active one:
   the approval on the default branch, no force push, no deletion, and a bypass only for admins.
@@ -425,7 +428,13 @@ and prints the `gh repo edit` command for the settings it lacks:
   A feature's branch has a commit for each task and each merge of its base,
   and a squash makes them one commit on the default branch.
 
+A private repo whose plan has no rulesets is not offered auto-merge,
+which GitHub gives to private repos from the same plans on.
 GitHub shows these settings only to those who can write to the repo.
+`epc doctor --fix --recommended` sets them in each repo that the user administers,
+also in one whose `epicycle.json` is on the default branch on GitHub
+and not in the primary checkout.
+A setting that GitHub leaves as it was is not reported as made.
 `--recommended` also says to delete a `check.feature`, unless the project needs both,
 where GitHub's checks would be the full check without it
 and ran on the last PR merged into the default branch.

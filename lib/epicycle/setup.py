@@ -169,7 +169,7 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, "run `epc doctor`, and fix what each line names")
     elif not waits:
         done = "the folder is set up: give an agent work"
-        if any(finding.command == doctor.SEE_RECOMMENDED for finding in findings):
+        if any(finding.kind == style.ADVICE for finding in findings):
             done += f"; `{doctor.SEE_RECOMMENDED}` shows recommendations"
         step(USER, done, again=False)
 

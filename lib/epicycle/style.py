@@ -12,6 +12,8 @@ from . import environment
 
 # Each kind of line, named by the word a plain `epc doctor` line holds.
 FAILED, NEEDS, NOTE, OK = "failed", "needs user", "note", "ok"
+# The kind of a recommendation, of which doctor prints only the number.
+ADVICE = "recommendation"
 # kind -> (mark, the mark where the terminal's encoding lacks it, color); a note has none.
 MARKS = {FAILED: ("✗", "x", "31"), NEEDS: ("!", "!", "33"), OK: ("✓", "+", "32")}
 BOLD = "1"

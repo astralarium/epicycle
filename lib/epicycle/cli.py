@@ -97,7 +97,9 @@ and gives it the role Write.
 --account also checks whether a machine account could merge.
 --recommended prints only the recommendations: the GitHub settings each repo lacks,
 the command that sets them, and a check.feature that GitHub's checks probably repeat.
-Without it, doctor says how many there are."""
+Without it, doctor says how many there are.
+With both, the one question also lists the settings in each repo you administer,
+and marks each change required or recommended."""
 FEATURE_START = """Add the feature worktree `<branch>/<repo>`; other repos join as peers.
 A new branch is named `<type>/<slug>`, <type> such as feat or fix, and starts at --base.
 In a repo with an upstream, a new branch based on origin's default branch starts at upstream's.
@@ -635,12 +637,12 @@ def passage_options(command: Command, required: bool) -> None:
 
 def run_doctor(args: argparse.Namespace) -> int:
     doctor = epicycle.doctor
-    if args.recommended:
+    if args.recommended and not args.fix:
         return doctor.recommended(Path.cwd())
     if args.account:
         doctor.check_account(args.account)
     if args.fix:
-        return doctor.fix(Path.cwd(), args.account)
+        return doctor.fix(Path.cwd(), args.account, args.recommended)
     return doctor.report(*doctor.doctor(Path.cwd(), account=args.account))
 
 
@@ -736,16 +738,15 @@ def parser() -> Root:
         writes="fix",
         allow_abbrev=False,
     )
-    mode = command.exclusive()
-    mode.argument(
+    command.argument(
         "--fix",
         action="store_true",
         help="run the local fixes, set the limits on GitHub, then report",
     )
-    mode.argument(
+    command.argument(
         "--recommended",
         action="store_true",
-        help="print the recommendations for the repos",
+        help="print the recommendations for the repos; with --fix, set the settings too",
     )
     command.argument(
         "--account",

@@ -195,6 +195,7 @@ class Change:
 
     line: str
     request: tuple[str, str, dict[str, Any]]  # (method, URL, body)
+    recommended: bool = False  # else it sets a limit on the agents
 
 
 def listed(runs: Iterable[Check]) -> str:
@@ -1057,6 +1058,15 @@ class GitHub:
 
     def fork(self, data: dict[str, Any]) -> bool:
         return data.get("fork") is True
+
+    def admin(self, data: dict[str, Any]) -> bool:
+        """Whether the repo answer data lets the token's user administer the repo."""
+        return (data.get("permissions") or {}).get("admin") is not False
+
+    def settings_change(self, repo: str, gain: str, values: dict[str, bool]) -> Change:
+        """The change that sets the fields of the repo's settings to values, which give gain."""
+        request = ("PATCH", self.repo_url(repo), dict(values))
+        return Change(style.escaped(f"{repo}: {gain}"), request, recommended=True)
 
     def parent(self, data: dict[str, Any]) -> str | None:
         parent = data.get("parent")
@@ -2005,6 +2015,14 @@ class Session:
         protection = self.get(self.host.branch_url(repo, branch))[0]["protection"]
         return bool(protection["required_status_checks"]["contexts"])
 
+    def lacks_rulesets(self, repo: str, branch: str) -> bool:
+        """Whether the repo's plan has no rulesets; False where the read fails otherwise."""
+        try:
+            self.get(self.host.rules_url(repo, branch))
+        except HostError as error:
+            return self.host.plan_lacks(error)
+        return False
+
     def workflow_runs(self, repo: str, sha: str) -> Placed:
         """GitHub.workflow_runs of sha; none where the host refuses the list."""
         try:
@@ -2705,7 +2723,7 @@ class Limits:
     def load(self) -> None:
         self.data = self.session.repo(self.repo)
         self.repo = self.host.full_name(self.data, self.repo)
-        self.admin = (self.data.get("permissions") or {}).get("admin") is not False
+        self.admin = self.host.admin(self.data)
 
     def one_holds(self, checks: Iterable[Callable[[], bool]]) -> bool:
         """Whether one of checks holds. Where none does, raises the error of one that failed,
