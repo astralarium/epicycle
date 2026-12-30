@@ -1094,7 +1094,7 @@ def joined(
             moves.append(Move(name, top, top))
             continue
         inside = layout.find_workspace(top)
-        # Another workspace keeps what it holds: no step moves it away.
+        # Another workspace keeps what it holds.
         here = inside in (None, root)
         if workspace and here and (repo := repo_of(workspace, top)):
             refusals.append(clone_refusal(workspace, top, repo))
@@ -1346,7 +1346,7 @@ class Plan:
         at = ", ".join(str(move.target) for move in self.moves)
         state, step = "the workspace is not set up", ""
         if self.workspace is not None and self.remotes:
-            # A convert of the workspace sets up the repos its config lists, and no others.
+            # A convert of the workspace sets up only the repos its config lists.
             entries = {name: {"remotes": remotes} for name, remotes in self.remotes.items()}
             state = f"the workspace does not list {', '.join(self.remotes)}"
             step = f"merge `{json.dumps(entries)}` into `repos` in {root / CONFIG}, then "

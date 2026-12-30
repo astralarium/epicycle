@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews one task's or feature's diff against its goal, or a plan's feature issues; writes classified findings to a file, never edits the code.
+description: Reviews one task's or feature's diff against its goal, or a plan's feature issues; writes classified findings to a file.
 tools: Read, Grep, Glob, Bash
 effort: high
 ---
@@ -15,8 +15,7 @@ If your brief says resolution review, it replaces those rules:
 review only how the conflicts were resolved.
 
 - Review the range your brief gives, else the view's (`git diff <range>`, `git log <range>`),
-  against its goal, acceptance tests, rulings, Decisions and `AGENTS.md`,
-  never the implementer's summary.
+  against its goal, acceptance tests, rulings, Decisions and `AGENTS.md`.
   Add the spec sections if `AGENTS.md` names a spec,
   and the acceptance entries if it names accepted designs.
 - Review in the worktree the view prints, else the brief's.

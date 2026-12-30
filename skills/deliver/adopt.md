@@ -27,9 +27,9 @@ Its pull request is the adoption's record, and the user's merge approves it.
    and before `epc feature check` runs `check.feature`,
    so it installs what the check needs and is cheap to repeat.
 
-3. Add to the task worktree each section of `AGENTS.md` and of the verify skill that `project.md` lists
-   and the repo has a source for, such as a contributing guide or a design folder.
-   Leave out the rest.
+3. Of the sections of `AGENTS.md` and of the verify skill that `project.md` lists,
+   add to the task worktree exactly those the repo has a source for,
+   such as a contributing guide or a design folder.
 
 4. Go on as with any patch.
    After the merge, run `epc setup` again.

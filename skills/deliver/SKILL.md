@@ -138,7 +138,7 @@ A feature starts from the default branch, or from the feature whose branch it bu
 A draft takes another PR's commits only if it builds on that PR,
 or if that PR is ready and the two conflict.
 Take a base's new commits only when a task needs them.
-Merge a base with `epc feature merge <branch>` only, never with the host's Update branch button.
+Merge a base only with `epc feature merge <branch>`.
 
 ## A task
 
@@ -224,7 +224,7 @@ Raise it with `epc issue needs`, which assigns the user to the issue:
   after the merge, raise the steps as items.
 
 The issues assigned to the user are the list of what needs them:
-raise an item once the user can do it, and never earlier.
+raise an item once the user can do it.
 Until then it stands as plain text on its issue.
 Close a question's issue once its answer is recorded.
 

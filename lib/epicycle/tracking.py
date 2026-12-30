@@ -1770,8 +1770,7 @@ def check_features(
     """Reads each feature of features, {branch: open task folders}.
     A branch whose PR merged gets no line: epc sync's kept line names what is left of it.
     Another with no issue in the repo gets check_issueless.
-    Writes the base of a branch whose base merged (follow_base) and of a PR (check_bases),
-    and nothing else.
+    Writes only the base of a branch whose base merged (follow_base) and of a PR (check_bases).
     A feature another orchestrator owns prints one line, the owner, and none of its fixes.
     Prints each mismatch with its fix, a line opening with its item or branch;
     `epc:` lines report local work.

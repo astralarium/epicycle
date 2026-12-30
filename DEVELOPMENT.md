@@ -249,7 +249,7 @@ A release may change the rest:
 
 ### Agents' login
 
-The agents' login is the bot of the agents' app or a machine account, never both.
+The agents' login is the bot of the agents' app or a machine account.
 `agent` of the workspace's `epicycle.json` names it, over the machine's
 `$XDG_CONFIG_HOME/epicycle/agent.json`:
 
@@ -418,7 +418,7 @@ each setting below that a repo lacks, and each `check.feature` to delete.
 `epc doctor --recommended` reads each repo that has `epicycle.json` and is not a fork,
 and prints the `gh repo edit` command for the settings it lacks:
 
-- `--delete-branch-on-merge`: GitHub deletes a merged branch, so merged branches do not pile up.
+- `--delete-branch-on-merge`: GitHub deletes each merged branch.
 - `--enable-auto-merge`: you can set a PR to merge itself once it is approved and its checks pass.
 
 GitHub shows both settings only to those who can write to the repo.
@@ -530,8 +530,8 @@ Its jobs run in this order; `.github/release.py` holds the steps of `build`:
    It then pushes the tag with `RELEASE_KEY`, and runs none of the repo's code.
    It refuses where another run released since the build,
    and a tag that stands on another commit.
-4. `publish` sends the wheel in `dist`, and no source archive,
-   through PyPI trusted publishing, from the environment `pypi`.
+4. `publish` sends only the wheel in `dist`, through PyPI trusted publishing,
+   from the environment `pypi`.
 5. `notes` makes the GitHub release, with GitHub's generated notes since the release below it.
 
 An installed `epc` reads its release from the package's metadata.

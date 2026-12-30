@@ -362,7 +362,7 @@ def switch_command(host: provider.GitHub, user: str | None) -> str:
 
 def switch_fix(host: provider.GitHub, user: str | None, to_user: bool = False) -> str:
     """The fix where host.token() gives the token of the agents' account, not the user's.
-    to_user: the reader is the user, not an agent."""
+    to_user: the reader is the user."""
     variable = host.token_variable()
     if variable:
         return f"unset {variable}"
