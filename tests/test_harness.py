@@ -500,7 +500,7 @@ class HarnessTest(unittest.TestCase):
         (tools / "gh").chmod(0o755)
         (other / "epicycle").mkdir(parents=True, exist_ok=True)
         (other / "epicycle/__init__.py").write_text("def python_refusal(): return None\n")
-        (other / "epicycle/agent.py").write_text("def gh(args, shim): print('other')\n")
+        (other / "epicycle/shim.py").write_text("def gh(args, shim): print('other')\n")
         path = f"{tools}{os.pathsep}{self.env['PATH']}"
         env = dict(self.env, PATH=path, PYTHONPATH=str(other))
         (ws / harness.GH_SHIM).with_name("pathlib.py").write_text("raise SystemExit(3)\n")
@@ -537,12 +537,37 @@ class HarnessTest(unittest.TestCase):
                 harness.Harness(workspace).write()
             self.assertEqual(tree(copy), before)
             assert_passed()
-        (copy / "lib/epicycle/__init__.py").unlink()
-        self.assert_no_gh(ws)
+        for name in ("shim.py", "__init__.py"):
+            with self.subTest(f"a copy without {name}"):
+                (copy / "lib/epicycle" / name).rename(self.dir / name)
+                self.assert_no_gh(ws)
+                (self.dir / name).rename(copy / "lib/epicycle" / name)
         shutil.rmtree(copy)
         self.assert_no_gh(ws)
         self.epc("sync", cwd=ws)
         assert_passed()
+
+    def test_epc_sync_with_a_broken_settings_file_leaves_a_gh_shim_that_works(self) -> None:
+        ws = self.workspace()
+        (ws / ".epicycle/kit/lib/epicycle/shim.py").unlink()
+        (ws / harness.GH_SHIM).write_text("raise SystemExit(1)\n")
+        (ws / harness.CLAUDE_SETTINGS).write_text("{")
+        result = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(harness.CLAUDE_SETTINGS, result.stderr)
+        self.assertEqual(self.shim(ws).returncode, 7)
+
+    def test_a_first_write_whose_copy_of_the_kit_fails_leaves_the_guards_hook(self) -> None:
+        folder = self.outside / "ws"
+        folder.mkdir()
+        (folder / "epicycle.json").write_text('{"repos": {}}')
+        (folder / ".epicycle").symlink_to(self.outside / "missing")
+        result = run(sys.executable, "-B", EPC, "sync", cwd=folder, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(".epicycle/kit", result.stderr)
+        settings = json.loads((folder / harness.CLAUDE_SETTINGS).read_text())
+        self.assertIn("PreToolUse", settings["hooks"])
+        self.assertTrue((folder / harness.GH_SHIM).is_file())
 
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"

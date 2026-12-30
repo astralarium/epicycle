@@ -104,8 +104,8 @@ from pathlib import Path  # noqa: E402
 
 sys.dont_write_bytecode = True
 lib = Path(__file__).resolve().parent.parent.parent / "{KIT_COPY}/lib"
-# Else Python would take another package of this name.
-if not (lib / "epicycle" / "__init__.py").is_file():
+# Without __init__.py, Python would take another package of this name.
+if not all((lib / "epicycle" / name).is_file() for name in ("__init__.py", "shim.py")):
     print("epc: the gh shim cannot find the kit's code in %s; run `epc sync`" % lib, file=sys.stderr)
     sys.exit(1)
 sys.path.insert(0, str(lib))
@@ -115,9 +115,9 @@ refusal = python_refusal()
 if refusal:
     print(refusal, file=sys.stderr)
     sys.exit(1)
-from epicycle import agent  # noqa: E402
+from epicycle import shim  # noqa: E402
 
-sys.exit(agent.gh(sys.argv[1:], __file__))
+sys.exit(shim.gh(sys.argv[1:], __file__))
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
 # CLAUDE.md, which hold the rules, the kit config, each repo's config in every checkout,
@@ -441,7 +441,7 @@ class Harness:
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
-    refused  why AGENTS.md or CLAUDE.md of the root could not be written
+    refused  why a step could not write
     """
 
     def __init__(self, workspace: layout.Workspace, dry: bool = False) -> None:
@@ -666,7 +666,10 @@ class Harness:
         if self.dry:
             self.link(path, value)
         else:
-            replace(path, lambda made: made.symlink_to(value), placed)
+            try:
+                replace(path, lambda made: made.symlink_to(value), placed)
+            except OSError as error:
+                raise Failure(f"cannot replace {path}: {error}") from None
             self.changed.append(KIT_COPY)
 
     def links(self) -> None:
@@ -778,16 +781,19 @@ class Harness:
             )
 
     def write(self) -> Harness:
-        # First, so that a file of the user's that cannot be read leaves the guard in place.
-        self.gh_shim()
-        self.settings()
-        self.lock_folder()
-        self.kit()
-        self.links()
-        self.ignores()
-        for write_instructions in (self.agents_md, self.claude_md):
+        """A step that fails leaves the others to run: without the settings no guard runs."""
+        for step in (
+            self.gh_shim,
+            self.kit,
+            self.settings,
+            self.lock_folder,
+            self.links,
+            self.ignores,
+            self.agents_md,
+            self.claude_md,
+        ):
             try:
-                write_instructions()
+                step()
             except (config.ConfigError, layout.LayoutError) as error:
                 self.refused.append(str(error))
         return self
@@ -818,7 +824,7 @@ def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported,
-    and one in place of AGENTS.md or CLAUDE.md is refused once all else is written.
+    and what cannot be written is refused once all else is written.
     """
     root = Path(root).resolve()
     with alone_where_possible(root):
