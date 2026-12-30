@@ -392,6 +392,32 @@ class Reading:
         return found
 
 
+def refused_repo(reading: Reading) -> Failure | None:
+    """The refusal, with its fix, of the first listed repo whose own read gets a 404
+    or a lasting 403; None where each repo reads."""
+    for host in provider.PROVIDERS:
+        for name, own in (epic.workspace_names(reading.ws.root, host) or {}).items():
+            if own is None:
+                continue
+            with unread(host, reading.command):
+                session = reading.session(host)
+                if session.tokens:
+                    # A refused token is no refusal of the repo.
+                    session.tokens.token(own, False)
+                try:
+                    session.default_branch(own)
+                except provider.HostError as error:
+                    # A note names a limit, which passes, or a fix of its own.
+                    if error.status not in (403, 404) or error.note:
+                        raise
+                    return Failure(
+                        f"cannot read {name}: {error}; ask the user to give the login that reads "
+                        f"it access to {own}, correct repos.{name}.remotes.origin in "
+                        f"{reading.ws.root / config.CONFIG}, or delete repos.{name} there"
+                    )
+    return None
+
+
 def over(held: Epic) -> Step | None:
     """The orchestrator's step for an open epic whose features are all closed, one as completed.
     An open sub-issue whose title names a branch is a feature, whoever wrote it.
@@ -692,12 +718,7 @@ def broken(
         for repo in dict.fromkeys(epic.workspace_repos(ws.root, host)):
             session = reading.session(host)
             with unread(host):
-                try:
-                    branch = session.default_branch(repo)
-                except provider.HostError as error:
-                    if error.status not in epic.GONE:
-                        raise
-                    continue
+                branch = session.default_branch(repo)
                 try:
                     found = session.branch_checks(repo, branch) if branch else None
                 except provider.HostError as error:
@@ -1021,6 +1042,9 @@ def plan(
     unpassed_branches: list[Unpassed],
     plan_times: list[str],
 ) -> list[Step]:
+    # A plain Failure: a rerun meets the same refusal.
+    if refused := refused_repo(reading):
+        raise refused
     ws, features = reading.ws, reading.features
     epics = reading.epics()
     owned = [feature for feature in features if feature.owned]
