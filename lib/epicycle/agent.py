@@ -37,8 +37,6 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Generator
     from collections.abc import Iterable
-    from collections.abc import Mapping
-    from email.message import Message
     from typing import Any
     from typing import TypeGuard
 
@@ -54,7 +52,9 @@ JWT = "jwt"
 USER_CONFIG = "agent.json"
 SETUP = "ask the user to run `epc agent setup`"
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
-REFUSED = []
+# The refused writes: `epc` reports the first at its end.
+# A command that prints one and keeps its exit status removes it.
+REFUSED: list[provider.HostError] = []
 # What reading a token and its expiry out of malformed data raises.
 MALFORMED = (ValueError, KeyError, TypeError, AttributeError)
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
@@ -91,18 +91,11 @@ OPENSSL = "signing the app's token needs openssl; install openssl on PATH"
 
 
 class Failure(config.ConfigError):
-    """status: the host's HTTP status; None where the request got no answer;
-    200 for epc's own refusal.
-    headers: the host's answer's headers."""
+    """error: the failed request behind it; None where epc refuses without one."""
 
-    def __init__(
-        self,
-        message: str,
-        status: int | None = 200,
-        headers: Mapping[str, str] | Message[str, str] | None = None,
-    ) -> None:
+    def __init__(self, message: str, error: provider.HostError | None = None) -> None:
         super().__init__(style.escaped(message))
-        self.status, self.headers = status, headers
+        self.error = error
 
 
 class NoApp(Failure):
@@ -452,7 +445,7 @@ def sign(openssl: str, key: str | Path, text: str) -> subprocess.CompletedProces
 
 
 def failed(error: provider.HostError, what: str) -> Failure:
-    return Failure(f"cannot read {what}: {error}", error.status, error.headers)
+    return Failure(f"cannot read {what}: {error}", error)
 
 
 def missing(app: App) -> Missing:
@@ -580,7 +573,7 @@ def covering(
     try:
         own = found["account"]["login"].lower() == owner_of(repo)
     except MALFORMED:
-        raise provider.HostError(f"{url}: malformed answer", 200) from None
+        raise provider.Refused(f"{url}: malformed answer") from None
     return found if own else None, None
 
 
@@ -616,9 +609,7 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
                     raise
         return ask(covered)
     except provider.HostError as error:
-        raise Failure(
-            f"cannot get a token for {repo}: {error}", error.status, error.headers
-        ) from None
+        raise Failure(f"cannot get a token for {repo}: {error}", error) from None
     except MALFORMED:
         raise Failure(f"cannot get a token for {repo}: malformed answer") from None
 
@@ -651,7 +642,7 @@ class Presence:
         with as_host_error():
             found, moved = covering(app_session(self.app), name, self.cwd)
         if moved:
-            raise provider.HostError(moved, 200)
+            raise provider.Refused(moved)
         return found
 
     def permissions_page(self) -> str:
@@ -711,9 +702,7 @@ def bot_author(app: App, token: environment.Secret | None = None) -> list[str]:
             "id"
         )
     except provider.HostError as error:
-        raise Failure(
-            f"cannot read the user {login}: {error}", error.status, error.headers
-        ) from None
+        raise Failure(f"cannot read the user {login}: {error}", error) from None
     except AttributeError:
         number = None
     if not isinstance(number, int):
@@ -795,22 +784,26 @@ def listed_token(
 
 
 def host_error(error: Failure) -> provider.HostError:
-    return provider.HostError(str(error), error.status, str(error), error.headers)
+    text, cause = str(error), error.error
+    if cause is None or isinstance(cause, provider.Refused):
+        return provider.Refused(text)
+    return provider.HostError(text, cause.status, text, cause.headers)
 
 
 class Tokens:
-    """The token of each host request of epc.
-    With the agents' app: the installation token of the workspace's repos of the owner
-    of the request's repo, one for all threads. With their account: the account's token.
-    The user's token serves a request naming no repo
-    and a read of a repo the workspace does not list or the agents' login has no token for,
-    the account's a read of a listed repo's upstream where gh holds no login of the user;
-    a write there is refused, naming the fix.
-    Without an identity: the user's token, each write refused in an agent session.
-    Each refusal and failure raises provider.HostError.
+    """The token of each host request of epc, for all its threads.
+    A listed repo takes the token of the agents' login:
+    the app's installation token, one for the listed repos of an owner, or the account's.
+    For any other repo, and one the login has no token for,
+    a read takes the user's token and a write is refused.
+    A request that names no repo takes the user's token.
+    Where gh holds no login of the user, the account's token serves that request
+    and a read of a listed repo's upstream.
+    Without an identity each request takes the user's token,
+    and in an agent session each write is refused.
     root: the workspace of cwd; None outside one.
-    refusals: {token, or JWT for the app's: its refused token or rate limit};
-    None records none, and a dict stops each further request of a token it holds."""
+    refusals: a token, or JWT for the app's -> its 401 or rate limit,
+    which fails each further request of the token; None, as at first, records none."""
 
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
         self.host = host
@@ -848,7 +841,7 @@ class Tokens:
                 cause = self.host.no_token()
             elif not environment.REMOTE_SESSION.read():
                 cause += f", or run `gh auth login` to read {self.host.name}"
-            raise provider.HostError(cause, 200)
+            raise provider.Refused(cause)
         return self.user
 
     @property
@@ -871,7 +864,7 @@ class Tokens:
         user = self.user_token(held)
         if user == own:
             fix = switch_fix(self.host, self.user_login())
-            raise provider.HostError(f"{held}, or, to read {self.host.name}, {fix}", 200)
+            raise provider.Refused(f"{held}, or, to read {self.host.name}, {fix}")
         return user
 
     @functools.cached_property
@@ -894,9 +887,10 @@ class Tokens:
             raise host_error(error) from None
 
     @staticmethod
-    def refused(message: str) -> provider.HostError:
-        error = provider.HostError(message, 403)
-        REFUSED.append(str(error))
+    def refused(message: str) -> provider.Refused:
+        """The error of a refused write; its status is that of a host's refusal."""
+        error = provider.Refused(message, 403)
+        REFUSED.append(error)
         return error
 
     def refused_fix(self) -> str:
@@ -1218,7 +1212,7 @@ def uninstalled(cwd: str | Path, repos: Iterable[str]) -> tuple[str, list[str]]:
     for repo in repos:
         found, moved = covering(session, repo, cwd)
         if moved:
-            raise provider.HostError(moved, 200)
+            raise provider.Refused(moved)
         if found is None:
             left.append(repo)
     return slug, left
