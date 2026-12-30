@@ -246,12 +246,9 @@ REPOS = Field(
     fields=(Field("<repo>", "the repo's entry", fields=REPO_FIELDS),),
 )
 
-VERSION = Field("version", "main: run the workspace's checkout of the kit", OPTIONAL)
-
 # A workspace's `epicycle.json`.
 WORKSPACE_FIELDS = (
     REPOS,
-    VERSION,
     USER,
     AGENT,
     HARNESS,
@@ -669,8 +666,6 @@ def workspace_problems(data: dict[str, Any]) -> list[str]:
         for key in data
         if key not in known
     ]
-    if data.get(VERSION.name, layout.MAIN) != layout.MAIN:
-        out.append("version can only be main; delete the field, then run `epc sync`")
     out += user_problems(data)
     if AGENT.name in data:
         out += agent_problems(data[AGENT.name])
@@ -689,11 +684,7 @@ def load_workspace(root: str | Path) -> layout.Workspace:
     found = workspace_problems(data)
     if found:
         raise ConfigError(f"{Path(root) / CONFIG}: " + "; ".join(found))
-    return layout.Workspace(
-        root,
-        {name: dict(entry) for name, entry in data["repos"].items()},
-        data.get("version"),
-    )
+    return layout.Workspace(root, {name: dict(entry) for name, entry in data["repos"].items()})
 
 
 def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:

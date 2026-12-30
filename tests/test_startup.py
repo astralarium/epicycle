@@ -13,8 +13,6 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 
-from test_bootstrap import INSTALLED
-from test_bootstrap import install
 from test_bootstrap import workspace
 from test_epicycle import ENV
 from test_epicycle import EPC
@@ -37,8 +35,6 @@ WORKSPACE_COMMANDS = tuple(
 )
 LAUNCHER = "epicycle.launcher"
 CLI = "epicycle.cli"
-# The kit modules the installed epc loads to serve a command, beside those the command itself loads.
-SERVING = ("epicycle", LAUNCHER, "epicycle.environment", "epicycle.layout")
 
 
 def import_report(
@@ -99,20 +95,6 @@ class StartupTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(module, modules)
                 self.assertNoneImported(modules, ({*WORKSPACE_COMMANDS, CLI, *NETWORK} - {module}))
-
-    def test_the_installed_epc_loads_few_modules_and_no_network_module_to_pick_the_kit(
-        self,
-    ) -> None:
-        env = dict(ENV, PYTHONPATH=str(install(self.dir / "installed")))
-        for cwd in (self.primary, self.dir):
-            for name in ("lock", "hook", "guard", "doctor"):
-                with self.subTest(name, cwd=cwd.name):
-                    result, modules = imported(*INSTALLED, name, cwd=cwd, env=env)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(LAUNCHER, modules)
-                    self.assertNoneImported(modules, NETWORK)
-                    kit = {name for name in modules if name.split(".")[0] == "epicycle"}
-                    self.assertEqual(sorted(kit - set(SERVING)), [])
 
     def test_epc_worktree_list_imports_no_network_module(self) -> None:
         result, modules = imported(EPC, "worktree", "list", cwd=self.ws)

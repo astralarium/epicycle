@@ -195,7 +195,7 @@ def write_harness(ws: Path, epc: Path, env: Mapping[str, str]) -> str:
     returns the output."""
     with (
         mock.patch.dict(os.environ, env, clear=True),
-        mock.patch.object(harness, "KIT", epc.resolve().parent.parent),
+        mock.patch.object(launcher, "KIT", epc.resolve().parent.parent),
         contextlib.redirect_stdout(io.StringIO()) as printed,
     ):
         harness.write(ws)

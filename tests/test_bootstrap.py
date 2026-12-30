@@ -14,6 +14,8 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from collections.abc import Mapping
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -25,6 +27,7 @@ from test_epicycle import git
 from test_epicycle import guard_input
 from test_epicycle import release_epc
 from test_epicycle import run
+from test_epicycle import tree
 from test_epicycle import write_package
 
 import epicycle  # noqa: E402
@@ -34,16 +37,9 @@ from epicycle import launcher  # noqa: E402
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
 # PYTHONPATH names lib/.
 INSTALLED = ("-P", "-c", "import sys; from epicycle import launch; sys.exit(launch())")
-# A bin/epc that prints the kit it belongs to, the text of the kit's lib/release, and its arguments.
+# The bin/epc of a checkout, which says so.
 STUB = """#!/bin/sh
-printf '%s %s\\n' "$(cat "$(dirname "$0")/../lib/release")" "$*"
-"""
-# The same for the kit that the installed epc runs in its own process.
-SERVE = """
-
-def serve(argv, asks):
-    print("installed", *argv)
-    return 0
+echo "a working tree's epc"
 """
 # INSTALLED, naming on stderr each process that it starts.
 WATCHED = (
@@ -100,25 +96,27 @@ def tearDownModule() -> None:
     shutil.rmtree(TMP)
 
 
-def add_stub(folder: Path, kit: str) -> None:
-    for name in ("bin", "lib"):
-        (folder / name).mkdir(exist_ok=True)
-    (folder / "bin" / "epc").write_text(STUB)
-    (folder / "bin" / "epc").chmod(0o755)
-    (folder / "lib" / "release").write_text(f"{kit}\n")
+def assert_the_installed_kit_runs(
+    test: unittest.TestCase, epc: Sequence[object], ws: Path, env: Mapping[str, str]
+) -> None:
+    """Runs a command, a hook and the guard with epc in a workspace()
+    whose repo has a bin/epc of its own."""
+    app = ws / "main" / "app"
+    for args, status in (
+        (("worktree", "list"), 0),
+        (("hook", "pre-commit"), 0),
+        (("guard",), 2),
+    ):
+        with test.subTest(args=args):
+            given = guard_input("git stash", app)
+            result = run(*epc, *args, cwd=app, env=env, check=False, input=given)
+            test.assertEqual(result.returncode, status, result.stderr)
+            test.assertNotIn("a working tree's epc", result.stdout)
 
 
-def install(folder: Path) -> Path:
-    """The lib/ of an installed package in folder, which prints the commands it serves."""
-    copy_tree(ROOT / "lib", folder / "lib")
-    with open(folder / "lib" / "epicycle" / "__init__.py", "a") as module:
-        module.write(SERVE)
-    return folder / "lib"
-
-
-def checkout(path: Path, *, minimum: str | None = None, kit: str | None = None) -> Path:
+def checkout(path: Path, *, minimum: str | None = None, kit: bool = False) -> Path:
     """minimum writes an epicycle.json of that minimum version;
-    kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit.
+    kit gives it an epicycle.json and the stub as bin/epc.
     """
     path.mkdir(parents=True)
     run("git", "init", "-q", "-b", "main", path, cwd=path)
@@ -126,7 +124,9 @@ def checkout(path: Path, *, minimum: str | None = None, kit: str | None = None) 
         config = {"minimum_version": minimum, "check": "true"}
         (path / "epicycle.json").write_text(json.dumps(config))
     if kit:
-        add_stub(path, kit)
+        (path / "bin").mkdir()
+        (path / "bin" / "epc").write_text(STUB)
+        (path / "bin" / "epc").chmod(0o755)
         (path / "epicycle.json").write_text(json.dumps({"check": "true"}))
     (path / "src").mkdir()
     (path / "src" / "readme").write_text("src\n")
@@ -135,11 +135,11 @@ def checkout(path: Path, *, minimum: str | None = None, kit: str | None = None) 
     return path
 
 
-def workspace(root: Path, version: str | None = None, **primary: Any) -> Path:
-    """A one-repo workspace at root, version its config's, holding primary's checkout() options."""
+def workspace(root: Path, **primary: Any) -> Path:
+    """A one-repo workspace at root, holding primary's checkout() options."""
     root.mkdir(parents=True)
     config = {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}}
-    set_config(root, {**config, "version": version} if version else config)
+    (root / "epicycle.json").write_text(json.dumps(config))
     checkout(root / "main" / "app", **primary)
     git(
         "worktree",
@@ -163,27 +163,17 @@ def workspace(root: Path, version: str | None = None, **primary: Any) -> Path:
     return root
 
 
-def set_config(ws: Path, config: object) -> None:
-    (ws / "epicycle.json").write_text(json.dumps(config))
-
-
-class LauncherTest(unittest.TestCase):
-    """The installed epc runs from kit, its lib/."""
+class InstalledTest(unittest.TestCase):
+    """The installed kit is this checkout's."""
 
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), PYTHONPATH=str(self.kit()))
+        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), PYTHONPATH=str(ROOT / "lib"))
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def kit(self) -> Path:
-        raise NotImplementedError
-
-    def run_epc(
-        self, *args: object, cwd: str | Path, input: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        argv = (sys.executable, "-B", *INSTALLED, *args)
-        return run(*argv, cwd=cwd, env=self.env, check=False, input=input)
+    def run_epc(self, *args: object, cwd: str | Path) -> subprocess.CompletedProcess[str]:
+        return run(sys.executable, "-B", *INSTALLED, *args, cwd=cwd, env=self.env, check=False)
 
     def epc(self, *args: object, cwd: str | Path) -> str:
         result = self.run_epc(*args, cwd=cwd)
@@ -197,132 +187,21 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
         return result.stderr
 
+    def test_the_installed_kit_runs_where_a_listed_repo_has_a_bin_epc(self) -> None:
+        ws = workspace(self.dir / "ws", kit=True)
+        assert_the_installed_kit_runs(self, [sys.executable, "-B", *INSTALLED], ws, self.env)
 
-class BootstrapTest(LauncherTest):
-    """Each kit is a stub."""
-
-    def kit(self) -> Path:
-        return install(self.dir / "installed")
-
-    def test_the_installed_epc_runs_its_own_kit(self) -> None:
-        ws = workspace(self.dir / "ws", kit="working tree")
-        for cwd in (self.outside, ws, ws / "main" / "app" / "src", ws / "feat/data" / "app"):
-            for args in (("doctor", "-v"), ("guard",), ("hook", "pre-commit")):
-                with self.subTest(cwd=cwd.name, args=args):
-                    self.assertEqual(self.epc(*args, cwd=cwd), f"installed {' '.join(args)}\n")
-
-    def test_the_installed_kit_runs_where_the_config_cannot_be_read_or_the_kits_checkout_is_missing(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "main")
-        for name, text in (
-            ("no checkout of the kit", None),
-            ("a release", '{"repos": {"app": {}}, "version": "v0.9.0"}'),
-            ("no JSON", "{"),
-        ):
-            if text:
-                (ws / "epicycle.json").write_text(text)
-            for args in (("sync",), ("guard",), ("hook", "pre-commit")):
-                with self.subTest(name, args=args):
-                    self.assertEqual(
-                        self.epc(*args, cwd=ws / "main" / "app"), f"installed {' '.join(args)}\n"
-                    )
-
-    def test_a_workspace_that_runs_main_runs_each_command_from_the_kits_primary_checkout(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "main", kit="working tree")
-        task = ws / ".tasks" / "feat/data" / "1.1" / "app"
-        (task / "epicycle.json").unlink()
-        (task / "lib" / "release").write_text("task tree\n")
-        # A later release's fields change nothing.
-        config = json.loads((ws / "epicycle.json").read_text())
-        config["repos"]["app"].update(newfield="x")
-        set_config(ws, {**config, "future": True})
-        for command in (("doctor",), ("convert", "."), ("clone", "url"), ("hook", "pre-commit")):
-            for where in (ws, ws / "main" / "app" / "src", task / "src"):
-                with self.subTest(command=command[0], where=str(where.relative_to(ws))):
-                    self.assertEqual(
-                        self.epc(*command, cwd=where), f"working tree {' '.join(command)}\n"
-                    )
-
-    def test_the_installed_epc_serves_lock_and_version_in_a_workspace_that_runs_main(self) -> None:
-        ws = workspace(self.dir / "ws", "main", kit="working tree")
-        for args in (("lock", "--", "true"), ("--version",)):
+    def test_a_command_in_a_folder_that_is_gone_names_it(self) -> None:
+        gone = self.dir / "gone"
+        script = 'cd "$1" && rmdir "$1" && shift && exec "$@"'
+        for args in (("sync",), ("hook", "pre-commit")):
             with self.subTest(args=args):
-                self.assertEqual(self.epc(*args, cwd=ws), f"installed {' '.join(args)}\n")
-
-    def test_in_a_workspace_that_runs_main_a_hook_in_a_checkout_of_the_kit_runs_that_checkouts_own(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "main", kit="kit primary")
-        (ws / "feat/data" / "app" / "lib" / "release").write_text("kit feature\n")
-        # Listed before the kit, it holds bin/epc and no epicycle.json.
-        (checkout(ws / "main" / "tool", kit="look-alike") / "epicycle.json").unlink()
-        config = json.loads((ws / "epicycle.json").read_text())
-        set_config(ws, {**config, "repos": {"tool": config["repos"]["app"], **config["repos"]}})
-        for name, repo in (("beside-kit", "app"), ("beside-tool", "tool")):
-            git("worktree", "add", "-q", "-b", name, self.dir / name, cwd=ws / "main" / repo)
-            (self.dir / name / "lib" / "release").write_text(f"{name}\n")
-        for folder, command, runs in (
-            (self.dir / "beside-kit", "hook", "beside-kit"),
-            (self.dir / "beside-kit", "doctor", "installed"),
-            (self.dir / "beside-tool", "hook", "kit primary"),
-            (ws / "main" / "app", "hook", "kit primary"),
-            (ws / "feat/data" / "app", "hook", "kit feature"),
-            (ws / "feat/data" / "app", "doctor", "kit primary"),
-            (ws / "main" / "tool", "hook", "kit primary"),
-        ):
-            with self.subTest(folder=str(folder.relative_to(self.dir)), command=command):
-                self.assertEqual(self.epc(command, cwd=folder / "src"), f"{runs} {command}\n")
-
-    def test_the_epc_command_names_a_kit_it_cannot_run_and_its_guard_blocks(self) -> None:
-        ws = workspace(self.dir / "ws", "main", kit="working tree")
-        command = ws / "main" / "app" / "bin" / "epc"
-        command.chmod(0o644)
-        self.assertIn(f"{command}: Permission denied", self.refused("doctor", cwd=ws))
-        self.assertEqual(self.run_epc("guard", cwd=ws).returncode, 2)
-
-
-class InstalledTest(LauncherTest):
-    """The installed kit is this checkout's."""
-
-    def kit(self) -> Path:
-        return ROOT / "lib"
-
-    def guard(self, ws: Path) -> int:
-        """The guard's status for a command that its rules block."""
-        app = ws / "main" / "app"
-        return self.run_epc("guard", cwd=ws, input=guard_input("git stash", app)).returncode
-
-    def test_a_workspace_whose_version_names_a_release_is_refused_and_the_guard_still_blocks(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertRegex(self.refused("sync", cwd=ws), "version .*delete the field.*`epc sync`")
-        self.assertEqual(self.guard(ws), 2)
-
-    def test_the_installed_epc_clones_the_kits_missing_checkout_and_its_guard_blocks_until_then(
-        self,
-    ) -> None:
-        ws = workspace(self.dir / "ws")
-        app, kit = self.dir / "app.git", checkout(self.dir / "kit", kit="working tree")
-        (kit / harness.RULES).parent.mkdir()
-        (kit / harness.RULES).write_text("The kit's rules.\n")
-        git("add", "-A", cwd=kit)
-        git("commit", "-qm", "feat: add the rules", cwd=kit)
-        primary = ws / "main" / "app"
-        git("clone", "-q", "--bare", primary, app, cwd=self.dir)
-        git("remote", "add", "origin", app, cwd=primary)
-        git("fetch", "-q", "origin", cwd=primary)
-        git("branch", "-q", "--set-upstream-to", "origin/main", cwd=primary)
-        repos = {
-            name: {"remotes": {"origin": str(at)}} for name, at in (("app", app), ("kit", kit))
-        }
-        set_config(ws, {"repos": repos, "version": "main"})
-        self.assertEqual(self.guard(ws), 2)
-        self.epc("sync", cwd=ws)
-        self.assertEqual(self.epc("guard", cwd=ws), "working tree guard\n")
+                gone.mkdir()
+                argv = ("sh", "-c", script, "sh", gone, sys.executable, "-B", *INSTALLED, *args)
+                result = run(*argv, cwd=self.dir, env=self.env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                self.assertIn(str(gone), result.stderr)
 
     def test_epc_hook_outside_a_workspace_refuses_naming_epc_setup(self) -> None:
         project = checkout(self.dir / "project", minimum="v0.9.0")
@@ -341,7 +220,7 @@ class InstalledTest(LauncherTest):
         self.epc("hook", "pre-commit", cwd=moved)
 
     def test_a_copied_or_forged_git_file_takes_no_workspace(self) -> None:
-        ws = workspace(self.dir / "ws", kit="kit primary")
+        ws = workspace(self.dir / "ws")
         app = ws / "main" / "app"
         real = self.dir / "real"
         git("worktree", "add", "-q", "-b", "fix/b", real, cwd=app)
@@ -349,7 +228,7 @@ class InstalledTest(LauncherTest):
         admin = app / ".git" / "worktrees" / "real"
 
         def stranger(name: str) -> Path:
-            return checkout(self.dir / name, kit="stranger")
+            return checkout(self.dir / name)
 
         def own_git(name: str) -> Path:
             folder = stranger(name)
@@ -484,9 +363,6 @@ class InstalledTest(LauncherTest):
         self.assertEqual((ws / ".epicycle/kit/release").read_text(), "v0.10.0\n")
         shutil.rmtree(ws / ".epicycle/kit")
         self.assertTrue(asked(newer, "worktree", "list", held="no release"))
-        # The kit's own workspace has no copy.
-        set_config(ws, {**json.loads((ws / "epicycle.json").read_text()), "version": "main"})
-        self.assertFalse(asked(newer, "worktree", "list"))
 
 
 class PythonTest(unittest.TestCase):
@@ -515,7 +391,8 @@ class OwnReleaseTest(unittest.TestCase):
                 folder = Path(tempfile.mkdtemp(dir=TMP))
                 if version:
                     write_package(folder, version)
-                self.assertEqual(launcher.own_release(folder / "epicycle_kit"), own)
+                with mock.patch.object(launcher, "KIT", folder / "epicycle_kit"):
+                    self.assertEqual(launcher.own_release(), own)
 
 
 class ReleaseOrderTest(unittest.TestCase):
@@ -647,9 +524,8 @@ class PackageTest(unittest.TestCase):
 
     def test_epc_runs_from_an_installed_wheel(self) -> None:
         venv = self.venv(self.wheel)
-        ws = workspace(self.dir / "package", "main", kit="working tree")
-        result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
-        self.assertEqual(result.stdout, "working tree doctor\n")
+        ws = workspace(self.dir / "package", kit=True)
+        assert_the_installed_kit_runs(self, [venv / "bin" / "epc"], ws, ENV)
         result = run(venv / "bin" / "epc", "--version", cwd=self.dir, env=ENV)
         self.assertEqual(result.stdout, f"epc {self.VERSION}\n")
         kit = self.epc_module(venv, "epicycle_kit.lib.epicycle").parents[2]
@@ -702,9 +578,8 @@ class PackageTest(unittest.TestCase):
         self,
     ) -> None:
         source, venv = self.editable()
-        ws = workspace(self.dir / "editable", "main", kit="working tree")
-        result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
-        self.assertEqual(result.stdout, "working tree doctor\n")
+        version = run(venv / "bin" / "epc", "--version", cwd=self.dir, env=ENV).stdout
+        self.assertEqual(version, f"epc, from {source.resolve()}\n")
 
         def usage() -> str:
             return run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout
@@ -715,6 +590,24 @@ class PackageTest(unittest.TestCase):
             module.read_text().replace('SYNOPSIS = "epc lock ', 'SYNOPSIS = "edited epc lock ', 1)
         )
         self.assertTrue(usage().startswith("usage: edited epc lock "), usage())
+
+    def test_a_workspace_links_to_the_checkout_of_an_editable_install_and_to_its_copy_of_a_release(
+        self,
+    ) -> None:
+        source, editable = self.editable()
+        env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"))
+        app = checkout(self.dir / "remote" / f"app-{self.venvs}")
+        ws = self.dir / f"linked-{self.venvs}"
+        run(editable / "bin" / "epc", "clone", app, "--dir", ws, cwd=self.dir, env=env)
+        link, copy = ws / ".claude/skills/deliver", ws / ".epicycle/kit"
+        self.assertEqual(link.resolve(strict=True), source.resolve() / "skills/deliver")
+        released, held = self.venv(self.wheel), tree(source)
+        for venv, kit in ((released, copy), (editable, source)):
+            with self.subTest(kit=kit.name):
+                run(venv / "bin" / "epc", "sync", cwd=ws, env=env)
+                self.assertEqual(link.resolve(strict=True), kit.resolve() / "skills/deliver")
+                self.assertEqual(copy.is_symlink(), kit == source)
+                self.assertEqual(tree(source), held)
 
     def test_an_installed_trial_makes_a_workspace_with_its_skills_and_agents_and_the_release_takes_it_over_once_upgraded(
         self,
