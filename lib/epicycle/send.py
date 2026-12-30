@@ -17,6 +17,7 @@ from . import body
 from . import config
 from . import feature
 from . import harness
+from . import history
 from . import items
 from . import layout
 from . import privacy
@@ -66,7 +67,7 @@ def gates(
         return [f"origin has no branch {change.head}: finish a task of {issue.reference}"], []
     primary = layout.path(ws, repo)
     if pull and pull.state == "merged":
-        return [worktree.ended_reason(change.head, pull)], []
+        return [history.ended_reason(change.head, pull)], []
     if pull and holds_files(primary, pull, change.sha):
         return [
             f"{pull.reference} already has these files, so there is nothing to send "
@@ -84,13 +85,13 @@ def gates(
         if pull.head == change.head
     ]
     own_default = default_base(primary, repo)
-    default = worktree.listed_base(ws, repo, *own_default)[0]
+    default = history.listed_base(ws, repo, *own_default)[0]
     if change.base != default:
         found.append(
             f"its base is {change.base}, not {default}: it can go upstream "
             f"once upstream has merged {change.base}"
         )
-    base = worktree.host_base(primary, default)
+    base = history.host_base(primary, default)
     found += filter(None, [unmerged(session.host, ws, change, base, primary, pull)])
     if sent:
         return found, together
@@ -137,12 +138,12 @@ def unmerged(
         return None
     # A send branch of an earlier feature, merged: change would take its work back.
     past = is_ancestor(primary, tip, base) and not is_ancestor(primary, tip, change.sha)
-    held = [tip] if past else worktree.unmerged_sends(primary, change.sha, tip, base)
+    held = [tip] if past else history.unmerged_sends(primary, change.sha, tip, base)
     if not held:
         return None
     named = f"origin's {sent} has {', '.join(commit[:12] for commit in held)}"
     used = pull is not None and pull.state in tracking.OPEN
-    if not used and worktree.last_sent(primary, change.sha, tip, base) is None:
+    if not used and history.last_sent(primary, change.sha, tip, base) is None:
         return (
             f"{named} and no commit of {change.head}: if no PR uses it, delete it on "
             f"{host.branch_page(change.repo, sent)}"
@@ -166,7 +167,7 @@ def message_gates(
     primary, name = layout.path(ws, repo), f"the message under {SECTION}"
     out, tip = [], send_tip(primary, change.head)
     if tip and not same_files(primary, tip, change.sha):
-        base = worktree.host_base(primary, change.base)
+        base = history.host_base(primary, change.base)
         log = ("log", "--no-show-signature", "--format=%s", tip, "--not", base)
         title = message.strip().split("\n", 1)[0].strip()
         if title in git(*log, cwd=primary).splitlines():
@@ -179,8 +180,8 @@ def message_gates(
 def item(ws: layout.Workspace, repo: str, change: provider.Details, host: provider.GitHub) -> str:
     """The text of the item Send for change; its link starts at the last send, if there is one."""
     primary = layout.path(ws, repo)
-    base, tip = worktree.host_base(primary, change.base), send_tip(primary, change.head)
-    start = worktree.last_sent(primary, change.sha, tip, base) if tip else None
+    base, tip = history.host_base(primary, change.base), send_tip(primary, change.head)
+    start = history.last_sent(primary, change.sha, tip, base) if tip else None
     if start in (None, change.sha):
         start = git("merge-base", base, change.sha, cwd=primary)
     page = host.compare_page(change.repo, start, change.sha)
@@ -263,7 +264,7 @@ def ready(
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
             try:
-                worktree.fetch_upstream(primary)
+                history.fetch_upstream(primary)
             except Failure as error:
                 # The copy last fetched can still fail a gate, which takes the item away.
                 unread = [str(error)]
@@ -421,7 +422,7 @@ def send(
     sent = tracking.sent_branch(branch)
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-        default, base = worktree.listed_base(ws, repo, *default_base(primary, repo), fetch=True)
+        default, base = history.listed_base(ws, repo, *default_base(primary, repo), fetch=True)
         session = provider.user_session(host)
         issue = tracking.read_feature(tracking.Issues(session, [own]), branch, own)
         if issue is None:
@@ -435,7 +436,7 @@ def send(
         message, template, *_ = [*body.fenced(issue.body, SECTION), "", ""]
         pull = tracking.read_sent(session, ws, repo, issue, needed=True)[1]
         if pull and pull.state == "merged":
-            raise Failure(worktree.ended_reason(branch, pull))
+            raise Failure(history.ended_reason(branch, pull))
         tip = send_tip(primary, branch)
         if tip and same_files(primary, tip, files):
             made = tip

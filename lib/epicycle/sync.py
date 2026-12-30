@@ -21,6 +21,7 @@ from . import config
 from . import environment
 from . import epic
 from . import harness
+from . import history
 from . import hooks
 from . import items
 from . import launcher
@@ -36,6 +37,7 @@ from .git import default_base
 from .git import default_branch
 from .git import git
 from .git import has_commit
+from .git import has_origin
 from .git import has_ref
 from .git import is_ancestor
 from .git import one_line
@@ -159,7 +161,7 @@ def sync_fork(
     failed = []
     if config.UPSTREAM in git("remote", cwd=primary).splitlines():
         try:
-            worktree.fetch_upstream(primary)
+            history.fetch_upstream(primary)
         except Failure as error:
             failed.append(str(error))
     host, fork = provider.provider(config.origin(entry))
@@ -205,7 +207,7 @@ def unstarted(ws: layout.Workspace, repo: str, branch: str) -> str | None:
             f"{branch} of {repo} has no commits since it started; to remove it, run "
             f"`epc worktree remove {shlex.quote(branch)}`"
         )
-    if worktree.has_origin(primary) and branch_config(primary, branch, "remote") is None:
+    if has_origin(primary) and branch_config(primary, branch, "remote") is None:
         return (
             f"{branch} of {repo} does not track a branch of origin; run "
             f"`git -C {shlex.quote(str(primary))} push -u origin {shlex.quote(branch)}`, "
@@ -541,7 +543,7 @@ def work(
     found.folders = feature_folders(ws, found.listed)
     held = [folder for folder, why in found.folders.items() if why is None]
     for repo, primary in primaries.items():
-        if fetching and worktree.has_origin(primary):
+        if fetching and has_origin(primary):
             branches = [branch for branch in held if has_ref(primary, f"refs/heads/{branch}")]
             try:
                 reasons = fetch_reasons(repo, primary, branches, heads)
@@ -580,7 +582,7 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
             continue
         assert place.root is not None and place.repo is not None
         primary = layout.path(ws, place.repo)
-        if not worktree.has_origin(primary):
+        if not has_origin(primary):
             continue
         try:
             worktree.check_peer(place.root)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import agent
 from . import epic
+from . import history
 from . import items
 from . import layout
 from . import orchestrator
@@ -51,7 +52,7 @@ def ahead(primary: Path, base: str, rev: str | None) -> int:
 def feature_fields(ws: layout.Workspace, repo: str, branch: str) -> list[str]:
     primary = layout.path(ws, repo)
     try:
-        name, ref = worktree.listed_base(ws, repo, *base_ref(primary, repo, branch))
+        name, ref = history.listed_base(ws, repo, *base_ref(primary, repo, branch))
         found = last_task(primary, repo, ref, branch)
         newest = f"task {found[0]}: {found[1]}" if found else "no task finished"
         return [newest, f"{ahead(primary, ref, f'refs/heads/{branch}')} ahead of {name}"]

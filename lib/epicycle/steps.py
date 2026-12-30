@@ -17,6 +17,7 @@ from . import body
 from . import config
 from . import epic
 from . import fields
+from . import history
 from . import items
 from . import launcher
 from . import layout
@@ -62,7 +63,7 @@ IN_PROGRESS = "In progress:"
 # Seconds until a plan reads again what the host refused.
 REFUSED_WAIT = 600
 NO_AUTOPILOT = "no autopilot runs in this workspace; run `epc autopilot`"
-Unread = worktree.Unread
+Unread = history.Unread
 
 
 class Step:
@@ -169,7 +170,7 @@ class Feature:
         if not self.owned or self.pull is None:
             return False
         with unread(self.session.host, command):
-            return worktree.stale(self.ws, self.repo, self.pull)
+            return history.stale(self.ws, self.repo, self.pull)
 
     def base_due(self, reading: Reading) -> str | None:
         """Why epc sync sets the base of the feature's PR; None where it does not,
@@ -530,17 +531,17 @@ def moves(
         with unread(feature.session.host):
             if argument is None:
                 try:
-                    name, ref = worktree.lasting_base(ws, feature.repo, name, ref)
+                    name, ref = history.lasting_base(ws, feature.repo, name, ref)
                 except Unread:
                     raise
                 except Failure:
                     continue
-            elif worktree.finished(ws, feature.repo, name, ref):
+            elif history.finished(ws, feature.repo, name, ref):
                 continue
             if is_ancestor(primary, ref, local):
                 continue
-            known = worktree.grafts(ws, feature.repo, local, ref)
-        with worktree.replacing(primary, known) as env:
+            known = history.grafts(ws, feature.repo, local, ref)
+        with history.replacing(primary, known) as env:
             paths = merge_tree(primary, local, ref, env=env)[1]
         found.append(Move(name, argument, git("rev-parse", ref, cwd=primary), paths))
     return found
@@ -571,7 +572,7 @@ def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     its head lacks a grafted commit of the base, and it holds no other open PR."""
     session, pull = feature.session, feature.opened_pull
     with unread(session.host):
-        return bool(worktree.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
+        return bool(history.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
             session, pull, ws.root
         )
 
@@ -814,7 +815,7 @@ def merges(
         ]
     local = f"refs/heads/{feature.branch}"
     with unread(feature.session.host):
-        why = worktree.finished(ws, feature.repo, feature.branch, local)
+        why = history.finished(ws, feature.repo, feature.branch, local)
     if why:
         return [Step(STANDING, feature.branch, why, [], True)]
     found = moves(ws, feature, ready, left)

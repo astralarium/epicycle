@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -125,6 +126,20 @@ def read_git(*args: str, cwd: str | Path) -> str | None:
     return run.stdout.strip() if run.returncode == 0 else None
 
 
+def shown(*args: str, cwd: str | Path, echo: bool, env: dict[str, str] | None = None) -> str:
+    """echo: prints the command first, as one to run anywhere.
+    env: variables added to git's environment.
+    A failing git raises Failure with its stderr, else its stdout, where git names a conflict."""
+    command = shlex.join(["git", "-C", str(cwd), *args])
+    if echo:
+        print(command)
+        sys.stdout.flush()
+    run = run_git(args, cwd, env, errors="replace")
+    if run.returncode != 0:
+        raise Failure(f"{command}: {one_line(run.stderr) or one_line(run.stdout)}")
+    return run.stdout.strip()
+
+
 def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
     """What checkout holds uncommitted, ignored files aside: a line of git status for each file,
     or for each submodule holding such files,
@@ -163,6 +178,18 @@ def has_ref(primary: str | Path, ref: str) -> bool:
     return (
         subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", ref],
+            cwd=primary,
+            capture_output=True,
+            env=config.project_env(),
+        ).returncode
+        == 0
+    )
+
+
+def has_origin(primary: str | Path) -> bool:
+    return (
+        subprocess.run(
+            ["git", "config", "--get", "remote.origin.url"],
             cwd=primary,
             capture_output=True,
             env=config.project_env(),

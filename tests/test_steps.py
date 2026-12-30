@@ -37,12 +37,12 @@ from epicycle import autopilot  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import fields  # noqa: E402
+from epicycle import history  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
-from epicycle import worktree  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.git import stale_base  # noqa: E402
 
@@ -1432,8 +1432,8 @@ class SquashedParentStepTest(StepsCase):
             with self.assertRaisesRegex(steps.Unread, "cannot read origin of repo.*epc next"):
                 steps.due(config.load_workspace(self.ws))
             # Each caller of the read gets the same failure, in one line.
-            with self.assertRaisesRegex(worktree.Unread, r"\Acannot read origin of repo.*\Z"):
-                worktree.grafts(
+            with self.assertRaisesRegex(history.Unread, r"\Acannot read origin of repo.*\Z"):
+                history.grafts(
                     config.load_workspace(self.ws), "repo", "feat/x", "refs/remotes/origin/main"
                 )
 

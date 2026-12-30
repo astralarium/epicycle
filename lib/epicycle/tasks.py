@@ -16,6 +16,7 @@ from . import body
 from . import config
 from . import epic
 from . import fields
+from . import history
 from . import items
 from . import layout
 from . import membership
@@ -30,6 +31,7 @@ from .feature import squash_task
 from .git import Failure
 from .git import default_base
 from .git import git
+from .git import has_origin
 from .git import has_ref
 from .git import is_ancestor
 from .git import task_branch
@@ -805,14 +807,14 @@ def hold_waits(
                 f"cannot read the PRs of {waited}, which {task} waits for: {error}; "
                 f"run `{rerun}` again"
             ) from None
-    if others and worktree.has_origin(primary):
+    if others and has_origin(primary):
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
         except Failure as error:
             raise Failure(f"{error}; run `{rerun}` again once origin is reachable") from None
         if upstream:
             try:
-                worktree.fetch_upstream(primary)
+                history.fetch_upstream(primary)
             except Failure as error:
                 raise Failure(f"{error}; run `{rerun}` again once upstream is reachable") from None
     lacking = []
@@ -899,7 +901,7 @@ def stack_of(
             out.append((name, worktree.base_of(primary, repo, name)[1]))
         except Failure:
             continue
-    return [*out, (default[0], worktree.listed_base(ws, repo, *default)[1])]
+    return [*out, (default[0], history.listed_base(ws, repo, *default)[1])]
 
 
 def check_owner(

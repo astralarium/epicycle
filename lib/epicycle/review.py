@@ -22,6 +22,7 @@ from . import body
 from . import config
 from . import epic
 from . import fields
+from . import history
 from . import items
 from . import layout
 from . import lock
@@ -502,7 +503,7 @@ def feature_review(
         )
         raise Failure(f"{primary} has no branch {branch}; run `{fix}`")
     base = tracking.base_branch(tracking.Issues(session, [issue.repo]), issue, ws, repo)
-    ref = worktree.listed_base(ws, repo, *worktree.base_of(primary, repo, base))[1]
+    ref = history.listed_base(ws, repo, *worktree.base_of(primary, repo, base))[1]
     start = git("merge-base", head, ref, cwd=primary)
     review.spans = [Span(issue.repo, primary, start, rev(primary, head))]
     return review
@@ -531,7 +532,7 @@ def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
     if len(git("rev-list", "--no-walk", "--parents", last, cwd=primary).split()) > 2:
         return last
     if not has_commit(primary, pull.sha):
-        raise worktree.Unread(
+        raise history.Unread(
             f"origin did not send the head {short(pull.sha)} of {pull.reference}, a merged PR"
         )
 
@@ -561,18 +562,18 @@ def landings(
     out, chain = [], [pull]
     for one in chain:
         with contextlib.suppress(WorkspaceRefusal):
-            worktree.fetch_heads(primary, repo, [one])
+            history.fetch_heads(primary, repo, [one])
         commits = {commit for commit in (one.merge_commit_sha, one.sha) if commit}
         landed = [commit for commit in commits if is_ancestor(primary, commit, ref)]
         for commit in landed:
-            found = worktree.landing(primary, commit, ref)
+            found = history.landing(primary, commit, ref)
             out.append(first_landed(primary, one, commit) if found == commit else found)
         if landed or one.base == name:
             continue
         for taker in session.head_pulls(pull.repo, one.base, "closed"):
             if taker.state == "merged" and taker.key not in [seen.key for seen in chain]:
                 with contextlib.suppress(WorkspaceRefusal):
-                    worktree.fetch_heads(primary, repo, [taker])
+                    history.fetch_heads(primary, repo, [taker])
                 if any(is_ancestor(primary, commit, taker.sha) for commit in commits):
                     chain.append(taker)
     return out
@@ -790,7 +791,7 @@ def record(
             if refusal:
                 raise Failure(refusal)
             return recorded(ws, review, outputs, found, ruled, round_number, out, again)
-    except (provider.HostError, worktree.Unread) as error:
+    except (provider.HostError, history.Unread) as error:
         raise Failure(f"{error}; run `{again}` again") from None
 
 
@@ -1136,7 +1137,7 @@ def view(
             lines = opening(kind_of(ws, review, records)) + held
         else:
             lines = item_view(ws, named[0], cwd)
-    except (provider.HostError, worktree.Unread) as error:
+    except (provider.HostError, history.Unread) as error:
         raise Failure(f"{error}; run `{again}` again") from None
     print("\n".join(lines), file=out)
     return 0
@@ -1425,8 +1426,8 @@ def unreviewed(
         base = [worktree.base_of(primary, pull.repo, pull.base)[1]]
     except WorkspaceRefusal:
         base = []
-    known = worktree.grafts(ws, repo, pull.sha, start, *base)
-    with worktree.replacing(primary, known) as env:
+    known = history.grafts(ws, repo, pull.sha, start, *base)
+    with history.replacing(primary, known) as env:
         outside = git("rev-list", pull.sha, "--not", *base, cwd=primary, env=env).split()
         past = ("--reverse", "--first-parent", f"{start}..{pull.sha}")
         log = tracking.task_log(primary, repo, *past, env=env)
@@ -1458,8 +1459,8 @@ def replayed(
     parents: Sequence[str],
 ) -> bool:
     """Whether the merge commit holds what epc feature merge makes of its parents, cleanly."""
-    known = worktree.grafts(ws, repo_of(ws, pull.repo), *parents)
-    with worktree.replacing(primary, known) as env:
+    known = history.grafts(ws, repo_of(ws, pull.repo), *parents)
+    with history.replacing(primary, known) as env:
         return clean_merge(primary, commit, parents, env)
 
 
@@ -1705,7 +1706,7 @@ def ready_gates(
                 else f", and GitHub has no passed check on {short(pull.sha)}"
             )
         held.append(f"{passed}: run `epc feature check {shlex.quote(pull.head)}`")
-    if lacked := worktree.lacked_grafts(ws, repo, pull):
+    if lacked := history.lacked_grafts(ws, repo, pull):
         held.append(
             f"the head {short(pull.sha)} does not have {', '.join(map(short, lacked))}: "
             f"run {items.merge_command(pull, cwd)}"
@@ -1741,7 +1742,7 @@ def ready_gates(
             )
         )
     # The PR merges into origin's branch: a local base can hold commits no review read.
-    start = worktree.host_base(primary, pull.base)
+    start = history.host_base(primary, pull.base)
     reviewed = last_heads(rounds).get(pull.repo.lower()) if rounds else start
     if not pull.sha or not has_commit(primary, pull.sha):
         held.append(
