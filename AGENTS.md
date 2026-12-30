@@ -18,12 +18,15 @@ A repo states the oldest release that works in it, as `minimum_version` of its `
 ### Prose
 
 State what is, and negate where the negative is the fact.
+Leave out a denial that the statement before it implies:
+"Raise an item once the user can do it" needs no "and never earlier".
+Keep a denial that adds a fact, or without which the reader would likely do the wrong thing.
 Cut words that add nothing.
 Write the plain way.
 Models: "List commands with `epc`; print usage with `epc <command> -h`." for an instruction,
 "decisions with reasons, evidence, and alternatives" for a list.
 Keep a clause, a parenthetical or the words after a colon only where the reader needs the fact.
-Be clear and direct; avoid convoluted language.
+Be clear and direct.
 Give each list item one condition and a plain verb.
 Repeat the noun where "it" or "one" leaves the reader guessing.
 Guides and skills say what to do and where to look;
@@ -81,15 +84,15 @@ a side effect, an odd value, a reason.
 Leave out a refusal whose message says the same.
 Name the parts of a result in the code where the language allows, else in the comment.
 Rewrite a comment that a reader must read twice: use more words, or simpler code.
-Drop any other fact the code states; never move it to another comment.
+Drop any other fact the code states.
 
 A file opens with one line on what it is for.
 A script run as a command adds its usage and environment,
 or names the command that prints one the code generates.
 
 Comments follow the prose rules.
-Be concrete, not aphoristic.
-Comment the code it's attached to, not consumers elsewhere.
+Be concrete.
+Comment only the code it's attached to.
 
 ## Names
 
@@ -115,7 +118,7 @@ Private terms and sending a feature upstream belong in the kit, and so do:
 The settings that `epc doctor --recommended` names are the exception to this rule:
 `epc` makes them easy to adopt, and the repo's owner decides.
 
-A setting of a workspace or a repo is a field of its `epicycle.json`, never an environment variable:
+A setting of a workspace or a repo is a field of its `epicycle.json`:
 a file shows what is set, and every session reads it.
 A command does its one task, and changes nothing else to get past a refusal: commands stay simple.
 Agents judge, and an `epc` command makes each change of state after it checks the conditions:

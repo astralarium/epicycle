@@ -716,7 +716,7 @@ def work_branch_line(
     and for main, which may be a former default branch or hold releases.
     repo: what --repo names, in a workspace of several repos.
     default: origin's default branch.
-    to_user: the line speaks to the user, not to an agent."""
+    to_user: the line speaks to the user."""
     from . import feature  # feature imports this module
     from . import tracking
 

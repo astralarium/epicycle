@@ -126,7 +126,7 @@ List commands with `epc`; print usage with `epc <command> -h`.
 
 An agent in a [cloud session](https://code.claude.com/docs/en/claude-code-on-the-web) of Claude Code
 works as a machine account, a second GitHub login for agents.
-Then you, not the agent, are the one who can approve its pull requests.
+Then you are the one who can approve its pull requests.
 Below, `<account>` is that account's login and `<login>` yours.
 
 1. Connect the machine account.
@@ -217,11 +217,9 @@ Below, `<account>` is that account's login and `<login>` yours.
 
 Several sessions can run at once: each owns the features it starts.
 A session's machine can end while the session waits.
-The session may then lose its one open task, and nothing else:
-finished tasks are on GitHub.
+The session may then lose only its one open task: finished tasks are on GitHub.
 Send the messages of steps 4 and 5 again, and the agent takes its feature back.
-In a cloud session `epc` trusts the people with write access and the machine account,
-and no app's bot.
+In a cloud session `epc` trusts only the people with write access and the machine account.
 So an agent there cannot work on an issue that an app wrote: have it done on your own machine.
 After you merge a pull request or check a box while the session waits, send the agent a message:
 it may not see that itself.
@@ -263,7 +261,7 @@ A project may tell the agents its commit style, its spec, its checks and more:
 lists what they look for, and what follows from each.
 
 In VS Code, put these lines into the workspace's `.vscode/settings.json`,
-and its source control view shows the repos and feature worktrees, without those of tasks:
+and its source control view shows only the repos and feature worktrees:
 
 ```json
 "git.autoRepositoryDetection": "subFolders",

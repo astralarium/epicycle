@@ -121,15 +121,14 @@ The base `send/<branch>` brings the commits that upstream's maintainers added to
 epc merges in a task folder and removes it after the merge.
 If the merge conflicts, epc keeps the folder and names it:
 commit the resolution there and run with --continue, or drop the merge with --abort.
-check.task runs on a resolved merge, not on a clean one.
+check.task runs only on a resolved merge.
 --clean-only changes nothing if the merge conflicts, and names the conflicting files.
 Run it again to push a finished merge that origin does not have."""
 FEATURE_CHECK = """Run check.feature, by default check.task, in each feature worktree of <branch>
 that is clean and on that branch, and record the head that passed.
 Where the repo names that check, `checkout.setup` runs first.
-Where the repo's own epicycle.json names that check, epc does not run it again
-on a head whose files already passed it, in this command, a finish
-or `epc feature merge --continue`: it only records the head.
+Where the repo's own epicycle.json names that check, epc only records a head
+whose files already passed it, in this command, a finish or `epc feature merge --continue`.
 Where the repo names no check.feature, has a workflow file and has no upstream,
 only GitHub's checks and a pass of this command count,
 and a PR needs this command only if `epc pr ready` names it."""
@@ -184,7 +183,7 @@ if there is none, and removes the task folder and branch.
 In a repo with an upstream it opens no PR: after the last task, run `epc feature ready`.
 Where the task's checkout names a check.task,
 finish holds the machine's check turn until it has pushed.
-On a finished task it commits nothing and only does the steps left undone.
+On a finished task it only does the steps left undone.
 With the agents' login, the commit's author is that login.
 In an agent session without that login, finish only commits locally and exits 1:
 once the login is set up, run it again to push and do the rest."""

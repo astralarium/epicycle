@@ -5,7 +5,7 @@
 # and install it into fresh virtual environments.
 # They need build, setuptools>=77 and setuptools-scm>=8 in python3 (DEVELOPMENT.md, Tests).
 # --changed checks the paths the index changes from <base> (default HEAD), deleted paths aside:
-# lint on those paths, and no test.
+# only lint, on those paths.
 # A commit that only deletes files lints the whole kit.
 # The index is EPICYCLE_CHECK_INDEX, else the checkout's own.
 # With the checkout's own, nothing staged and a tracked file changed, it fails.
