@@ -1432,7 +1432,7 @@ class EnvTest(AgentCase):
 
     def test_epc_agent_env_in_a_session_of_no_known_harness_prints_no_models_line(self) -> None:
         ws = self.workspace("one", models={"lg": "fable"})
-        folder = ws.resolve() / ".claude" / "shims"
+        folder = ws.resolve() / ".epicycle" / "shims"
         self.assertEqual(
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
         )
@@ -1556,7 +1556,7 @@ class EnvTest(AgentCase):
     ) -> None:
         self.configure()
         ws = self.workspace("one")
-        folder = ws.resolve() / ".claude" / "shims"
+        folder = ws.resolve() / ".epicycle" / "shims"
         self.assertEqual(
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
         )
@@ -1575,7 +1575,7 @@ class EnvTest(AgentCase):
 
     def test_epc_agent_env_leads_path_with_the_shims_folder_without_an_app(self) -> None:
         ws = self.workspace("one")
-        folder = ws.resolve() / ".claude" / "shims"
+        folder = ws.resolve() / ".epicycle" / "shims"
         self.assertEqual(
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
         )
@@ -1587,14 +1587,14 @@ class EnvTest(AgentCase):
         ws = self.workspace("one").resolve()
         checkout = ws / "main" / "one"
         for folder in (ws, checkout):
-            (folder / ".claude" / "shims").mkdir(parents=True)
-            (folder / ".claude" / "shims" / "gh").touch()
+            (folder / ".epicycle" / "shims").mkdir(parents=True)
+            (folder / ".epicycle" / "shims" / "gh").touch()
         (checkout / ".git").mkdir()
         (ws / "epicycle.json").write_text("{")
         for cwd in (ws, checkout):
             with self.subTest(cwd.name):
                 self.assertIn(
-                    f'export PATH={ws / ".claude" / "shims"}:"$PATH"', self.agent_env(cwd)
+                    f'export PATH={ws / ".epicycle" / "shims"}:"$PATH"', self.agent_env(cwd)
                 )
 
 

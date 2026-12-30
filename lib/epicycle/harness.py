@@ -93,7 +93,7 @@ RELEASE = "release"
 PLACING = ".placing-"
 PLACING_SECONDS = 3600
 BYTECODE = "__pycache__"
-GH_SHIM = ".claude/shims/gh"
+GH_SHIM = f"{layout.SHIMS}/gh"
 GH_SHIM_TEXT = f"""#!/usr/bin/env python3
 # Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
 import sys
@@ -121,7 +121,7 @@ sys.exit(shim.gh(sys.argv[1:], __file__))
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
 # CLAUDE.md, which hold the rules, the kit config, each repo's config in every checkout,
-# the agent settings and the gh shim. An Edit rule covers every edit tool.
+# and the agent settings. An Edit rule covers every edit tool.
 # And before the commands that add a repo, whose setup, hooks and agent instructions run here.
 ASK = (
     *(
@@ -134,7 +134,6 @@ ASK = (
             "/**/epicycle.json",
             f"/{CLAUDE_SETTINGS}",
             f"/{LOCAL_SETTINGS}",
-            f"/{GH_SHIM}",
         )
     ),
     "Bash(epc clone:*)",
@@ -441,7 +440,7 @@ class Harness:
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
-    refused  why AGENTS.md or CLAUDE.md of the root could not be written
+    refused  why the gh shim, or AGENTS.md or CLAUDE.md of the root, could not be written
     """
 
     def __init__(self, workspace: layout.Workspace, dry: bool = False) -> None:
@@ -735,8 +734,19 @@ class Harness:
             self.write_file(path, "".join(lines))
 
     def gh_shim(self) -> None:
-        if self.folder(str(Path(GH_SHIM).parent)) is not None:
-            self.write_file(self.root / GH_SHIM, GH_SHIM_TEXT, executable=True)
+        """Raises where it cannot write the shim: without it, an agent's gh has the user's login."""
+        path = self.root / GH_SHIM
+        try:
+            for folder in (path.parent.parent, path.parent):
+                if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+                    kind = "link" if folder.is_symlink() else "file"
+                    raise Failure(f"{self.rel(folder)} is a {kind}; put a folder in its place")
+            if path.is_symlink() or path.is_dir():
+                kind = "link" if path.is_symlink() else "folder"
+                raise Failure(f"{GH_SHIM} is a {kind}; delete it")
+            self.write_file(path, GH_SHIM_TEXT, executable=True)
+        except OSError as error:
+            raise Failure(f"cannot write {GH_SHIM}: {error.strerror or error}") from None
 
     def settings(self) -> None:
         path = self.root / CLAUDE_SETTINGS
@@ -778,8 +788,11 @@ class Harness:
             )
 
     def write(self) -> Harness:
-        # First, so that a file of the user's that cannot be read leaves the guard in place.
-        self.gh_shim()
+        # First, so that a later failure leaves the shim and the guard in place.
+        try:
+            self.gh_shim()
+        except (config.ConfigError, layout.LayoutError) as error:
+            self.refused.append(str(error))
         self.settings()
         self.lock_folder()
         self.kit()
@@ -818,7 +831,7 @@ def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported,
-    and one in place of AGENTS.md or CLAUDE.md is refused once all else is written.
+    and one in place of the gh shim, AGENTS.md or CLAUDE.md is refused once all else is written.
     """
     root = Path(root).resolve()
     with alone_where_possible(root):

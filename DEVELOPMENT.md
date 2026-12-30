@@ -104,7 +104,7 @@ A session in the workspace loads no other agent settings of a repo, such as its 
 `epc clone`, `epc repo add` and `epc convert` name those files.
 `.epicycle/kit/` is the workspace's own copy of the kit's skills, agents and `lib/`,
 and its file `release` names the release.
-The harness's links and the `gh` shim lead there.
+The harness's links and the `gh` shim, `.epicycle/shims/gh`, lead there.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
 `.epicycle/agents/` holds the kit's file of each agent
 whose effort the workspace's `epicycle.json` sets, with that effort.
