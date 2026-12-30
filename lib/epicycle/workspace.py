@@ -32,6 +32,7 @@ from .git import branch_config
 from .git import git
 from .git import has_ref
 from .git import is_bare
+from .git import ls_remote
 from .git import read_git
 
 if TYPE_CHECKING:
@@ -795,14 +796,12 @@ def set_remote(workspace: layout.Workspace, repo: str, remotes: dict[str, str], 
     """Lists remotes, name -> URL, in the primary checkout of repo and in its config, fetched.
     A new origin takes its pushes too; with an upstream beside it, a line says what moved.
     rerun: the command to run again where git cannot read a URL."""
-    from . import sync  # sync imports this module
-
     primary = layout.path(workspace, repo)
     if "origin" in remotes:
         check_origin(workspace, repo, remotes["origin"], primary, rerun)
     for url in remotes.values():
         try:
-            sync.ls_remote(primary, url)
+            ls_remote(primary, url)
         except Failure:
             raise Failure(
                 f"git cannot read {url}; once `git ls-remote {shlex.quote(url)}` succeeds, "

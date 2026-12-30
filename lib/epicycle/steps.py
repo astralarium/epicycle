@@ -27,9 +27,9 @@ from . import provider
 from . import quiet
 from . import review
 from . import send
-from . import sync
 from . import tasks
 from . import tracking
+from . import work
 from . import worktree
 from .feature import BaseUnread
 from .feature import change
@@ -849,12 +849,12 @@ def merges(
     return out
 
 
-def left_behind(feature: Feature, kept: sync.Kept, command: str = "epc next") -> sync.Left:
+def left_behind(feature: Feature, kept: work.Kept, command: str = "epc next") -> work.Left:
     """(branch, task or repo) -> the merged_text of what kept holds of feature and its tasks,
     where the PR of feature merged; empty where another orchestrator owns the feature,
     and where the merge holds all of it.
     Asks the host only for a kept feature without an open PR.
-    kept: sync.Work's. command: the rerun an unread host's message names."""
+    kept: work.Work's. command: the rerun an unread host's message names."""
     session, issue, out = feature.session, feature.issue, {}
     if feature.pull is not None or feature.moved or feature.branch not in kept:
         return out
@@ -1063,7 +1063,7 @@ def plan(
         for pull in reading.pulls(feature.session, feature.own)
     ]
     opened = {(feature.repo, feature.branch) for feature in features if feature.pull}
-    todo = sync.work(ws, heads, opened=opened)
+    todo = work.work(ws, heads, opened=opened)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
         raise Unread(f"cannot read {repo}: {why}", rerun="epc next")
@@ -1166,10 +1166,10 @@ def task_words(
     rounds: list[list[dict[str, Any]]],
     read: str | None,
 ) -> list[str]:
-    """The state of a task in progress; rounds as for review_words, read as for sync.commits_of."""
+    """The state of a task in progress; rounds as for review_words, read as for work.commits_of."""
     place = layout.path(feature.ws, feature.repo, feature.branch, task)
     try:
-        commits, changed = sync.task_work(feature.primary, place, feature.branch, task, read)
+        commits, changed = work.task_work(feature.primary, place, feature.branch, task, read)
         tree = ["uncommitted changes"] if changed else []
     except Failure:
         commits, tree = None, ["cannot read the worktree"]
@@ -1251,7 +1251,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
             states.append(f"{ranks.count(rank)} {noun}")
     rounds, read = recorded("feature")
     if rounds:
-        commits = sync.commits_of(feature.primary, feature.branch, read=read)
+        commits = work.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
         states.append(task_fix(feature, tasks, recorded) or "no feature review")

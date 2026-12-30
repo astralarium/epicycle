@@ -1,4 +1,4 @@
-"""epc next, sync.work and the steps the workspace's state calls for."""
+"""epc next, work.work and the steps the workspace's state calls for."""
 
 from __future__ import annotations
 
@@ -37,12 +37,14 @@ from epicycle import autopilot  # noqa: E402
 from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import fields  # noqa: E402
+from epicycle import git as kit_git  # noqa: E402
 from epicycle import history  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import review  # noqa: E402
 from epicycle import steps  # noqa: E402
 from epicycle import sync  # noqa: E402
 from epicycle import tracking  # noqa: E402
+from epicycle import work  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 from epicycle.git import stale_base  # noqa: E402
 
@@ -1644,7 +1646,7 @@ class UnderWayTest(StepsCase):
             self.assertEqual(merging.wait(timeout=60), 0)
             return mock.DEFAULT
 
-        with mock.patch.object(sync, "work", wraps=sync.work, side_effect=ended) as read:
+        with mock.patch.object(work, "work", wraps=work.work, side_effect=ended) as read:
             self.assertEqual(self.merges(), [])
         read.assert_called_once()
 
@@ -2586,7 +2588,7 @@ class RefusalTest(StepsCase):
             mock.patch.dict(
                 os.environ, {**ENV, **self.host.env(), "PATH": f"{stall}:{os.environ['PATH']}"}
             ),
-            mock.patch.object(sync, "ORIGIN_TIMEOUT", 1),
+            mock.patch.object(kit_git, "ORIGIN_TIMEOUT", 1),
         ):
             with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())

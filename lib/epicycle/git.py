@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The seconds before each further run of a git command that met another process's lock.
 LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
+ORIGIN_TIMEOUT = 60
 # Ends a transfer over HTTP that moves under a byte a second for a minute;
 # a command that asks no remote ignores them.
 LIMITS = ("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60")
@@ -300,6 +301,37 @@ def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
     if not has_ref(primary, f"refs/remotes/origin/{found}"):
         raise Failure(f"the origin of {repo} has no branch {found}, its default branch")
     return found, f"refs/remotes/origin/{found}"
+
+
+def ls_remote(primary: Path, *args: str) -> str:
+    """git ls-remote's stdout: no prompt, and a Failure past ORIGIN_TIMEOUT seconds."""
+    args = ("ls-remote", *args)
+    try:
+        run = subprocess.run(
+            ["git", *args],
+            cwd=primary,
+            capture_output=True,
+            text=True,
+            env={**config.project_env(), "GIT_TERMINAL_PROMPT": "0"},
+            timeout=ORIGIN_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        why = f"no answer in {ORIGIN_TIMEOUT} seconds"
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {why}")) from None
+    if run.returncode != 0:
+        raise Failure(layout.bare_text(f"git {' '.join(args)}: {one_line(run.stderr)}"))
+    return run.stdout.strip()
+
+
+def origin_default(primary: Path, ask: bool = True) -> str | None:
+    """origin's default branch as the hooks read it: origin/HEAD, else, with ask, origin's HEAD."""
+    head = read_git("symbolic-ref", "-q", "refs/remotes/origin/HEAD", cwd=primary)
+    if head or not ask:
+        return head.removeprefix("refs/remotes/origin/") if head else None
+    try:
+        return symref_target(ls_remote(primary, "--symref", "origin", "HEAD"))
+    except Failure:
+        return None
 
 
 def merge_tree(

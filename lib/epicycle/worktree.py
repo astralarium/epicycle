@@ -40,6 +40,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import one_line
+from .git import origin_default
 from .git import read_git
 from .git import run_git
 from .git import shown
@@ -336,10 +337,8 @@ def existing(ws: layout.Workspace, repo: str, branch: str, target: Path) -> Plan
         check_gone(ws, repo, held)
         steps = None
         if workspace.same_path(held, primary):
-            from . import sync  # sync imports this module
-
             several = repo if len(ws.repos) > 1 else None
-            default = sync.origin_default(primary)
+            default = origin_default(primary)
             steps = workspace.work_branch_line(primary, primary, several, default)
         raise Failure(steps or f"{branch} of {repo} is checked out in {held}")
     return plan
