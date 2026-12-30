@@ -80,7 +80,8 @@ Fix the typo on the login page
   and the full check where that runs on the agents' machine.
   GitHub's checks may still run:
   require them on the default branch, and GitHub allows the merge only once they pass.
-  `epc doctor --fix --recommended` does that.
+  Where GitHub's checks are the full check, `epc doctor --fix --recommended` does that;
+  elsewhere require them on GitHub's page.
   Read it, then approve and merge it, or comment on what to change.
 - A session keeps the autopilot, `epc autopilot`, running.
   Where no conflict arises, it brings the default branch, or the branch a feature builds on,

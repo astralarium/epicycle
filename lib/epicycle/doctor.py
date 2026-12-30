@@ -143,15 +143,21 @@ def unchecked_line(
 
 
 def unrequired_line(
-    workspace: layout.Workspace, repo: str, branch: str, page: str, requires: Callable[[], bool]
+    workspace: layout.Workspace,
+    repo: str,
+    branch: str,
+    page: str,
+    requires: Callable[[], bool],
+    commands: kit_config.Config | None = None,
 ) -> str | None:
     """The warning for a repo whose full check is GitHub's and whose default branch requires none.
     page: where to require them;
-    requires gives Session.requires_check of branch, and is called only for such a full check."""
+    requires gives Session.requires_check of branch, and is called only for such a full check.
+    commands: the repo's config, where the primary checkout's is not the one to judge by."""
     from epicycle.feature import takes_host_checks
 
     primary = layout.path(workspace, repo)
-    commands = kit_config.checkout_commands(workspace, repo, primary)
+    commands = commands or kit_config.checkout_commands(workspace, repo, primary)
     if not takes_host_checks(workspace, repo, commands, "HEAD") or requires():
         return None
     return f"{branch} requires no check, {UNHELD}; require them at {page}"
@@ -175,9 +181,11 @@ def unrequired_checks(
     name: str,
     branch: str,
     offer: bool = True,
+    commands: kit_config.Config | None = None,
 ) -> Unrequired | None:
     """None where branch requires a check, or GitHub's checks are not the full check.
     Where not offer, the merged PRs are not read and there is no change.
+    commands is as for unrequired_line.
     Raises what provider.UNREADABLE holds where the read of what branch requires fails;
     a failed read after it is in unread."""
     from epicycle import provider
@@ -185,7 +193,8 @@ def unrequired_checks(
     host = session.host
     requires = partial(session.requires_check, name, branch)
     try:
-        line = unrequired_line(workspace, repo, branch, host.rulesets_page(name), requires)
+        page = host.rulesets_page(name)
+        line = unrequired_line(workspace, repo, branch, page, requires, commands)
     except provider.HostError as error:
         if not host.plan_lacks(error):
             raise
@@ -485,6 +494,18 @@ def setting_lines(name: str, missing: list[tuple[str, str]]) -> list[str]:
     return [style.escaped(line) for line in lines]
 
 
+def host_config(host: provider.GitHub, data: object, branch: str) -> kit_config.Config:
+    """The config in the contents answer data on branch.
+    Raises provider.HostError where it is not valid."""
+    from epicycle import provider
+
+    try:
+        text = host.file_bytes(data)
+        return kit_config.Config(kit_config.as_object(kit_config.parse(text)))
+    except kit_config.ConfigError as error:
+        raise provider.HostError(f"on {branch}: {error}")
+
+
 def setting_changes(
     workspace: layout.Workspace, repo: str, sessions: dict[str, provider.Session | str]
 ) -> tuple[bool, list[provider.Change], provider.HostError | None]:
@@ -505,8 +526,12 @@ def setting_changes(
     name = host.full_name(data, name)
     missing = offered(session, name, data)
     branch = host.default_branch(data)
-    if not holds_kit(workspace, repo) and not (branch and session.holds(name, CONFIG, branch)):
-        return False, [], None
+    here = holds_kit(workspace, repo)
+    adopted = None  # GitHub's answer on its epicycle.json, which may be newer than the one here
+    if not here:
+        adopted = session.contents(name, CONFIG, branch) if branch else None
+        if adopted is None:
+            return False, [], None
     changes = [
         host.settings_change(name, gain, {field: value for field, (value, _) in differ.items()})
         for gain, differ in missing
@@ -517,7 +542,10 @@ def setting_changes(
             held = None
             # Without its primary checkout, a repo has no workflows to judge by.
             if branch and layout.path(workspace, repo).is_dir():
-                held = unrequired_checks(workspace, repo, session, name, branch)
+                if here:
+                    adopted = session.contents(name, CONFIG, branch)
+                commands = None if adopted is None else host_config(host, adopted, branch)
+                held = unrequired_checks(workspace, repo, session, name, branch, commands=commands)
             if held and held.unread:
                 raise held.unread
             if held and held.change:

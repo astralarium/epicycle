@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import datetime
 import fnmatch
@@ -1111,6 +1112,14 @@ class GitHub:
     def contents_url(self, repo: str, path: str, ref: str) -> str:
         return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
 
+    def file_bytes(self, data: object) -> bytes:
+        """The file in the contents answer data."""
+        content = data.get("content") if isinstance(data, dict) else None
+        if isinstance(content, str):
+            with contextlib.suppress(ValueError):
+                return base64.b64decode(content)
+        raise Refused("malformed answer, not a file")
+
     def fork(self, data: dict[str, Any]) -> bool:
         return data.get("fork") is True
 
@@ -2072,14 +2081,12 @@ class Session:
         return sorted(merged, key=lambda entry: entry["merged_at"], reverse=True)
 
     def passing_checks(self, repo: str, branch: str) -> Passing:
-        """The checks to require on branch, judged on the five PRs merged last into it,
-        less the oldest ones without a check of GitHub Actions."""
+        """The checks to require on branch, judged on the five PRs merged last into it:
+        none where GitHub Actions ran nothing on one of them."""
         heads = [
             self.check_runs(repo, entry["head"]["sha"], before=entry["merged_at"])
             for entry in self.merged_last(repo, branch)[:5]
         ]
-        while heads and not any(run.app for run in heads[-1]):
-            heads.pop()
         if not heads:
             return Passing((), 0, ())
 
@@ -2583,13 +2590,16 @@ class Session:
         return self.repos[repo.lower()]
 
     def holds(self, repo: str, path: str, ref: str) -> bool:
+        return self.contents(repo, path, ref) is not None
+
+    def contents(self, repo: str, path: str, ref: str) -> object:
+        """The host's answer on path at ref, for GitHub.file_bytes; None where there is no path."""
         try:
-            self.get(self.host.contents_url(repo, path, ref))
+            return self.get(self.host.contents_url(repo, path, ref))[0]
         except HostError as error:
             if error.status == 404:
-                return False
+                return None
             raise
-        return True
 
     def parts(self, details: Details, since: str | None = None) -> list[Part]:
         found = [

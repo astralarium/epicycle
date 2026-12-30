@@ -383,7 +383,7 @@ class PassingChecksTest(SessionCase):
             ("replaced by a later run", [replaced], ["test"], [], 1),
             ("another app and a status", [other], ["test"], ["scan"], 1),
             ("started after the merge", [late], ["test"], [], 1),
-            ("older PRs without a check", [[], [("status", {})], both], ["lint", "test"], [], 1),
+            ("four without a run", [[], [("status", {})], [], [], both], [], ["lint", "test"], 5),
             ("a last PR without a check", [both, []], [], [], 2),
         )
         for number, (name, prs, checks, others, judged) in enumerate(rows):

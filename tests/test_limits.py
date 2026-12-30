@@ -1098,9 +1098,23 @@ class RequiredChecksFixTest(FixCase):
 
     def test_an_adoption_merged_on_github_alone_gets_the_ruleset(self) -> None:
         self.kit.unlink()
+        for name, text, unread in (
+            ("a check.feature", '{"check": {"task": "true", "feature": "make all"}}', []),
+            ("not valid", "{", ["consumer"]),
+        ):
+            with self.subTest(name):
+                self.host.file(REPO, "epicycle.json", text)
+                found = doctor.settings_in_reach(config.load_workspace(self.root), {})
+                self.assertEqual((found.changes, list(found.unread)), ([], unread))
         self.host.file(REPO, "epicycle.json", "{}")
         self.fix("y", recommended=True)
         self.assertEqual(self.written(), [(self.RULESETS, self.CREATED)])
+
+    def test_the_epicycle_json_on_github_decides_over_an_older_one_here(self) -> None:
+        ws = config.load_workspace(self.root)
+        self.assertEqual(len(doctor.settings_in_reach(ws, {}).changes), 1)
+        self.host.file(REPO, "epicycle.json", '{"check": {"task": "true", "feature": "make all"}}')
+        self.assertEqual(doctor.settings_in_reach(ws, {}).changes, [])
 
     def test_a_failed_read_of_the_checks_keeps_the_settings_and_names_the_repo(self) -> None:
         self.host.answers[f"/repos/{REPO}"]["delete_branch_on_merge"] = False

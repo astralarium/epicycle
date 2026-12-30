@@ -443,12 +443,15 @@ GitHub shows these settings only to those who can write to the repo.
 `epc doctor --fix --recommended` sets them in each repo that the user administers,
 also in one whose `epicycle.json` is on the default branch on GitHub
 and not in the primary checkout.
+Whether GitHub's checks are the full check goes by the file on GitHub, where there is one.
 A change that GitHub's answer does not show is not reported as made.
 
 Where GitHub's checks are the full check and the default branch requires none,
 `--recommended` also gives the checks to require, in a repo that you administer.
 A check qualifies if GitHub Actions ran it and it passed on each of the last five merged PRs,
-or on as many as there are; PRs from before the repo had CI do not count.
+or on as many as there are.
+A merged PR on which GitHub Actions ran nothing counts too, so then no check qualifies:
+such as a PR from before the repo had CI, or one that a path filter skipped.
 A check of another app and a commit status do not qualify.
 There is no recommendation where the branch has a merge queue
 or the repo has a ruleset named `required checks`, also one that is turned off.
