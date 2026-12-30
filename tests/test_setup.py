@@ -560,6 +560,15 @@ class WorkspaceTest(SetupTest):
         )
         self.assertIn("recommended: consumer: ", out)
         self.assertNotIn("required: ", out)
+        self.assertNotIn("adoption", steps(out)[0])
+
+        # A repo that can still be adopted: the command waits for it.
+        self.add("lib")
+        self.laid_out()
+        out = self.printed(ws)
+        (line,) = steps(out)
+        self.assertIn("after each adoption", line)
+        self.assertIn(f"`cd {shlex.quote(str(ws))} && epc doctor --fix --recommended`", line)
 
         self.host.settings("alice/consumer")
         self.host.answers["/repos/alice/consumer"]["delete_branch_on_merge"] = True

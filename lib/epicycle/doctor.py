@@ -954,14 +954,17 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     if environment.session_harness() and not environment.AGENT.read().strip():
         unhooked = "this session's start hook did not run:"
         if hooks_off:
-            text = f"{unhooked} {hooks_off}, then ask the user to open a new session"
+            text = (
+                f"{unhooked} {hooks_off}, "
+                f"then ask the user to open a new session in {workspace.root}"
+            )
         elif environment.REMOTE_SESSION.read():
             text = sync.NO_HOOKS.removeprefix("epc: ")
         else:
             text = (
-                f"{unhooked} ask the user to check that `epc` is on the `PATH` of the program "
-                "that starts the session and that the session loads the project's settings, "
-                "then to open a new session"
+                f"{unhooked} ask the user to open a new session in {workspace.root}; "
+                "if that session shows this line too, ask them to check that `epc` is on the "
+                "`PATH` of the program that starts it and that it loads the project's settings"
             )
         found(style.NEEDS, text)
     sessions, advice = {}, []

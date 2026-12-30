@@ -39,12 +39,13 @@ and prompt:
 Use `epc setup` to set up this folder
 ```
 
-The agent asks which repos to add and which of them adopt epicycle,
-takes the steps and tells you each one that is yours:
+The agent asks which repos to add, or for clones whether they may move to `main/<repo>`,
+and which of them adopt epicycle.
+It takes the steps and tells you each one that is yours:
 
 1. Open a new session in the folder and paste the prompt that the agent gives you.
 2. Merge the pull request of each adoption.
-3. Run `epc doctor --fix --recommended` in a terminal.
+3. Run `epc doctor --fix --recommended` in a terminal, in the workspace's folder.
    It sets on GitHub what keeps agents from merging and what the kit recommends, and asks first.
 
 The folder becomes a workspace.

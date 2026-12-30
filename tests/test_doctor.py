@@ -341,6 +341,8 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_in_a_session_whose_start_hook_did_not_run_says_what_to_check(self) -> None:
         ws = self.consumer().parent.parent.resolve()
+        # The folder itself, not a path inside it.
+        folder = re.escape(str(ws)) + r"(?![\w/])"
         usual = run(EPC, "doctor", cwd=ws, env=self.env, check=False)
         env = dict(self.env, CLAUDECODE="1")
         found = run(EPC, "doctor", cwd=ws, env=env, check=False)
@@ -348,6 +350,10 @@ class DoctorTest(KitTest):
         (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
         self.assertIn("needs user: ", line)
         self.assertIn("`PATH`", line)
+        self.assertRegex(line, folder)
+        checked_out = run(EPC, "doctor", cwd=ws / "main" / "consumer", env=env, check=False)
+        (line,) = [line for line in checked_out.stdout.splitlines() if "start hook" in line]
+        self.assertRegex(line, folder)
         hooked = run(EPC, "doctor", cwd=ws, env=dict(env, EPICYCLE_AGENT="1"), check=False)
         self.assertNotIn("start hook", hooked.stdout)
         cloud = dict(env, CLAUDE_CODE_REMOTE_SESSION_ID="cse_first")
@@ -360,6 +366,7 @@ class DoctorTest(KitTest):
         found = run(EPC, "doctor", cwd=ws, env=env, check=False)
         (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
         self.assertIn(str(settings), line)
+        self.assertRegex(line, folder)
         self.assertNotIn("`PATH`", line)
 
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:

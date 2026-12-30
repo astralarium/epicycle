@@ -144,7 +144,7 @@ def repo_questions() -> None:
     """The questions of a workspace without repos, outside one or in it."""
     question(
         "which repos should the workspace have, by URL? Add only repos you trust: "
-        "their setup and hooks run on this machine"
+        "their setup, hooks and agent instructions run on this machine"
     )
     question("which of them adopt epicycle? Agents work in the others without it")
 
@@ -254,13 +254,17 @@ def workspace(root: Path, session: provider.Session) -> None:
     for finding in advice:
         edit = "" if finding.command else "; an agent makes the edit if the user asks"
         style.say(f"recommended: {finding.repo}: {finding.text}{edit}")
-    limit_steps(root, failed, bool(offered))
+    # The doctor command waits for the adoptions, so that one run serves them all.
+    after = "after each adoption you asked for, if any, has merged, " if offered else ""
+    limit_steps(root, failed, after)
     if any(finding.kind == style.FAILED for finding in others):
         step(AGENT, "run `epc doctor`, and fix what each line names")
     elif not failed:
         done = "the folder is set up: give an agent work"
         if command := next((finding.command for finding in advice if finding.command), None):
-            done += f"; `{in_root(root, command)}` applies the recommendations, and asks first"
+            done += (
+                f"; {after}`{in_root(root, command)}` applies the recommendations, and asks first"
+            )
         step(USER, done, again=False)
 
 
@@ -331,11 +335,10 @@ def in_root(root: Path, command: str) -> str:
     return f"cd {shlex.quote(str(root))} && {command}"
 
 
-def limit_steps(root: Path, failed: list[style.Finding], adoptable: bool) -> None:
+def limit_steps(root: Path, failed: list[style.Finding], after: str) -> None:
     """Prints the user's steps for the limits that are not in place.
-    adoptable: whether a repo can still be adopted, which the command waits for."""
+    after: what the user waits for before the command, ahead of it in its step."""
     if any(finding.command for finding in failed):
-        after = "after each adoption you asked for, if any, has merged, " if adoptable else ""
         step(
             USER,
             f"{after}run `{in_root(root, doctor.APPLY_RECOMMENDED)}` in a terminal, "
