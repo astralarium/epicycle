@@ -109,7 +109,10 @@ CHECK_INDEX = Variable(
     "EPICYCLE_CHECK_INDEX",
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
-CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code; marks the session as an agent's")
+CHILD_SESSION = Variable(
+    "CLAUDE_CODE_CHILD_SESSION",
+    "set by Claude Code in an agent's shell, monitor and hooks; marks the session as an agent's",
+)
 REMOTE_SESSION = Variable(
     "CLAUDE_CODE_REMOTE_SESSION_ID",
     "set by Claude Code in a cloud session: the session's ID, whose hash names the orchestrator",
@@ -137,7 +140,7 @@ VARIABLES = (
     CHECK_KIND,
     CHECK_BASE,
     CHECK_INDEX,
-    CLAUDECODE,
+    CHILD_SESSION,
     REMOTE_SESSION,
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
@@ -148,7 +151,7 @@ VARIABLES = (
 
 
 def session_harness() -> str | None:
-    return "claude" if CLAUDECODE.read() == "1" else None
+    return "claude" if CHILD_SESSION.read() == "1" else None
 
 
 def agent_session() -> bool:

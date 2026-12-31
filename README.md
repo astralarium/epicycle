@@ -10,7 +10,7 @@ Agentic development with the human outside the loop.
 
 ## Install
 
-Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl.
+Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl, Claude Code 2.1.172+.
 Commit and push with the git that `epc` uses:
 another git older than 2.54, or a client without git, runs none of the hooks.
 
