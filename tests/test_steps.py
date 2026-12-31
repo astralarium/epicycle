@@ -1057,11 +1057,10 @@ class DraftStepTest(StepsCase):
     ) -> None:
         _, sha = self.make("feat/x", 12, pull=13, draft=False)
         self.host.check_run("owner/repo", sha, "build", conclusion="failure")
-        self.host.answers["/repos/owner/repo/issues/13"] = {
-            **self.host.answers["/repos/owner/repo/issues/13"],
-            "state": "closed",
-            "pull_request": {"merged_at": "2026-01-02T00:00:00Z"},
-        }
+        merged = {"merged_at": "2026-01-02T00:00:00Z"}
+        for path, change in (("issues/13", {"pull_request": merged}), ("pulls/13", merged)):
+            held = self.host.answers[f"/repos/owner/repo/{path}"]
+            self.host.answers[f"/repos/owner/repo/{path}"] = {**held, "state": "closed", **change}
         self.assertNotIn("epc pr draft 13", self.commands())
 
     def test_epc_next_names_epc_pr_draft_and_no_merge_for_a_ready_pr_whose_base_conflicts_with_it_then_the_merge_of_the_draft(

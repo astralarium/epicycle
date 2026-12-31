@@ -34,9 +34,12 @@ def ours(session: provider.Session, pull: provider.Details) -> bool:
 def belongs(session: provider.Session, pull: provider.Details, issue: provider.Details) -> bool:
     """Whether pull, a PR of the branch issue names, is one of issue's:
     it was open at some time while issue was.
-    An upstream PR as tracking.branch_pulls gives it has the issue's repo as its head's."""
+    An upstream PR, one of another repo as tracking.branch_pulls gives it,
+    has the issue's repo as its head's."""
+    own = issue.repo.lower()
     return (
-        (pull.head_repo or pull.repo).lower() == issue.repo.lower()
+        # A rename changes the names of a repo's own PR; fork tells its head apart.
+        (pull.repo.lower() == own or pull.head_repo.lower() == own)
         and (not issue.closed or pull.created < issue.closed)
         and (not pull.closed or issue.created < pull.closed)
         and not pull.fork

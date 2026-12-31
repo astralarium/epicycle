@@ -54,8 +54,8 @@ GH_TIMEOUT = 200
 # The source of a token that gh gave.
 GH_SOURCE = "`gh auth token`"
 LOOKUPS = 8
-# Seconds a head with no checks and a workflow file stays pending, from the later of its commit
-# and the PR's creation or last reopening.
+# Seconds a head with no checks and a workflow file stays pending, from the latest of its commit,
+# the PR's creation, each reopening and the push of the head.
 QUIET = 600
 # The variables that give gh a github.com token in place of its stored login.
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
@@ -648,7 +648,7 @@ class GitHub:
         return method != "GET"
 
     def issues_url(self, repo: str, since: str) -> str:
-        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
+        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=desc&per_page=100&since={since}"
 
     def item_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}"
@@ -687,6 +687,17 @@ class GitHub:
 
     def pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls"
+
+    def activity_url(self, repo: str, branch: str) -> str:
+        """The pushes to the branch, newest first."""
+        ref = urllib.parse.quote(f"refs/heads/{branch}", safe="")
+        return f"{self.api(repo)}/activity?ref={ref}&per_page=100"
+
+    def push_time(self, data: list[Any], sha: str) -> str:
+        """When the newest push of sha in an activity list was; empty where it lists none."""
+        return next(
+            (entry.get("timestamp") or "" for entry in data if entry.get("after") == sha), ""
+        )
 
     def reviewers_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
@@ -1385,35 +1396,33 @@ class GitHub:
 
     def details(self, repo: str, issue: dict[str, Any], pull: dict[str, Any] | None) -> Details:
         """A PR without its pulls entry holds no base, head or fork."""
-        head = (pull or {}).get("head") or {}
-        fork = (
-            pull is not None
-            and (head.get("repo") or {}).get("full_name", "").lower() != repo.lower()
+        found = (
+            self.pull_details(repo, pull)
+            if pull is not None
+            else Details(
+                repo=repo,
+                number=issue["number"],
+                kind="issue" if "pull_request" not in issue else "pr",
+                state=self.state(issue),
+                author=login(issue.get("user")),
+                title=issue.get("title") or "",
+                body=self.text(issue),
+                assignees=tuple(login(user) for user in issue.get("assignees") or ()),
+                base="",
+                head="",
+                fork=False,
+                created=issue.get("created_at", ""),
+                closed=issue.get("closed_at") or "",
+                status=self.status_name(issue) if "pull_request" not in issue else "",
+                association=association(issue),
+                updated=issue.get("updated_at") or "",
+            )
         )
-        return Details(
-            repo=repo,
-            number=issue["number"],
-            kind="issue" if "pull_request" not in issue else "pr",
-            state=self.state(issue),
-            author=login(issue.get("user")),
-            title=issue.get("title") or "",
-            body=self.text(issue),
-            assignees=tuple(login(user) for user in issue.get("assignees") or ()),
-            base=((pull or {}).get("base") or {}).get("ref", ""),
-            head=head.get("ref", ""),
-            fork=fork,
-            merge_commit_sha=merge_commit(pull),
-            sha=head.get("sha", ""),
-            base_sha=((pull or {}).get("base") or {}).get("sha", ""),
-            created=issue.get("created_at", ""),
-            closed=issue.get("closed_at") or "",
+        # What only the issues entry holds.
+        return replace(
+            found,
             dropped=issue.get("state_reason") in ("not_planned", "duplicate"),
             id=issue.get("id") or 0,
-            status=self.status_name(issue) if "pull_request" not in issue else "",
-            node=(pull or {}).get("node_id") or "",
-            association=association(issue),
-            conflicts=conflict_of(pull),
-            updated=issue.get("updated_at") or "",
             parent=self.parent_issue(issue.get("parent_issue_url")),
             subs=(issue.get("sub_issues_summary") or {}).get("total", 0),
             completed_subs=(issue.get("sub_issues_summary") or {}).get("completed", 0),
@@ -1434,6 +1443,8 @@ class GitHub:
         if state == "open" and pull.get("draft"):
             state = "draft"
         head = pull.get("head") or {}
+        head_repo = head.get("repo") or {}
+        base_repo = (pull.get("base") or {}).get("repo") or {}
         return Details(
             repo=repo,
             number=pull["number"],
@@ -1446,8 +1457,9 @@ class GitHub:
             base=(pull.get("base") or {}).get("ref", ""),
             head=head.get("ref", ""),
             merge_commit_sha=merge_commit(pull),
-            fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
-            head_repo=(head.get("repo") or {}).get("full_name", ""),
+            # By id, which a rename keeps; a head whose repo is gone is a fork's.
+            fork=head_repo.get("id") is None or head_repo["id"] != base_repo.get("id"),
+            head_repo=head_repo.get("full_name", ""),
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
@@ -1879,12 +1891,24 @@ class Session:
 
     def stamped(self, repo: str, since: str) -> tuple[list[tuple[Details, str]], str | None]:
         """([(Details, its stamp)] of the stamped items from the issues list;
-        the host's time at its first page)."""
-        data, url = self.get(self.host.issues_url(repo, since))
+        the host's time at its first page).
+        Each item once, oldest stamp first."""
+        url = self.host.issues_url(repo, since)
+        first, following = self.get(url)
         at = self.now
+        found: dict[int, dict[str, Any]] = {}
+        for entry in first + (self.pages(following) if following else []):
+            found.setdefault(entry["number"], entry)
+        # An item that changes between two pages moves to the first, past the pages read.
+        again = following is not None
+        while again:
+            late = [entry for entry in self.get(url)[0] if entry["number"] not in found]
+            found.update((entry["number"], entry) for entry in late)
+            again = bool(late)
+        entries = sorted(found.values(), key=lambda entry: entry.get("updated_at") or "")
         return [
             (self.host.details(repo, entry, None), entry.get("updated_at") or "")
-            for entry in data + (self.pages(url) if url else [])
+            for entry in entries
         ], at
 
     def open_items(self, repo: str) -> list[Details]:
@@ -1957,7 +1981,7 @@ class Session:
         reopened = [
             event.time for event in self.events(repo, pull.number) if event.kind == "reopened"
         ]
-        began = max([committed, pull.created, *reopened])
+        began = max([committed, pull.created, *reopened, self.pushed(pull)])
         conflicts = self.pull(repo, pull.number).conflicts
         if conflicts:
             return Checks(pull.sha, (), "conflicting", workflows, began)
@@ -1965,6 +1989,21 @@ class Session:
         if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
+
+    def pushed(self, pull: Details) -> str:
+        """When the PR's head was pushed; empty where the host does not say or refuses the read."""
+        # The workspace lists a renamed repo, and its token, by the name in pull.repo.
+        repo = pull.head_repo if pull.fork else pull.repo
+        if not repo:
+            return ""
+        try:
+            data = self.get(self.host.activity_url(repo, pull.head))[0]
+        except HostError as error:
+            # epc's own refusal too: it can have no token for a stranger's fork.
+            if not error.lasting:
+                raise
+            return ""
+        return self.host.push_time(data, pull.sha)
 
     def branch_head(self, repo: str, branch: str) -> str | None:
         """The commit the host holds for branch; None where it holds no branch of that name."""

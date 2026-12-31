@@ -8,6 +8,8 @@ import re
 import unittest
 import urllib.parse
 from collections.abc import Mapping
+from dataclasses import asdict
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
@@ -15,6 +17,7 @@ import hoststub
 import kit  # noqa: F401
 from cases import SessionCase
 from kit import PROVIDER_REPO as REPO
+from kit import TOKEN
 from kit import holds
 
 from epicycle import doctor
@@ -420,3 +423,93 @@ class RequiresCheckTest(SessionCase):
                 self.host.answers[rules] = listed
                 self.host.answers[branch] = {"protection": {checks: {"contexts": contexts}}}
                 self.assertIs(self.session.requires_check(REPO, "main"), required)
+
+
+class RecordTest(SessionCase):
+    def test_a_pr_reads_the_same_from_both_builders_and_is_a_forks_by_the_repos_id(self) -> None:
+        self.host.pull(REPO, 7, "alice", head="feat/one", title="One", body="Text.")
+        entry = self.host.pulls[REPO][7]
+        own = entry["head"]["repo"]
+        for name, change, head_repo, fork in (
+            ("its own branch", lambda: None, REPO, False),
+            ("renamed", lambda: self.host.rename(REPO, "owner/renamed"), "owner/renamed", False),
+            (
+                "a fork",
+                lambda: entry["head"].update(repo={**own, "id": 9, "full_name": "m/r"}),
+                "m/r",
+                True,
+            ),
+            ("a fork that is gone", lambda: entry["head"].update(repo=None), "", True),
+        ):
+            with self.subTest(name):
+                change()
+                listed = self.session.pull(REPO, 7)
+                read = self.session.details(REPO, 7)
+                # The id is the issues entry's alone.
+                self.assertEqual(asdict(read), asdict(listed) | {"id": read.id})
+                self.assertEqual((read.head_repo, read.fork), (head_repo, fork))
+
+    def test_an_item_that_changes_between_two_pages_is_read_once_and_none_is_lacking(self) -> None:
+        for number in range(1, 151):
+            self.host.issue(REPO, number, "alice", created=at(number))
+        self.host.now = at(300)
+
+        def change() -> None:
+            self.host.now = at(400)
+            self.host.edit(REPO, 30, title="Changed")
+
+        self.host.after_read(f"/repos/{REPO}/issues", change)
+        found, read = self.session.stamped(REPO, at(0))
+        self.assertEqual(sorted(item.number for item, _ in found), list(range(1, 151)))
+        self.assertEqual(dict((item.number, stamp) for item, stamp in found)[30], at(400))
+        self.assertEqual(read, at(300))
+
+    def test_a_push_dates_a_head_unless_the_host_lists_none_or_refuses_the_read(self) -> None:
+        sha = f"{7:040x}"
+        self.host.now = at(0)
+        self.host.pull(REPO, 7, "alice", head="feat/one")
+        self.host.commit(REPO, sha, at(0), workflows=["ci.yml"])
+        self.host.now = at(30)
+        path = f"/repos/{REPO}/activity"
+        self.host.activity(REPO, "feat/one", sha, at(5))
+        self.host.activity(REPO, "feat/one", "a" * 40, at(28))
+        self.host.activity(REPO, "feat/other", sha, at(29))
+        pull = self.session.pull(REPO, 7)
+        with self.subTest("another commit and another branch pushed later"):
+            self.assertEqual(self.session.checks(REPO, pull).verdict, "passed")
+        self.host.activity(REPO, "feat/one", sha, at(25))
+        for name, denied, verdict in (
+            ("pushed", None, "pending"),
+            ("no access", (403, {}), "passed"),
+            ("no such repo", (404, {}), "passed"),
+            ("a rate limit", (403, {"Retry-After": "60"}), None),
+            ("a server error", (502, {}), None),
+        ):
+            with self.subTest(name):
+                self.host.deny(path, None)
+                if denied:
+                    self.host.deny(path, denied[0], headers=denied[1])
+                if verdict is None:
+                    with self.assertRaises(provider.HostError):
+                        self.session.checks(REPO, pull)
+                else:
+                    self.assertEqual(self.session.checks(REPO, pull).verdict, verdict)
+        with self.subTest("no token for the head's repo"):
+            self.host.deny(path, None)
+            tokens = mock.Mock()
+            tokens.token.side_effect = lambda repo, write: token_of(repo)
+            session = provider.Session(provider.GitHub(), tokens=tokens)
+            fork = replace(pull, head_repo="m/r", fork=True)
+            self.assertEqual(session.checks(REPO, fork).verdict, "passed")
+            renamed = replace(pull, head_repo="m/r")
+            self.assertEqual(session.checks(REPO, renamed).verdict, "pending")
+
+
+def token_of(repo: str) -> environment.Secret:
+    if repo == "m/r":
+        raise provider.Refused("no token", 403)
+    return TOKEN
+
+
+def at(minute: int) -> str:
+    return f"2026-01-01T{minute // 60:02d}:{minute % 60:02d}:00Z"

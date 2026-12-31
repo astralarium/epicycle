@@ -457,6 +457,8 @@ class HostStub:
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
         self.workflow_runs: list[Json] = []
+        # owner/repo -> its activity list, newest first.
+        self.activities: dict[str, list[Json]] = {}
         # owner/repo of a fork -> (its bare repo, its upstream's),
         # which merge-upstream fast-forwards.
         self.forks = {}
@@ -559,7 +561,7 @@ class HostStub:
         422 for a head and base an open PR holds."""
         if any(
             entry["state"] == "open"
-            and entry["head"] == {"ref": data["head"], "repo": {"full_name": repo}}
+            and entry["head"] == self.head_of(data["head"], entry["head"]["sha"], repo)
             and entry["base"]["ref"] == data["base"]
             for entry in self.pulls.get(repo, {}).values()
         ):
@@ -612,8 +614,24 @@ class HostStub:
         match = re.match(r"/repos/([^/]+/[^/]+)(.*)", path)
         if match is None:
             return path
-        number = self.repo_ids.setdefault(match.group(1), 500 + len(self.repo_ids))
-        return f"/repositories/{number}{match.group(2)}"
+        return f"/repositories/{self.repo_id(match.group(1))}{match.group(2)}"
+
+    def repo_id(self, repo: str) -> int:
+        return self.repo_ids.setdefault(repo, 500 + len(self.repo_ids))
+
+    def head_of(self, ref: str, sha: str, repo: str) -> Json:
+        """A side of a PR's pulls entry."""
+        return {"ref": ref, "sha": sha, "repo": {"full_name": repo, "id": self.repo_id(repo)}}
+
+    def rename(self, repo: str, to: str) -> None:
+        """Renames repo, whose old paths the stub goes on serving, as GitHub redirects them."""
+        for held in self.pulls.values():
+            for pull in held.values():
+                for side in (pull["base"], pull["head"]):
+                    if side["repo"]["full_name"] == repo:
+                        side["repo"]["full_name"] = to
+        for entry in self.issues.get(repo, {}).values():
+            entry["repository_url"] = f"{self.url}/repos/{to}"
 
     def by_name(self, path: str) -> str:
         match = re.match(r"/repositories/([0-9]+)(.*)", path)
@@ -1151,8 +1169,9 @@ sys.exit(answer["status"])
             "number": number,
             "node_id": node,
             "draft": draft,
-            "base": {"ref": base, "sha": self.base_head(repo, base), "repo": {"full_name": repo}},
-            "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}},
+            "base": self.head_of(base, self.base_head(repo, base), repo),
+            "head": self.head_of(head, sha, head_repo or repo),
+            "closed_at": entry.get("closed_at"),
             "merged_at": merged_at,
             "merge_commit_sha": merge_commit,
             "mergeable": mergeable,
@@ -1263,8 +1282,22 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/commits/{sha}"].update(
             author=user(pusher), committer=user(pusher)
         )
-        self.pulls[repo][number]["head"]["sha"] = sha
+        head = self.pulls[repo][number]["head"]
+        head["sha"] = sha
+        self.activity(head["repo"]["full_name"], head["ref"], sha, time)
         self.stamp(repo, number, time)
+
+    def activity(self, repo: str, branch: str, sha: str, time: str | None) -> None:
+        """A push of sha to the branch, in the repo's activity list, newest first."""
+        path = f"/repos/{repo}/activity"
+        if path not in self.answers:
+            held = self.activities[repo] = []
+            self.answers[path] = lambda params: [
+                entry for entry in held if entry["ref"] == params.get("ref", entry["ref"])
+            ]
+        self.activities[repo].insert(
+            0, {"ref": f"refs/heads/{branch}", "after": sha, "timestamp": time}
+        )
 
     def check_run(
         self,
