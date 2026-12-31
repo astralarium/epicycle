@@ -413,7 +413,7 @@ def refused_repo(reading: Reading) -> Failure | None:
                 try:
                     session.default_branch(own)
                 except provider.HostError as error:
-                    # A note names a limit, which passes, or a fix of its own.
+                    # A note names a fix of its own.
                     if error.status not in (403, 404) or error.note:
                         raise
                     return Failure(
@@ -726,7 +726,7 @@ def broken(
                 try:
                     found = session.branch_checks(repo, branch) if branch else None
                 except provider.HostError as error:
-                    if error.status != 403 or not host.refused(error):
+                    if error.status != 403:
                         raise
                     continue
             if found is None or found.verdict == "passed":

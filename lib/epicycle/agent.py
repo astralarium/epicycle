@@ -33,6 +33,7 @@ from epicycle import style
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Generator
     from collections.abc import Iterable
     from typing import Any
@@ -132,9 +133,12 @@ class AccountUser:
     number: int  # the account's user ID
 
 
-# (the API's URL, the lowercased login) -> what account_user gives for it, read once a run.
-ACCOUNT_USERS: dict[tuple[str, str], AccountUser | NoLogin] = {}
+# (the API's URL, the lowercased login) -> what account_user gives for it,
+# kept until the host refuses its token.
+ACCOUNT_USERS: dict[tuple[str, str], AccountUser] = {}
 ACCOUNT_TURN = threading.Lock()
+# (the API's URL, GH_TOKEN's token) -> its user, which no run sees change.
+ENV_USERS: dict[tuple[str, environment.Secret], dict[str, Any]] = {}
 
 
 @dataclass(frozen=True)
@@ -142,7 +146,7 @@ class Grant:
     """A token of the agents' login."""
 
     token: environment.Secret
-    expires_at: str | None  # None for an account's token, which names no end
+    expires_at: str | None  # None for an account's token
     repos: frozenset[str]  # the lowercased owner/repo of each repo the token serves
 
     def lasts(self) -> bool:
@@ -261,41 +265,65 @@ def find_app(root: Path | None, data: dict[str, Any]) -> App:
 def account_user(login: str) -> AccountUser:
     """The token that gh holds for login, else GH_TOKEN, each only where the host answers login
     for it, with login's user ID.
-    Raises NoLogin without one, and Failure where a token is malformed or the host fails."""
+    Raises NoLogin without one, and Failure where a token is malformed, or gh or the host fails."""
     host = provider.PROVIDERS[0]
     key = host.base(), login.lower()
     with ACCOUNT_TURN:
         if key not in ACCOUNT_USERS:
             ACCOUNT_USERS[key] = read_account_user(host, login)
-        found = ACCOUNT_USERS[key]
-    if isinstance(found, NoLogin):
-        raise NoLogin(str(found))
-    return found
+        return ACCOUNT_USERS[key]
 
 
-def read_account_user(host: provider.GitHub, login: str) -> AccountUser | NoLogin:
+def renew_account_user(host: provider.GitHub, login: str, refused: environment.Secret) -> bool:
+    """Reads login's token anew where the one kept is refused. True where refused stays."""
+    key = host.base(), login.lower()
+    with ACCOUNT_TURN:
+        found = ACCOUNT_USERS.get(key)
+        if found is None or found.token != refused:
+            return False
+        try:
+            found = ACCOUNT_USERS[key] = read_account_user(host, login)
+        except NoLogin:
+            return True
+        return found.token == refused
+
+
+def read_account_user(host: provider.GitHub, login: str) -> AccountUser:
+    unread = None  # gh's failure, raised where GH_TOKEN is not login's either
     for stored, read in (
         (True, lambda: host.gh_token(login)),
         (False, environment.GH_TOKEN.token),
     ):
         try:
             token = read()
-            data = provider.Session(host, token).token_user if token is not None else {}
         except ValueError as error:
             raise Failure(str(error)) from None
         except provider.HostError as error:
-            if error.status != 401:
-                raise failed(error, f"the user of the token of {login}") from None
+            unread = error
             continue
-        if stored and token is not None and not data:
+        if token is None:
+            continue
+        data = None if stored else ENV_USERS.get((host.base(), token))
+        if data is None:
+            try:
+                data = provider.Session(host, token).token_user
+            except provider.HostError as error:
+                if error.status != 401:
+                    raise failed(error, f"the user of the token of {login}") from None
+                continue
+            if not stored:
+                ENV_USERS[host.base(), token] = data
+        if stored and not data:
             raise Failure(f"cannot read the user of the token of {login}: {host.name} refused")
         number = data.get("id")
-        if token is None or (data.get("login") or "").lower() != login.lower():
+        if (data.get("login") or "").lower() != login.lower():
             continue
         if not isinstance(number, int):
             raise Failure(f"cannot read the ID of the user {login}: malformed answer")
         return AccountUser(token, number)
-    return NoLogin(no_login(login))
+    if unread:
+        raise Failure(str(unread), unread)
+    raise NoLogin(no_login(login))
 
 
 def no_login(login: str, to_user: bool = False) -> str:
@@ -325,7 +353,7 @@ def holds_login(host: provider.GitHub, user: str | None) -> bool:
     """Whether gh holds a login of user, active or not."""
     try:
         return user is not None and host.gh_token(user) is not None
-    except ValueError:
+    except (ValueError, provider.HostError):
         return True
 
 
@@ -561,7 +589,8 @@ def covering(
 
 
 def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
-    """A new token of the repos of asked, owned's of repo, that the app is installed on."""
+    """A new token of the repos of asked, owned's of repo, that the app is installed on,
+    with no permission outside PERMISSIONS where the host lists what the installation grants."""
     session = app_session(app)
     try:
         found, moved = covering(session, repo, cwd)
@@ -573,7 +602,16 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
     def ask(opened: dict[str, str]) -> Grant:
         url = f"{session.host.base()}/app/installations/{found['id']}/access_tokens"
         names = [held.split("/")[1] for held in opened.values()]
-        data = session.get(url, method="POST", data={"repositories": names})[0]
+        body: dict[str, object] = {"repositories": names}
+        granted = found.get("permissions")
+        if granted is not None:
+            # The host answers 422 to a request for more than the installation grants.
+            body["permissions"] = {
+                key: min(value, granted[key], key=level)
+                for key, value in PERMISSIONS.items()
+                if level(granted.get(key))
+            }
+        data = session.get(url, method="POST", data=body)[0]
         return grant({**data, "repos": opened})
 
     try:
@@ -751,14 +789,18 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
 
 
 def listed_token(
-    who: App | Account, repo: str, cwd: str | Path, refused: environment.Secret | None = None
+    who: App | Account,
+    repo: str,
+    cwd: str | Path,
+    refused: environment.Secret | None = None,
+    read: Callable[[str], AccountUser] = account_user,
 ) -> Grant:
     """The Grant of a repo the workspace holding cwd lists: the account's token,
     or the app's from the cache or new, never the token refused, which the host refused.
     Raises Unlisted for another repo, as an account's token opens each repo the account reaches."""
     asked = owned(repo, cwd)
     if isinstance(who, Account):
-        return Grant(account_user(who.login).token, None, frozenset(asked))
+        return Grant(read(who.login).token, None, frozenset(asked))
     held = cached(who, repo, asked, refused)
     if held is None:
         held = mint(who, repo, asked, cwd)
@@ -770,7 +812,7 @@ def host_error(error: Failure) -> provider.HostError:
     text, cause = str(error), error.error
     if cause is None or isinstance(cause, provider.Refused):
         return provider.Refused(text)
-    return provider.HostError(text, cause.status, text, cause.headers)
+    return provider.HostError(text, cause.sent, text, cause.headers)
 
 
 class Tokens:
@@ -785,7 +827,7 @@ class Tokens:
     Without an identity each request takes the user's token,
     and in an agent session each write is refused.
     root: the workspace of cwd; None outside one.
-    refusals: a token, or JWT for the app's -> its 401 or rate limit,
+    refusals: a token, or JWT for the app's -> its 401, rate limit or failed renewal,
     which fails each further request of the token; None, as at first, records none."""
 
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
@@ -795,10 +837,12 @@ class Tokens:
         self.held: dict[str, Grant | NotInstalled] = {}
         # Held while a thread mints, so that the others take what it got.
         self.turn = threading.Lock()
-        # owner -> the last failure of a mint for it.
+        # owner -> the last failure of a mint for it; provider.GH_SOURCE -> that of asking gh.
         self.failures: dict[str, provider.HostError] = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
+        # Whether the account has no token here.
+        self.no_login = False
         # Whom agents write as; None where no source names an identity.
         self.who: App | Account | None = None
         self.refusals: dict[environment.Secret | str | None, provider.HostError] | None = None
@@ -814,7 +858,7 @@ class Tokens:
             raise host_error(error) from None
 
     def user_token(self, held: NotInstalled | None = None) -> environment.Secret:
-        """The user's token, read once; refuses without one or for a malformed one.
+        """The user's token, kept until refused; refuses without one or for a malformed one.
         In an agent session the refusal names the app's setup, or held,
         why a repo takes no token of the agents' login, ahead of gh's login."""
         self.user = self.user or self.host.token()
@@ -863,11 +907,21 @@ class Tokens:
         """The account's token; raises NoLogin without one."""
         assert self.account is not None
         try:
-            return account_user(self.account).token
+            return self.read_account(self.account).token
         except NoLogin:
             raise
         except Failure as error:
             raise host_error(error) from None
+
+    def read_account(self, login: str) -> AccountUser:
+        """account_user, which asks gh for a missing login once for these Tokens."""
+        if self.no_login:
+            raise NoLogin(no_login(login))
+        try:
+            return account_user(login)
+        except NoLogin:
+            self.no_login = True
+            raise
 
     @staticmethod
     def refused(message: str) -> provider.Refused:
@@ -941,7 +995,7 @@ class Tokens:
                     self.who, repo, owned(repo, self.cwd), refused
                 ):
                     self.check(JWT)
-                held = listed_token(self.who, repo, self.cwd, refused)
+                held = listed_token(self.who, repo, self.cwd, refused, self.read_account)
             except NotInstalled as error:
                 held = self.held[repo.lower()] = error
             except Failure as error:
@@ -959,9 +1013,11 @@ class Tokens:
         return self.root is not None and isinstance(self.held.get(repo.lower()), Grant)
 
     def renew(self, repo: str | None, refused: environment.Secret | None) -> bool:
-        """Gets repo another token than refused, which the host refused: a new one,
-        or the one that another thread or process made meanwhile.
-        True where repo takes the app's token."""
+        """Gets repo another token than refused, which the host refused: gh's login anew,
+        else the app's new token, or the one that another thread or process made meanwhile.
+        True where the request can run again."""
+        if refused is not None and refused.source == provider.GH_SOURCE:
+            return self.renew_login(refused)
         if (
             not isinstance(self.who, App)
             or repo is None
@@ -970,6 +1026,37 @@ class Tokens:
             return False
         self.mint(repo, refused)
         return True
+
+    def renew_login(self, refused: environment.Secret) -> bool:
+        """Asks gh again for each login whose token is refused.
+        False where one of them stays.
+        A thread whose wait saw this fail raises that failure."""
+        before = self.failures.get(provider.GH_SOURCE)
+        with self.turn:
+            self.check(refused)
+            failure = self.failures.get(provider.GH_SOURCE)
+            if failure is not None and failure is not before:
+                raise failure
+            try:
+                with as_host_error():
+                    if self.user == refused:
+                        self.user = self.host.token() or refused
+                    kept = self.user == refused
+                    if self.account and renew_account_user(self.host, self.account, refused):
+                        kept = True
+            except provider.HostError as error:
+                # The host did answer. No status: a later run of gh can succeed.
+                error.sent = 401
+                self.failures[provider.GH_SOURCE] = error
+                if self.refusals is not None:
+                    self.refusals[refused] = error
+                raise
+            self.held = {
+                repo: held
+                for repo, held in self.held.items()
+                if not (isinstance(held, Grant) and held.token == refused)
+            }
+            return not kept
 
     def identity(self) -> tuple[str, str | None] | None:
         """(the bot's login, its owner's) of the agents' app; None without one."""
@@ -1144,15 +1231,18 @@ def doctor(cwd: str | Path, repos: Iterable[tuple[str, str]]) -> list[style.Find
         host = provider.PROVIDERS[0]
         try:
             own = account_user(app.login).token
-            if own != host.token() or host.token_variable():
-                return []
         except NoLogin:
             command = None if cloud else "gh auth login"
             text = no_login(app.login, to_user=True)
             return [style.Finding(style.NEEDS, text, command=command, stops=True)]
-        except (Failure, provider.HostError) as error:
+        except Failure as error:
             unread = f"cannot read the login of the agents' account {app.login}: {error}"
             return [style.Finding(style.NOTE, unread)]
+        try:
+            if own != host.token() or host.token_variable():
+                return []
+        except provider.HostError as error:
+            return [style.Finding(style.NOTE, f"cannot read gh's active login: {error}")]
         user = None if config.user_problems(data) else data.get(config.USER.name)
         active = f"gh's active login is the agents' account {app.login}; {switch_fix(host, user, to_user=True)}"
         command = switch_command(host, user)

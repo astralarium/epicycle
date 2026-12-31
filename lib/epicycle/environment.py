@@ -81,7 +81,7 @@ MODELS = Variable(
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
     "the user's token, in place of `gh auth token`, which an agent's session always uses; "
-    "also the agents' account's token, where gh has no login for that account",
+    "also the agents' account's token, where gh has no login for that account or fails",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")

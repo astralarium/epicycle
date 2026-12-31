@@ -7,16 +7,24 @@ import os
 import re
 import unittest
 import urllib.parse
+from collections.abc import Callable
 from collections.abc import Mapping
+from dataclasses import asdict
+from dataclasses import replace
 from typing import Any
 from unittest import mock
 
 import hoststub
 import kit  # noqa: F401
 from cases import SessionCase
+from cases import TaskCase
+from hoststub import FOOTER
+from kit import ISSUE
 from kit import PROVIDER_REPO as REPO
+from kit import TOKEN
 from kit import holds
 
+from epicycle import doctor
 from epicycle import environment
 from epicycle import epic
 from epicycle import provider
@@ -144,6 +152,27 @@ class RefusalTest(SessionCase):
         self.assertEqual(caught.exception.status, 302)
         self.assertNotIn("another name", str(caught.exception))
 
+    def test_a_403_that_names_a_rate_limit_is_no_refusal_and_no_empty_answer(self) -> None:
+        session, sha = self.session, "a" * 40
+        for path in (
+            f"/repos/{REPO}/actions/runs",
+            f"/repos/{REPO}/issue-types",
+            f"/repos/{REPO}/collaborators/bot/permission",
+        ):
+            self.host.deny(path, 403, headers={"Retry-After": "60"})
+        for read in (
+            lambda: session.workflow_runs(REPO, sha),
+            lambda: session.issue_types(REPO),
+        ):
+            with self.assertRaises(provider.HostError) as caught:
+                read()
+            error = caught.exception
+            self.assertTrue(error.limited)
+            self.assertEqual(str(error).count("403 Forbidden"), 1, str(error))
+            self.assertNotRegex(str(error), r"\b429\b")
+            self.assertRegex(error.without_url(), r"\A403 ")
+        self.assertTrue(doctor.can_write(session, REPO, ["bot"], None))
+
     def test_a_refusals_text_leaves_out_the_requests_token(self) -> None:
         token = self.SECRET.reveal()
         quoted = urllib.parse.quote(token, safe="")
@@ -246,6 +275,271 @@ class LastingTest(SessionCase):
         ):
             with self.subTest(name):
                 self.assertEqual(error.lasting, lasting)
+
+
+class BodyWriteTest(SessionCase):
+    PATH = f"/repos/{REPO}/issues/7"
+    PEER = "Text.\n\nPeer."
+
+    def opened(self, body: str = "Text.") -> None:
+        self.host.issue(REPO, 7, "alice", body=body)
+        self.host.edits.clear()
+        self.host.queries.clear()
+
+    def body(self) -> str:
+        return self.host.answers[self.PATH]["body"]
+
+    def peer(self, body: str = PEER) -> None:
+        """Another writer's edit ahead of the next write."""
+        self.host.between(self.PATH, lambda: self.host.edit(REPO, 7, editor="bob", body=body))
+
+    def add(self) -> bool:
+        return self.session.edit_body(REPO, 7, lambda held: held + "\n\nOurs.")
+
+    def sizes(self) -> list[int]:
+        return [variables["size"] for _, variables in self.host.queries]
+
+    def test_a_new_comment_is_posted_to_a_url_without_a_query(self) -> None:
+        self.opened()
+        session = self.session
+        with mock.patch.object(session, "get", wraps=session.get) as get:
+            session.comment(REPO, 7, "Noted.")
+        self.assertNotIn("?", get.call_args.args[0])
+
+    def test_a_write_reads_five_past_edits_and_a_hundred_where_those_lack_the_edit_below_it(
+        self,
+    ) -> None:
+        self.opened()
+        self.add()
+        self.assertEqual(self.sizes(), [5])
+        self.opened()
+        self.peer()
+
+        def repeated(data: dict[str, Any]) -> tuple[int, object]:
+            del self.host.server.patches[self.PATH]
+            self.host.patch(self.PATH, data)
+            for _ in range(5):
+                self.host.edit(REPO, 7, editor="third", body=data["body"])
+            return 200, self.host.answers[self.PATH]
+
+        self.host.server.patches[self.PATH] = repeated
+        self.add()
+        self.assertEqual(self.sizes(), [5, 100, 5])
+        self.assertEqual(self.body(), f"{self.PEER}\n\nOurs.")
+
+    def test_a_write_made_and_answered_502_still_keeps_an_edit_made_in_between(self) -> None:
+        self.host.lose_answer(self.PATH)
+        for name, body, write, left in (
+            ("an edit", "Text.", self.add, f"{self.PEER}\n\nOurs."),
+            (
+                "a footer drop",
+                f"Text.{FOOTER}",
+                lambda: self.session.drop_footer(REPO, 7),
+                self.PEER,
+            ),
+        ):
+            with self.subTest(name):
+                self.opened(body)
+                self.peer(self.PEER + (FOOTER if FOOTER in body else ""))
+                write()
+                self.assertEqual(self.body(), left)
+
+    def test_another_writers_edit_put_back_and_answered_502_leaves_the_run_settled(self) -> None:
+        self.host.lose_answer(self.PATH)
+        self.opened()
+        self.peer()
+
+        def ours(held: str) -> str:
+            if held == self.PEER:
+                raise provider.Refused("not on this text")
+            return f"{held}\n\nOurs."
+
+        with (
+            mock.patch.object(provider, "UNSETTLED", []) as unsettled,
+            self.assertRaises(provider.Refused),
+        ):
+            self.session.edit_body(REPO, 7, ours)
+        self.assertEqual((self.body(), unsettled), (self.PEER, []))
+
+    def test_a_write_not_made_fails(self) -> None:
+        self.host.refuse(self.PATH, 502)
+        for name, body, write in (
+            ("an edit", "Text.", self.add),
+            ("a footer drop", f"Text.{FOOTER}", lambda: self.session.drop_footer(REPO, 7)),
+        ):
+            with self.subTest(name):
+                self.opened(body)
+                with self.assertRaises(provider.HostError) as caught:
+                    write()
+                self.assertEqual(caught.exception.status, 502)
+                self.assertEqual(self.body(), body)
+
+    def test_a_write_not_made_fails_where_nothing_can_be_read_or_only_an_old_edit_has_it(
+        self,
+    ) -> None:
+        self.host.refuse(self.PATH, 502)
+
+        def unreadable() -> None:
+            self.opened()
+            self.host.deny(self.PATH, 502, after=1)
+            self.host.refuse("/graphql", 502)
+
+        def ticked_back() -> None:
+            self.opened()
+            self.host.edit(REPO, 7, time="2026-01-02T00:00:00Z", body="Other.")
+
+        def ticked_back_under_a_peer() -> None:
+            ticked_back()
+            self.host.after_read(self.PATH, lambda: self.host.edit(REPO, 7, body=self.PEER))
+
+        def undone_in_a_second() -> None:
+            self.host.now = "2026-01-02T00:00:00Z"
+            self.host.issue(REPO, 7, "alice", body="Text.")
+            self.host.edit(REPO, 7, body="Other.")
+            self.host.now = "2026-01-02T00:05:00Z"
+
+        def undone_under_a_peer() -> None:
+            undone_in_a_second()
+            self.host.after_read(self.PATH, lambda: self.host.edit(REPO, 7, body=self.PEER))
+
+        def footed() -> None:
+            self.opened()
+            self.host.edit(REPO, 7, body=f"Text.{FOOTER}")
+
+        def untick() -> bool:
+            return self.session.edit_body(REPO, 7, lambda held: "Text.")
+
+        for name, arrange, write, left in (
+            ("unreadable", unreadable, self.add, "Text."),
+            ("an old edit", ticked_back, untick, "Other."),
+            ("an old edit under a peer's", ticked_back_under_a_peer, untick, self.PEER),
+            ("an old edit of the last second", undone_in_a_second, untick, "Other."),
+            ("such an edit under a peer's", undone_under_a_peer, untick, self.PEER),
+            ("a footer drop", footed, lambda: self.session.drop_footer(REPO, 7), f"Text.{FOOTER}"),
+        ):
+            with self.subTest(name):
+                self.host.deny(self.PATH, None)
+                self.host.refuse("/graphql", None)
+                self.host.now = None
+                arrange()
+                with self.assertRaises(provider.HostError) as caught:
+                    write()
+                self.assertEqual(caught.exception.status, 502)
+                self.assertEqual(self.body(), left)
+
+    def test_a_repair_not_made_fails_though_it_reads_as_the_other_writers_edit(self) -> None:
+        def ticked(held: str) -> str:
+            return held if "Ours." in held else f"{held}\n\nOurs."
+
+        for name, body, write, peer in (
+            (
+                "an edit that both make",
+                "Text.",
+                lambda: self.session.edit_body(REPO, 7, ticked),
+                "Text.\n\nOurs.\n\nPeer.",
+            ),
+            (
+                "a footer drop",
+                f"Text.{FOOTER}",
+                lambda: self.session.drop_footer(REPO, 7),
+                self.PEER,
+            ),
+        ):
+            with self.subTest(name):
+                self.host.now = None
+                self.opened(body)
+                self.host.now = "2026-01-02T00:00:00Z"
+                self.peer(peer)
+
+                def first_alone(data: dict[str, Any]) -> tuple[int, object]:
+                    self.host.server.patches[self.PATH] = under_a_third
+                    self.host.patch(self.PATH, data)
+                    return 200, self.host.answers[self.PATH]
+
+                def under_a_third(_: dict[str, Any]) -> tuple[int, object]:
+                    self.host.edit(REPO, 7, editor="third", body="Third.")
+                    return 502, {"message": "Server Error"}
+
+                self.host.server.patches[self.PATH] = first_alone
+                with (
+                    mock.patch.object(provider, "UNSETTLED", []) as unsettled,
+                    self.assertRaises(provider.HostError) as caught,
+                ):
+                    write()
+                self.assertEqual(caught.exception.status, 502)
+                self.assertEqual((self.body(), unsettled), ("Third.", [f"{REPO}#7"]))
+
+    def test_a_write_made_and_answered_502_under_another_writers_edit_counts_as_made(
+        self,
+    ) -> None:
+        later = self.PEER + "\n\nLater."
+        for name, body, write, before, after, left, marked in (
+            ("after it", "Text.", self.add, None, lambda made: made + "\n\nPeer.",
+             "Text.\n\nOurs.\n\nPeer.", False),
+            ("put back after it", "Text.", self.add, None, lambda made: "Text.", "Text.", False),
+            ("before it, put back after it", "Text.", self.add, self.PEER, lambda made: "Text.",
+             "Text.", True),
+            ("before and after it", "Text.", self.add, self.PEER, lambda made: later, later, True),
+            (
+                "after a footer drop",
+                f"Text.{FOOTER}",
+                lambda: self.session.drop_footer(REPO, 7),
+                None,
+                lambda made: self.PEER,
+                self.PEER,
+                False,
+            ),
+        ):  # fmt: skip
+            with self.subTest(name):
+                # In the second of the read, these two cannot be told from an older edit.
+                apart = FOOTER in body or left == "Text."
+                self.host.now = None if apart else "2026-01-02T00:00:00Z"
+                self.opened(body)
+                self.host.now = "2026-01-02T00:00:00Z"
+                if before:
+                    self.peer(before)
+
+                def answered(
+                    data: dict[str, Any], after: Callable[[str], str] = after
+                ) -> tuple[int, object]:
+                    del self.host.server.patches[self.PATH]
+                    self.host.patch(self.PATH, data)
+                    self.host.edit(REPO, 7, editor="bob", body=after(data["body"]))
+                    return 502, {"message": "Server Error"}
+
+                self.host.server.patches[self.PATH] = answered
+                with mock.patch.object(provider, "UNSETTLED", []) as unsettled:
+                    write()
+                self.assertEqual((self.body(), bool(unsettled)), (left, marked))
+
+
+class UnansweredWriteTest(TaskCase):
+    def test_epc_task_add_and_issue_edit_go_on_where_the_write_is_made_and_answered_502(
+        self,
+    ) -> None:
+        self.feature()
+        self.host.lose_answer(ISSUE)
+        self.assertEqual(self.epc("task", "add", "12", "--title", "Fix x").stdout, "repo#12.3\n")
+        old, new = self.section("old.md", "The first."), self.section("new.md", "The only one.")
+        self.epc("issue", "edit", "repo#12", "--old", old, "--new", new)
+        body = self.host.answers[ISSUE]["body"]
+        self.assertIn("`#12.3` Fix x: Planned", body)
+        self.assertIn("The only one.", body)
+
+    def test_epc_task_add_whose_write_is_not_made_fails_naming_the_rerun(self) -> None:
+        self.feature()
+        self.host.refuse(ISSUE, 502)
+        run = self.epc("task", "add", "12", "--title", "Fix x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("run `epc task add 12 --title 'Fix x'` again", run.stderr)
+
+
+class StatusTest(SessionCase):
+    def test_an_issue_in_draft_advances(self) -> None:
+        self.host.issue(REPO, 7, "alice")
+        self.host.set_status(REPO, 7, "Draft")
+        self.assertTrue(self.session.advance(self.session.details(REPO, 7), "In review"))
+        self.assertEqual(self.host.status_name(REPO, 7), "In review")
 
 
 class ScopeFixTest(unittest.TestCase):
@@ -398,3 +692,93 @@ class RequiresCheckTest(SessionCase):
                 self.host.answers[rules] = listed
                 self.host.answers[branch] = {"protection": {checks: {"contexts": contexts}}}
                 self.assertIs(self.session.requires_check(REPO, "main"), required)
+
+
+class RecordTest(SessionCase):
+    def test_a_pr_reads_the_same_from_both_builders_and_is_a_forks_by_the_repos_id(self) -> None:
+        self.host.pull(REPO, 7, "alice", head="feat/one", title="One", body="Text.")
+        entry = self.host.pulls[REPO][7]
+        own = entry["head"]["repo"]
+        for name, change, head_repo, fork in (
+            ("its own branch", lambda: None, REPO, False),
+            ("renamed", lambda: self.host.rename(REPO, "owner/renamed"), "owner/renamed", False),
+            (
+                "a fork",
+                lambda: entry["head"].update(repo={**own, "id": 9, "full_name": "m/r"}),
+                "m/r",
+                True,
+            ),
+            ("a fork that is gone", lambda: entry["head"].update(repo=None), "", True),
+        ):
+            with self.subTest(name):
+                change()
+                listed = self.session.pull(REPO, 7)
+                read = self.session.details(REPO, 7)
+                # The id is the issues entry's alone.
+                self.assertEqual(asdict(read), asdict(listed) | {"id": read.id})
+                self.assertEqual((read.head_repo, read.fork), (head_repo, fork))
+
+    def test_an_item_that_changes_between_two_pages_is_read_once_and_none_is_lacking(self) -> None:
+        for number in range(1, 151):
+            self.host.issue(REPO, number, "alice", created=at(number))
+        self.host.now = at(300)
+
+        def change() -> None:
+            self.host.now = at(400)
+            self.host.edit(REPO, 30, title="Changed")
+
+        self.host.after_read(f"/repos/{REPO}/issues", change)
+        found, read = self.session.stamped(REPO, at(0))
+        self.assertEqual(sorted(item.number for item, _ in found), list(range(1, 151)))
+        self.assertEqual(dict((item.number, stamp) for item, stamp in found)[30], at(400))
+        self.assertEqual(read, at(300))
+
+    def test_a_push_dates_a_head_unless_the_host_lists_none_or_refuses_the_read(self) -> None:
+        sha = f"{7:040x}"
+        self.host.now = at(0)
+        self.host.pull(REPO, 7, "alice", head="feat/one")
+        self.host.commit(REPO, sha, at(0), workflows=["ci.yml"])
+        self.host.now = at(30)
+        path = f"/repos/{REPO}/activity"
+        self.host.activity(REPO, "feat/one", sha, at(5))
+        self.host.activity(REPO, "feat/one", "a" * 40, at(28))
+        self.host.activity(REPO, "feat/other", sha, at(29))
+        pull = self.session.pull(REPO, 7)
+        with self.subTest("another commit and another branch pushed later"):
+            self.assertEqual(self.session.checks(REPO, pull).verdict, "passed")
+        self.host.activity(REPO, "feat/one", sha, at(25))
+        for name, denied, verdict in (
+            ("pushed", None, "pending"),
+            ("no access", (403, {}), "passed"),
+            ("no such repo", (404, {}), "passed"),
+            ("a rate limit", (403, {"Retry-After": "60"}), None),
+            ("a server error", (502, {}), None),
+        ):
+            with self.subTest(name):
+                self.host.deny(path, None)
+                if denied:
+                    self.host.deny(path, denied[0], headers=denied[1])
+                if verdict is None:
+                    with self.assertRaises(provider.HostError):
+                        self.session.checks(REPO, pull)
+                else:
+                    self.assertEqual(self.session.checks(REPO, pull).verdict, verdict)
+        with self.subTest("no token for the head's repo"):
+            self.host.deny(path, None)
+            tokens = mock.Mock()
+            tokens.token.side_effect = lambda repo, write: token_of(repo)
+            session = provider.Session(provider.GitHub(), tokens=tokens)
+            fork = replace(pull, head_repo="m/r", fork=True)
+            self.assertEqual(session.checks(REPO, fork).verdict, "passed")
+            renamed = replace(pull, head_repo="m/r")
+            self.assertEqual(session.checks(REPO, renamed).verdict, "pending")
+
+
+def token_of(repo: str) -> environment.Secret:
+    if repo == "m/r":
+        raise provider.Refused("no token", 403)
+    return TOKEN
+
+
+def at(minute: int) -> str:
+    return f"2026-01-01T{minute // 60:02d}:{minute % 60:02d}:00Z"
