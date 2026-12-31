@@ -160,15 +160,21 @@ def read_git(*args: str, cwd: str | Path) -> str | None:
     return run.stdout.strip() if run.returncode == 0 else None
 
 
-def shown(*args: str, cwd: str | Path, echo: bool, env: dict[str, str] | None = None) -> str:
+def shown(
+    *args: str,
+    cwd: str | Path,
+    echo: bool,
+    env: dict[str, str] | None = None,
+    limited: bool | float = True,
+) -> str:
     """echo: prints the command first, as one to run anywhere.
-    env: variables added to git's environment.
+    env, limited: as for run_git.
     A failing git raises Failure with its stderr, else its stdout, where git names a conflict."""
     command = shlex.join(["git", "-C", str(cwd), *args])
     if echo:
         print(command)
         sys.stdout.flush()
-    run = run_git(args, cwd, env, errors="replace")
+    run = run_git(args, cwd, env, errors="replace", limited=limited)
     if run.returncode != 0:
         raise Failure(f"{command}: {one_line(run.stderr) or one_line(run.stdout)}")
     return run.stdout.strip()

@@ -42,6 +42,7 @@ from . import tracking
 from . import workspace
 from .config import BASE_KEY
 from .config import START_KEY
+from .git import SECONDS
 from .git import Failure
 from .git import branch_config
 from .git import default_base
@@ -140,7 +141,9 @@ FINISHING_FDS: list[int] = []
 # The user name GitHub takes with an app's installation token.
 TOKEN_USER = "x-access-token"
 # The age at which a push's token folder has lost its process.
-PUSH_SECONDS = 3600
+PUSH_FOLDER_SECONDS = 3600
+# The limit of push_commit; the pre-push hook and Git LFS run within it.
+PUSH_SECONDS = 1800
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -719,7 +722,14 @@ def run_held(
     with tempfile.TemporaryDirectory(prefix="epicycle-steps.") as folder:
         path = Path(folder) / "report.json"
         payload = json.dumps(
-            {"cwd": os.getcwd(), "report": str(path), "steps": steps.__name__, "args": args}
+            {
+                "cwd": os.getcwd(),
+                "report": str(path),
+                "steps": steps.__name__,
+                "args": args,
+                "seconds": SECONDS,
+                "push_seconds": PUSH_SECONDS,
+            }
         )
         lib = str(Path(__file__).resolve().parent.parent)
         env = environment.copy(without=config.HOOK_GIT_VARIABLES)
@@ -752,10 +762,13 @@ def await_children(signum: int, frame: FrameType | None) -> None:
 
 def held_main(payload: str) -> int:
     """Runs the steps that payload names, writing their Report."""
+    global PUSH_SECONDS
     for signum in ENDING:
         if signal.getsignal(signum) is not signal.SIG_IGN:
             signal.signal(signum, await_children)
     data = json.loads(payload)
+    SECONDS.update(data["seconds"])
+    PUSH_SECONDS = data["push_seconds"]
     # A directory that went during the wait stays unentered: the steps refuse ahead of a use of cwd.
     with contextlib.suppress(FileNotFoundError):
         os.chdir(data["cwd"])
@@ -916,11 +929,11 @@ def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> Non
 def push_folder() -> Generator[Path]:
     """A private folder for a push's token, gone once the context ends.
     A signal that ends epc removes it first, then does what it did before the context;
-    one that a killed epc left goes at a push after PUSH_SECONDS."""
+    one that a killed epc left goes at a push after PUSH_FOLDER_SECONDS."""
     temporary = Path(tempfile.gettempdir())
     for left in temporary.glob("epicycle-push.*"):
         with contextlib.suppress(OSError):
-            if time.time() - left.lstat().st_mtime > PUSH_SECONDS:
+            if time.time() - left.lstat().st_mtime > PUSH_FOLDER_SECONDS:
                 shutil.rmtree(left)
     # Named ahead of its making, so that the handler knows it at any moment.
     folder = temporary / f"epicycle-push.{secrets.token_hex(8)}"
@@ -1129,7 +1142,13 @@ def push_commit(
     ref = f"{commit}:refs/heads/{feature}"
     try:
         with writer.push_env(cwd) if writer.url is not None else contextlib.nullcontext() as env:
-            shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
+            shown(
+                *("push", "-q", writer.url or "origin", ref),
+                cwd=cwd,
+                echo=True,
+                env=env,
+                limited=PUSH_SECONDS,
+            )
         if writer.url is not None:
             shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
     except Unpushed as error:

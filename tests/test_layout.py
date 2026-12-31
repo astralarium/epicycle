@@ -741,6 +741,12 @@ class GitLockTest(unittest.TestCase):
         git("add", "-A", cwd=self.dir)
         git("commit", "-q", "-m", text, cwd=self.dir)
 
+    def clock(
+        self, act: Callable[[float], None] | None = None
+    ) -> contextlib.AbstractContextManager[mock.Mock]:
+        """Replaces the clock of the git module alone: subprocess sleeps too."""
+        return mock.patch.object(kit_git, "time", mock.Mock(sleep=mock.Mock(side_effect=act)))
+
     def test_a_command_waits_for_a_lock_another_process_holds_and_fails_with_gits_message_where_it_stays(
         self,
     ) -> None:
@@ -752,15 +758,15 @@ class GitLockTest(unittest.TestCase):
             held = self.dir / ".git" / f"{name}.lock"
             with self.subTest(name):
                 held.touch()
-                with mock.patch("time.sleep") as sleep:
+                with self.clock() as clock:
                     with self.assertRaisesRegex(kit_git.Failure, f"lock.*{name}|{name}.*lock"):
                         kit_git.git(*command, cwd=self.dir)
                 self.assertEqual(
-                    [call.args[0] for call in sleep.call_args_list], [*kit_git.LOCK_WAITS]
+                    [call.args[0] for call in clock.sleep.call_args_list], [*kit_git.LOCK_WAITS]
                 )
-                with mock.patch("time.sleep", side_effect=lambda _: held.unlink()) as sleep:
+                with self.clock(lambda _: held.unlink()) as clock:
                     kit_git.git(*command, cwd=self.dir)
-                sleep.assert_called_once()
+                clock.sleep.assert_called_once()
 
     def hook(self, name: str, lock: Path) -> None:
         """A hook that fails with git's message for a held lock."""
@@ -780,10 +786,10 @@ class GitLockTest(unittest.TestCase):
             ("update-ref", "refs/heads/main", "other", "other"),
             ("branch", "main/sub"),
         ):
-            with self.subTest(command[0]), mock.patch("time.sleep") as sleep:
+            with self.subTest(command[0]), self.clock() as clock:
                 with self.assertRaises(kit_git.Failure):
                     kit_git.git(*command, cwd=self.dir)
-                sleep.assert_not_called()
+                clock.sleep.assert_not_called()
 
     def test_a_failing_hook_that_prints_a_lock_runs_once(self) -> None:
         git("switch", "-q", "-c", "other", cwd=self.dir)
@@ -798,10 +804,10 @@ class GitLockTest(unittest.TestCase):
             ("pre-merge-commit", remote / "index.lock", ("merge", "-q", "--no-ff", "other")),
         ):
             self.hook(name, lock)
-            with self.subTest(name), mock.patch("time.sleep") as sleep:
+            with self.subTest(name), self.clock() as clock:
                 with self.assertRaisesRegex(kit_git.Failure, str(lock)):
                     kit_git.git(*command, cwd=self.dir)
-                sleep.assert_not_called()
+                clock.sleep.assert_not_called()
 
     def test_a_fetch_runs_again_where_another_moved_its_ref(self) -> None:
         tools = self.dir / "tools"
@@ -814,14 +820,14 @@ class GitLockTest(unittest.TestCase):
         )
         stub.chmod(0o755)
         path = f"{tools}{os.pathsep}{os.environ['PATH']}"
-        with mock.patch.dict(os.environ, PATH=path), mock.patch("time.sleep") as sleep:
+        with mock.patch.dict(os.environ, PATH=path), self.clock() as clock:
             kit_git.git("fetch", "-q", "origin", cwd=self.dir)
-        sleep.assert_called_once()
+        clock.sleep.assert_called_once()
 
     def test_a_later_run_refused_for_what_the_first_half_did_still_names_the_lock(self) -> None:
         held = self.dir / ".git" / "HEAD.lock"
         held.touch()
-        with mock.patch("time.sleep", side_effect=lambda _: held.unlink()):
+        with self.clock(lambda _: held.unlink()):
             with self.assertRaises(kit_git.Failure) as caught:
                 kit_git.git("switch", "-q", "-c", "feat", cwd=self.dir)
         self.assertIn(str(held), str(caught.exception))
