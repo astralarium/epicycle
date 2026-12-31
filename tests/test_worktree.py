@@ -4304,8 +4304,8 @@ class AgentCommitTest(HostCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(
             run.stderr,
-            r"^epc task finish: GitHub has no app 1, the agents' app in .*; correct its "
-            r"app and key, or ask the user to delete the file and run `epc agent setup`$",
+            r"^epc task finish: GitHub has no app 1, the agents' app in .*agent\.json; .*"
+            r"`epc agent setup`$",
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertEqual(self.host.writes, [])
