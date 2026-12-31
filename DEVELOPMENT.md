@@ -131,7 +131,12 @@ It gives no trust, and names another login than the agents' account.
 `epc init`, `epc clone` and `epc convert` write it into a workspace they make,
 where `gh` has the login of a person.
 Whom agents write as: Agents' login, below.
-In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep Claude Code
+`epc` writes the workspace's `.claude/settings.json` whole;
+the user's own settings go in `.claude/settings.local.json`, which `epc` does not write.
+`epc sync` leaves a file with an entry that no `epc` wrote as it is,
+and `epc sync` and `epc doctor` name each such entry.
+An entry that an earlier `epc` wrote is `epc`'s, and `epc sync` replaces it.
+In that file, two `claudeMdExcludes` entries keep Claude Code
 from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
@@ -146,10 +151,6 @@ fails `epc sync`, which writes the rest.
 `epc sync` replaces or removes a link in `.claude/skills/` or `.claude/agents/`
 only where it leads to the entry of that name in `.epicycle/kit/`, in `.epicycle/agents/`
 or in the same folder of a checkout in `main/`; every other entry there is the user's.
-`epc sync` writes each entry of the kit into the settings once and keeps the user's.
-A guard hook in another wording,
-and a command hook of `SessionStart` or `PreCompact` that opens with `epc agent `,
-count as the kit's, and it replaces them.
 `epc doctor` names each key of the settings where `epc sync` would change something.
 The workspace's `AGENTS.md` holds the kit's rules in full.
 `epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:

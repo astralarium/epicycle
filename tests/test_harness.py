@@ -851,7 +851,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("@.notes/", agents)
 
-    def test_a_second_write_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
+    def test_a_second_write_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_own_skill(
         self,
     ) -> None:
         ws = self.workspace()
@@ -859,43 +859,13 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->\n", agents)
         before, after = "# My workspace\n\nMy  own *text*.\n\n", "\n## Mine\n\n- a note \n"
         (ws / "AGENTS.md").write_text(before + agents + after)
-        settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
-        settings["permissions"]["allow"] = ["Bash(make test)"]
-        settings["hooks"]["PreToolUse"].append(
-            {"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]}
-        )
-        settings["hooks"]["SessionStart"].append(
-            {"matcher": "compact", "hooks": [{"type": "command", "command": "my-reminder"}]}
-        )
-        settings["hooks"]["PreCompact"].append(
-            {"matcher": "manual", "hooks": [{"type": "command", "command": "my-notes"}]}
-        )
-        settings["claudeMdExcludes"].insert(0, "/elsewhere/CLAUDE.md")
-        settings["model"] = "my-model"
-        (ws / harness.CLAUDE_SETTINGS).write_text(json.dumps(settings, indent=4) + "\n")
         mine = ws / ".claude/skills/mine"
         mine.mkdir()
         self.write(ws)
         state = snapshot(ws)
-        out = self.write(ws)
+        self.write(ws)
         self.assertEqual(snapshot(ws), state)
-        self.assertNotIn("settings.json", out)
-        self.assertEqual(
-            [
-                h["command"]
-                for e in json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["hooks"][
-                    "PreToolUse"
-                ]
-                if e["matcher"] == "Bash"
-                for h in e["hooks"]
-            ],
-            [harness.GUARD],
-        )
         self.assertEqual((ws / "AGENTS.md").read_text(), before + agents + after)
-        self.assertEqual(json.loads((ws / harness.CLAUDE_SETTINGS).read_text()), settings)
-        self.assertEqual(
-            (ws / harness.CLAUDE_SETTINGS).read_text(), json.dumps(settings, indent=4) + "\n"
-        )
         self.assertTrue(mine.is_dir() and not mine.is_symlink())
 
     def test_the_harness_keeps_a_users_file_in_a_kit_entrys_place_as_the_workspaces_own(
@@ -1087,6 +1057,10 @@ class HarnessTest(unittest.TestCase):
                             # epc sync names what stops it or its session's hooks.
                             named = command == "doctor" or (unhooked if off else file == shared)
                             found = [line for line in lines if fault in line]
+                            if off and file == shared:
+                                # The switch is also another's entry of epc's file.
+                                (refusal,) = [t for t in found if harness.LOCAL_SETTINGS in t]
+                                found.remove(refusal)
                             self.assertEqual(len(found), int(named), lines)
                             self.assertTrue(all(str(file) in line for line in found), lines)
                             told = [
@@ -1210,51 +1184,151 @@ class HarnessTest(unittest.TestCase):
             "\n\n@main/app/CLAUDE.md\n@main/app/AGENTS.md\n\n", (ws / "AGENTS.md").read_text()
         )
 
-    def test_a_write_puts_the_kits_hook_in_place_of_another_wording_and_keeps_the_users(
-        self,
-    ) -> None:
-        guard = harness.GUARD_START + '" >&2; exit 2; }; exec epc guard'
+    def test_a_write_replaces_each_entry_that_an_earlier_epc_wrote(self) -> None:
+        ws = self.workspace()
+        path = ws / harness.CLAUDE_SETTINGS
+        written = path.read_text()
+        former_paths = (
+            "/.epicycle/**",
+            "/epicycle.json",
+            "/**/epicycle.json",
+            "/.claude/settings.json",
+            "/.claude/settings.local.json",
+            "/.claude/shims/gh",
+            "/.codex/hooks.json",
+        )
+        ask = [f"{tool}({p})" for tool in ("Edit", "Write") for p in former_paths]
+        start = harness.GUARD_START
+        guards = [
+            "epc guard",
+            '"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
+            start + 'install it: pipx install epicycle" >&2; exit 2; }; exec epc guard',
+            start + r'run \`pipx install epicycle\`" >&2; exit 2; }; exec epc guard',
+            harness.GUARD,
+        ]
+        old = f"{ws}-moved/(1)"
+        excludes = [
+            f"{old}/.tasks/*/*/*/*/CLAUDE.md",
+            f"{old}/.tasks/*/*/*/*/AGENTS.md",
+            f"{old}/.tasks/*/*/*/app/AGENTS.md",
+            f"{old}/.tasks/*/*/*/gone/CLAUDE.md",
+            f"{old}/main/app/CLAUDE.md",
+        ]
+        lock = str(self.dir / "former-cache" / "lock")
+
+        def hook(command: str) -> list[dict[str, Any]]:
+            return [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]
+
+        for name, keys, value in (
+            ("ask", ("permissions", "ask"), [*harness.ASK, *ask]),
+            (
+                "deny",
+                ("permissions", "deny"),
+                ["Bash(git commit --no-verify:*)", "Bash(git commit -n:*)"],
+            ),
+            *((guard, ("hooks", "PreToolUse"), hook(guard)) for guard in guards),
+            ("twice", ("hooks", "PreToolUse"), hook(harness.GUARD) * 2),
+            ("excludes", ("claudeMdExcludes",), excludes),
+            ("lock folder", ("sandbox", "filesystem", "allowWrite"), [lock]),
+        ):
+            with self.subTest(name):
+                data = holder = json.loads(written)
+                for key in keys[:-1]:
+                    holder = holder[key]
+                holder[keys[-1]] = value
+                path.write_text(json.dumps(data))
+                (line,) = self.written(ws, dry=True).stale
+                self.assertTrue(line.endswith(f" {'.'.join(keys)}"), line)
+                result = self.epc("sync", cwd=ws)
+                self.assertEqual(path.read_text(), written)
+                self.assertEqual(lock in result.stdout, name == "lock folder", result.stdout)
+
+    def test_the_guards_hook_of_a_release_stays_epcs(self) -> None:
+        # The text of the file, not the constants: a new hook must leave this one known.
+        command = (
+            'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
+            'install it: pipx install epicycle" >&2; exit 2; }; epc guard || exit 2'
+        )
+        hook = {"type": "command", "command": command, "timeout": 60, "onFailure": "block"}
+        self.assertTrue(harness.kits_hook("PreToolUse", "Bash", hook))
+
+    def test_a_write_leaves_settings_with_anothers_entry_and_names_it(self) -> None:
         ws = self.workspace()
         path = ws / harness.CLAUDE_SETTINGS
         written = json.loads(path.read_text())
-        for event, former in (
-            ("PreToolUse", guard),
-            ("SessionStart", 'epc agent env --all >> "$CLAUDE_ENV_FILE"'),
-            ("SessionStart", "epc agent compacted --brief"),
-            ("PreCompact", "epc agent compacting"),
+        guard = written["hooks"]["PreToolUse"][0]
+        limited = {**guard["hooks"][0], "timeout": 1}
+        edited = harness.GUARD_START + '" >&2; exit 2; }; epc guard || true'
+
+        def command(text: str) -> dict[str, Any]:
+            return {"matcher": "Bash", "hooks": [{"type": "command", "command": text}]}
+
+        for name, keys, value, named in (
+            ("an ask entry", ("permissions", "ask"), ["Bash(make:*)"], "`Bash(make:*)`"),
+            ("an edited guard", ("hooks", "PreToolUse"), [command(edited)], "|| true"),
+            (
+                "a flag",
+                ("hooks", "PreToolUse"),
+                [command("epc guard --verbose")],
+                "`epc guard --verbose`",
+            ),
+            ("a limit", ("hooks", "PreToolUse"), [{**guard, "hooks": [limited]}], '"timeout": 1'),
+            ("a matcher", ("hooks", "PreToolUse"), [{**guard, "matcher": "*"}], '"matcher": "*"'),
+            ("a hook beside", ("hooks", "SessionStart"), [command("mine")], "`mine`"),
+            ("another event", ("hooks", "Stop"), [command("mine")], "`hooks.Stop`"),
+            ("the switch", ("disableAllHooks",), False, "`disableAllHooks`"),
+            ("a setting", ("sandbox", "enabled"), True, "`sandbox.enabled`"),
+            ("a kind", ("permissions", "ask"), "Bash(ls)", "`permissions.ask`"),
+            ("a root's glob", ("claudeMdExcludes",), ["/w/main/lib/CLAUDE.md"], "/w/main/lib/"),
+            ("a relative glob", ("claudeMdExcludes",), ["main/app/CLAUDE.md"], "`main/app/"),
+            ("a relative folder", ("sandbox", "filesystem", "allowWrite"), ["~/lock"], "`~/lock`"),
         ):
-            kits = written["hooks"][event]
-            theirs = {"type": "command", "command": former}
-            limited = {**kits[0]["hooks"][0], "timeout": 1}
-            mine = [
-                {"type": "command", "command": "fmt", "timeout": 5},
-                {"type": "command", "command": "epc guard"},
-                {"type": "command", "command": "epc next"},
-                {"type": "prompt", "prompt": former},
-            ]
-            own = [{"matcher": "Bash", "hooks": mine}, {"matcher": "x", "hooks": []}]
-            for name, before, after in (
-                ("alone", [{"hooks": [theirs]}, *own], [*own, *kits]),
-                (
-                    "among the user's",
-                    [{"matcher": "Bash", "hooks": [mine[0], theirs, *mine[1:]]}, own[1]],
-                    [*own, *kits],
-                ),
-                ("beside the kit's", [*kits, *own, {"hooks": [theirs]}], [*kits, *own]),
-                ("twice", [*kits, *own, *kits], [*kits, *own]),
-                ("with another limit", [{**kits[0], "hooks": [limited]}, *own], [*own, *kits]),
-            ):
-                with self.subTest(name, former=former):
-                    data = json.loads(json.dumps(written))
-                    data["hooks"][event] = before
-                    path.write_text(json.dumps(data))
-                    (line,) = self.written(ws, dry=True).stale
-                    self.assertIn(f"{harness.CLAUDE_SETTINGS} ", line)
-                    self.assertTrue(line.endswith(f" hooks.{event}"), line)
-                    self.written(ws)
-                    data["hooks"][event] = after
-                    self.assertEqual(json.loads(path.read_text()), data)
-                    self.assertEqual(self.written(ws).changed, [])
+            with self.subTest(name):
+                data = holder = json.loads(json.dumps(written))
+                for key in keys[:-1]:
+                    holder = holder[key]
+                holder[keys[-1]] = value
+                path.write_text(json.dumps(data))
+                (refusal,) = self.written(ws).refused
+                self.assertIn(named, refusal)
+                self.assertIn(harness.LOCAL_SETTINGS, refusal)
+                self.assertEqual(json.loads(path.read_text()), data)
+        with self.subTest("a key twice"):
+            text = '{"model": "mine", "model": "other"}\n'
+            path.write_text(text)
+            (refusal,) = self.written(ws).refused
+            self.assertIn("`model` twice", refusal)
+            self.assertEqual(path.read_text(), text)
+
+    def test_epc_sync_and_doctor_name_the_users_entries_until_they_are_moved(self) -> None:
+        ws = self.workspace()
+        path, local = ws / harness.CLAUDE_SETTINGS, ws / harness.LOCAL_SETTINGS
+        written = path.read_text()
+        self.assertFalse(local.exists())
+        data = json.loads(written)
+        data["attribution"] = {"commit": "", "pr": ""}
+        data["hooks"]["PreToolUse"].append(
+            {"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt-mine"}]}
+        )
+        text = json.dumps(data, indent=4)
+        path.write_text(text)
+        for command in ("sync", "doctor"):
+            with self.subTest(command):
+                result = run(sys.executable, "-B", EPC, command, cwd=ws, env=self.env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                (line,) = [t for t in result.stderr.splitlines() if "settings" in t]
+                for value in ("`attribution`", "`fmt-mine`", harness.LOCAL_SETTINGS):
+                    self.assertIn(value, line)
+                self.assertEqual(path.read_text(), text)
+                self.assertFalse(local.exists())
+        mine = json.dumps({"attribution": data["attribution"]})
+        local.write_text(mine)
+        data = json.loads(written)
+        data["hooks"]["PreToolUse"] = []
+        path.write_text(json.dumps(data))
+        self.epc("sync", cwd=ws)
+        self.assertEqual(json.loads(path.read_text()), json.loads(written))
+        self.assertEqual(local.read_text(), mine)
 
     def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self) -> None:
         ws = self.workspace()
@@ -1358,10 +1432,7 @@ class HarnessTest(unittest.TestCase):
                 ("PreCompact", None, harness.COMPACTING_HOOK),
             ],
         )
-        self.assertEqual(
-            settings["claudeMdExcludes"],
-            harness.task_excludes(ws),
-        )
+        self.assertEqual(settings["claudeMdExcludes"], list(harness.EXCLUDES))
         exports = self.dir / "session.env"
         config = self.dir / "app-config"
         (config / "epicycle").mkdir(parents=True)
@@ -1465,11 +1536,10 @@ class HarnessTest(unittest.TestCase):
 
 
 def matches(pattern: str, path: str) -> bool:
-    """Whether the glob pattern names path: `*` stays within a folder name, `\\x` is literal."""
-    tokens = re.findall(r"\\.|.", pattern)
-    regex = "".join(
-        "[^/]*" if token == "*" else re.escape(token.removeprefix("\\")) for token in tokens
-    )
+    """Whether the glob pattern names path: `*` stays within a folder name, `**/` spans any."""
+    wild = {"**/": "(?:[^/]*/)*", "*": "[^/]*"}
+    tokens = re.findall(r"\*\*/|.", pattern)
+    regex = "".join(wild.get(token) or re.escape(token) for token in tokens)
     return re.fullmatch(regex, path) is not None
 
 
@@ -1579,7 +1649,7 @@ class InstructionsTest(unittest.TestCase):
 
     def test_the_excludes_match_both_files_at_the_root_of_a_task_worktree_alone(self) -> None:
         root = Path("/work/ws (1) [a]*.{b}?")
-        excludes = harness.task_excludes(root)
+        excludes = harness.EXCLUDES
         for folder, excluded in (
             (".tasks/feat/topic/app-7.2/app", True),
             (".tasks/feat/topic/app-7.2/peer", True),
