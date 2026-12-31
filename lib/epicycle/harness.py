@@ -63,6 +63,12 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 # Claude Code's switch for every hook.
 HOOKS_OFF = "disableAllHooks"
+# What a cloud session without the hooks is told.
+NO_HOOKS = (
+    "the kit's hooks do not run in this session; ask the user to put "
+    "`epc agent settings > ~/.claude/settings.json` in the environment's setup script "
+    "and to start a new session"
+)
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 # The SessionStart hook of the matcher compact: its output joins the compacted session's context.
@@ -293,15 +299,40 @@ def with_entries(data: dict[str, Any], root: Path) -> dict[str, Any]:
 
 
 def hooks_problem(root: Path) -> str | None:
-    """The settings file that turns off every hook in the workspace at root, if one does.
-    Claude Code takes HOOKS_OFF from the first of these files that states it."""
+    """The settings file that turns off every hook in the workspace at root, or that cannot be read,
+    with what to do about it; else None.
+    In Claude Code's order, the first file that states HOOKS_OFF or cannot be read decides."""
     user = environment.CLAUDE_CONFIG_DIR.read() or os.path.join(os.path.expanduser("~"), ".claude")
-    for path in (root / LOCAL_SETTINGS, Path(user) / "settings.json", root / CLAUDE_SETTINGS):
-        held = read_json(path, str(path))[1]
+    for path in (root / LOCAL_SETTINGS, root / CLAUDE_SETTINGS, Path(user) / "settings.json"):
+        try:
+            held = read_json(path, str(path))[1]
+        except Failure as error:
+            return f"{error}; fix the file"
+        except OSError as error:
+            return f"cannot read {path}: {error.strerror or error}; fix the file"
         if HOOKS_OFF in held:
             off = held[HOOKS_OFF] is True
             return f"{path} sets {HOOKS_OFF} to true; delete the key there" if off else None
     return None
+
+
+def unhooked_line(root: Path) -> str | None:
+    """What to tell an agent's session whose start hook did not run; None in any other session."""
+    # The start hook sets EPICYCLE_AGENT.
+    if not environment.session_harness() or environment.AGENT.read().strip():
+        return None
+    unhooked = "this session's start hook did not run:"
+    unseen = "neither managed settings nor `--settings` turns the hooks off"
+    if problem := hooks_problem(root):
+        return f"{unhooked} {problem}, then ask the user to open a new session in {root}"
+    if environment.REMOTE_SESSION.read():
+        return f"{NO_HOOKS}; if the hooks still do not run, ask them to check that {unseen}"
+    return (
+        f"{unhooked} ask the user to open a new session in {root}; "
+        "if that session shows this line too, ask them to check that `epc` is on the "
+        "`PATH` of the program that starts it, that it loads the project's settings "
+        f"and that {unseen}"
+    )
 
 
 def differing_keys(held: dict[str, Any], wanted: dict[str, Any]) -> list[str]:

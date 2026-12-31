@@ -137,8 +137,9 @@ an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
 `epc doctor` names the settings file that turns the hooks off with `"disableAllHooks": true`.
-Of the workspace's `.claude/settings.local.json`, the user's `~/.claude/settings.json`
-and the workspace's `.claude/settings.json`, the first that holds the key counts.
+Of the workspace's `.claude/settings.local.json`, the workspace's `.claude/settings.json`
+and the user's `~/.claude/settings.json`,
+the first that holds the key, or that cannot be read as JSON, counts.
 `epc sync` writes each entry of the kit into the settings once and keeps the user's.
 A guard hook in another wording,
 and a command hook of `SessionStart` or `PreCompact` that opens with `epc agent `,

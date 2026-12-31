@@ -677,6 +677,14 @@ class WorkspaceTest(SetupTest):
         self.assertTrue(user.startswith("user: "), user)
         self.assertIn(f"cd {shlex.quote(str(self.ws))} && claude", user)
         self.assertIn(f"\n  {setup.PROMPT}\n", out)
+        local = self.ws / ".claude" / "settings.local.json"
+        local.parent.mkdir(exist_ok=True)
+        local.write_text('{"disableAllHooks": true}\n')
+        off, *rest = steps(self.printed(self.ws, session))
+        self.assertTrue(off.startswith("user: "), off)
+        self.assertIn(str(local), off)
+        self.assertEqual(rest, [agents, user])
+        local.unlink()
         for env in (self.env, dict(session, EPICYCLE_AGENT="1")):
             out = self.printed(self.ws, env)
             self.assertNotIn(setup.PROMPT, out)

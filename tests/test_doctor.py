@@ -174,34 +174,16 @@ class DoctorTest(KitTest):
         )
         self.assertEqual(result.stderr.count("epc doctor: failed: "), 2)
 
-    def test_epc_doctor_names_the_settings_file_whose_disableallhooks_counts(self) -> None:
-        path = self.consumer()
-        ws = path.parent.parent.resolve()
-        user = ws.parent / "claude" / "settings.json"
-        user.parent.mkdir()
-        shared, local = ws / harness.CLAUDE_SETTINGS, ws / harness.LOCAL_SETTINGS
-        kits = json.loads(shared.read_text())
-        self.env["CLAUDE_CONFIG_DIR"] = str(user.parent)
-        for states, named in (
-            ({}, None),
-            ({shared: True}, shared),
-            ({shared: False, user: True}, user),
-            ({shared: True, user: False}, None),
-            ({user: True, local: False}, None),
-            ({user: False, local: True}, local),
-        ):
-            with self.subTest([(file.name, state) for file, state in states.items()]):
-                for file in (shared, user, local):
-                    data = dict(kits) if file == shared else {}
-                    if file in states:
-                        data["disableAllHooks"] = states[file]
-                    file.write_text(json.dumps(data))
-                result = self.epc(ws, "doctor", ok=named is None)
-                expected = (
-                    f"epc doctor: failed: {named} sets disableAllHooks to true; "
-                    "delete the key there\n"
-                )
-                self.assertEqual(result.stderr, expected if named else "")
+    def test_epc_doctor_fails_on_a_settings_file_that_turns_the_hooks_off(self) -> None:
+        ws = self.consumer().parent.parent.resolve()
+        local = ws / harness.LOCAL_SETTINGS
+        self.env["CLAUDE_CONFIG_DIR"] = str(ws.parent / "claude")
+        local.write_text('{"disableAllHooks": true}\n')
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertEqual(
+            result.stderr,
+            f"epc doctor: failed: {local} sets disableAllHooks to true; delete the key there\n",
+        )
 
     def test_epc_doctor_in_a_session_whose_start_hook_did_not_run_says_what_to_check(self) -> None:
         ws = self.consumer().parent.parent.resolve()
@@ -214,6 +196,8 @@ class DoctorTest(KitTest):
         (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]
         self.assertIn("needs user: ", line)
         self.assertIn("`PATH`", line)
+        self.assertIn("`--settings`", line)
+        self.assertIn("managed settings", line)
         self.assertRegex(line, folder)
         checked_out = run(EPC, "doctor", cwd=ws / "main" / "consumer", env=env, check=False)
         (line,) = [line for line in checked_out.stdout.splitlines() if "start hook" in line]
@@ -225,6 +209,7 @@ class DoctorTest(KitTest):
         (line,) = [line for line in found.stdout.splitlines() if "hooks do not run" in line]
         self.assertIn("`epc agent settings > ~/.claude/settings.json`", line)
         self.assertNotIn("`PATH`", line)
+        self.assertIn("`--settings`", line)
         settings = ws / ".claude" / "settings.local.json"
         settings.write_text('{"disableAllHooks": true}\n')
         found = run(EPC, "doctor", cwd=ws, env=env, check=False)
@@ -232,6 +217,7 @@ class DoctorTest(KitTest):
         self.assertIn(str(settings), line)
         self.assertRegex(line, folder)
         self.assertNotIn("`PATH`", line)
+        self.assertNotIn("`--settings`", line)
 
     def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self) -> None:
         path = self.consumer()
@@ -678,6 +664,46 @@ class DoctorAccountTest(DoctorCase):
         for name in ("administration", "statuses"):
             self.assertNotIn(name, installation)
         self.assertIn("https://github.com/settings/installations/100", installation)
+
+
+class HooksProblemTest(unittest.TestCase):
+    def test_the_first_settings_file_that_states_disableallhooks_or_is_broken_decides(
+        self,
+    ) -> None:
+        folder = tmp() / "hooks-problem"
+        ws = folder / "ws"
+        local, shared = ws / harness.LOCAL_SETTINGS, ws / harness.CLAUDE_SETTINGS
+        user = folder / "claude" / "settings.json"
+        for path in (shared, user):
+            path.parent.mkdir(parents=True)
+        true, false = '{"disableAllHooks": true}', '{"disableAllHooks": false}'
+        # (the files' texts, the file named, the reason it is named with)
+        cases = (
+            ({local: "{}", shared: "{}", user: "{}"}, None, None),
+            ({shared: false, user: true}, None, None),
+            ({local: false, shared: true}, None, None),
+            ({local: true}, local, "disableAllHooks"),
+            ({shared: true}, shared, "disableAllHooks"),
+            ({user: true}, user, "disableAllHooks"),
+            ({shared: true, user: false}, shared, "disableAllHooks"),
+            ({local: "{", shared: false}, local, "not valid JSON"),
+            ({shared: "[]", user: false}, shared, "JSON object"),
+            ({user: "{"}, user, "not valid JSON"),
+        )
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(user.parent)}):
+            for texts, named, reason in cases:
+                with self.subTest([(file.name, text) for file, text in texts.items()]):
+                    for file in (local, shared, user):
+                        file.unlink(missing_ok=True)
+                        if file in texts:
+                            file.write_text(texts[file])
+                    line = harness.hooks_problem(ws)
+                    if named is None:
+                        self.assertIsNone(line)
+                        continue
+                    assert line is not None
+                    self.assertIn(str(named), line)
+                    self.assertIn(reason, line)
 
 
 class SettingLinesTest(unittest.TestCase):
