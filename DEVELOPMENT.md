@@ -598,6 +598,10 @@ From v0.2.0 on, a release still reads a field of `epicycle.json` that it drops o
 until the next minor release:
 all repos meet a new release at once, and an unknown field stops every commit.
 
+From v0.2.0 on, a change of a review record, a task line,
+an Owner, Base or Waits line, or `refs/epicycle/sent/` takes a `!`,
+and its edit is a higher `minimum_version`.
+
 ### Try the wheel
 
 While the run waits for your approval, install its trial wheel in an environment of its own.

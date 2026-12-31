@@ -439,6 +439,8 @@ def over(held: Epic) -> Step | None:
     item, gap = issue.reference, None
     try:
         rounds = review.held_record(review.Review(session, issue, "epic", item)).rounds
+    except review.Unknown as error:
+        return Step(NOTE, item, str(error), [], True)
     except Failure as error:
         asks_review, gap = False, review.Gap(str(error))
     else:
@@ -1317,13 +1319,18 @@ def failed_checks(feature: Feature, pull: provider.Details) -> str:
 
 
 def in_progress(reading: Reading) -> list[str]:
-    """The feature_line of each feature of this workspace with an open issue.
+    """The feature_line of each feature of this workspace with an open issue,
+    or the record of its review that this epc does not know.
     A host left unread raises Unread."""
     out = []
     for feature in reading.features:
         if feature.issue is not None and feature.owned:
             with unread(feature.session.host, reading.command):
-                out.append(feature_line(feature, feature.issue))
+                try:
+                    line = feature_line(feature, feature.issue)
+                except review.Unknown as error:
+                    line = f"{feature.branch} ({feature.repo}#{feature.issue.number}): {error}"
+                out.append(line)
     return [line for line in out if line]
 
 

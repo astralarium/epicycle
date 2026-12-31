@@ -739,6 +739,30 @@ class EpicStepTest(StepsCase):
         self.assertEqual(self.starting(), ["repo#12.1: can start (epic #33)"])
 
 
+class OtherReleaseStepTest(StepsCase):
+    def test_epc_next_names_a_record_of_another_release_and_goes_on(self) -> None:
+        self.make("feat/x", 12)
+        self.make("feat/y", 14)
+        self.make("feat/z", 16, pull=17, draft=False)
+        self.host.feature("owner/repo", 40, "feat/old")
+        self.host.edit("owner/repo", 40, state="closed")
+        self.epic(("repo", 40))
+        for number in (12, 16, 33):
+            self.host.comment(
+                "owner/repo", number, "alice", "<!-- epc-review 2 -->", "2026-01-01T00:00:00Z"
+            )
+        lines = self.printed_next()
+        for start, reference in (
+            ("feat/x (repo#12): comment ", "owner/repo#12"),
+            ("owner/repo#17: ", "owner/repo#16"),
+            ("owner/repo#33: comment ", "owner/repo#33"),
+        ):
+            with self.subTest(reference):
+                (line,) = [line for line in lines if line.startswith(start)]
+                self.assertIn(f"of {reference} is a review record written by another release", line)
+        self.assertTrue(any(line.startswith("feat/y (repo#14): ") for line in lines), lines)
+
+
 class AppStepTest(StepsCase):
     repos = ("repo", "lib")
 

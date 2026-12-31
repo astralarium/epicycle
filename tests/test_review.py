@@ -438,6 +438,30 @@ class ReviewRecordTest(ReviewCase):
             [held["findings"][0].get("ruling") for held in rounds], ["confirmed", None], rounds
         )
 
+    def test_a_ruling_that_waited_for_a_finish_reads_the_finished_commit(self) -> None:
+        checkout = self.task_review()
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.commit(checkout, "fix: x", name="fix.txt")
+        issue = f"/repos/{REPO}/issues/12"
+        started = self.body(issue)
+        # A finish that could not read the record leaves its change to the ruling.
+        self.host.deny(f"{issue}/comments", 500)
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        self.host.deny(f"{issue}/comments", None)
+        finished = self.body(issue)
+        self.host.edit(REPO, 12, body=started)
+        ruled = self.file("r", "1. confirmed: test_x\n")
+        run = overtaken(
+            ("review", "record", "repo#12.2", "--round", "1", "--file", ruled),
+            {**ENV, **self.host.env()},
+            self.ws,
+            "item",
+            f"{REPO}#12",
+            lambda: self.host.edit(REPO, 12, body=finished),
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("the ruling covers ", run.stdout)
+
     def test_a_round_is_recorded_where_the_repos_owner_and_name_are_private_terms(self) -> None:
         self.task_review()
         (self.ws / privacy.LIST).parent.mkdir(exist_ok=True)
@@ -2398,6 +2422,64 @@ class ReadyCase(ReviewCase):
         self.task(k, number=12)
         self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", CLEAN))
         self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+
+
+class OtherReleaseTest(ReadyCase):
+    def test_a_record_of_another_release_stops_view_record_and_ready_which_write_nothing(
+        self,
+    ) -> None:
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
+        self.checked()
+        rounds = [{"ranges": [], "findings": [{"kind": "question"}]}]
+        record = ("record", "12", "--md", self.file("f", FINDINGS))
+        for case, text in (
+            (
+                "an unknown kind of finding",
+                review.marker({"review": "feature", "rounds": rounds}),
+            ),
+            ("an unknown key", review.marker({"review": "repo#12.1", "rounds": []})),
+            ("another form of the data", "<!-- epc-review\n{}\n-->"),
+        ):
+            with self.subTest(case):
+                self.comments(12).clear()
+                self.host.comment(REPO, 12, "alice", text, "2026-01-01T00:00:00Z")
+                named = f"comment {self.comments(12)[0]['id']} of owner/repo#12 is"
+                self.host.writes.clear()
+                for args in (("view", "12"), record):
+                    self.assertIn(named, self.epc("review", *args, ok=False).stderr)
+                self.assertIn(named, self.ready_refused())
+                self.assertEqual((self.host.writes, len(self.comments(12))), ([], 1))
+        with self.subTest("by an author outside core"):
+            self.comments(12).clear()
+            self.host.comment(REPO, 12, "mallory", text, "2026-01-01T00:00:00Z")
+            self.epc("review", "view", "12")
+
+
+class ReadyRoundTest(ReadyCase):
+    def test_a_feature_round_with_a_defect_on_a_ready_pr_is_refused_until_the_draft(self) -> None:
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
+        self.host.pulls[REPO][13]["draft"] = self.host.issues[REPO][13]["draft"] = False
+        self.host.writes.clear()
+        args = ("review", "record", "12", "--md", self.file("f", FINDINGS))
+        run = self.epc(*args, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("`epc pr draft 13`", run.stderr)
+        self.assertEqual(self.host.writes, [])
+        self.epc("pr", "draft", "13", env={"PATH": self.path})
+        self.epc(*args)
+        self.assertEqual(len(self.record(12, "feature")[1]["rounds"]), 1)
+
+    def test_a_ruling_that_holds_the_gate_of_a_ready_pr_is_refused(self) -> None:
+        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
+        self.round(("md", FINDINGS))
+        self.rule("12", "1. documented: the README\n")
+        self.host.pulls[REPO][13]["draft"] = self.host.issues[REPO][13]["draft"] = False
+        self.host.writes.clear()
+        ruling = ("review", "record", "12", "--round", "1", "--file")
+        run = self.epc(*ruling, self.file("r", "1. fixed\n"), ok=False)
+        self.assertIn("`epc pr draft 13`", run.stderr)
+        self.assertEqual(self.host.writes, [])
+        self.epc(*ruling, self.file("r", "1. refuted: the code\n"))
 
 
 class FixViewTest(ReadyCase):

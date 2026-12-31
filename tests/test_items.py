@@ -2748,11 +2748,25 @@ class DraftTest(WriteCase):
         self.assertTrue(self.draft())
         self.assertEqual(run.stdout, "owner/repo#8 returned to draft\n")
 
-    def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
-        self.ready_pull()
-        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
-        self.draft_run(ok=False)
-        self.assertFalse(self.draft())
+    def test_epc_pr_draft_whose_second_write_fails_leaves_a_draft_and_a_rerun_does_the_rest(
+        self,
+    ) -> None:
+        self.host.issue(
+            REPO,
+            18,
+            "alice",
+            title="`feat/x`: a feature",
+            body=f"{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges",
+        )
+        self.host.set_status(REPO, 18, "In review")
+        self.ready_pull(head="feat/x", body="- Closes #18")
+        self.host.fail_write(2)
+        self.assertRegex(self.draft_run(ok=False).stderr, "run `epc pr draft '?owner/repo#8'?`")
+        self.assertTrue(self.draft())
+        self.draft_run()
+        self.assertNotIn("Ready once", self.body(f"/repos/{REPO}/issues/18"))
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
 
     def test_epc_pr_draft_refuses_a_pr_opened_outside_core(self) -> None:
         self.ready_pull(author="mallory")
@@ -3050,7 +3064,7 @@ class ReadyRecordsTest(ReviewCase):
         with self.case("records with a finding of no kind"):
             for kind in ([], {}):
                 self.rounds([{"kind": kind}])
-            self.assert_gates()
+            self.assert_gates(("written by another release of epc",))
 
     def test_a_task_finished_past_the_feature_review_passes_by_its_own_review(self) -> None:
         refuted, fixed = ({"kind": "defect", "ruling": ruled} for ruled in ("refuted", "fixed"))
@@ -3915,6 +3929,7 @@ class GateTest(unittest.TestCase):
 
 class FeatureWaitsTest(unittest.TestCase):
     """items.feature_waits of the issue a#1, over issues given as {reference: (state, tasks)},
+    or as (state, tasks, author) for an issue by another than core's alice;
     a task as (whether cancelled, the entries it waits for).
     A state that is a number is the status the host refuses the read with;
     one that is an error is what the read raises."""
@@ -3922,7 +3937,7 @@ class FeatureWaitsTest(unittest.TestCase):
     def judged(self, issues: dict[str, Any]) -> tuple[list[list[str]], list[str], list[str]]:
         """(the issues and commands each gate names, those that merge together, those read)."""
         found = {}
-        for reference, (state, waits) in issues.items():
+        for reference, (state, waits, *author) in issues.items():
             repo, number = reference.split("#")
             lines, sections = [], []
             for k, (cancelled, entries) in enumerate(waits, 1):
@@ -3936,6 +3951,7 @@ class FeatureWaitsTest(unittest.TestCase):
                 number=int(number),
                 reference=f"o/{reference}",
                 state=state,
+                author=author[0] if author else "alice",
                 body="\n\n".join(["## Tasks", "\n".join(lines), *sections]),
             )
         read = []
@@ -3949,7 +3965,9 @@ class FeatureWaitsTest(unittest.TestCase):
                 raise provider.HostError(f"{issue.state} from {repo}#{number}", issue.state)
             return issue
 
-        session: Any = SimpleNamespace(details=details)
+        session: Any = SimpleNamespace(
+            details=details, trusted=lambda repo, author: author == "alice"
+        )
         issue: Any = found["o/a", 1]
         gates, together = items.feature_waits(session, issue)
         named = [re.findall(r"epc issue edit(?: o/\w+#\d+)?|o/\w+#\d+", gate) for gate in gates]
@@ -3973,6 +3991,23 @@ class FeatureWaitsTest(unittest.TestCase):
         for case, issues, gates, together in (
             ("open", {"a#1": on_b, "b#2": ("open", [])}, [held_by_b], []),
             ("closed", {"a#1": on_b, "b#2": ("closed", [])}, [], []),
+            (
+                "each open issue of another repo, none of its own",
+                {
+                    "a#1": ("open", [(False, "o/b#2.1, o/c#3.1, #4.1")]),
+                    "b#2": ("open", []),
+                    "c#3": ("open", []),
+                    "a#4": ("open", []),
+                },
+                [held_by_b, ["o/c#3", "o/a#1"]],
+                [],
+            ),
+            (
+                "the wait back by an author outside core",
+                {"a#1": on_b, "b#2": ("open", [(False, "o/a#1.1")], "mallory")},
+                [held_by_b],
+                [],
+            ),
             ("the two wait for each other", {"a#1": on_b, "b#2": on_a}, [], ["o/b#2"]),
             (
                 "the wait back in another letter case",

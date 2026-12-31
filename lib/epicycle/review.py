@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
 from typing import TextIO
+from typing import TypeGuard
 
 from . import body
 from . import config
@@ -54,6 +55,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
+MARK = "<!-- epc-review"
+# The reviews that a record can be of.
+KEY = re.compile(r"feature|epic|#[0-9]+\.[0-9]+")
 # A finding's opening line: number, kind, then its place and text.
 OPENER = re.compile(r"([0-9]+)\.\s+(defect|suggestion)(?:\s+(.*))?")
 CLAIM = re.compile(r"(?:^|\s)\**Claim:")
@@ -126,6 +130,10 @@ class Record:
 
     comment: int | None = None
     rounds: list[dict[str, Any]] = field(default_factory=list)
+
+
+class Unknown(Failure):
+    """A record that this epc does not know how to read."""
 
 
 def flags(kind: str, rounds: Sequence[dict[str, Any]] = ()) -> str:
@@ -230,8 +238,10 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
     return out
 
 
-def valid(data: object) -> bool:
-    rounds = data.get("rounds") if isinstance(data, dict) else None
+def valid(data: object) -> TypeGuard[dict[str, Any]]:
+    if not isinstance(data, dict) or not KEY.fullmatch(str(data.get("review"))):
+        return False
+    rounds = data.get("rounds")
     return isinstance(rounds, list) and all(
         isinstance(held, dict)
         and isinstance(held.get("ranges"), list)
@@ -254,21 +264,30 @@ def comments_of(session: provider.Session, holder: provider.Details) -> list[dic
 
 def held_records(review: Review) -> list[Record]:
     """The records of review by core authors, oldest first: more than one
-    where two machines each posted the first round."""
+    where two machines each posted the first round.
+    Raises Unknown for a core author's record of any review that this epc does not know."""
     session, holder = review.session, review.holder
     found = []
     comments = review.comments
     if comments is None:
         comments = comments_of(session, holder)
     for comment in comments:
-        match = RECORD.match(session.host.text(comment))
-        if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
+        text = session.host.text(comment)
+        if not text.startswith(MARK):
             continue
+        if not session.trusted(holder.repo, provider.login(comment.get("user"))):
+            continue
+        match = RECORD.match(text)
         try:
-            data = json.loads(match.group(1))
+            data = json.loads(match.group(1)) if match else None
         except ValueError:
-            continue
-        if valid(data) and data.get("review") == review.key:
+            data = None
+        if not valid(data):
+            raise Unknown(
+                f"comment {comment.get('id')} of {holder.reference} is a review record written by "
+                "another release of epc; update epc, or ask the user to delete the comment"
+            )
+        if data["review"] == review.key:
             found.append(Record(comment.get("id"), data["rounds"]))
     return found
 
@@ -786,8 +805,9 @@ def record(
             refusal = tracking.owned_body(review.session, holder)
             if refusal:
                 raise Failure(refusal)
+            review.holder = holder
             if ruled is None and review.task:
-                refuse_closed(replace(review, holder=holder))
+                refuse_closed(review)
             return recorded(ws, review, outputs, found, ruled, round_number, out, again)
     except (provider.HostError, history.Unread) as error:
         raise Failure(f"{error}; run `{again}` again") from None
@@ -837,7 +857,8 @@ def recorded(
     """Records in review's record the round of found, the findings of outputs;
     or the rulings ruled on round round_number.
     Refuses a round while a defect of the last one is unruled,
-    since the gates read the last round alone.
+    since the gates read the last round alone,
+    and what holds the gate of the feature's PR while that PR is ready.
     The caller holds review's item, so each round and ruling reads the one before."""
     record = held_record(review)
     comment, rounds = record.comment, record.rounds
@@ -846,6 +867,8 @@ def recorded(
     if ruled is not None:
         assert round_number is not None
         rule(ws, review, rounds, round_number, ruled)
+        if review.key == "feature" and any(number in ruled for number, _ in defects_left(rounds)):
+            items.refuse_ready(review.session, review.holder, ws.root, again)
         covered = ""
         if review.task and (held := ruled_change(ws, review, rounds, again)):
             rounds[-1]["change"], covered = held
@@ -870,6 +893,8 @@ def recorded(
             f"round {len(rounds)} of the {review.label} has {left_words(left)}; rule on it first: "
             f"run `{ruling_command(review.item, len(rounds))}`"
         )
+    if review.key == "feature" and any(finding["kind"] == "defect" for finding in found):
+        items.refuse_ready(review.session, review.holder, ws.root, again)
     held = {
         "ranges": moved or spans,
         **({"change": span_change(review.spans[0])} if review.task else {}),
