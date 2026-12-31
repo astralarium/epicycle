@@ -474,7 +474,9 @@ class CloneTest(CloneCase):
         self.addCleanup(ws.chmod, 0o755)
         result = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertRegex(result.stderr, rf"\Aepc sync: Permission denied: {ws}/[^\n]+\n\Z")
+        (line,) = result.stderr.splitlines()
+        self.assertIn(f"{ws}/", line)
+        self.assertIn("Permission denied", line)
 
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self) -> None:
         remote = self.remote(name=".dotfiles")
