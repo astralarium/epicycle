@@ -215,6 +215,16 @@ class TaskGapTest(unittest.TestCase):
                 self.assertEqual(gap is None, commands is None)
                 named = re.findall("run `(.*?)`", gap.fix) if gap else []
                 self.assertEqual(tuple(named), commands or ())
+                if name in ("unruled", "ruled fixed"):
+                    assert gap
+                    self.assertIn(review.RULING_FORM, gap.fix)
+                    for ruling_word in review.RULINGS[name == "ruled fixed" :]:
+                        self.assertIn(ruling_word, gap.fix)
+        # A finished task takes no fix review.
+        finished = review.task_gap("repo#1.2", [held("a", unruled)], "a")
+        assert finished
+        self.assertNotIn("`fixed`", finished.fix)
+        self.assertIn(ruling, finished.fix)
         finished = review.task_gap("repo#1.2", [held("b")], "a")
         self.assertEqual(finished and finished.fix, "")
 
@@ -661,7 +671,7 @@ class ReviewRecordTest(ReviewCase):
             [found["size"] for found in data["rounds"][0]["findings"]], ["md", "lg", "lg"]
         )
         line = self.refused("review", "record", "12", "--file", self.file("a", FINDINGS))
-        self.assertIn("`epc review record 12 --commit <sha> --lg <file>`", line)
+        self.assertIn("`epc review record 12 --commit <sha> --<size> <file>...`", line)
         self.assertIn("--file", line)
         self.assertIn("--round <n>", line)
         twice = self.file("a", FINDINGS)
@@ -1279,7 +1289,16 @@ class ReviewRecordTest(ReviewCase):
         self.task_review()
         line = self.refused("review", "record", "repo#12.2")
         self.assertIn("a round takes", line)
-        self.assertIn("`epc review record repo#12.2 --commit <sha> --md <file>`", line)
+        self.assertIn("`epc review record repo#12.2 --commit <sha> --<size> <file>...`", line)
+
+    def test_a_usage_error_of_epc_review_record_on_an_issue_reads_nothing_from_the_host(
+        self,
+    ) -> None:
+        self.task_review()
+        self.host.requests.clear()
+        line = self.refused("review", "record", "12")
+        self.assertIn("`epc review record 12 --commit <sha> --<size> <file>...`", line)
+        self.assertEqual(self.host.requests, [])
 
     def test_epc_review_record_round_of_a_task_holding_no_round_names_epc_review_record_the_task_md_file(
         self,
@@ -2285,10 +2304,7 @@ class FixFlagsTest(ReviewCase):
         self.epc("review", "view", "12")
         self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
 
-    def fix_flags(self) -> str:
-        return self.epc("review", "record", "12", ok=False).stderr
-
-    def test_the_fix_review_names_round_1s_lg_size_where_the_lg_reviewer_found_nothing_and_the_md_reviewer_found_defects(
+    def test_round_1_records_the_lg_size_where_the_lg_reviewer_found_nothing_and_the_md_reviewer_found_defects(
         self,
     ) -> None:
         self.feature_pull()
@@ -2301,7 +2317,7 @@ class FixFlagsTest(ReviewCase):
             "--md",
             self.file("b", FINDINGS),
         )
-        self.assertIn("epc review record 12 --commit <sha> --lg <file>", self.fix_flags())
+        self.assertEqual(self.record(12, "feature")[1]["rounds"][0]["size"], "lg")
 
 
 CLEAN = "Defects: 0, suggestions: 0\n"
@@ -2634,7 +2650,7 @@ class ReadyChecksTest(ReadyCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn(self.head("feat/x")[:12], run.stderr)
         self.checked()
-        self.assertIn("finding 1 unruled", self.ready_refused())
+        self.assertIn("finding 1 has no ruling", self.ready_refused())
 
     def test_epc_pr_ready_passes_a_last_round_whose_defects_are_ruled_confirmed(self) -> None:
         self.round(("lg", FINDINGS))
@@ -2812,14 +2828,35 @@ class ReadyChecksTest(ReadyCase):
         self.checked()
         self.ready()
 
-    def test_the_finish_refuses_a_finding_without_a_ruling_naming_the_command(self) -> None:
+    def test_the_finish_after_a_round_with_a_defect_names_each_ruling_and_the_command(
+        self,
+    ) -> None:
         self.task("2", number=12)
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         before = self.head("feat/x")
-        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2", ok=False)
-        self.assertEqual((run.returncode, self.head("feat/x")), (1, before))
-        for part in ("finding 1", "`epc review record repo#12.2 --round 1 --file <rulings>`"):
-            self.assertIn(part, run.stderr)
+        ruling = "`epc review record repo#12.2 --round 1 --file <rulings>`"
+        again = "`epc review record repo#12.2 --commit <sha> --md <file>`"
+        for name, rulings, named in (
+            ("unruled", "", ("finding 1", ruling, *review.RULINGS)),
+            ("ruled fixed", "1. fixed\n", ("finding 1", ruling, again, *review.RULINGS[1:])),
+        ):
+            with self.subTest(name):
+                if rulings:
+                    self.rule("repo#12.2", rulings)
+                run = self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2", ok=False)
+                self.assertEqual((run.returncode, self.head("feat/x")), (1, before))
+                for part in named:
+                    self.assertIn(part, run.stderr)
+
+    def test_a_clean_round_is_offered_no_rulings_command(self) -> None:
+        self.task("2", number=12)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", CLEAN))
+        again = ("review", "record", "repo#12.2", "--md", self.file("g", FINDINGS))
+        for name in ("on the head it read", "once the task is finished"):
+            with self.subTest(name):
+                self.assertNotIn("--round", self.refused(*again))
+            if name == "on the head it read":
+                self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
 
     def test_a_round_is_refused_until_the_last_rounds_defect_is_ruled(self) -> None:
         self.round(("lg", FINDINGS))

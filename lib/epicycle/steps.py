@@ -436,16 +436,30 @@ def over(held: Epic) -> Step | None:
         or tracking.other_owner(session, max(completed, key=lambda sub: sub.closed).body)
     ):
         return None
-    records = review.held_records(review.Review(session, issue, "epic", issue.reference))
-    # A feature sent upstream leaves no merged PR for a review to read.
-    asks_review = not any(record.rounds for record in records) and not all(
-        tracking.goes_upstream(session, sub.repo) for sub in completed
-    )
-    return Step(NOTE, issue.reference, ending(issue, held.subs, asks_review), [], True)
+    item, gap = issue.reference, None
+    try:
+        rounds = review.held_record(review.Review(session, issue, "epic", item)).rounds
+    except Failure as error:
+        asks_review, gap = False, review.Gap(str(error))
+    else:
+        # A feature sent upstream leaves no merged PR for a review to read.
+        asks_review = not rounds and not all(
+            tracking.goes_upstream(session, sub.repo) for sub in completed
+        )
+        if rounds:
+            again = f"epc review record {item} {review.flags('epic', rounds)}"
+            gap = review.defect_gap("the epic review", item, rounds, again)
+    return Step(NOTE, item, ending(issue, held.subs, asks_review, gap), [], True)
 
 
-def ending(issue: provider.Details, subs: list[provider.Details], asks_review: bool) -> str:
-    """What is left to do for the epic issue, whose features are over, up to its close."""
+def ending(
+    issue: provider.Details,
+    subs: list[provider.Details],
+    asks_review: bool,
+    gap: review.Gap | None,
+) -> str:
+    """What is left to do for the epic issue, whose features are over,
+    up to its close, which waits for gap, that of its review."""
     left = ", ".join(
         short(sub.repo, sub.number, issue.repo)
         for sub in subs
@@ -459,8 +473,11 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
         f"have it reviewed with `epc review view {issue.reference}` and settle the defects"
         if asks_review
         else "",
+        ": ".join(filter(None, gap)) if gap else "",
         f"raise an item on or close {left}" if left else "",
-        f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
+        ""
+        if gap
+        else f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
     ]
     return "; ".join(filter(None, parts))
 

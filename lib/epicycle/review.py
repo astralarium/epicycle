@@ -413,17 +413,18 @@ def repo_of(ws: layout.Workspace, own: str) -> str:
 
 
 def finished_refusal(review: Review) -> str:
-    """The refusal of a round on the finished task of review: rulings on the last recorded round,
-    else the feature review."""
+    """The refusal of a round on the finished task of review:
+    rulings on its last round with a finding, else the feature review."""
     read = held_record(review).rounds
-    if read:
+    if number := ruled_round(read):
         return (
-            f"{review.task} is finished; its task review takes only rulings: run `epc review record {review.task} "
-            f"--round {len(read)} --file <rulings>`"
+            f"{review.task} is finished; its task review takes only rulings: "
+            f"run `{ruling_command(review.item, number)}`"
         )
     rounds = held_record(Review(review.session, review.holder, "feature", "")).rounds
+    state = ", and its task review has no findings to rule on" if read else " without a task review"
     return (
-        f"{review.task} is finished without a task review round; its feature review covers the task: "
+        f"{review.task} is finished{state}; its feature review covers the task: "
         f"run `epc review record {review.fix} {flags('feature', rounds)}`"
     )
 
@@ -693,19 +694,6 @@ def item_review(
     )
 
 
-def item_flags(ws: layout.Workspace, item: str, cwd: str | Path) -> str:
-    """The flags of a round of the review item names;
-    the feature review's where the host or the item leaves the kind unread."""
-    if isinstance(item, layout.Task):
-        return flags("task")
-    try:
-        review = item_review(ws, item, cwd, "record", False)
-        rounds = held_record(review).rounds
-    except (Failure, provider.HostError):
-        return flags("feature")
-    return flags(review.key, rounds)
-
-
 def located(
     ws: layout.Workspace,
     item: str,
@@ -766,7 +754,8 @@ def record(
     if round_number is None and (not commits or files or not outputs):
         raise Failure(
             "a round takes the commit reviewed and its result: "
-            f"run `epc review record {item} {item_flags(ws, item, cwd)}`"
+            f"run `epc review record {item} --commit <sha> --<size> <file>...`, "
+            "a size being xl, lg or md"
             + ("; --file takes rulings with --round <n>" if files else "")
         )
     read = [Path(path).resolve() for _, path in outputs]
@@ -971,10 +960,12 @@ def unchanged(
     if "fixed" in held and all(ruling in (*PASSING, "fixed") for ruling in held):
         return False
     heads = ", ".join(short(span.head) for span in review.spans)
-    raise Failure(
-        f"round {len(rounds)} of the {review.label} already reviews {heads}; commit the fixes first, or "
-        f"run `epc review record {review.item} --round {len(rounds)} --file <rulings>`"
+    way = (
+        f"commit the fixes first, or run `{ruling_command(review.item, len(rounds))}`"
+        if last
+        else "a new round takes a new commit"
     )
+    raise Failure(f"round {len(rounds)} of the {review.label} already reviews {heads}; {way}")
 
 
 def rule(
@@ -993,9 +984,10 @@ def rule(
                 f"`epc review record {review.item} {flags('task' if review.task else review.key)}`"
             )
         held = f"rounds 1 to {len(rounds)}" if len(rounds) > 1 else "round 1"
+        ruled_at = ruled_round(rounds)
+        way = f"; run `{ruling_command(review.item, ruled_at)}`" if ruled_at else ""
         raise Failure(
-            f"--round {number} does not name a round of the {review.label}, which has {held}; run "
-            f"`epc review record {review.item} --round {len(rounds)} --file <rulings>`"
+            f"--round {number} does not name a round of the {review.label}, which has {held}{way}"
         )
     held = rounds[number - 1]["findings"]
     for finding, (ruling, reason) in ruled.items():
@@ -1225,22 +1217,8 @@ def left_words(left: list[tuple[int, str | None]]) -> str:
     )
 
 
-def confirming(left: list[tuple[int, str | None]]) -> str:
-    """The words on the confirmed ruling, where left holds a defect ruled fixed."""
-    if any(ruling == "fixed" for _, ruling in left):
-        return "; a fix a test or command confirms is ruled `<n>. confirmed: <test or command>`"
-    return ""
-
-
 def ruling_command(item: str, number: int) -> str:
     return f"epc review record {item} --round {number} --file <rulings>"
-
-
-def ruling_fix(item: str, number: int) -> str:
-    return (
-        "record its ruling, refuted by evidence, documented in the docs or answered by the user: "
-        f"run `{ruling_command(item, number)}`"
-    )
 
 
 class Gap(NamedTuple):
@@ -1250,26 +1228,52 @@ class Gap(NamedTuple):
     fix: str = ""  # the way on, with its command; empty where that is a feature review round
 
 
+def ruled_round(rounds: list[dict[str, Any]]) -> int:
+    """The number of the last round with a finding, which alone takes rulings; 0 without one."""
+    return max((at for at, held in enumerate(rounds, 1) if held["findings"]), default=0)
+
+
+def defect_gap(label: str, item: str, rounds: list[dict[str, Any]], again: str = "") -> Gap | None:
+    """What the defects of the last round of rounds, the review label of item, still need.
+    again: the command that records another round; empty where none is taken."""
+    left = defects_left(rounds)
+    if not left:
+        return None
+    number = len(rounds)
+    run = f"write a line {RULING_FORM} for each, then run `{ruling_command(item, number)}`"
+    unruled = [at for at, ruling in left if ruling is None]
+    them = "it" if len(unruled or left) == 1 else "each"
+    if unruled:
+        noun = "finding" if them == "it" else "findings"
+        has = "has" if them == "it" else "have"
+        words = f"{noun} {', '.join(map(str, unruled))} {has} no ruling"
+        fixed = "`fixed` for a fix review or " if again else ""
+        fix = (
+            f"fix {them}, then rule {them} {fixed}`confirmed` by a test "
+            f"or command; or rule {them} refuted, documented or answered: {run}"
+        )
+    else:
+        words = left_words(left)
+        fix = f"rule {them} `confirmed` by a test or command, or refuted, documented or answered: {run}"
+        if again:
+            fix = f"review the fixes in a round: run `{again}`, or {fix}"
+    return Gap(f"round {number} of {label}: {words}", fix)
+
+
 def task_gap(task: str, rounds: list[dict[str, Any]], made: str, again: str = "") -> Gap | None:
     """Why the change of task, whose patch id (change_id) is made, is not the one rounds reviewed.
     None where the last round leaves no defect outside PASSING
     and it, or the last ruling on it, was recorded on that change.
     again: the command that records another round; empty for a finished task, which takes none."""
     number = len(rounds)
-    left = defects_left(rounds)
-    if left:
-        fix = ruling_fix(task, number) + confirming(left)
-        if again and all(ruling for _, ruling in left):
-            fix = f"review the fixes in a round: run `{again}`, or {fix}"
-        words = left_words(left)
-        return Gap(f"round {number} of its task review has unpassed defects: {words}", fix)
+    if gap := defect_gap("its task review", task, rounds, again):
+        return gap
     if rounds[-1].get("change") == made:
         return None
     fixes = [f"have the change reviewed in a round: run `{again}`"] if again else []
-    ruled = [at for at, held in enumerate(rounds, 1) if held["findings"]]
-    if ruled:
+    if ruled := ruled_round(rounds):
         fixes.append(
-            f"read the change, then rule on a finding again: run `{ruling_command(task, ruled[-1])}`"
+            f"read the change, then rule on a finding again: run `{ruling_command(task, ruled)}`"
         )
     return Gap(f"changed since round {number} of its task review", ", or ".join(fixes))
 
@@ -1615,16 +1619,7 @@ def ready_gates(
 ) -> list[str]:
     """The unmet gates on pull, as items.gates takes it, each naming its fix.
     issue: its feature issue; without one no review is read.
-    checks: as full_check takes them.
-    The gates read epc's records and pull's head commit:
-    an epicycle.json without problems;
-    a draft's title and description (message_gates),
-    which the user may edit once it is ready;
-    the local check passed on the head's files, or as full_check says by the host's checks;
-    where those count, no commit of the local branch that the head lacks;
-    the feature review's last round holds no defect ruled outside PASSING;
-    each first-parent commit past that round passes unreviewed,
-    or past the base where feature_due asks for no feature review."""
+    checks: as full_check takes them."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
         raise Failure(
@@ -1729,21 +1724,8 @@ def ready_gates(
     if due:
         return [*held, f"{due}: run `{record}`"]
     last = f"round {len(rounds)} of the feature review" if rounds else f"{pull.base}"
-    left = defects_left(rounds) if rounds else []
-    if left:
-        unruled = any(ruling is None for _, ruling in left)
-        held.append(
-            f"{last} has unpassed defects ({left_words(left)}): "
-            + (
-                "rule on each, fixed ahead of a fix review, confirmed by a test or command, "
-                "refuted by evidence, documented in the docs or answered by the user: "
-                f"run `{ruling_command(item, len(rounds))}`"
-                if unruled
-                else f"review the fixes in a round: run `{record}`, or "
-                + ruling_fix(item, len(rounds))
-                + confirming(left)
-            )
-        )
+    if rounds and (gap := defect_gap("the feature review", item, rounds, record)):
+        held.append(f"{gap.reason}: {gap.fix}")
     # The PR merges into origin's branch: a local base can hold commits no review read.
     start = history.host_base(primary, pull.base)
     reviewed = last_heads(rounds).get(pull.repo.lower()) if rounds else start

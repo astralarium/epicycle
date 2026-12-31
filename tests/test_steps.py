@@ -589,6 +589,10 @@ class OverTest(unittest.TestCase):
             '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
         )
         reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
+        unruled = record.replace('"findings": []', '"findings": [{"kind": "defect"}]')
+        defective = [{"id": 1, "body": unruled, "user": {"login": "alice"}}]
+        twice = [*defective, {**reviewed[0], "id": 2}]
+        ruling = "`epc review record owner/repo#33 --round 1 --file <rulings>`"
         merged, dropped = feature(1, 2), feature(2, 3, dropped=True)
         others = feature(3, 4, "agents[bot]/22222222")
         question = item(9, "A question")
@@ -597,7 +601,8 @@ class OverTest(unittest.TestCase):
             "Needs attention",
             "`gh api -X PATCH repos/owner/repo/issues/33",
         )
-        # The parts of the line, of those three and the question's number; none without a line.
+        parts = (look, own, close, ruling)
+        # The parts of the line; none without a line.
         cases = (
             ("one merged, the rest dropped", item(33), (merged, dropped), [], {look, close}),
             ("an open question", item(33), (merged, question), [], {look, "#9", close}),
@@ -629,6 +634,8 @@ class OverTest(unittest.TestCase):
             ),
             ("its own is checked", item(33, body=asks.format("x")), (merged,), [], {look, close}),
             ("reviewed", item(33), (merged, question), reviewed, {"#9", close}),
+            ("an unruled defect", item(33), (merged, question), defective, {"#9", ruling}),
+            ("two records", item(33), (merged,), twice, {"delete all but one"}),
         )
         with (
             mock.patch.object(tracking, "own_name", return_value=NAME),
@@ -645,7 +652,8 @@ class OverTest(unittest.TestCase):
                     step = steps.over(steps.Epic(session, issue, list(subs), {}))
                     said = step.reason if step else ""
                     self.assertEqual(
-                        {part for part in (look, "#9", own, close) if part in said}, wanted
+                        {part for part in (*parts, "#9", "delete all but one") if part in said},
+                        wanted,
                     )
 
 

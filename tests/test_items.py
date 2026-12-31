@@ -2183,8 +2183,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(
             self.ready("8", "-R", REPO, ok=False).stderr,
             "epc pr ready: owner/repo#8 stays as it is: unchecked under Needs attention of "
-            "owner/repo#108: **name.** Choose the name; checks failed: lint failure; "
-            "run `epc pr ready 8 -R owner/repo` again once these clear\n",
+            "owner/repo#108: **name.** Choose the name; checks failed: lint failure\n",
         )
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
@@ -3026,8 +3025,8 @@ class ReadyRecordsTest(ReviewCase):
         none = ("no feature review round: run `epc review record 12 --commit <sha> --lg <file> ",)
         cases: dict[str, tuple[list[list[Json]], tuple[str, ...]]] = {
             "no round": ([], none),
-            "unruled": ([[unruled]], ("(finding 1 unruled)", ruling, *review.RULINGS)),
-            "fixed": ([[fixed]], ("(finding 1 ruled fixed)", again, ruling, "<n>. confirmed:")),
+            "unruled": ([[unruled]], ("finding 1 has no ruling", ruling, *review.RULINGS)),
+            "fixed": ([[fixed]], ("finding 1 ruled fixed", again, ruling, "`confirmed`")),
             "fixed, then a clean round": ([[fixed], []], ()),
             "a clean round, then a defect": ([[], [unruled]], ("round 2 of the", "finding 1")),
             "refuted": ([[defect("refuted")]], ()),
@@ -3067,8 +3066,7 @@ class ReadyRecordsTest(ReviewCase):
             self.moved()
             self.assert_gates(
                 (
-                    f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: "
-                    "finding 1 ruled fixed",
+                    f"{third[:12]} (repo#12.3, round 1 of its task review: finding 1 ruled fixed",
                     "`epc review record repo#12.3 --round 1 --file <rulings>`",
                 ),
                 (

@@ -1137,7 +1137,7 @@ def held(
     issue = tracking.pull_feature(session, pull, issues)
     if tracking.moves_base(issues, pull):
         return [f"its base {pull.base} merged; run `epc sync`"], checks, issue, []
-    own = [] if issue else [tracking.no_feature(issues, pull, "")]
+    own = [] if issue else [f"the PR {tracking.no_feature(issues, pull, '')}"]
     if default and pull.base != default and base_pull(session, pull) is None:
         own.append(unopened_base(issues, pull))
     found, together = gates(session, pull, issue, cwd, own, checks)
@@ -1246,10 +1246,7 @@ def ready(
                 )
         gates, checks, issue, together = held(issues, details, cwd)
         if gates:
-            raise Failure(
-                f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
-                "again once these clear"
-            )
+            raise Failure(f"{details.reference} stays as it is: {'; '.join(gates)}")
         assert issue is not None
         for found in together:
             print(
