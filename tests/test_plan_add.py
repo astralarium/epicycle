@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shlex
 import subprocess
@@ -14,11 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from hoststub import HostStub
-from kit import GITCONFIG
+from kit import ENV
 from kit import ROOT
+from kit import epc_env
 from test_epic import main_here
-from test_tracking import ENV
-from test_tracking import epc_env
 from test_tracking import overtaken
 from test_tracking import overwritten
 
@@ -125,15 +123,7 @@ class PlanAddTest(unittest.TestCase):
     def epc(
         self, *args: str, ok: bool = True, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        given = env or {}
-        env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-        }
-        env.update(
-            GIT_CONFIG_GLOBAL=str(GITCONFIG),
-            GIT_CONFIG_NOSYSTEM="1",
-            **{**self.host.env(), **given},
-        )
+        env = {**ENV, **self.host.env(), **(env or {})}
         if args and not self.spawned:
             run = main_here(args, epc_env(env), self.scratch)
         else:

@@ -23,12 +23,12 @@ from unittest import mock
 from hoststub import NAME
 from hoststub import land
 from hoststub import orchestrator
+from kit import ENV
 from kit import ROOT
+from kit import epc_env
+from kit import git
 from test_send import add_upstream
-from test_tracking import ENV
 from test_tracking import HostCase
-from test_tracking import epc_env
-from test_tracking import git
 
 from epicycle import autopilot
 from epicycle import cli

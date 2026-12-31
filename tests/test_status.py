@@ -8,12 +8,11 @@ import shutil
 import unittest
 from unittest import mock
 
-import kit  # noqa: F401
+from kit import ENV
+from kit import epc_env
 from test_steps import NAME
 from test_steps import StepsCase
 from test_steps import orchestrator
-from test_tracking import ENV
-from test_tracking import epc_env
 
 from epicycle import autopilot
 from epicycle import config

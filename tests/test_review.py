@@ -18,17 +18,16 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
-import kit  # noqa: F401
 from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import NAME
 from hoststub import land
 from hoststub import orchestrator
-from test_tracking import ENV
+from kit import ENV
+from kit import git
 from test_tracking import LIB
 from test_tracking import REPO
 from test_tracking import HostCase
-from test_tracking import git
 from test_tracking import overtaken
 
 from epicycle import config

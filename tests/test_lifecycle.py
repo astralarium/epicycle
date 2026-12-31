@@ -8,11 +8,10 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
-import kit  # noqa: F401
 from hoststub import FOOTER
+from kit import git
 from test_tracking import REPO
 from test_tracking import HostCase
-from test_tracking import git
 
 PLAN = """`feat/x`: a feature
 

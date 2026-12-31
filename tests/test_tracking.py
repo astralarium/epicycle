@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import contextlib
 import io
 import json
@@ -28,9 +27,11 @@ from hoststub import HostStub
 from hoststub import Json
 from hoststub import Reply
 from hoststub import orchestrator
-from kit import GITCONFIG
+from kit import ENV
 from kit import ROOT
 from kit import epc_branch
+from kit import epc_env
+from kit import git
 
 from epicycle import config
 from epicycle import fields
@@ -44,40 +45,13 @@ from epicycle import tracking
 from epicycle import worktree
 from epicycle.git import Failure
 
-BIN = ROOT / "tests" / "bin"
-
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
 CLOSE_18 = f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=closed`"
 # Another workspace of the agents' app.
 OTHER = "agents[bot]/22222222"
 OPENS = "`epc feature start feat/x --title <title>`"
-# The cache folder ENV names, empty at first: git and epc take their turns there.
-CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
-atexit.register(shutil.rmtree, CACHE, True)
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
-ENV.update(
-    GIT_CONFIG_GLOBAL=str(GITCONFIG),
-    GIT_CONFIG_NOSYSTEM="1",
-    GIT_AUTHOR_NAME="t",
-    GIT_AUTHOR_EMAIL="t@example.invalid",
-    GIT_COMMITTER_NAME="t",
-    GIT_COMMITTER_EMAIL="t@example.invalid",
-    XDG_CACHE_HOME=CACHE,
-    PATH=os.pathsep.join((str(BIN), os.environ.get("PATH", os.defpath))),
-)
 COMMIT = re.compile(r"[0-9a-f]{12}")
-
-
-def git(*args: str | Path, cwd: str | Path) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=ENV
-    ).stdout.strip()
-
-
-def epc_env(env: Mapping[str, str]) -> dict[str, str]:
-    path = env.get("PATH", os.defpath).split(os.pathsep)
-    return dict(env, PATH=os.pathsep.join([str(BIN), *(path[1:] if path[0] == str(BIN) else path)]))
 
 
 def overtaken(

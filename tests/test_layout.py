@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import contextlib
 import json
 import os
@@ -20,8 +19,9 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from kit import GITCONFIG
+from kit import ENV
 from kit import ROOT
+from kit import git
 
 from epicycle import config
 from epicycle import git as kit_git
@@ -29,25 +29,6 @@ from epicycle import layout
 from epicycle import provider
 
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json").read_text())
-
-# The cache folder ENV names, empty at first: git and epc take their turns there.
-CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
-atexit.register(shutil.rmtree, CACHE, True)
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))}
-ENV.update(
-    GIT_CONFIG_GLOBAL=str(GITCONFIG),
-    GIT_CONFIG_NOSYSTEM="1",
-    XDG_CONFIG_HOME=os.devnull,
-    GIT_AUTHOR_NAME="test",
-    GIT_AUTHOR_EMAIL="test@example.invalid",
-    GIT_COMMITTER_NAME="test",
-    GIT_COMMITTER_EMAIL="test@example.invalid",
-    XDG_CACHE_HOME=CACHE,
-)
-
-
-def git(*args: str, cwd: Path) -> None:
-    subprocess.run(["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True)
 
 
 def workspace_config(repos: list[str]) -> dict[str, Any]:

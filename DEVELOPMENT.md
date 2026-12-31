@@ -490,17 +490,16 @@ each a `unittest` process for up to eight tests of one class.
 A job ends after ten minutes and names the line it stood on.
 Each job gets its own cache folder under a shared temporary root as `XDG_CACHE_HOME`.
 The runner sets the tests' environment:
-it drops the caller's `GH_*`, `GITHUB_*`, `GIT_*` and `EPICYCLE_*` variables
-and those of an agent's session,
+it drops the caller's `GH_*`, `GITHUB_*`, `GIT_*` and `EPICYCLE_*` variables,
+those of an agent's session and `PYTHONDONTWRITEBYTECODE`,
 and gives `HOME` an empty folder and git the config `tests/fixtures/gitconfig`.
 The jobs share the bytecode of `lib/`, the test modules they run and their imports,
 compiled once, through `PYTHONPYCACHEPREFIX`;
 a test that reads a tree's bytecode unsets the variable.
-The environments `tests/test_environments.py` reads resolve the check lock in a temporary folder:
-a module-level `ENV` names one of its own,
-an environment built on the host stub (`tests/hoststub.py`) takes the stub's.
-Tests that commit in a workspace's clones put `tests/bin` first on `PATH`:
+A test's processes get `kit.ENV` of `tests/kit.py`, which adds to the runner's environment
+an address where no host listens, empty config folders and `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
+`tests/kit.py` loads only under the runner.
 
 `./check --full` runs from a build venv, set up once outside the checkout:
 

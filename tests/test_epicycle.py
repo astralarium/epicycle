@@ -12,9 +12,9 @@ from pathlib import Path
 from unittest import mock
 
 from kit import ENV
+from kit import KIT_BIN
 from kit import commit
 from kit import git
-from kit import isolated_env
 from kit import release_epc
 from kit import restricted_path
 from kit import run
@@ -92,7 +92,8 @@ class EpicycleTest(KitTest):
     def test_a_fixture_commit_runs_its_hooks_with_no_epc_on_the_callers_path(self) -> None:
         path = self.consumer()
         self.edit_config(path, check={"commit": "test -f passes"})
-        env = isolated_env(dict(os.environ, PATH=restricted_path(self.dir / "path")))
+        path_only = restricted_path(self.dir / "path")
+        env = dict(ENV, PATH=f"{KIT_BIN}{os.pathsep}{path_only}")
         (path / "work.txt").write_text("work\n")
         git("add", "work.txt", cwd=path)
         refused = run("git", "commit", "-qm", "feat: add work", cwd=path, env=env, check=False)

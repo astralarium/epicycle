@@ -6,8 +6,6 @@ import atexit
 import compileall
 import contextlib
 import functools
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -19,7 +17,6 @@ import tempfile
 from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
-from types import ModuleType
 from unittest import mock
 
 if "KIT_TEST_RUN" not in os.environ:
@@ -40,61 +37,40 @@ GITCONFIG = FIXTURES / "gitconfig"
 KIT_BIN = ROOT / "tests" / "bin"
 
 
-def load_runner() -> ModuleType:
-    """tests/run-tests as a module, without the setting it makes for its own process."""
-    loader = importlib.machinery.SourceFileLoader("run_tests", str(ROOT / "tests" / "run-tests"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    with mock.patch.object(sys, "dont_write_bytecode", sys.dont_write_bytecode):
-        loader.exec_module(module)
-    return module
+@functools.cache
+def tmp() -> Path:
+    """One folder of this process, made at the first call and removed when the process ends."""
+    folder = Path(tempfile.mkdtemp(prefix="epicycle-test.")).resolve()
+    atexit.register(shutil.rmtree, folder, True)
+    return folder
 
 
-# The folders XDG_CONFIG_HOME and XDG_CACHE_HOME name in isolated_env, empty at first:
-# the tests read no app config and no token cache of the developer.
-# CLAUDE_CONFIG_DIR names a third one, in place of the developer's settings of Claude Code.
-XDG = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
-atexit.register(shutil.rmtree, XDG, True)
-for folder in ("config", "cache", "claude"):
-    (XDG / folder).mkdir()
-# The folder of a gh without a login, in place of the developer's. It follows KIT_BIN on PATH:
-# test_tracking puts KIT_BIN ahead of the stub host's gh.
-GH = load_runner().logged_out_gh(str(XDG / "gh"))
+def empty(name: str) -> str:
+    folder = tmp() / name
+    folder.mkdir()
+    return str(folder)
 
 
-def isolated_env(environ: Mapping[str, str]) -> dict[str, str]:
-    env = {
-        k: v
-        for k, v in environ.items()
-        if not k.startswith(("GIT_", "EPICYCLE_"))
-        and k
-        not in (
-            "PYTHONDONTWRITEBYTECODE",
-            "CLAUDE_PROJECT_DIR",
-            "CLAUDECODE",
-            "GH_TOKEN",
-            "GITHUB_TOKEN",
-        )
-    }
-    env.update(
-        # Nothing listens there: a test reaches no GitHub unless it sets its own.
-        EPICYCLE_GITHUB_API="http://127.0.0.1:9",
-        GIT_CONFIG_GLOBAL=str(GITCONFIG),
-        GIT_CONFIG_NOSYSTEM="1",
-        XDG_CONFIG_HOME=str(XDG / "config"),
-        XDG_CACHE_HOME=str(XDG / "cache"),
-        CLAUDE_CONFIG_DIR=str(XDG / "claude"),
-        GIT_AUTHOR_NAME="test",
-        GIT_AUTHOR_EMAIL="test@example.invalid",
-        GIT_COMMITTER_NAME="test",
-        GIT_COMMITTER_EMAIL="test@example.invalid",
-        PATH=os.pathsep.join((str(KIT_BIN), GH, environ.get("PATH", os.defpath))),
+# The environment of a test's processes: the job's, with an address where nothing listens,
+# config folders of this process and the checkout's epc.
+ENV = dict(
+    os.environ,
+    EPICYCLE_GITHUB_API="http://127.0.0.1:9",
+    XDG_CONFIG_HOME=empty("config"),
+    CLAUDE_CONFIG_DIR=empty("claude"),
+    GIT_AUTHOR_NAME="test",
+    GIT_AUTHOR_EMAIL="test@example.invalid",
+    GIT_COMMITTER_NAME="test",
+    GIT_COMMITTER_EMAIL="test@example.invalid",
+    PATH=os.pathsep.join((str(KIT_BIN), os.environ.get("PATH", os.defpath))),
+)
+
+
+def epc_env(env: Mapping[str, str]) -> dict[str, str]:
+    path = env.get("PATH", os.defpath).split(os.pathsep)
+    return dict(
+        env, PATH=os.pathsep.join([str(KIT_BIN), *(path[1:] if path[0] == str(KIT_BIN) else path)])
     )
-    return env
-
-
-ENV = isolated_env(os.environ)
 
 
 def run(
@@ -243,11 +219,3 @@ def restricted_path(directory: Path) -> str:
         (directory / tool).write_text(f'#!/bin/sh\nexec "{found}" "$@"\n')
         (directory / tool).chmod(0o755)
     return str(directory)
-
-
-@functools.cache
-def tmp() -> Path:
-    """One folder of this process, made at the first call and removed when the process ends."""
-    folder = Path(tempfile.mkdtemp(prefix="epicycle-test.")).resolve()
-    atexit.register(shutil.rmtree, folder, True)
-    return folder

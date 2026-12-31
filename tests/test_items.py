@@ -27,13 +27,12 @@ from hoststub import HostStub
 from hoststub import Json
 from hoststub import Reply
 from hoststub import orchestrator
-from kit import GITCONFIG
+from kit import ENV
 from kit import ROOT
+from kit import epc_env
+from kit import git
 from test_review import FINDINGS
 from test_review import ReviewCase
-from test_tracking import ENV
-from test_tracking import epc_env
-from test_tracking import git
 
 from epicycle import body
 from epicycle import cli
@@ -70,16 +69,7 @@ class HostCase(unittest.TestCase):
     def epc(
         self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        env = {
-            **{
-                k: v
-                for k, v in os.environ.items()
-                if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-            },
-            **self.host.env(),
-            **(env or {}),
-        }
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1")
+        env = {**ENV, **self.host.env(), **(env or {})}
         return subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
             cwd=cwd or self.scratch,
@@ -1326,16 +1316,14 @@ class BodyCheckTest(WriteCase):
 
     def ask_here(self) -> tuple[int, str]:
         """(epc's exit status, its stderr) of ask, in this process with its wait mocked."""
-        env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-        }
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
         argv = ["issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
         err, held = io.StringIO(), os.getcwd()
         os.chdir(self.scratch)
         try:
             with (
-                mock.patch.dict(os.environ, epc_env({**env, **self.host.env()}), clear=True),
+                mock.patch.dict(
+                    os.environ, epc_env({**ENV, **self.host.env(), "PATH": self.path}), clear=True
+                ),
                 mock.patch.object(provider.time, "sleep"),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(err),

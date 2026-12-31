@@ -12,14 +12,13 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
-import kit  # noqa: F401
+from kit import git
 from test_tasks import COMMIT
 from test_tasks import DOWN
 from test_tasks import ISSUE
 from test_tasks import TaskStartCase
 from test_tracking import LIB
 from test_tracking import REPO
-from test_tracking import git
 
 from epicycle import fields
 from epicycle import layout

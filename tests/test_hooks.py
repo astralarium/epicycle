@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
 import re
@@ -21,8 +20,8 @@ from typing import NamedTuple
 from typing import Optional
 from unittest import mock
 
+import kit
 from hoststub import HOOKLESS
-from kit import GITCONFIG
 from kit import ROOT
 from kit import restricted_path
 
@@ -30,25 +29,7 @@ from epicycle import config as kit_config
 from epicycle import hooks as kit_hooks
 from epicycle import workspace
 
-# The cache folder ENV names, empty at first: git and epc take their turns there.
-CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
-atexit.register(shutil.rmtree, CACHE, True)
-ENV = {
-    k: v
-    for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
-    and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
-}
-ENV.update(
-    GIT_CONFIG_GLOBAL=str(GITCONFIG),
-    GIT_CONFIG_NOSYSTEM="1",
-    XDG_CONFIG_HOME=os.devnull,
-    GIT_AUTHOR_NAME="test",
-    GIT_AUTHOR_EMAIL="test@example.invalid",
-    GIT_COMMITTER_NAME="test",
-    GIT_COMMITTER_EMAIL="test@example.invalid",
-    XDG_CACHE_HOME=CACHE,
-)
+ENV = dict(kit.ENV)
 
 # Logs the checkout it runs in to the worktree's git dir.
 # Fails under KIT_TEST_CHECK_FAIL; waits up to 20 s for the file KIT_TEST_CHECK_WAIT names,

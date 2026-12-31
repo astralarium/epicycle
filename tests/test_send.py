@@ -17,12 +17,12 @@ from unittest import mock
 from hoststub import METHODS
 from hoststub import land
 from hoststub import orchestrator
+from kit import ENV
 from kit import GITCONFIG
-from test_tracking import ENV
+from kit import epc_env
+from kit import git
 from test_tracking import REPO
 from test_tracking import HostCase
-from test_tracking import epc_env
-from test_tracking import git
 
 from epicycle import body
 from epicycle import config

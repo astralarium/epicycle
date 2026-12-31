@@ -7,13 +7,12 @@ from dataclasses import replace
 from typing import Any
 from unittest import mock
 
-import kit  # noqa: F401
 from hoststub import NAME
+from kit import git
 from test_autopilot import T0
 from test_autopilot import PilotCase
 from test_autopilot import at
 from test_send import add_upstream
-from test_tracking import git
 
 from epicycle import provider
 from epicycle import quiet

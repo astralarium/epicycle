@@ -2,33 +2,16 @@
 
 from __future__ import annotations
 
-import atexit
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from kit import GITCONFIG
+from kit import ENV
 
 from epicycle import privacy
-
-# The cache folder ENV names, empty at first: git takes its turns there.
-CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
-atexit.register(shutil.rmtree, CACHE, True)
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))}
-ENV.update(
-    GIT_CONFIG_GLOBAL=str(GITCONFIG),
-    GIT_CONFIG_NOSYSTEM="1",
-    XDG_CONFIG_HOME=os.devnull,
-    GIT_AUTHOR_NAME="test",
-    GIT_AUTHOR_EMAIL="test@example.invalid",
-    GIT_COMMITTER_NAME="test",
-    GIT_COMMITTER_EMAIL="test@example.invalid",
-    XDG_CACHE_HOME=CACHE,
-)
 
 # (term of the list, texts it is found in, texts it is not)
 TERMS = [

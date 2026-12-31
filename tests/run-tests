@@ -179,9 +179,12 @@ def discover(selected: list[str]) -> list[tuple[str, list[Job]]]:
     return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
 
 
-# The variables of the person's login, of git, of an agent session and of epc;
-# a test sets those it needs.
-OUTSIDE = ("GH_", "GITHUB_", "GIT_", "EPICYCLE_", "CLAUDECODE", "CLAUDE_")
+# The variables of the person's login, of git, of an agent session and of epc,
+# and the one that keeps Python from writing bytecode; a test sets those it needs.
+OUTSIDE = (
+    *("GH_", "GITHUB_", "GIT_", "EPICYCLE_", "CLAUDECODE", "CLAUDE_"),
+    "PYTHONDONTWRITEBYTECODE",
+)
 
 
 def logged_out_gh(folder: str) -> str:
@@ -199,8 +202,7 @@ def compile_bytecode(env: dict[str, str], modules: list[str]) -> None:
     """Writes the bytecode of lib/, the test modules and the modules they import,
     into the PYTHONPYCACHEPREFIX of env.
     A failing compile leaves its module without bytecode."""
-    env = {k: v for k, v in env.items() if k != "PYTHONDONTWRITEBYTECODE"}
-    env["PYTHONPATH"] = str(HERE.parent / "lib")
+    env = dict(env, PYTHONPATH=str(HERE.parent / "lib"))
     for command in (
         ["compileall", "-q", str(HERE.parent / "lib")],
         ["unittest", "-k", "loads each test module and runs none", *modules],

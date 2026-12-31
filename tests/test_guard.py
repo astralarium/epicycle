@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import contextlib
 import io
 import json
@@ -20,35 +19,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from kit import GITCONFIG
+from kit import ENV
 from kit import ROOT
+from kit import git
 from kit import git_reporting
 from kit import guard_input
+from kit import run
 from test_layout import off_layout_worktrees
 
 from epicycle import guard
 from epicycle import harness
-
-# The cache folder ENV names, empty at first: git and epc take their turns there.
-CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
-atexit.register(shutil.rmtree, CACHE, True)
-ENV = {
-    k: v
-    for k, v in os.environ.items()
-    if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))
-    and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")
-}
-ENV.update(
-    GIT_CONFIG_GLOBAL=str(GITCONFIG),
-    GIT_CONFIG_NOSYSTEM="1",
-    XDG_CONFIG_HOME=os.devnull,
-    GIT_AUTHOR_NAME="test",
-    GIT_AUTHOR_EMAIL="test@example.invalid",
-    GIT_COMMITTER_NAME="test",
-    GIT_COMMITTER_EMAIL="test@example.invalid",
-    XDG_CACHE_HOME=CACHE,
-)
-
 
 # The guard command the agent settings call.
 HOOK = harness.GUARD
@@ -438,27 +418,6 @@ FAILS_CLOSED = [
 ]
 
 
-def run(
-    *args: object,
-    cwd: str | Path,
-    env: Mapping[str, str] | None = None,
-    check: bool = True,
-    input: str | None = None,
-) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
-        [str(a) for a in args], cwd=cwd, env=env or ENV, capture_output=True, text=True, input=input
-    )
-    if check and result.returncode != 0:
-        raise AssertionError(
-            f"{' '.join(map(str, args))} exited {result.returncode}:\n{result.stdout}{result.stderr}"
-        )
-    return result
-
-
-def git(*args: object, cwd: str | Path) -> str:
-    return run("git", *args, cwd=cwd).stdout.strip()
-
-
 def judged(command: str, cwd: str | Path) -> subprocess.CompletedProcess[str]:
     """The verdict of this process."""
     stderr = io.StringIO()
@@ -602,11 +561,6 @@ def setUpModule() -> None:
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
     # An .epicycle folder makes a checkout no workspace.
     (PLAIN / ".epicycle").mkdir()
-    tools = TMP / "bin"
-    tools.mkdir()
-    (tools / "epc").write_text(f'#!/bin/sh\nexec {shlex.quote(str(ROOT / "bin" / "epc"))} "$@"\n')
-    (tools / "epc").chmod(0o755)
-    ENV["PATH"] = f"{tools}{os.pathsep}{ENV['PATH']}"
     # The in-process guard reads the hook's environment.
     ENVIRON = mock.patch.dict(os.environ, ENV, clear=True)
     ENVIRON.start()

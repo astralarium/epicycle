@@ -22,10 +22,10 @@ from hoststub import ID
 from hoststub import NAME
 from hoststub import HostStub
 from hoststub import orchestrator
+from kit import ENV
 from kit import ROOT
-from test_tracking import ENV
-from test_tracking import epc_env
-from test_tracking import git
+from kit import epc_env
+from kit import git
 
 from epicycle import agent
 from epicycle import config
@@ -2851,10 +2851,7 @@ class WatchTest(WatchCase):
         self.assertIn("ISO 8601", run.stderr)
 
     def test_epc_watch_exits_1_without_a_token(self) -> None:
-        env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-        }
-        env.update(self.host.env(token=""), PATH="/nonexistent")
+        env = {**ENV, **self.host.env(token=""), "PATH": "/nonexistent"}
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"],
             cwd=self.ws,

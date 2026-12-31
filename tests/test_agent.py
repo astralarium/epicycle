@@ -29,9 +29,9 @@ from unittest import mock
 
 from hoststub import Handler
 from hoststub import HostStub
+from kit import ENV
 from kit import ROOT
 from kit import guard_input
-from kit import isolated_env
 
 from epicycle import agent
 from epicycle import cli
@@ -94,7 +94,7 @@ class AgentCase(unittest.TestCase):
         self.key = self.scratch / "app.pem"
         shutil.copy(KEYS / "app.pem", self.key)
         self.key.chmod(0o600)
-        self.env = dict(isolated_env(os.environ), **self.host.env())
+        self.env = dict(ENV, **self.host.env())
         self.user_config = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
         self.cache = agent_cache(self.env)
 
@@ -1394,7 +1394,6 @@ class AppTest(AgentCase):
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         cache = agent_cache(os.environ)
         for label, env in (
-            ("isolated_env", isolated_env(os.environ)),
             ("HostStub.env", self.host.env()),
             ("AgentCase.env", self.env),
         ):

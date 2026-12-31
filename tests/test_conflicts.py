@@ -6,8 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import kit  # noqa: F401
-from test_tracking import git
+from kit import git
 
 from epicycle.git import Failure
 from epicycle.git import merge_tree

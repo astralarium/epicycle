@@ -72,6 +72,7 @@ class Login(unittest.TestCase):
         self.assertIsNone(os.environ.get("GH_TOKEN"))
         self.assertIsNone(os.environ.get("GH_REPO"))
         self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
+        self.assertIsNone(os.environ.get("PYTHONDONTWRITEBYTECODE"))
         self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
         subprocess.run(["git", "config", "--list"], capture_output=True, check=True)
 """
@@ -379,6 +380,7 @@ class RunTestsTest(unittest.TestCase):
             GH_REPO="owner/repo",
             GH_TOKEN="token",
             EPICYCLE_AGENT="1",
+            PYTHONDONTWRITEBYTECODE="1",
             PATH=f"{tools}{os.pathsep}{env['PATH']}",
         )
         result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)

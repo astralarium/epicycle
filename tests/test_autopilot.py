@@ -28,14 +28,14 @@ from urllib.parse import unquote
 from hoststub import NAME
 from hoststub import land
 from hoststub import orchestrator
+from kit import ENV
 from kit import ROOT
+from kit import epc_env
+from kit import git
 from kit import release_epc
 from test_bootstrap import INSTALLED
 from test_send import add_upstream
 from test_steps import StepsCase
-from test_tracking import ENV
-from test_tracking import epc_env
-from test_tracking import git
 
 from epicycle import autopilot
 from epicycle import config

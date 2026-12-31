@@ -10,9 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import kit  # noqa: F401
-from test_hooks import ENV
-from test_hooks import git
+from kit import ENV
+from kit import git
 
 from epicycle.check import check_env
 
@@ -47,7 +46,7 @@ class CheckBaseTest(unittest.TestCase):
 
     def commit(self, checkout: Path) -> str:
         git("commit", "-q", "--allow-empty", "-m", "chore: x", cwd=checkout)
-        return git("rev-parse", "HEAD", cwd=checkout).stdout.strip()
+        return git("rev-parse", "HEAD", cwd=checkout)
 
     def worktree(self, at: Path, *args: str) -> Path:
         git("worktree", "add", "-q", at, *args, cwd=self.primary)
