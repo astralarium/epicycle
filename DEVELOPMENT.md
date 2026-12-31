@@ -404,6 +404,7 @@ Other lines on GitHub, none of which fails:
 - Workflows on a branch besides the default one can read Actions secrets:
   the agents push branches, whose workflows run.
   The note has the number of the secrets: those of the repo,
+  those of its organization shared with it,
   and those of each environment that does not deploy from the default branch alone.
 - GitHub's checks are the full check, and the default branch requires none:
   GitHub then lets a PR merge while its checks run or after they fail.
@@ -555,11 +556,16 @@ Before the first run, the repo's owner makes these settings on GitHub:
 4. Settings, Rules, Rulesets: a tag ruleset on `v*`, its enforcement status Active,
    that restricts creations, updates and deletions, with deploy keys as its one bypass.
 
-Before each release, check the GitHub previews the kit uses:
+Before each release, check the previews and undocumented behaviour the kit uses,
+in `lib/epicycle/provider.py`:
 a preview that reached general availability leaves this list; a changed one is fixed first.
 
 - Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
-  and `Session.set_status` of `lib/epicycle/provider.py` write.
+  and `Session.set_status` write, with the values of `STATUSES`.
+- The route of a cloud session's proxy that marks a PR ready or a draft:
+  `GitHub.proxy_draft_url`.
+- The proxy's texts: its refusals `GitHub.NO_GRAPHQL` and `GitHub.NO_ACCESS`,
+  and the footer of `GitHub.FOOTERS` that it adds to each text it writes.
 
 Check also the rules of `lib/epicycle/rules.md` that work around a habit of current models:
 

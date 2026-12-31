@@ -1057,11 +1057,10 @@ class DraftStepTest(StepsCase):
     ) -> None:
         _, sha = self.make("feat/x", 12, pull=13, draft=False)
         self.host.check_run("owner/repo", sha, "build", conclusion="failure")
-        self.host.answers["/repos/owner/repo/issues/13"] = {
-            **self.host.answers["/repos/owner/repo/issues/13"],
-            "state": "closed",
-            "pull_request": {"merged_at": "2026-01-02T00:00:00Z"},
-        }
+        merged = {"merged_at": "2026-01-02T00:00:00Z"}
+        for path, change in (("issues/13", {"pull_request": merged}), ("pulls/13", merged)):
+            held = self.host.answers[f"/repos/owner/repo/{path}"]
+            self.host.answers[f"/repos/owner/repo/{path}"] = {**held, "state": "closed", **change}
         self.assertNotIn("epc pr draft 13", self.commands())
 
     def test_epc_next_names_epc_pr_draft_and_no_merge_for_a_ready_pr_whose_base_conflicts_with_it_then_the_merge_of_the_draft(
@@ -1140,6 +1139,24 @@ class DefaultBranchTest(StepsCase):
         self.host.deny("/repos/owner/repo/commits/main/status")
         with self.subTest("checks the token may not read"):
             self.assertEqual(self.next(), [])
+
+    def test_under_a_rate_limit_epc_next_reports_no_check_that_it_could_not_judge(self) -> None:
+        _, sha = self.make("feat/x", 12, pull=13)
+        self.host.end_tasks("owner/repo", 12)
+        # A later run of the workflow passed, which only the list of workflow runs shows.
+        for number, conclusion in enumerate(("failure", "success"), 1):
+            self.host.check_run(
+                "owner/repo", sha, "build", conclusion=conclusion, time="2026-01-01", suite=number
+            )
+            self.host.workflow_run("owner/repo", sha, number, 7, number, "pull_request", "feat/x")
+        head = self.default_head()
+        self.host.check_run("owner/repo", head, "lint", conclusion="failure", time="2026-01-01")
+        self.host.deny("/repos/owner/repo/actions/runs", headers={"Retry-After": "60"})
+        run = self.epc("next", ok=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertNotIn("build failure", run.stdout)
+        self.assertIn(f"checks failed on main at {head[:12]}: lint failure", run.stdout)
+        self.assertIn("rate limit reached", run.stderr)
 
 
 class MergeStepTest(StepsCase):

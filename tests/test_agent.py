@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -38,6 +39,7 @@ from kit import guard_input
 from epicycle import agent
 from epicycle import cli
 from epicycle import config
+from epicycle import environment
 from epicycle import guard
 from epicycle import layout
 from epicycle import lock
@@ -61,6 +63,55 @@ class TokenTest(AgentCase):
         self.assertEqual(self.token(REPO), "ghs_minted1")
         self.assertIn("/repos/owner/repo/installation", self.host.requests)
         self.assertEqual([path for path, _ in self.host.writes], [MINT.format(101)])
+
+    def test_a_token_is_asked_for_with_the_permissions_of_epc_alone(self) -> None:
+        self.configure()
+        self.host.app(installed=[REPO])
+        self.host.installations["owner"]["permissions"]["administration"] = "write"
+        self.token(REPO)
+        [(_, asked)] = self.host.writes
+        self.assertEqual(asked["permissions"], agent.PERMISSIONS)
+
+    def test_a_token_is_asked_for_without_permissions_where_the_installation_lists_none(
+        self,
+    ) -> None:
+        self.configure()
+        self.host.app(installed=[REPO])
+        del self.host.installations["owner"]["permissions"]
+        self.assertEqual(self.token(REPO), "ghs_minted1")
+        [(_, asked)] = self.host.writes
+        self.assertNotIn("permissions", asked)
+
+    def test_a_write_gets_its_token_where_the_installation_grants_less_than_epc_asks_for(
+        self,
+    ) -> None:
+        self.configure()
+        self.user_config.chmod(0o700)
+        self.host.app(installed=[REPO])
+        held = self.host.installations["owner"]["permissions"]
+        del held["checks"]
+        held["pull_requests"] = "read"
+        self.host.issue(REPO, 7, "alice")
+        ws = self.workspace(REPO)
+        path = ws / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "user": "alice"}))
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "needs", f"{REPO}#7"]
+            + ["--ask", "name", "Choose the name"],
+            cwd=ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        [asked] = [data for path, data in self.host.writes if path == MINT.format(100)]
+        self.assertEqual(asked["permissions"], held)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            [finding] = agent.doctor(ws, [("repo", REPO)])
+        self.assertIn("checks: read", finding.text)
+        self.assertIn("pull_requests: write", finding.text)
+        self.assertIn("https://github.com/settings/installations/100", finding.text)
 
     def test_agent_token_signs_a_jwt_that_verifies_as_rs256_against_the_apps_key_issued_60_seconds_back_expiring_within_ten_minutes_the_apps_id_its_issuer(
         self,
@@ -635,6 +686,7 @@ class AccountTest(AgentCase):
     def resolved(self, ws: Path, repo: str | None, write: bool, **env: str) -> str:
         """The token a request takes, or its refusal; gh's logins are read anew."""
         agent.ACCOUNT_USERS.clear()
+        agent.ENV_USERS.clear()
         with mock.patch.dict(os.environ, {**self.env, **env}):
             try:
                 return agent.Tokens(provider.PROVIDERS[0], ws).token(repo, write).reveal()
@@ -723,6 +775,258 @@ class AccountTest(AgentCase):
                 self.assertIn(self.ACCOUNT, str(caught.exception))
                 self.assertIn(self.LOGIN, str(caught.exception))
         self.assertEqual([path for path, _ in self.host.writes if path != "/stub/gh"], [])
+
+    def gh_calls(self) -> int:
+        return sum(path == "/stub/gh" for path, _ in self.host.writes)
+
+    def test_a_401_asks_gh_again_and_repeats_the_request_with_another_token(self) -> None:
+        ws = self.account_workspace()
+        self.host.repo("owner/one")
+        host = provider.PROVIDERS[0]
+        env = {**self.env, "EPICYCLE_AGENT": "1"}
+
+        def user(token: str) -> None:
+            self.host.stored = token
+
+        def account(token: str) -> None:
+            self.host.account(token=token)
+
+        for name, login_as, path, repo, step in (
+            ("the user's", user, "/user", None, "`gh auth login`"),
+            ("the account's", account, "/repos/owner/one", "owner/one", self.LOGIN),
+        ):
+            agent.ACCOUNT_USERS.clear()
+            self.host.revoked = set()
+            login_as("gho_first")
+            with self.subTest(name), mock.patch.dict(os.environ, env):
+                session = provider.Session(host, tokens=agent.Tokens(host, ws))
+                session.get(host.base() + path)
+                login_as("gho_second")
+                self.host.revoked = {"gho_first"}
+                before = self.gh_calls()
+                session.get(host.base() + path)
+                self.assertEqual(self.gh_calls() - before, 1)
+                assert session.tokens is not None
+                self.assertEqual(session.tokens.token(repo, False).reveal(), "gho_second")
+
+                self.host.revoked.add("gho_second")
+                before = self.gh_calls()
+                with self.assertRaises(provider.HostError) as caught:
+                    session.get(host.base() + path)
+                line = str(caught.exception)
+                self.assertEqual(caught.exception.status, 401)
+                self.assertEqual((line.count("401"), line.count(step)), (1, 1), line)
+                self.assertNotIn("gho_", line)
+                self.assertEqual(self.gh_calls() - before, 1)
+
+    def fake_gh(self, script: str) -> dict[str, str]:
+        """An agent session's environment whose gh runs script."""
+        folder = Path(tempfile.mkdtemp(dir=self.scratch))
+        (folder / "gh").write_text(f"#!/bin/sh\n{script}\n")
+        (folder / "gh").chmod(0o755)
+        path = f"{folder}:{os.environ.get('PATH', '')}"
+        return {**self.env, "PATH": path, "EPICYCLE_AGENT": "1"}
+
+    def test_a_failing_gh_is_asked_once_for_requests_refused_together_and_anew_for_a_later_one(
+        self,
+    ) -> None:
+        ws = self.account_workspace()
+        self.host.repo("owner/one")
+        host = provider.PROVIDERS[0]
+        token, broken, log = (self.scratch / name for name in ("token", "broken", "log"))
+        env = self.fake_gh(
+            f"echo >>{log}\n"
+            f"if [ -e {broken} ]; then sleep 0.5; echo 'keyring locked' >&2; exit 1; fi\n"
+            f"cat {token}"
+        )
+
+        def calls() -> int:
+            return len(log.read_text().splitlines())
+
+        def cause(session: provider.Session, path: str) -> str:
+            with self.assertRaises(provider.HostError) as caught:
+                session.get(host.base() + path)
+            return str(caught.exception)
+
+        for name, path in (("the user's", "/user"), ("the account's", "/repos/owner/one")):
+            agent.ACCOUNT_USERS.clear()
+            self.host.revoked = set()
+            self.host.stored = "gho_first"
+            self.host.account(token="gho_first")
+            token.write_text("gho_first")
+            broken.unlink(missing_ok=True)
+            with self.subTest(name), mock.patch.dict(os.environ, env):
+                session = provider.Session(host, tokens=agent.Tokens(host, ws))
+                session.get(host.base() + path)
+                assert session.tokens is not None
+                self.host.revoked = {"gho_first"}
+                broken.touch()
+
+                together, renew = threading.Barrier(8), session.tokens.renew
+
+                def at_once(repo: str | None, refused: environment.Secret | None) -> bool:
+                    together.wait(10)
+                    return renew(repo, refused)
+
+                before = calls()
+                with (
+                    mock.patch.object(session.tokens, "renew", at_once),
+                    ThreadPoolExecutor(8) as pool,
+                ):
+                    lines = list(pool.map(lambda _: cause(session, path), range(8)))
+                self.assertEqual(calls() - before, 1)
+                for line in lines:
+                    self.assertIn("keyring locked", line)
+                    self.assertNotIn("gho_", line)
+
+                broken.unlink()
+                self.host.stored = "gho_second"
+                self.host.account(token="gho_second")
+                token.write_text("gho_second")
+                session.get(host.base() + path)
+
+                self.host.revoked.add("gho_second")
+                broken.touch()
+                session.tokens.refusals = {}
+                before = calls()
+                for _ in range(5):
+                    self.assertIn("keyring locked", cause(session, path))
+                self.assertEqual(calls() - before, 1)
+
+    def test_a_write_refused_while_gh_fails_marks_no_run_and_can_be_tried_again(self) -> None:
+        ws = self.account_workspace()
+        self.host.repo("owner/one")
+        self.host.issue("owner/one", 7, "alice", body="Text.")
+        path = "/repos/owner/one/issues/7"
+        token, broken, log = (self.scratch / name for name in ("token", "broken", "log"))
+        env = self.fake_gh(
+            f"echo >>{log}\n"
+            f"if [ -e {broken} ]; then echo 'keyring locked' >&2; exit 1; fi\n"
+            f"cat {token}"
+        )
+        self.host.stored = "gho_first"
+        self.host.account(token="gho_first")
+        token.write_text("gho_first")
+        agent.ACCOUNT_USERS.clear()
+        host = provider.PROVIDERS[0]
+        calls = []
+
+        def expire() -> None:
+            self.host.revoked = {"gho_first"}
+            broken.touch()
+            calls.append(len(log.read_text().splitlines()))
+
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(provider, "UNSETTLED", []) as unsettled,
+        ):
+            session = provider.Session(host, tokens=agent.Tokens(host, ws))
+            self.host.after_read(path, expire)
+            with self.assertRaises(provider.HostError) as caught:
+                session.edit_body("owner/one", 7, lambda held: f"{held} Ours.", claim=True)
+        self.assertEqual((caught.exception.sent, unsettled), (401, []))
+        self.assertFalse(host.refused(caught.exception))
+        self.assertIn("keyring locked", str(caught.exception))
+        self.assertNotIn("gho_", str(caught.exception))
+        self.assertEqual(len(log.read_text().splitlines()) - calls[0], 1)
+        self.assertEqual(self.host.answers[path]["body"], "Text.")
+
+    def test_an_account_without_a_login_is_asked_of_gh_once_by_each_tokens(self) -> None:
+        ws = self.account_workspace()
+        self.host.repo("owner/one")
+        self.host.repo("owner/other")
+        log = self.scratch / "log"
+        env = self.fake_gh(
+            f'echo >>{log}\ncase "$*" in *--user*) echo "no oauth token found" >&2; exit 1;; '
+            "*) echo gho_stored;; esac"
+        )
+        agent.ACCOUNT_USERS.clear()
+        host = provider.PROVIDERS[0]
+
+        def asked(reads: int) -> int:
+            log.write_text("")
+            session = provider.Session(host, tokens=agent.Tokens(host, ws))
+            for _ in range(reads):
+                for repo in ("owner/one", "owner/other"):
+                    session.get(f"{host.base()}/repos/{repo}")
+            return len(log.read_text().splitlines())
+
+        with mock.patch.dict(os.environ, {**env, "GH_TOKEN": ""}):
+            once = asked(1)
+            self.assertEqual((asked(20), asked(20)), (once, once))
+        self.assertLessEqual(once, 2)
+
+    def test_a_gh_that_fails_gives_its_cause_and_asks_for_no_first_login(self) -> None:
+        ws = self.workspace("one")
+        for name, script, limit, cause in (
+            ("outlasts the limit", "exec sleep 30", 0.5, "0.5 s"),
+            (
+                "has an expired login",
+                "echo gho_printed; echo 'the login has expired' >&2; echo more >&2; exit 1",
+                provider.GH_TIMEOUT,
+                "the login has expired",
+            ),
+        ):
+            with (
+                self.subTest(name),
+                mock.patch.dict(os.environ, self.fake_gh(script)),
+                mock.patch.object(provider, "GH_TIMEOUT", limit),
+            ):
+                with self.assertRaises(provider.HostError) as caught:
+                    agent.Tokens(provider.PROVIDERS[0], ws)
+                line = str(caught.exception)
+                self.assertIn(cause, line)
+                for absent in ("GH_TOKEN", "gh auth login", "gho_", "more"):
+                    self.assertNotIn(absent, line)
+
+    def test_where_gh_fails_the_accounts_gh_token_serves_else_ghs_cause_shows(self) -> None:
+        self.host.accounts["gho_own"] = {"login": self.ACCOUNT, "id": 4200}
+        env = self.fake_gh("exec sleep 30")
+        with mock.patch.object(provider, "GH_TIMEOUT", 0.5):
+            for held, found in (("gho_own", True), ("", False)):
+                agent.ACCOUNT_USERS.clear()
+                with (
+                    self.subTest(held=held),
+                    mock.patch.dict(os.environ, {**env, "GH_TOKEN": held}),
+                ):
+                    if found:
+                        self.assertEqual(agent.account_user(self.ACCOUNT).token.reveal(), held)
+                        continue
+                    with self.assertRaises(agent.Failure) as caught:
+                        agent.account_user(self.ACCOUNT)
+                    self.assertNotIsInstance(caught.exception, agent.NoLogin)
+                    self.assertIn("0.5 s", str(caught.exception))
+                    self.assertTrue(agent.holds_login(provider.PROVIDERS[0], self.ACCOUNT))
+
+    def test_the_user_of_gh_token_is_read_once_a_run_while_gh_is_asked_again(self) -> None:
+        self.host.accounts["gho_own"] = {"login": "alice", "id": 1}
+        log = self.scratch / "log"
+        env = self.fake_gh(f"echo >>{log}; echo 'no oauth token found' >&2; exit 1")
+        agent.ACCOUNT_USERS.clear()
+        agent.ENV_USERS.clear()
+        with (
+            mock.patch.dict(os.environ, {**env, "GH_TOKEN": "gho_own"}),
+            mock.patch.object(
+                provider.Session, "get", autospec=True, side_effect=provider.Session.get
+            ) as get,
+        ):
+            for _ in range(5):
+                with self.assertRaises(agent.NoLogin):
+                    agent.account_user(self.ACCOUNT)
+        self.assertEqual((len(log.read_text().splitlines()), get.call_count), (5, 1))
+
+    def test_epc_doctor_names_the_failure_of_the_active_login_not_of_the_accounts(self) -> None:
+        ws = self.account_workspace()
+        account = self.host.account()
+        env = self.fake_gh(
+            f'case "$*" in *--user*) echo {account};; *) echo "keyring locked" >&2; exit 1;; esac'
+        )
+        agent.ACCOUNT_USERS.clear()
+        with mock.patch.dict(os.environ, env):
+            [finding] = agent.doctor(ws, [("one", "owner/one")])
+        self.assertIn("keyring locked", finding.text)
+        self.assertNotIn(self.ACCOUNT, finding.text)
+        self.assertNotIn(account, finding.text)
 
     def test_account_user_reads_a_login_once_a_run_and_raises_a_failure_of_the_host(self) -> None:
         self.host.account()

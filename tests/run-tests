@@ -193,7 +193,7 @@ def logged_out_gh(folder: str) -> str:
     os.mkdir(folder)
     path = os.path.join(folder, "gh")
     with open(path, "w", encoding="utf-8") as file:
-        file.write("#!/bin/sh\necho 'run-tests: gh has no login in a test' >&2\nexit 1\n")
+        file.write("#!/bin/sh\necho 'no oauth token found for github.com' >&2\nexit 1\n")
     os.chmod(path, 0o755)
     return folder
 

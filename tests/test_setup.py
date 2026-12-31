@@ -196,6 +196,8 @@ class LoginTest(SetupTest):
         self.assertIn("cannot read GitHub", out)
         self.assertIn("run `epc setup` again", out)
         del env["GH_TOKEN"]
+        # The stub's gh cannot answer with the host unreachable; the runner's logged-out one serves.
+        env["PATH"] = os.environ["PATH"]
         self.assertIn("`gh auth login`", self.step(self.outside, env))
 
 
@@ -452,6 +454,30 @@ class WorkspaceTest(SetupTest):
         gone, app = steps(self.printed(self.ws))
         self.assertTrue(gone.startswith("user: gone: not found on GitHub"), gone)
         self.assertIn(str(self.ws / "epicycle.json"), gone)
+        self.assertIn("app: read and merge", app)
+
+    def test_a_repo_github_refuses_to_show_gets_its_step_beside_the_others(self) -> None:
+        self.add("closed")
+        self.add("app")
+        self.host.pull("alice/app", 4, "alice", head=FEATURE)
+        self.host.deny("/repos/alice/closed", 403, "SAML enforcement")
+        closed, app = steps(self.printed(self.ws))
+        self.assertTrue(closed.startswith("user: closed: "), closed)
+        self.assertIn("SAML enforcement", closed)
+        self.assertIn(str(self.ws / "epicycle.json"), closed)
+        self.assertIn("app: read and merge", app)
+
+    def test_a_repo_outside_the_cloud_session_gets_the_sessions_fix_alone(self) -> None:
+        self.add("closed")
+        self.add("app")
+        self.host.pull("alice/app", 4, "alice", head=FEATURE)
+        refusal = "GitHub access to /repos/alice/closed is not enabled for this session"
+        self.host.deny("/repos/alice/closed", 403, refusal)
+        env = {**self.env, **self.host.cloud_env("cse_first"), "EPICYCLE_AGENT": "1"}
+        closed, app = steps(self.printed(self.ws, env))
+        self.assertTrue(closed.startswith("agent: closed: "), closed)
+        self.assertIn("open a session with alice/closed", closed)
+        self.assertNotIn("epicycle.json", closed)
         self.assertIn("app: read and merge", app)
 
     def test_an_adopted_repo_github_leaves_unread_is_never_set_up(self) -> None:

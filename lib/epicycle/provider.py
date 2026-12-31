@@ -49,9 +49,13 @@ WRITES = 3
 # bin/epc's exit status reads it.
 UNSETTLED: list[str] = []
 TIMEOUT = 30
+# gh can wait for the system's keychain to be unlocked.
+GH_TIMEOUT = 200
+# The source of a token that gh gave.
+GH_SOURCE = "`gh auth token`"
 LOOKUPS = 8
-# Seconds a head with no checks and a workflow file stays pending, from the later of its commit
-# and the PR's creation or last reopening.
+# Seconds a head with no checks and a workflow file stays pending, from the latest of its commit,
+# the PR's creation, each reopening and the push of the head.
 QUIET = 600
 # The variables that give gh a github.com token in place of its stored login.
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
@@ -65,7 +69,7 @@ UNNAMED = 60
 # each page is read once a command until a fetch moves the branch,
 # a plan of epc next starting afresh.
 MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
-STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
+STATUSES = ("Draft", "Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
 
@@ -410,7 +414,8 @@ def refusal_reason(detail: str, secrets: Sequence[str] = ()) -> str:
 
 class HostError(Exception):
     """An error's text is one line, with what the host wrote escaped.
-    status: the HTTP status, None without one.
+    status: the HTTP status, None without one; 429 where limited.
+    sent: the status that the host sent, ahead of the failure of gh where a renewal failed.
     detail: the answer's body.
     headers: the answer's headers.
     limited: a 429, or a 403 whose headers or body name a rate limit.
@@ -430,7 +435,7 @@ class HostError(Exception):
     ) -> None:
         super().__init__(style.escaped(message))
         self.reason = style.escaped(reason)
-        self.status, self.detail, self.headers = status, detail, headers or {}
+        self.sent, self.detail, self.headers = status, detail, headers or {}
         self.limited = status == 429 or (
             status == 403
             and (
@@ -439,6 +444,7 @@ class HostError(Exception):
                 or "rate limit" in detail.lower()
             )
         )
+        self.status = 429 if self.limited else status
         self.wait, self.until = waited(self.headers) or (UNNAMED if self.limited else 0, "")
         until = f" until {self.until}" if self.until else ""
         self.note = f"rate limit reached{until}" if self.limited else refused
@@ -446,7 +452,7 @@ class HostError(Exception):
     @property
     def lasting(self) -> bool:
         """Whether a rerun gets the same refusal."""
-        return not self.limited and self.status in (TRANSFERRED, 403, 404, 410)
+        return self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
     def paced(self) -> bool:
@@ -457,13 +463,13 @@ class HostError(Exception):
     def __str__(self) -> str:
         message = super().__str__()
         # The status line can be the reason too, as `404 Not Found`.
-        if self.reason and not message.startswith(f"{self.status} {self.reason} from "):
+        if self.reason and not message.startswith(f"{self.sent} {self.reason} from "):
             message += f": {self.reason}"
         return message if self.note in message else f"{message}: {self.note}"
 
     def without_url(self) -> str:
         """The status, the host's reason and the note, for a request whose URL has a secret."""
-        said = f"{self.status} {self.reason}".strip()
+        said = f"{self.sent} {self.reason}".strip()
         return style.escaped(f"{said}: {self.note}" if self.note else said)
 
 
@@ -605,7 +611,7 @@ class GitHub:
 
     def proxy_refuses(self, error: HostError, refusal: str) -> bool:
         """refusal: NO_GRAPHQL or NO_ACCESS."""
-        return error.status == 403 and not error.limited and refusal in error.detail
+        return error.status == 403 and refusal in error.detail
 
     def proxy_draft_url(self, repo: str, number: int, ready: bool) -> str:
         """The proxy's undocumented route, a POST, that marks the PR ready where ready,
@@ -642,7 +648,7 @@ class GitHub:
         return method != "GET"
 
     def issues_url(self, repo: str, since: str) -> str:
-        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
+        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=desc&per_page=100&since={since}"
 
     def item_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}"
@@ -681,6 +687,17 @@ class GitHub:
 
     def pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls"
+
+    def activity_url(self, repo: str, branch: str) -> str:
+        """The pushes to the branch, newest first."""
+        ref = urllib.parse.quote(f"refs/heads/{branch}", safe="")
+        return f"{self.api(repo)}/activity?ref={ref}&per_page=100"
+
+    def push_time(self, data: list[Any], sha: str) -> str:
+        """When the newest push of sha in an activity list was; empty where it lists none."""
+        return next(
+            (entry.get("timestamp") or "" for entry in data if entry.get("after") == sha), ""
+        )
 
     def reviewers_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
@@ -914,6 +931,10 @@ class GitHub:
         )
         return f"{self.api(repo)}{place}/secrets?per_page=100"
 
+    def org_secrets_url(self, repo: str) -> str:
+        """The organization's secrets that are shared with repo."""
+        return f"{self.api(repo)}/actions/organization-secrets?per_page=100"
+
     def environments_url(self, repo: str) -> str:
         return f"{self.api(repo)}/environments?per_page=100"
 
@@ -939,7 +960,10 @@ class GitHub:
 
     def secrets_note(self, repo: str, branch: str, count: int) -> str:
         secrets = "1 Actions secret" if count == 1 else f"{count} Actions secrets"
-        return f"a workflow on a branch besides {branch} can read {secrets} of {repo}"
+        return (
+            f"a workflow on a branch besides {branch} can read {secrets} of {repo}; "
+            f"keep each in an environment that deploys from {branch} alone"
+        )
 
     def parts_urls(
         self, repo: str, number: int, pr: bool, since: str | None = None
@@ -1180,6 +1204,9 @@ class GitHub:
         return f"{self.item_url(repo, number)}/sub_issue"
 
     def comments_url(self, repo: str, number: int) -> str:
+        return f"{self.new_comment_url(repo, number)}?per_page=100"
+
+    def new_comment_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/comments"
 
     def comment_url(self, repo: str, comment: int) -> str:
@@ -1211,24 +1238,30 @@ class GitHub:
         return f"{base}/{repo}.git"
 
     def body_history(
-        self, repo: str, number: int, after: str | None = None
+        self, repo: str, number: int, after: str | None = None, size: int = 100
     ) -> tuple[str, dict[str, Any]]:
         """(the GraphQL URL, the query of the item's body and a page of its body edits,
-        newest first)."""
+        newest first), size edits to the page."""
         owner, name = repo.split("/", 1)
         fields = (
-            "body userContentEdits(first: 100, after: $after) "
+            "body userContentEdits(first: $size, after: $after) "
             "{ nodes { editedAt diff editor { login __typename } } pageInfo { hasNextPage endCursor } }"
         )
         query = (
-            "query($owner: String!, $name: String!, $number: Int!, $after: String) "
+            "query($owner: String!, $name: String!, $number: Int!, $size: Int!, $after: String) "
             "{ repository(owner: $owner, name: $name) "
             f"{{ issueOrPullRequest(number: $number) {{ ... on Issue {{ {fields} }} "
             f"... on PullRequest {{ {fields} }} }} }} }}"
         )
         return f"{self.base()}/graphql", {
             "query": query,
-            "variables": {"owner": owner, "name": name, "number": number, "after": after},
+            "variables": {
+                "owner": owner,
+                "name": name,
+                "number": number,
+                "size": size,
+                "after": after,
+            },
         }
 
     def history_page(self, data: dict[str, Any]) -> tuple[str, list[Edit], str | None]:
@@ -1285,7 +1318,7 @@ class GitHub:
         also where the token is not gh's stored login, which alone the command changes."""
         held = error.headers.get("X-OAuth-Scopes")
         accepted = scopes(error.headers.get("X-Accepted-OAuth-Scopes") or "")
-        if error.status not in (403, 404) or error.limited or not held or not accepted:
+        if error.status not in (403, 404) or not held or not accepted:
             return None
         if any(includes(scopes(held), scope) for scope in accepted) or self.token_variable():
             return None
@@ -1324,7 +1357,8 @@ class GitHub:
             raise Refused(str(error)) from None
 
     def gh_token(self, login: str | None = None) -> environment.Secret | None:
-        """The token gh holds for github.com, or None; raises ValueError for a malformed one.
+        """The token gh holds for github.com, or None without gh or a login.
+        Raises ValueError for a malformed one, and HostError where gh fails otherwise.
         login: the stored login to read, in place of the active one."""
         user = ["--user", login] if login else []
         try:
@@ -1335,15 +1369,22 @@ class GitHub:
                 errors="replace",
                 env=self.gh_env(stored=bool(login)),
                 stdin=subprocess.DEVNULL,
-                timeout=TIMEOUT,
+                timeout=GH_TIMEOUT,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except FileNotFoundError:
             return None
+        except subprocess.TimeoutExpired:
+            raise HostError(f"{GH_SOURCE} did not answer in {GH_TIMEOUT} s") from None
+        except OSError as error:
+            raise HostError(f"cannot run {GH_SOURCE}: {error.strerror}") from None
+        if run.returncode and "no oauth token found" not in run.stderr:
+            said = run.stderr.strip().splitlines() or [f"status {run.returncode}"]
+            raise HostError(f"{GH_SOURCE} failed: {said[0]}")
         if run.returncode or not run.stdout.strip():
             return None
         return environment.Secret(
             run.stdout,
-            "`gh auth token`",
+            GH_SOURCE,
             "run `gh auth login`, or correct GITHUB_TOKEN",
         )
 
@@ -1357,7 +1398,7 @@ class GitHub:
     def refused(self, error: HostError) -> bool:
         """Whether an API error answer is final: a wrong token or repo.
         A rate limit and a server error pass in time."""
-        return error.status in self.FATAL and not error.limited
+        return error.status in self.FATAL
 
     def state(self, data: dict[str, Any]) -> str:
         pull = data.get("pull_request")
@@ -1371,35 +1412,33 @@ class GitHub:
 
     def details(self, repo: str, issue: dict[str, Any], pull: dict[str, Any] | None) -> Details:
         """A PR without its pulls entry holds no base, head or fork."""
-        head = (pull or {}).get("head") or {}
-        fork = (
-            pull is not None
-            and (head.get("repo") or {}).get("full_name", "").lower() != repo.lower()
+        found = (
+            self.pull_details(repo, pull)
+            if pull is not None
+            else Details(
+                repo=repo,
+                number=issue["number"],
+                kind="issue" if "pull_request" not in issue else "pr",
+                state=self.state(issue),
+                author=login(issue.get("user")),
+                title=issue.get("title") or "",
+                body=self.text(issue),
+                assignees=tuple(login(user) for user in issue.get("assignees") or ()),
+                base="",
+                head="",
+                fork=False,
+                created=issue.get("created_at", ""),
+                closed=issue.get("closed_at") or "",
+                status=self.status_name(issue) if "pull_request" not in issue else "",
+                association=association(issue),
+                updated=issue.get("updated_at") or "",
+            )
         )
-        return Details(
-            repo=repo,
-            number=issue["number"],
-            kind="issue" if "pull_request" not in issue else "pr",
-            state=self.state(issue),
-            author=login(issue.get("user")),
-            title=issue.get("title") or "",
-            body=self.text(issue),
-            assignees=tuple(login(user) for user in issue.get("assignees") or ()),
-            base=((pull or {}).get("base") or {}).get("ref", ""),
-            head=head.get("ref", ""),
-            fork=fork,
-            merge_commit_sha=merge_commit(pull),
-            sha=head.get("sha", ""),
-            base_sha=((pull or {}).get("base") or {}).get("sha", ""),
-            created=issue.get("created_at", ""),
-            closed=issue.get("closed_at") or "",
+        # What only the issues entry holds.
+        return replace(
+            found,
             dropped=issue.get("state_reason") in ("not_planned", "duplicate"),
             id=issue.get("id") or 0,
-            status=self.status_name(issue) if "pull_request" not in issue else "",
-            node=(pull or {}).get("node_id") or "",
-            association=association(issue),
-            conflicts=conflict_of(pull),
-            updated=issue.get("updated_at") or "",
             parent=self.parent_issue(issue.get("parent_issue_url")),
             subs=(issue.get("sub_issues_summary") or {}).get("total", 0),
             completed_subs=(issue.get("sub_issues_summary") or {}).get("completed", 0),
@@ -1420,6 +1459,8 @@ class GitHub:
         if state == "open" and pull.get("draft"):
             state = "draft"
         head = pull.get("head") or {}
+        head_repo = head.get("repo") or {}
+        base_repo = (pull.get("base") or {}).get("repo") or {}
         return Details(
             repo=repo,
             number=pull["number"],
@@ -1432,8 +1473,9 @@ class GitHub:
             base=(pull.get("base") or {}).get("ref", ""),
             head=head.get("ref", ""),
             merge_commit_sha=merge_commit(pull),
-            fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
-            head_repo=(head.get("repo") or {}).get("full_name", ""),
+            # By id, which a rename keeps; a head whose repo is gone is a fork's.
+            fork=head_repo.get("id") is None or head_repo["id"] != base_repo.get("id"),
+            head_repo=head_repo.get("full_name", ""),
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
@@ -1646,7 +1688,7 @@ class Session:
         the proxy of a cloud session refuses such a path.
         repo: the repo of a request whose URL names none.
         secret: a secret in url, which an error's text leaves out, as it does the token.
-        A 401 of the app's token renews it, and the request runs once more.
+        A 401 renews a token of gh or of the app, and the request runs once more with another.
         Refuses a next page on another origin."""
         answer, headers, secrets = self.request(url, method, data, repo, token, accept, secret)
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
@@ -1865,12 +1907,24 @@ class Session:
 
     def stamped(self, repo: str, since: str) -> tuple[list[tuple[Details, str]], str | None]:
         """([(Details, its stamp)] of the stamped items from the issues list;
-        the host's time at its first page)."""
-        data, url = self.get(self.host.issues_url(repo, since))
+        the host's time at its first page).
+        Each item once, oldest stamp first."""
+        url = self.host.issues_url(repo, since)
+        first, following = self.get(url)
         at = self.now
+        found: dict[int, dict[str, Any]] = {}
+        for entry in first + (self.pages(following) if following else []):
+            found.setdefault(entry["number"], entry)
+        # An item that changes between two pages moves to the first, past the pages read.
+        again = following is not None
+        while again:
+            late = [entry for entry in self.get(url)[0] if entry["number"] not in found]
+            found.update((entry["number"], entry) for entry in late)
+            again = bool(late)
+        entries = sorted(found.values(), key=lambda entry: entry.get("updated_at") or "")
         return [
             (self.host.details(repo, entry, None), entry.get("updated_at") or "")
-            for entry in data + (self.pages(url) if url else [])
+            for entry in entries
         ], at
 
     def open_items(self, repo: str) -> list[Details]:
@@ -1943,7 +1997,7 @@ class Session:
         reopened = [
             event.time for event in self.events(repo, pull.number) if event.kind == "reopened"
         ]
-        began = max([committed, pull.created, *reopened])
+        began = max([committed, pull.created, *reopened, self.pushed(pull)])
         conflicts = self.pull(repo, pull.number).conflicts
         if conflicts:
             return Checks(pull.sha, (), "conflicting", workflows, began)
@@ -1951,6 +2005,21 @@ class Session:
         if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
+
+    def pushed(self, pull: Details) -> str:
+        """When the PR's head was pushed; empty where the host does not say or refuses the read."""
+        # The workspace lists a renamed repo, and its token, by the name in pull.repo.
+        repo = pull.head_repo if pull.fork else pull.repo
+        if not repo:
+            return ""
+        try:
+            data = self.get(self.host.activity_url(repo, pull.head))[0]
+        except HostError as error:
+            # epc's own refusal too: it can have no token for a stranger's fork.
+            if not error.lasting:
+                raise
+            return ""
+        return self.host.push_time(data, pull.sha)
 
     def branch_head(self, repo: str, branch: str) -> str | None:
         """The commit the host holds for branch; None where it holds no branch of that name."""
@@ -2010,6 +2079,7 @@ class Session:
                 return []
 
         count = len(shown(self.host.secrets_url(repo), "secrets"))
+        count += len(shown(self.host.org_secrets_url(repo), "secrets"))
         for place in shown(self.host.environments_url(repo), "environments"):
             name = place["name"]
             if self.host.custom_policies(place):
@@ -2192,7 +2262,8 @@ class Session:
         footer: bool = False,
     ) -> bool:
         """edit_body under the item's lock; where footer, a body with a proxy's footer is written
-        without it, also where edit changes nothing."""
+        without it, also where edit changes nothing.
+        A write that the host made and answered with an error counts as made."""
         from epicycle import tracking
 
         url = self.host.item_url(repo, number)
@@ -2210,16 +2281,18 @@ class Session:
                 self.get(url, "PATCH", {"body": written})
             except HostError as error:
                 answered = isinstance(error, Refused) or (
-                    error.status is not None and error.status < 500
+                    error.sent is not None and error.sent < 500
                 )
-                if not answered and self.changed(url, before):
-                    lost = self.other_body(repo, number, before, written, True) is not None
-                else:
+                # A repair can read as the other writer's own edit: the history shows none as made.
+                since = data.get("updated_at") or "" if count == 1 else ""
+                made = not answered and self.made(repo, number, since, before, written, footed)
+                if not made:
                     # A repair that went unwritten leaves the write below it.
-                    lost = count > 1
-                if lost:
-                    overwrote(item.reference)
-                raise
+                    if count > 1:
+                        overwrote(item.reference)
+                    elif made is None:
+                        unverified(item.reference, error)
+                    raise
             other = self.other_body(repo, number, before, written)
             if other is None:
                 break
@@ -2238,17 +2311,55 @@ class Session:
             before, written = written, repaired
         return True
 
-    def changed(self, url: str, before: str) -> bool:
-        """Whether the item's body differs from before, or goes unread."""
-        try:
-            return normalised(self.host.text(self.get(url)[0])) != normalised(before)
-        except HostError:
+    def made(
+        self,
+        repo: str,
+        number: int,
+        since: str,
+        before: str,
+        written: str,
+        footed: bool,
+    ) -> bool | None:
+        """Whether the host made the write of written over before, which it answered with an error:
+        True where the body read back has it, or an edit above that of before;
+        else None where another's write may hide it.
+        since: the item's last update ahead of the write; where empty, the body alone tells."""
+        held = self.read_back(self.host.item_url(repo, number))
+        wanted = normalised(written)
+        # Where the write only drops a footer, the text reads the same before and after.
+        if held is not None and wanted == normalised(
+            held.get("body") or "" if footed else self.host.text(held)
+        ):
             return True
+        try:
+            edits = self.history(repo, number, written) if since else []
+        except NoGraphQL:
+            return False
+        except HostError:
+            edits = []
+        for edit in edits:
+            # The edit of before and those below it are older than the write, and can read the same.
+            if edit.time <= since and normalised(edit.body) == normalised(before):
+                break
+            if normalised(edit.body) == wanted:
+                return True
+        unchanged = held is not None and normalised(self.host.text(held)) == normalised(before)
+        return False if unchanged else None
+
+    def read_back(self, url: str) -> dict[str, Any] | None:
+        """The item's entry, read anew; None where it goes unread."""
+        try:
+            return self.get(url)[0]
+        except HostError:
+            return None
 
     def write_back(self, url: str, reference: str, other: str) -> None:
         try:
             self.get(url, "PATCH", {"body": other})
         except HostError as error:
+            held = self.read_back(url)
+            if held is not None and normalised(self.host.text(held)) == normalised(other):
+                return
             print(
                 f"epc: {reference}: this command's edit overwrote another writer's, and writing that one back failed: "
                 f"{error}; restore it from the edit history of {reference}",
@@ -2257,29 +2368,35 @@ class Session:
             )
             UNSETTLED.append(reference)
 
-    def other_body(
-        self, repo: str, number: int, before: str, written: str, failed: bool = False
-    ) -> str | None:
+    def history(self, repo: str, number: int, written: str) -> list[Edit]:
+        """The item's body edits, newest first, far enough to hold written and the edit below it.
+        A history lacking the write is read once more, a second later."""
+        for wait in (0, 1):
+            time.sleep(wait)
+            # The long page only where the short one lacks this edit with another below.
+            for size in (5, 100):
+                query = self.host.body_history(repo, number, size=size)
+                _, edits, after = self.host.history_page(self.graphql(repo, query))
+                held = [normalised(edit.body) == normalised(written) for edit in edits]
+                if after is None or True in held and False in held[held.index(True) :]:
+                    break
+            if True in held:
+                break
+        return edits
+
+    def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
         None where the edit history holds none, goes unread, or holds a newer edit.
         Where a proxy refuses GraphQL, no write is checked, and nothing says so.
-        A history lacking the write is read once more, a second later.
-        A newer edit marks the run, and so does a write left unchecked
-        where the host refuses nothing or the write failed."""
+        A newer edit marks the run,
+        and so does a write left unchecked where the host refuses nothing."""
         reference = f"{repo}#{number}"
         try:
-            for wait in (0, 1):
-                time.sleep(wait)
-                edits = self.host.history_page(
-                    self.graphql(repo, self.host.body_history(repo, number))
-                )[1]
-                held = [normalised(edit.body) == normalised(written) for edit in edits]
-                if True in held:
-                    break
+            edits = self.history(repo, number, written)
         except NoGraphQL:
             return None
         except HostError as error:
-            if not failed and (isinstance(error, Refused) or self.host.refused(error)):
+            if isinstance(error, Refused) or self.host.refused(error):
                 print(
                     f"epc: {reference}: cannot check whether this command's edit overwrote another writer's: "
                     f"{error}",
@@ -2288,6 +2405,7 @@ class Session:
             else:
                 unverified(reference, error)
             return None
+        held = [normalised(edit.body) == normalised(written) for edit in edits]
         if True not in held:
             unverified(reference, "the first page of the edit history does not have this edit")
             return None
@@ -2329,7 +2447,7 @@ class Session:
         raise type(failed)(
             f"{repo}#{number} is not {wanted}: {failed}; "
             f"mark it {wanted} at {self.host.pull_page(repo, number)}",
-            failed.status,
+            failed.sent,
             failed.detail,
             failed.headers,
         )
@@ -2404,7 +2522,7 @@ class Session:
         return self.host.details(repo, data, None)
 
     def comment(self, repo: str, number: int, text: str) -> None:
-        self.get(self.host.comments_url(repo, number), "POST", {"body": text})
+        self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})
 
     def review_thread(self, repo: str, number: int, comment: int) -> int | None:
         """The id of the first comment of the thread of review comment `comment` of the PR;
@@ -2669,7 +2787,7 @@ class Session:
 
     def unpushed(self, repo: str, error: HostError) -> bool:
         """False for a 403 naming a rate limit, with or without rate-limit headers."""
-        if error.status != 403 or not self.host.refused(error):
+        if error.status != 403:
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
@@ -2704,7 +2822,7 @@ class Session:
         try:
             data = self.get(url)[0]
         except HostError as error:
-            if error.status not in (403, 404) or error.limited:
+            if error.status not in (403, 404):
                 raise
             return {}
         if not isinstance(data, dict) or not isinstance(data.get("login") or "", str):
