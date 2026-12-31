@@ -2556,7 +2556,7 @@ class TitledStartTest(HostCase):
         self.host.app(installed=True)
         orchestrator(self.ws)
         section = self.ws / "section.md"
-        section.write_text("Reads the new form.\n")
+        section.write_text("## #N.1 A heading of its own\n\nReads the new form.\n")
         self.start(*self.TITLE, "--file", str(section), app=True)
         issue = self.made()
         number = issue["number"]

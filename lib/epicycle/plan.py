@@ -46,7 +46,9 @@ BACKLOG = "Backlog"
 TODO = "Todo"
 KEPT = ("In progress", "In review")
 # N in a task id #N.<k> becomes the issue number.
-TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
+TASK_ID = re.compile(r"(?<=#)N\.(?=[0-9])")
+# A task id as a heading's first word holds it, with its # or without.
+HEADING_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
 # A task section's heading in a feature file.
 TASK_HEADING = re.compile(
     rf"##\s+(?P<own>{fields.OWNER_REPO})?(?P<name>#N\.[0-9]+)\s+(?P<title>\S.*?)\s*"
@@ -77,15 +79,6 @@ class Plan:
         return self.path != self.branch
 
 
-def check_branch(branch: str, where: str | Path, fix: str = "name it <type>/<slug>") -> None:
-    kind, _, slug = branch.partition("/")
-    if kind not in tracking.BRANCH_TYPES or not slug or any(char.isspace() for char in branch):
-        raise items.Failure(
-            f"{where}: its branch {branch} is not <type>/<slug>; {fix}, the type one of "
-            f"{', '.join(tracking.BRANCH_TYPES)}"
-        )
-
-
 def task_headings(
     path: str | Path, lines: list[str], first: int
 ) -> list[tuple[int, re.Match[str]]]:
@@ -97,7 +90,7 @@ def task_headings(
         line = lines[index]
         words = line.split(None, 2)
         first_word = words[1].strip("`") if HEADED.match(line) and len(words) > 1 else ""
-        if not (TASK_ID.search(first_word) or re.search(fields.NAME, first_word)):
+        if not (HEADING_ID.search(first_word) or re.search(fields.NAME, first_word)):
             continue
         found = TASK_HEADING.fullmatch(line)
         if not found:
@@ -199,16 +192,18 @@ def read_file(path: str | Path) -> Plan:
         raise items.Failure(
             f"{path}: open the file with its title line, then a blank line, then its body"
         )
+    if template := re.match(r"`([^`]*<[^`]*)`", title):
+        raise items.Failure(
+            f"{path}: its title is the template's, {template[1]}; fill in each <...> of the file"
+        )
     branch = title_branch(title)
     if branch is None:
         raise items.Failure(
-            f"{path}: its title does not name a branch; start it with `<type>/<slug>`: <summary>"
+            f"{path}: its title does not name a branch; start it with `<type>/<slug>`: <summary>, "
+            f"the type one of {', '.join(epic.BRANCH_TYPES)}"
         )
-    if "<" in branch:
-        raise items.Failure(
-            f"{path}: its title is the template's, {branch}; fill in each <...> of the file"
-        )
-    check_branch(branch, path)
+    if any(char.isspace() for char in branch):
+        raise items.Failure(f"{path}: its branch {branch} has a space; name it <type>/<slug>")
     text = "\n".join(lines[2:]).strip("\n") + "\n"
     first = next((number for number, line in enumerate(lines[2:], 3) if line), 3)
     held = text.split("\n")
@@ -704,7 +699,9 @@ def opening_features(
 ) -> None:
     """The steps of open_features. Raises provider.HostError."""
     branch, title = based.branch, tasks.title_of(titled.title)
-    section = tasks.section_text(titled.file) if titled.file is not None else []
+    section = (
+        tasks.section_text(titled.file, tasks.NEW_TASK, title) if titled.file is not None else []
+    )
     issues = {repo: based.lacking.get(repo) or based.found[repo][0] for repo in bases}
     names = {repo: tracking.served(ws, repo)[1] for repo in bases}
     session = next(iter(issues.values())).session
@@ -830,10 +827,7 @@ def feature_of(
         )
     branch = title_branch(issue.title)
     if branch is None:
-        raise items.Failure(
-            f"the title of {issue.reference} does not name a branch; "
-            f"run `{tracking.retitle_command(issue)}`"
-        )
+        raise items.Failure(tracking.unnamed(issue))
     return issue, branch
 
 

@@ -337,11 +337,12 @@ class PlanAddTest(unittest.TestCase):
                     self.file("b.md", f"`{branch}`: two"),
                     ok=False,
                 )
-                self.assert_refused(
-                    run,
-                    f"b.md: its branch {branch} is not <type>/<slug>; name it <type>/<slug>, "
-                    "the type one of feat, fix, ",
-                )
+                said = "the type one of feat, fix, " if branch == "wip/x" else "has a space"
+                self.assert_refused(run, "b.md", said)
+
+    def test_epc_plan_add_h_shows_the_form_of_its_arguments(self) -> None:
+        self.spawned = True
+        self.assertIn(f"usage: {plan.USAGE}\n", self.epc("plan", "add", "-h").stdout)
 
     def test_epc_plan_add_takes_a_branch_of_two_slashes_only_where_origin_has_it(self) -> None:
         files = (self.file("a.md", "`feat/ui/button`: A button"),)
@@ -469,8 +470,8 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         rest = (
-            "## #N.1 One `N.1`\n\nRun `N.1` and ``a ` N.2``, then N.3 and `N.4\n\n"
-            "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\nN.8\n\n"
+            "## #N.1 One `N.1`\n\nRun `N.1` and ``a ` N.2``, then #N.3 and `#N.4\n\n"
+            "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n#N.8, version N.2 and Python-N.3\n\n"
             "- [ ] `#N.9` kept\n"
             "See `` - [ ] `#N.9` `` and `<details><summary><b><code>#N.9</code>`.\n"
         )
@@ -478,8 +479,8 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(
             self.entry(34)["body"].endswith(
                 "<b><code>#34.1</code> One <code>N.1</code></b></summary>\n\n"
-                "Run `N.1` and ``a ` N.2``, then 34.3 and `34.4\n\n"
-                "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n34.8\n\n"
+                "Run `N.1` and ``a ` N.2``, then #34.3 and `#34.4\n\n"
+                "```\nN.5\n```\n\n~~~~\nN.6\n```\nN.7\n~~~~\n#34.8, version N.2 and Python-N.3\n\n"
                 "- [ ] `#N.9` kept\n"
                 "See `` - [ ] `#N.9` `` and `<details><summary><b><code>#N.9</code>`.\n\n</details>\n"
             ),

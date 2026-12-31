@@ -314,7 +314,7 @@ A file is a title line, "`<type>/<slug>`: <summary>", a blank line and a body.
 The body has `- Base: <branch or item>`, its Decisions and a section `## #N.<k> <title>` per task.
 To post the issue in another repo, head its task sections `## <owner>/<repo>#N.<k> <title>`;
 without that, it goes to the repo that a bare issue number would name.
-epc replaces N with the new issue's number.
+epc replaces the N of each #N.<k> with the new issue's number.
 In a later file, a Base that names this file's branch in the same repo becomes that issue,
 and `<branch>` task <k> becomes the id of that task.
 epc adds Needs attention, the task lines and, in an epic, the Epic line.
@@ -449,6 +449,13 @@ class Formatter(argparse.RawDescriptionHelpFormatter):
 class Parser(argparse.ArgumentParser):
     children: Optional[dict[str, Parser]] = None
     summary: str = ""
+    # Gives the usage line at the help, so that no other command imports its module.
+    usage_of: Optional[Callable[[], str]] = None
+
+    def format_help(self) -> str:
+        if self.usage_of:
+            self.usage = self.usage_of()
+        return super().format_help()
 
     def error(self, message: str) -> NoReturn:
         style.error(self.prog, f"{message}; run `{self.prog} -h` for its usage")
@@ -511,6 +518,9 @@ class Command:
     def text(self, *names: str, **options: Any) -> None:
         """An argument holding text for the host."""
         self.argument(*names, given="text", **options)
+
+    def usage_of(self, usage: Callable[[], str]) -> None:
+        self._parser.usage_of = usage
 
     def file(self, *names: str, **options: Any) -> None:
         """An argument naming a file of text for the host."""
@@ -1238,6 +1248,7 @@ def parser() -> Root:
         PLAN_ADD,
         run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
+    command.usage_of(lambda: epicycle.plan.USAGE)
     command.file(
         "epic",
         nargs="?",
