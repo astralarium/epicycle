@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from . import config
 from . import environment
@@ -208,6 +209,46 @@ def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
     if run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {one_line(run.stderr)}")
     return tuple(run.stdout.splitlines())
+
+
+class WorktreeEntry(NamedTuple):
+    """A worktree as `git worktree list` gives it.
+
+    path    where git records it
+    branch  its branch; None where detached
+    head    its HEAD commit; None for a bare repo
+    lock    the lock's reason, "" for a lock without one; None where unlocked
+    """
+
+    path: str
+    branch: str | None
+    head: str | None
+    lock: str | None
+
+
+def worktree_entries(checkout: str | Path) -> list[WorktreeEntry]:
+    """Every worktree of the repo of checkout, the primary one and one whose folder is gone too."""
+    run = run_git(["worktree", "list", "--porcelain", "-z"], checkout)
+    if run.returncode != 0:
+        raise Failure(f"cannot list the worktrees of {checkout}: {one_line(run.stderr)}")
+    out, fields = [], {}
+    # An empty field ends each worktree's.
+    for field in run.stdout.split("\0"):
+        if field:
+            key, _, value = field.partition(" ")
+            fields[key] = value
+        elif fields:
+            branch = fields.get("branch")
+            out.append(
+                WorktreeEntry(
+                    fields["worktree"],
+                    None if branch is None else branch.removeprefix("refs/heads/"),
+                    fields.get("HEAD"),
+                    fields.get("locked"),
+                )
+            )
+            fields = {}
+    return out
 
 
 def same_files(primary: Path, checked: str | None, head: str | None) -> bool:

@@ -37,6 +37,7 @@ from kit import overtaken
 from epicycle import body
 from epicycle import fields
 from epicycle import layout
+from epicycle import lock
 from epicycle import provider
 from epicycle import tasks
 from epicycle import workspace
@@ -1468,7 +1469,8 @@ class TaskCancelTest(TaskStartCase):
                 return self.cancel_here(("plan", "cancel", "repo#12", "--reason", "x"))
 
         with self.subTest("a live run still adds it"):
-            adding = f"{layout.UNFINISHED} {os.getppid()}"
+            pid = os.getppid()
+            adding = layout.unfinished_reason(True, pid, lock.started(pid))
             run = during(lambda: worktree.relock(peer, adding))
             self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
             self.assertIn(str(os.getppid()), run.stderr)

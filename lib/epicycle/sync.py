@@ -194,6 +194,9 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
         primary = layout.path(ws, place.repo)
         if not has_origin(primary):
             continue
+        if not worktree.is_detached(place.root):
+            print(f"epc: kept the peer {place.root} where it is: it has a branch checked out")
+            continue
         try:
             worktree.check_peer(place.root)
         except Failure as error:

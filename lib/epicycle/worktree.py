@@ -30,6 +30,7 @@ from . import workspace
 from .config import BASE_KEY
 from .config import START_KEY
 from .git import Failure
+from .git import WorktreeEntry
 from .git import branch_config
 from .git import default_base
 from .git import default_branch
@@ -46,6 +47,7 @@ from .git import run_git
 from .git import shown
 from .git import task_branch
 from .git import uncommitted_lines
+from .git import worktree_entries
 from .layout import TASK_FORM
 from .layout import folder_task
 from .layout import task_folder
@@ -61,7 +63,7 @@ MERGE_TASK = "merge"
 
 def is_peer(target: Path) -> bool:
     gitdir = layout.gitdir_of(target)
-    return gitdir is not None and layout.is_linked(gitdir) and layout.locked_as_peer(gitdir)
+    return gitdir is not None and layout.is_linked(gitdir) and layout.mark_of(gitdir).peer
 
 
 def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
@@ -116,13 +118,7 @@ def on_target(primary: Path, branch: str, target: Path) -> bool:
 
 def checked_out(primary: str | Path, branch: str) -> str | None:
     """None where no worktree has it checked out."""
-    path = None
-    for line in git("worktree", "list", "--porcelain", cwd=primary).splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree ") :]
-        elif line == f"branch refs/heads/{branch}":
-            return path
-    return None
+    return next((one.path for one in worktree_entries(primary) if one.branch == branch), None)
 
 
 def gone_at(ws: layout.Workspace, repo: str, at: str | Path) -> layout.Record | None:
@@ -148,7 +144,7 @@ def check_gone(ws: layout.Workspace, repo: str, at: str | Path) -> None:
 def clear_stale_peer(ws: layout.Workspace, plan: Plan) -> None:
     """Removes the record of a peer folder deleted by hand at plan's target."""
     record = gone_at(ws, plan.repo, plan.target)
-    if record is None or plan.target.exists() or not layout.locked_as_peer(record.admin):
+    if record is None or plan.target.exists() or not layout.mark_of(record.admin).peer:
         return
     check_submodules(ws, plan.repo, plan.target)
     git("worktree", "unlock", str(plan.target), cwd=plan.primary)
@@ -408,13 +404,13 @@ def adding(target: Path) -> str | None:
     """Names the live process, other than this one, that is still adding the worktree at target;
     None for no such process."""
     admin = layout.gitdir_of(target)
-    reason = layout.lock_reason(admin) if admin is not None else ""
-    if not reason.startswith(layout.UNFINISHED):
+    held = layout.mark_of(admin) if admin is not None else layout.Mark()
+    if held.pid is None or held.pid == os.getpid() or not held.start:
         return None
-    pid = int(reason.rpartition(" ")[2])
-    if pid == os.getpid() or not lock.alive(pid):
+    seen = lock.started(held.pid)
+    if not seen or seen != held.start and lock.UNREAD not in (seen, held.start):
         return None
-    return f"process {pid} is adding {target}"
+    return f"process {held.pid} is adding {target}"
 
 
 def unfinished(primary: Path, target: Path) -> bool:
@@ -425,7 +421,7 @@ def unfinished(primary: Path, target: Path) -> bool:
     if busy is not None:
         raise Failure(f"{busy}; once it ends, run the command again")
     admin = layout.gitdir_of(target)
-    if admin is None or not layout.lock_reason(admin).startswith(layout.UNFINISHED):
+    if admin is None or not layout.mark_of(admin).unfinished:
         return False
     if not (admin / "index").exists():
         raise Failure(
@@ -444,16 +440,23 @@ def create(plan: Plan) -> None:
     which leaves the branch half made where another process holds the config's lock."""
     for key, value in plan.config.items():
         git("config", f"branch.{plan.branch}.{key}", value, cwd=plan.primary)
-    reason = f"{layout.UNFINISHED} {os.getpid()}"
+    peer = plan.branch is None or plan.held and is_peer(plan.target)
+    pid = os.getpid()
+    start = lock.started(pid)
+    reason = layout.unfinished_reason(peer, pid, start)
     branch = []
     if plan.branch is not None and plan.start is not None:
         branch = [plan.branch, plan.start]
     if plan.held:
-        if not user_locked(plan.target):
+        held_by_user = user_locked(plan.target)
+        if not held_by_user:
             relock(plan.target, reason)
-        if plan.branch is not None and is_peer(plan.target):
+        if plan.branch is not None and peer:
             made = ["--no-track", "-c", *branch] if branch else [plan.branch]
             git("switch", "-q", *made, cwd=plan.target)
+            # A peer's mark until the branch is there.
+            if not held_by_user:
+                relock(plan.target, layout.unfinished_reason(False, pid, start))
         return
     add = ["worktree", "add", "-q", "--lock", "--reason", reason]
     if plan.branch is None:
@@ -467,7 +470,11 @@ def create(plan: Plan) -> None:
 
 
 def check_peer(target: Path) -> None:
-    """Refuses a peer holding uncommitted changes or commits no branch holds."""
+    """Refuses a peer a live run is adding,
+    or one holding uncommitted changes or commits no branch holds."""
+    busy = adding(target)
+    if busy is not None:
+        raise Failure(f"{busy}; once it ends, run the command again")
     if uncommitted_lines(target):
         raise uncommitted(target, "peer")
     if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
@@ -498,12 +505,15 @@ def check_choice(
             raise Failure(f"{branch} of {repo} already uses {used}")
 
 
-def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None) -> list[str]:
+def add_all(
+    ws: layout.Workspace, plans: Sequence[Plan], again: str, base: str | None = None
+) -> list[str]:
     """Creates each worktree and runs its setup, warning of a checkout that holds no check.
+    again: the command to run again after a failed setup.
     base: the start of a new branch whose config holds none.
-    A failing setup keeps its worktree.
-    A failed creation stops, and leaves the worktrees on a branch unfinished:
-    a rerun, which passes over a finished one, then adds the peers left.
+    A failing setup keeps its worktree, unfinished; a failed creation stops.
+    Either leaves the worktrees on a branch unfinished too:
+    a rerun, which passes over a finished one, then reaches them and the peers.
     A merge's worktree stays unfinished until merge_base_steps has merged.
     Returns the failures."""
     failed = []
@@ -530,15 +540,13 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
         try:
             commands = workspace.setup(ws, plan.repo, plan.target)
         except Failure as error:
-            failed.append(
-                f"{error}; the worktree stays: fix the failure, then run the setup there again"
-            )
+            failed.append(f"{error}; the worktree stays: fix the failure, then run `{again}` again")
         else:
-            if plan.branch is not None and not commands.holds_check:
+            if plan.branch is None:
+                relock(plan.target, layout.PEER_LOCK)
+            elif not commands.holds_check:
                 config.warn_no_check("epc", plan.repo, plan.target)
-        if plan.branch is None:
-            relock(plan.target, layout.PEER_LOCK)
-    else:
+    if not failed:
         for plan in plans:
             if plan.branch in (None, task_branch(base or "", MERGE_TASK)):
                 continue
@@ -630,8 +638,9 @@ def check_places(ws: layout.Workspace, plans: list[Plan], peer_plans: list[Plan]
             check_gone(ws, plan.repo, plan.target)
 
 
-def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[str]:
-    """A finished task worktree already on its branch stays.
+def add_task(ws: layout.Workspace, repo: str, feature: str, task: str, again: str) -> list[str]:
+    """again: as for add_all.
+    A finished task worktree already on its branch stays.
     Refuses a task worktree whose folder is gone.
     Git's record of a peer whose folder is gone goes first.
     Returns the failures."""
@@ -647,7 +656,7 @@ def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[s
     check_places(ws, plans, peer_plans)
     if started:
         print(f"epc: {target} is already on {task_branch(feature, task)}")
-    return add_all(ws, plans + peer_plans, feature)
+    return add_all(ws, plans + peer_plans, again, feature)
 
 
 def held_elsewhere(primary: Path, branch: str, at: Path) -> str | None:
@@ -795,7 +804,8 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
         except Failure as error:
             failed.append(str(error))
             continue
-        failed += add_all(ws, [plan for plan in plans if not gone_at(ws, plan.repo, plan.target)])
+        plans = [plan for plan in plans if not gone_at(ws, plan.repo, plan.target)]
+        failed += add_all(ws, plans, "epc sync")
     return failed
 
 
@@ -807,7 +817,7 @@ def add_peers(root: str | Path, repo: str) -> int:
 
 
 class Listed:
-    """A worktree as `git worktree list --porcelain` gives it, a folder deleted by hand included.
+    """A worktree of a repo, a folder deleted by hand included.
 
     path    real path
     branch  branch; None where detached
@@ -818,26 +828,16 @@ class Listed:
     reason  the lock's reason
     """
 
-    def __init__(self, entry: dict[str, str]) -> None:
-        self.path = os.path.realpath(entry["worktree"])
-        self.branch = entry["branch"].removeprefix("refs/heads/") if "branch" in entry else None
-        self.head, self.locked = entry.get("HEAD"), "locked" in entry
-        self.reason = reason = entry.get("locked", "")
-        self.peer = layout.peer_lock(reason, self.branch is None)
-        self.kit = self.peer or reason.startswith(layout.UNFINISHED)
+    def __init__(self, entry: WorktreeEntry) -> None:
+        self.path = os.path.realpath(entry.path)
+        self.branch, self.head = entry.branch, entry.head
+        self.locked, self.reason = entry.lock is not None, entry.lock or ""
+        held = layout.read_mark(entry.lock, entry.branch)
+        self.peer, self.kit = held.peer, held.peer or held.unfinished
 
 
 def worktrees(primary: str | Path) -> list[Listed]:
-    out, entry = [], {}
-    for line in git("worktree", "list", "--porcelain", cwd=primary).splitlines() + [""]:
-        if not line:
-            if entry:
-                out.append(Listed(entry))
-            entry = {}
-            continue
-        key, _, value = line.partition(" ")
-        entry[key] = value
-    return out
+    return [Listed(entry) for entry in worktree_entries(primary)]
 
 
 def all_worktrees(ws: layout.Workspace) -> dict[str, list[Listed]]:

@@ -51,6 +51,7 @@ from epicycle import feature
 from epicycle import hooks
 from epicycle import layout
 from epicycle import listing
+from epicycle import lock
 from epicycle import provider
 from epicycle import tracking
 from epicycle import workspace
@@ -267,21 +268,122 @@ exec "$real" "$@"
         self.assertRegex(lines[-1], rf"{folder} as it is: process \d+ is adding {folder}/app$")
         self.assert_done(self.ADD, ws, folder)
 
-    def test_a_removal_refuses_a_worktree_whose_setup_still_runs(self) -> None:
+    def test_a_removal_and_a_start_refuse_a_worktree_whose_setup_still_runs(self) -> None:
+        for command, repo in (
+            (("worktree", "remove", "feat/x"), "app"),
+            (self.ADD, "app"),
+            (("feature", "start", "feat/x", "--repo", "lib"), "lib"),
+        ):
+            with self.subTest(command=command[1], repo=repo):
+                ws, folder = self.prepared(self.ADD)
+                said = self.dir / "said"
+                second = shlex.join(
+                    ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
+                    + [sys.executable, "-B", str(EPC), *command]
+                )
+                then = f"(cd {ws} && {second}) >{said} 2>&1; echo $? >>{said}"
+                added = self.stop(self.ADD, ws, then=then, at=f"setup {repo}")
+                assert added is not None
+                self.assertEqual(added.returncode, 0, added.stderr)
+                *lines, status = said.read_text().splitlines()
+                self.assertEqual(status, "1", lines)
+                self.assertRegex("\n".join(lines), rf"process \d+ is adding {folder}/{repo}")
+                self.assert_done(self.ADD, ws, folder)
+
+    def kind_of(self, checkout: Path) -> str | None:
+        found = layout.locate(checkout)
+        assert found is not None
+        return found.kind
+
+    def reftable(self) -> None:
+        """Makes each repo the test creates from here on one with reftable refs."""
+        self.env = dict(self.env, GIT_DEFAULT_REF_FORMAT="reftable")
+
+    def test_an_unfinished_peer_reads_as_a_peer_with_reftable_refs_and_a_rerun_sets_it_up(
+        self,
+    ) -> None:
+        self.setUp()
+        self.reftable()
+        ws = self.workspace("app", "lib")
+        folder = ws / "feat/x"
+        self.assertIsNotNone(self.stop(self.ADD, ws, at="setup lib"))
+        self.assertEqual(git("rev-parse", "--show-ref-format", cwd=folder / "lib"), "reftable")
+        self.assertEqual(self.kind_of(folder / "lib"), "peer")
+        self.rerun(self.ADD, ws)
+        self.assert_done(self.ADD, ws, folder)
+
+    def test_a_setup_that_fails_names_the_rerun_which_finishes(self) -> None:
+        for repo in ("app", "lib"):
+            with self.subTest(repo):
+                ws, folder = self.prepared(self.ADD)
+                failed = self.stop(self.ADD, ws, then="exit 1", at=f"setup {repo}")
+                assert failed is not None
+                self.assertEqual(failed.returncode, 1, failed.stderr)
+                again = shlex.join(["epc", *self.ADD])
+                self.assertIn(f"run `{again}` again", failed.stderr)
+                self.assertTrue(layout.mark_of(self.admin_of(folder / "app")).unfinished)
+                self.epc(*self.ADD, cwd=ws)
+                self.assert_done(self.ADD, ws, folder)
+
+    def test_a_start_killed_once_a_peer_is_on_the_branch_is_finished_by_a_rerun(self) -> None:
+        take = ("feature", "start", "feat/x", "--repo", "lib")
+        then = '"$real" "$@"; kill -9 $PPID; exit 1'
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                ws, folder = self.prepared(self.ADD)
+                self.epc(*self.ADD, cwd=ws)
+                target = folder / "lib"
+                self.assertIsNotNone(self.stop(take, ws, then=then, at="switch -q"))
+                if committed:
+                    self.commit(target)
+                reason = self.admin_of(target) / "locked"
+                head, held = self.head("HEAD", target), reason.read_text()
+                self.epc("sync", cwd=ws)
+                self.assertEqual(git("branch", "--show-current", cwd=target), "feat/x")
+                self.assertEqual((self.head("HEAD", target), reason.read_text()), (head, held))
+                self.epc(*take, cwd=ws)
+                self.assertEqual(self.kind_of(target), "feature")
+                self.assertFalse(reason.exists())
+                self.epc("task", "start", "lib#2.1", "feat/x", cwd=ws)
+
+    def test_epc_sync_moves_no_peer_during_its_setup(self) -> None:
         ws, folder = self.prepared(self.ADD)
         said = self.dir / "said"
-        remove = shlex.join(
+        sync = shlex.join(
             ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
-            + [sys.executable, "-B", str(EPC), "worktree", "remove", "feat/x"]
+            + [sys.executable, "-B", str(EPC), "sync"]
         )
-        then = f"(cd {ws} && {remove}) >{said} 2>&1; echo $? >>{said}"
-        added = self.stop(self.ADD, ws, then=then, at="setup app")
+        # Origin's main moves once the peer is added, so a sync has somewhere to move it.
+        scratch = self.dir / "moved"
+        push = (
+            f"git clone -q {self.dir}/lib.git {scratch} && "
+            f"git -C {scratch} commit -q --allow-empty -m 'feat: more' && "
+            f"git -C {scratch} push -q origin HEAD:main"
+        )
+        then = f"{push}; (cd {ws} && {sync}) >{said} 2>&1; git rev-parse HEAD >>{said}"
+        added = self.stop(self.ADD, ws, then=then, at="setup lib")
         assert added is not None
         self.assertEqual(added.returncode, 0, added.stderr)
-        *lines, status = said.read_text().splitlines()
-        self.assertEqual(status, "1", lines)
-        self.assertRegex("\n".join(lines), rf"process \d+ is adding {folder}/app")
-        self.assert_done(self.ADD, ws, folder)
+        head = self.head("HEAD", folder / "lib")
+        lines = said.read_text().splitlines()
+        self.assertEqual(lines[-1], head, lines)
+        self.assertNotEqual(head, self.head("HEAD", scratch))
+
+    def test_a_finish_after_a_killed_start_takes_the_task_for_a_task(self) -> None:
+        for refs in ("files", "reftable"):
+            with self.subTest(refs):
+                self.setUp()
+                if refs == "reftable":
+                    self.reftable()
+                ws = self.workspace("app", "lib")
+                self.epc(*self.ADD, cwd=ws)
+                checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+                self.assertIsNotNone(self.stop(self.START, ws, at="setup app"))
+                self.assertEqual(self.kind_of(checkout), "task")
+                self.commit(checkout)
+                self.epc(*self.FINISH, cwd=ws)
+                primary = ws / "main" / "app"
+                self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
 
     def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
         remove = ("worktree", "remove", "app#1.1")
@@ -472,9 +574,16 @@ class UnfinishedTest(unittest.TestCase):
         (target / ".git").write_text(f"gitdir: {admin}\n")
         ended = subprocess.Popen(["true"])
         ended.wait()
-        live, dead = (f"{layout.UNFINISHED} {pid}" for pid in (os.getppid(), ended.pid))
+        parent = os.getppid()
+        live = layout.unfinished_reason(False, parent, lock.started(parent))
+        dead = layout.unfinished_reason(False, ended.pid, "1")
+        # The live number, taken by another program since.
+        reused = layout.unfinished_reason(False, parent, "1")
+        unread = layout.unfinished_reason(False, parent, lock.UNREAD)
         for reason, index, said in (
             (dead, True, None),
+            (reused, True, None),
+            (unread, True, f"process {os.getppid()} "),
             (live, True, f"process {os.getppid()} "),
             (live, False, f"process {os.getppid()} "),
             (dead, False, f"worktree remove -f -f {target}"),
@@ -1895,7 +2004,8 @@ class PeerTest(WorktreeTestCase):
         result = self.epc("repo", "add", self.remote("lib", setup="exit 3"), cwd=ws, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
-        self.assertEqual(self.peer_lock(ws / "feat/x" / "lib"), "epicycle peer")
+        held = layout.read_mark(self.peer_lock(ws / "feat/x" / "lib"))
+        self.assertTrue(held.peer and held.unfinished, held)
 
     def test_epc_repo_add_writes_the_kits_hooks_of_every_new_repo_when_a_setup_fails(self) -> None:
         ws = self.workspace("app")

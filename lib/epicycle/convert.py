@@ -7,7 +7,6 @@ import json
 import os
 import shlex
 import signal
-import subprocess
 import sys
 from collections.abc import Callable
 from collections.abc import Generator
@@ -25,12 +24,13 @@ from . import work
 from . import worktree
 from .config import START_KEY
 from .git import Failure
+from .git import WorktreeEntry
 from .git import branch_config
 from .git import default_branch
 from .git import git
 from .git import is_bare
-from .git import one_line
 from .git import read_git
+from .git import worktree_entries
 from .workspace import CONFIG
 from .workspace import Spec
 from .workspace import add_to_config
@@ -387,35 +387,14 @@ class Listed:
     lock    its lock reason, "" for a lock without one; None where unlocked
     """
 
-    def __init__(self, path: Path) -> None:
-        self.path, self.branch, self.lock = path.resolve(), None, None
+    def __init__(self, entry: WorktreeEntry) -> None:
+        self.path = Path(entry.path).resolve()
+        self.branch, self.lock = entry.branch, entry.lock
 
 
 def worktree_list(checkout: str | Path) -> list[Listed]:
     """A Listed per linked worktree of the repo of checkout, its primary checkout."""
-    run = subprocess.run(
-        ["git", "worktree", "list", "--porcelain", "-z"],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    if run.returncode != 0:
-        raise Failure(f"cannot list the worktrees of {checkout}: {one_line(run.stderr)}")
-    out, entry = [], None
-    for field in run.stdout.split("\0"):
-        if field.startswith("worktree "):
-            entry = Listed(Path(field[len("worktree ") :]))
-        elif not field:
-            if entry is not None:
-                out.append(entry)
-            entry = None
-        else:
-            assert entry is not None
-            if field.startswith("branch refs/heads/"):
-                entry.branch = field[len("branch refs/heads/") :]
-            elif field == "locked" or field.startswith("locked "):
-                entry.lock = field[len("locked ") :]
+    out = [Listed(entry) for entry in worktree_entries(checkout)]
     return [found for found in out if found.path != Path(checkout).resolve()]
 
 
@@ -614,7 +593,7 @@ def linked_worktrees(
         if admin and not admin.exists():
             admin = None
         source = place or moved_path(found.path, moves)
-        outside = found.lock != layout.PEER_LOCK and not at_place(
+        outside = not layout.read_mark(found.lock, found.branch).peer and not at_place(
             root, names, move.name, source, found.branch
         )
         out.append(Linked(move.name, found.branch, source, admin, outside))

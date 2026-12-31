@@ -534,7 +534,7 @@ def start(
     for repo in placed:
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-    failed = add_all(ws, plans + peer_plans)
+    failed = add_all(ws, plans + peer_plans, rerun)
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -2109,7 +2109,7 @@ def merge_base_steps(
             f"`{shlex.join(['epc', 'feature', 'merge', feature, *([base] if base else []), *named])}`"
         )
     check_feature_worktree(ws, repo, feature)
-    failed = add_task(ws, repo, feature, MERGE_TASK)
+    failed = add_task(ws, repo, feature, MERGE_TASK, rerun)
     if failed:
         raise Failure("; ".join(failed))
     author.at_work = functools.partial(at_work, continue_command(feature))
