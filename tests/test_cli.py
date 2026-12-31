@@ -24,6 +24,17 @@ from epicycle import provider  # noqa: E402
 from epicycle import style  # noqa: E402
 from epicycle import watch  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tests"))
+import test_worktree  # noqa: E402
+
+
+def setUpModule() -> None:
+    test_worktree.setUpModule()
+
+
+def tearDownModule() -> None:
+    test_worktree.tearDownModule()
+
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
     """The parser, its groups and its commands."""
@@ -77,6 +88,64 @@ class PythonFloorTest(unittest.TestCase):
                 self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
                 self.assertIn("3.11", run.stderr)
                 self.assertIn("3.9.6", run.stderr)
+
+
+class GoneReaderTest(test_worktree.WorktreeTestCase):
+    def test_epc_feature_start_makes_each_worktree_after_its_reader_has_gone(self) -> None:
+        ws = self.workspace("r1", "r2", "r3")
+        argv = [sys.executable, "-B", str(EPC), "feature", "start", "feat/z"]
+        with subprocess.Popen(
+            [*argv, "--repo", "r1,r2,r3"], cwd=ws, env=self.env, stdout=subprocess.PIPE
+        ) as process:
+            assert process.stdout is not None
+            self.assertTrue(process.stdout.readline())
+            process.stdout.close()
+            self.assertEqual(process.wait(timeout=60), 0)
+        for repo in ("r1", "r2", "r3"):
+            self.assertTrue((ws / "feat" / "z" / repo / ".git").exists(), repo)
+
+    def test_epc_feature_start_makes_each_worktree_after_its_terminal_has_closed(self) -> None:
+        ws = self.workspace("r1", "r2")
+        terminal, output = os.openpty()
+        os.close(terminal)
+        self.addCleanup(os.close, output)
+        run = subprocess.run(
+            [sys.executable, "-B", str(EPC), "feature", "start", "feat/z", "--repo", "r1,r2"],
+            cwd=ws,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0)
+        for repo in ("r1", "r2"):
+            self.assertTrue((ws / "feat" / "z" / repo / ".git").exists(), repo)
+
+
+class OutputTest(unittest.TestCase):
+    def test_help_into_a_closed_reader_exits_0_and_says_nothing_on_stderr(self) -> None:
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+        run = subprocess.run(
+            [sys.executable, "-B", str(EPC), "-h"],
+            cwd=ROOT,
+            stdout=write,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stderr), (0, b""))
+
+    def test_help_prints_where_the_encoding_lacks_a_character(self) -> None:
+        run = subprocess.run(
+            [sys.executable, "-B", str(EPC), "-h"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONIOENCODING": "ascii"},
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
 
 
 class HelpTest(unittest.TestCase):

@@ -27,6 +27,7 @@ from urllib.parse import unquote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+EPC = ROOT / "bin" / "epc"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import NAME  # noqa: E402
@@ -872,11 +873,19 @@ class ShownTest(PilotCase):
             self.assertEqual((run.status, run.next), (0, None))
             self.assertEqual(self.shown_file().read_text(), before)
         with self.subTest("a closed output"):
-            with (
-                mock.patch.object(steps, "show", side_effect=BrokenPipeError),
-                self.assertRaises(BrokenPipeError),
-            ):
-                self.pilot()
+            read, write = os.pipe()
+            os.close(read)
+            try:
+                subprocess.run(
+                    [sys.executable, "-B", str(EPC), "autopilot"],
+                    cwd=self.ws,
+                    env=epc_env({**ENV, **self.host.env(), **self.pushing()}),
+                    stdout=write,
+                    stderr=subprocess.DEVNULL,
+                    timeout=60,
+                )
+            finally:
+                os.close(write)
             self.assertEqual(self.shown_file().read_text(), before)
         run = self.pilot()
         self.assertEqual((run.status, run.waits), (0, []))
