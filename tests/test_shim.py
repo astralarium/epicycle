@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import json
 import os
@@ -315,11 +314,14 @@ class ShimTest(AgentCase):
         shim.parent.mkdir(parents=True)
         shim.write_text(harness.GH_SHIM_TEXT)
         shim.chmod(0o755)
-        (self.ws / harness.KIT_COPY).symlink_to(ROOT)
         tools = self.scratch / "tools"
         tools.mkdir()
         (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$GH_TOKEN" "$*"\n')
         (tools / "gh").chmod(0o755)
+        # An installed epc, whose Python is not the python3 of PATH.
+        epc = shlex.join([sys.executable, "-B", str(ROOT / "bin" / "epc")])
+        (tools / "epc").write_text(f'#!/bin/sh\nexec {epc} "$@"\n')
+        (tools / "epc").chmod(0o755)
         self.env["PATH"] = os.pathsep.join((str(shim.parent), str(tools), self.env["PATH"]))
 
     def checkout(self, repo: str) -> Path:
@@ -415,26 +417,39 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual((run.returncode, run.stdout), (0, "acme\n"), run.stderr)
 
-    def test_the_gh_shim_on_a_python_below_3_11_is_refused_in_one_line(self) -> None:
-        stubbed = (
-            "import runpy, sys; sys.version_info = (3, 9, 6, 'final', 0); "
-            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-        )
+    def test_the_gh_shim_runs_under_epcs_python_passing_gh_its_arguments_and_status(self) -> None:
+        tools = self.scratch / "tools"
+        (tools / "python3").write_text("#!/bin/sh\necho 'python3 is 3.9.6' >&2\nexit 1\n")
+        (tools / "python3").chmod(0o755)
+        self.assertEqual(self.gh("--version"), (shim.NO_TOKEN, None))
+        (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
         run = subprocess.run(
-            [sys.executable, "-B", "-c", stubbed, str(self.ws / harness.GH_SHIM), "pr", "list"],
+            ["gh", "help", "two words", ""],
             cwd=self.ws,
             env=self.env,
             capture_output=True,
             text=True,
             timeout=60,
         )
-        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
-        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("3.11", run.stderr)
-        self.assertIn("3.9.6", run.stderr)
+        self.assertEqual((run.returncode, run.stdout), (7, "help\ntwo words\n\n"), run.stderr)
 
-    def test_the_gh_shim_parses_on_python_3_9(self) -> None:
-        ast.parse((self.ws / harness.GH_SHIM).read_text(), feature_version=(3, 9))
+    def test_the_gh_shim_without_epc_on_path_names_the_install_and_runs_no_gh(self) -> None:
+        path = self.ws / harness.GH_SHIM
+        (self.scratch / "tools" / "epc").unlink()
+        folders = (path.parent, self.scratch / "tools")
+        env = dict(self.env, PATH=os.pathsep.join(map(str, folders)))
+        mode = path.stat().st_mode
+        run = subprocess.run(
+            ["gh", "--version"],
+            cwd=self.ws,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        self.assertIn("`pipx install epicycle`", run.stderr)
+        self.assertEqual(path.stat().st_mode, mode)
 
     def test_the_gh_shim_runs_the_next_gh_on_path_with_the_token_of_the_repo_r_names(self) -> None:
         self.host.app(installed=["owner/one", "other/thing"])

@@ -92,6 +92,10 @@ def serve(argv: list[str], asks: bool) -> int:
         from . import guard
 
         return guard.main(rest, sys.stdin.buffer)
+    if name == "gh-shim" and rest:
+        from . import shim
+
+        return shim.gh(rest[1:], rest[0])
     from . import launcher
 
     if argv == ["--version"]:
