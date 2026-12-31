@@ -104,6 +104,24 @@ class GoneReaderTest(test_worktree.WorktreeTestCase):
         for repo in ("r1", "r2", "r3"):
             self.assertTrue((ws / "feat" / "z" / repo / ".git").exists(), repo)
 
+    def test_epc_feature_start_makes_each_worktree_after_its_terminal_has_closed(self) -> None:
+        ws = self.workspace("r1", "r2")
+        terminal, output = os.openpty()
+        os.close(terminal)
+        self.addCleanup(os.close, output)
+        run = subprocess.run(
+            [sys.executable, "-B", str(EPC), "feature", "start", "feat/z", "--repo", "r1,r2"],
+            cwd=ws,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0)
+        for repo in ("r1", "r2"):
+            self.assertTrue((ws / "feat" / "z" / repo / ".git").exists(), repo)
+
 
 class OutputTest(unittest.TestCase):
     def test_help_into_a_closed_reader_exits_0_and_says_nothing_on_stderr(self) -> None:

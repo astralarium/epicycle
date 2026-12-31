@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import json
@@ -16,9 +17,11 @@ import tempfile
 import time
 import unittest
 from collections.abc import Callable
+from collections.abc import Generator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
+from typing import IO
 from typing import Any
 
 import test_worktree
@@ -218,6 +221,13 @@ WAITING = "epc: waiting for the check of "
 MESSAGE = "feat: land the work"
 # A check that writes to stderr more than a pipe holds, its first line FLOOD.
 FLOOD = "printf 'FL%s\\n' OOD >&2; yes | head -c 300000 >&2"
+# Longer than a short DRAIN.
+PAUSE = 2
+
+
+# More than all the pipes between a check and its reader hold, and a passing check that writes it.
+FLOODED = b"0123456789\n" * 100000
+FLOODING = f"yes 0123456789 | head -c {len(FLOODED)} >&2"
 
 
 def setUpModule() -> None:
@@ -248,9 +258,11 @@ class RelayTest(unittest.TestCase):
         with subprocess.Popen([sys.executable, "-c", program], stderr=subprocess.PIPE) as process:
             assert process.stderr is not None
             self.addCleanup(process.kill)
-            relay = turn.Relay(process.stderr, io.BufferedWriter(FullDisk()), hold=0)
+            relay = turn.Relay(process.stderr, FullDisk(), hold=0)
             relay.run()
             self.assertEqual(process.wait(timeout=20), 0)
+        relay.end()
+        relay.write_out()
         self.assertEqual(relay.last.strip(), b"the last")
 
 
@@ -364,6 +376,63 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.until(shows, f"{first!r} on stderr")
         stderr.close()
         return process
+
+    def short_drain(self) -> Path:
+        """An epc, copied from the kit, whose DRAIN is short."""
+        kit = self.dir / "kit"
+        if not kit.exists():
+            for part in ("bin", "lib"):
+                shutil.copytree(ROOT / part, kit / part)
+            source = kit / "lib" / "epicycle" / "turn.py"
+            text = source.read_text()
+            self.assertIn("DRAIN = 1.0\n", text)
+            source.write_text(text.replace("DRAIN = 1.0\n", "DRAIN = 0.05\n"))
+        return kit / "bin" / "epc"
+
+    def start_on(self, write: int, argv: Sequence[object], cwd: Path) -> subprocess.Popen[bytes]:
+        """argv in a process group of its own, which is killed where argv still runs
+        at the test's end. write, closed here, is its stderr."""
+        process = subprocess.Popen(
+            [str(a) for a in argv],
+            cwd=cwd,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=write,
+            start_new_session=True,
+        )
+        os.close(write)
+
+        def stop() -> None:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+        self.addCleanup(stop)
+        return process
+
+    @contextlib.contextmanager
+    def paused(
+        self,
+        args: Sequence[object],
+        cwd: Path,
+        ended: Callable[[], object],
+        blocking: bool = True,
+    ) -> Generator[tuple[subprocess.Popen[bytes], IO[bytes]]]:
+        """An epc of short_drain with args, its stderr a pipe that nothing reads.
+        Yields it and the pipe's read end once ended() is true, another request has had
+        the check turn, and PAUSE seconds more have passed with epc still running."""
+        read, write = os.pipe()
+        os.set_blocking(write, blocking)
+        with open(read, "rb") as stream:
+            argv = [sys.executable, "-B", self.short_drain(), *args]
+            process = self.start_on(write, argv, cwd)
+            self.until(ended, "the end of the check or steps")
+            argv = [KIT_BIN / "epc", "lock", "--", "true"]
+            subprocess.run(argv, cwd=self.dir, env=self.env, check=True, timeout=TIMEOUT)
+            time.sleep(PAUSE)
+            self.assertIsNone(process.poll())
+            yield process, stream
 
     def waits(self, argv: Sequence[object], cwd: Path | None) -> tuple[int, str, str]:
         """(its exit status, its stdout, its stderr)."""
@@ -1005,6 +1074,28 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.finish("app#1.1")
         self.assertEqual(self.read(), [f"task {head}", f"commit {head}"])
 
+    def paused_finish(self, reads: bool, blocking: bool = True) -> None:
+        """Finishes a task whose check floods stderr, unread until the commit is on origin
+        and PAUSE seconds more, then read to its end or else closed."""
+        feature, checkout = self.plain(check=FLOODING)
+        self.publish(feature)
+        bare = self.dir / "plain.git"
+        head = self.head("HEAD", feature)
+        args = ["task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE]
+
+        def pushed() -> bool:
+            return git("rev-parse", "feat/x", cwd=bare) != head
+
+        with self.paused(args, self.ws, pushed, blocking) as (process, stream):
+            if reads:
+                self.assertIn(FLOODED, stream.read())
+            else:
+                stream.close()
+            self.assertEqual(process.wait(timeout=TIMEOUT), 0)
+        self.assertFalse(checkout.exists())
+        branches = git("branch", "--format=%(refname:short)", cwd=feature)
+        self.assertNotIn("task/feat/x/plain-1.1", branches.splitlines())
+
     def test_a_finish_whose_one_reader_goes_away_in_a_passing_check_lands_the_task(
         self,
     ) -> None:
@@ -1042,6 +1133,21 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.kept(feature, checkout, "plain#1.1", head)
         self.assertEqual(git("for-each-ref", cwd=bare), refs)
         self.assertEqual(host.issues["example/plain"][1]["body"], body)
+
+    def test_a_finish_whose_reader_pauses_and_then_goes_away_lands_the_task_and_exits_0(
+        self,
+    ) -> None:
+        self.paused_finish(reads=False)
+
+    def test_a_finish_whose_reader_pauses_and_then_reads_on_lands_the_task_and_exits_0(
+        self,
+    ) -> None:
+        self.paused_finish(reads=True)
+
+    def test_a_finish_with_a_non_blocking_stderr_whose_reader_pauses_loses_no_output(
+        self,
+    ) -> None:
+        self.paused_finish(reads=True, blocking=False)
 
     def test_epc_check_with_no_reader_from_the_start_reports_a_silent_failing_check(
         self,
@@ -1712,6 +1818,93 @@ class CheckTurnTest(TurnCase):
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 0)
         self.in_turn()
+
+    def flooding(self, then: str = "true") -> tuple[Path, Path]:
+        """(a repository whose check floods stderr and runs then, the file made in between)."""
+        ended = self.dir / "ended"
+        check = f"{FLOODING}; touch {shlex.quote(str(ended))}; {then}"
+        return self.standalone({"check": check}), ended
+
+    def test_epc_check_whose_reader_pauses_and_then_goes_away_exits_0(self) -> None:
+        checkout, ended = self.flooding()
+        with self.paused(["check"], checkout, ended.exists) as (process, stream):
+            stream.close()
+            self.assertEqual(process.wait(timeout=TIMEOUT), 0)
+
+    def test_epc_check_whose_reader_pauses_and_then_reads_on_loses_no_output(self) -> None:
+        checkout, ended = self.flooding("echo LAST >&2; exit 3")
+        with self.paused(["check"], checkout, ended.exists) as (process, stream):
+            output = stream.read()
+            self.assertEqual(process.wait(timeout=TIMEOUT), 1)
+        check, _, failure = output.partition(b"LAST\n")
+        self.assertEqual(check, FLOODED)
+        self.assertIn(b"(exit 3)", failure)
+
+    def test_a_signal_ends_epc_checks_wait_for_a_paused_reader(self) -> None:
+        checkout, ended = self.flooding()
+        for signum, status in ((signal.SIGINT, 130), (signal.SIGTERM, -signal.SIGTERM)):
+            with self.subTest(signum=signum):
+                ended.unlink(missing_ok=True)
+                with self.paused(["check"], checkout, ended.exists) as (process, _):
+                    process.send_signal(signum)
+                    self.assertEqual(process.wait(timeout=TIMEOUT), status)
+
+    def test_epc_check_waits_for_room_on_a_full_non_blocking_stderr_to_report_a_failing_check(
+        self,
+    ) -> None:
+        ended = self.dir / "ended"
+        checkout = self.standalone({"check": f"touch {shlex.quote(str(ended))}; exit 3"})
+        read, write = os.pipe()
+        os.set_blocking(write, False)
+        for size in (4096, 1):
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(write, b"x" * size)
+        with open(read, "rb") as stream:
+            process = self.start_on(write, self.epc_argv("check"), checkout)
+            self.until(ended.exists, "the check")
+            time.sleep(PAUSE)
+            self.assertIn(b"(exit 3)", stream.read())
+            self.assertEqual(process.wait(timeout=TIMEOUT), 1)
+
+    def test_epc_check_with_stderr_closed_at_the_start_exits_by_its_checks_status(self) -> None:
+        checkout = self.standalone({})
+        for then, status in (("true", 0), ("exit 3", 1)):
+            with self.subTest(then=then):
+                data = {"check": f"echo hi >&2; {then}"}
+                (checkout / "epicycle.json").write_text(json.dumps(data))
+                argv = ["sh", "-c", 'exec "$@" 2>&-', "sh", *self.epc_argv("check")]
+                process = subprocess.run(
+                    [str(a) for a in argv],
+                    cwd=checkout,
+                    env=self.env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    timeout=TIMEOUT,
+                )
+                self.assertEqual(process.returncode, status)
+
+    def unheard(self, *args: object) -> subprocess.Popen[bytes]:
+        """epc lock with args, its stderr a pipe with no reader."""
+        read, write = os.pipe()
+        os.close(read)
+        return self.start_on(write, [KIT_BIN / "epc", "lock", *args], self.dir)
+
+    def test_a_waiting_request_whose_reader_has_gone_runs_its_command_once_the_turn_is_free(
+        self,
+    ) -> None:
+        release, ran = self.hold(), self.dir / "ran"
+        process = self.unheard("--", "touch", ran)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process.wait(timeout=2)
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 0)
+        self.assertTrue(ran.exists())
+
+    def test_epc_lock_whose_reader_has_gone_keeps_its_exit_status(self) -> None:
+        for args, status in ((("--", "no-such-command"), 127), (("--nope",), 75)):
+            with self.subTest(args=args):
+                self.assertEqual(self.unheard(*args).wait(timeout=TIMEOUT), status)
 
     def test_a_checks_own_exit_status_75_makes_epc_check_exit_1(self) -> None:
         checkout = self.standalone({"check": "exit 75"})

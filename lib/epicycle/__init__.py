@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
+import select
+import stat
 import sys
 
 # Checked ahead of each other import of epicycle, so this file parses on an older Python.
@@ -20,13 +23,19 @@ if TYPE_CHECKING:
 
 
 class Stream(io.FileIO):
-    """The descriptor under stdout or stderr, which outlives its reader:
+    """The descriptor under stdout or stderr, whose writes wait for room and outlive its reader:
     once a write finds the reader gone, the descriptor is the null device."""
 
     def write(self, data: ReadableBuffer) -> int:
         try:
-            return super().write(data)
-        except BrokenPipeError:
+            while (written := super().write(data)) is None:  # full and non-blocking
+                select.select([], [self], [])
+            return written
+        except OSError as error:
+            # A terminal that has closed gives EIO; isatty is then false on some systems.
+            closed = error.errno == errno.EIO and stat.S_ISCHR(os.fstat(self.fileno()).st_mode)
+            if not (closed or isinstance(error, BrokenPipeError)):
+                raise
             # The processes this one starts later inherit the null device too.
             null = os.open(os.devnull, os.O_WRONLY)
             os.dup2(null, self.fileno())
