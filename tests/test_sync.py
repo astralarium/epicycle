@@ -7,14 +7,19 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from cases import STOPPED_SETUP
 from cases import KitTest
 from cases import WorktreeTestCase
 from hoststub import HOOKLESS
+from kit import EPC
 from kit import SETUP
 from kit import commit
 from kit import git
@@ -84,6 +89,79 @@ class SyncTest(WorktreeTestCase):
                 out = self.sync(cwd=ws).stdout
                 self.assertEqual("`--settings`" in out, said, out)
                 self.assertEqual(fix in out, setup_script, out)
+
+    def start_sync(self, **env: str) -> subprocess.Popen[str]:
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(EPC), "sync"],
+            cwd=self.ws,
+            env={**self.env, **env},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+
+        def stop() -> None:
+            # The group holds what the sync started, and stays while one of them runs.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            process.communicate()
+
+        self.addCleanup(stop)
+        return process
+
+    def held_in_setup(self) -> tuple[subprocess.Popen[str], Path, Path]:
+        """(a sync waiting in the setup of the peer it adds, the peer,
+        the file whose creation ends the setup)."""
+        held = 'if [ -n "$HOLD" ]; then while [ ! -e "$HOLD" ]; do sleep 0.05; done; fi'
+        self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
+        self.epc("repo", "add", self.remote("lib", setup=f"{STOPPED_SETUP}; {held}"), cwd=self.ws)
+        self.epc("feature", "start", "feat/x", "--repo", "app", cwd=self.ws)
+        peer, go = self.ws / "feat/x" / "lib", self.dir / "go"
+        git("worktree", "unlock", peer, cwd=self.ws / "main" / "lib")
+        git("worktree", "remove", peer, cwd=self.ws / "main" / "lib")
+        self.log.unlink()
+        first = self.start_sync(HOLD=str(go))
+        deadline = time.monotonic() + 60
+        while not (self.log.exists() and self.log.read_text()):
+            self.assertIsNone(first.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        return first, peer, go
+
+    def test_syncs_started_during_a_sync_wait_for_it_and_succeed(self) -> None:
+        first, peer, go = self.held_in_setup()
+        others = [self.start_sync(), self.start_sync()]
+        for other in others:
+            assert other.stderr is not None
+            self.assertIn("waiting for another `epc sync`", other.stderr.readline())
+        go.touch()
+        for process in (first, *others):
+            out, err = process.communicate(timeout=120)
+            self.assertEqual(process.returncode, 0, out + err)
+        self.assertEqual(self.log.read_text().splitlines(), [f"setup {peer}"])
+
+    def test_a_killed_sync_frees_the_lock_while_its_setup_runs_on(self) -> None:
+        first, _, _ = self.held_in_setup()
+        first.kill()
+        first.wait()
+        after = self.start_sync()
+        _, err = after.communicate(timeout=120)
+        self.assertNotIn("waiting for another", err)
+
+    def test_a_sync_that_a_command_of_a_sync_starts_is_refused(self) -> None:
+        # The inner sync's own prune, where one runs, starts no third.
+        inner = 'INNER=1 epc sync; echo inner $? >>"$KIT_TEST_LOG"'
+        prune = f'[ -n "$INNER" ] || {{ {inner}; }}'
+        self.epc("clone", self.remote("app", prune=prune), "--dir", "ws", cwd=self.outside)
+        self.log.unlink(missing_ok=True)
+        outer = self.start_sync()
+        out, err = outer.communicate(timeout=120)
+        self.assertEqual(outer.returncode, 0, out + err)
+        self.assertEqual(self.log.read_text().splitlines(), ["inner 1"])
+        self.assertIn("take `epc sync` out of the command", err)
 
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(
         self,
