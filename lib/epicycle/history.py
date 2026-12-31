@@ -41,7 +41,6 @@ def fetch_upstream(primary: Path) -> None:
     if has_origin(primary):
         workspace.keep_sends(primary)
     git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    git("remote", "set-head", config.UPSTREAM, "--auto", cwd=primary)
 
 
 def listed_base(
@@ -145,9 +144,7 @@ class Past(NamedTuple):
 def commits_past(primary: Path, starts: Sequence[str], ref: str, known: Sequence[Graft]) -> Past:
     """The Past of ref for starts, commits; a holder of a commit of known, the grafts,
     holds its parents there too."""
-    log = git(
-        "log", "--no-show-signature", "--format=%H %ct %P", *starts, "--not", ref, cwd=primary
-    )
+    log = git("log", "--format=%H %ct %P", *starts, "--not", ref, cwd=primary)
     past = Past({}, {})
     for commit, time, *parents in map(str.split, log.splitlines()):
         past.times[commit], past.parents[commit] = int(time), parents
@@ -193,7 +190,7 @@ def merged_of(ws: layout.Workspace, repo: str) -> Merged | None:
 
 def commit_times(primary: Path, *args: str) -> dict[str, int]:
     """commit -> its time, for each commit git log lists for args, in git's order."""
-    log = git("log", "--no-show-signature", "--format=%H %ct", *args, cwd=primary)
+    log = git("log", "--format=%H %ct", *args, cwd=primary)
     return {commit: int(time) for commit, time in map(str.split, log.splitlines())}
 
 

@@ -30,6 +30,7 @@ from . import tracking
 from . import work
 from . import workspace
 from . import worktree
+from .clone import fetch_remote
 from .git import Failure
 from .git import default_base
 from .git import git
@@ -271,7 +272,7 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
             git("remote", "add", name, url, cwd=primary)
             print(f"epc: added the remote {name} {url} to {primary}")
             try:
-                git("fetch", "-q", name, cwd=primary)
+                fetch_remote(primary, name)
             except Failure as error:
                 failed.append(str(error))
         elif held[name] != url:

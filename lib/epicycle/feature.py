@@ -1659,9 +1659,7 @@ def finish_squashed(
     """Finishes task of ws's repo, on feature as commit already, committing nothing again."""
     primary = layout.path(ws, repo)
     print(f"epc: task {task} is on {feature} as {commit[:12]} already")
-    title = tracking.summary(
-        git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
-    )
+    title = tracking.summary(git("log", "-1", "--format=%B", commit, cwd=primary))
     rerun = tracking.finish_command(task, feature)
     writer, opened = writer_of(ws, repo, rerun), []
     if has_origin(primary) and not writer.waiting:

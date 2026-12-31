@@ -682,6 +682,7 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         at = self.moved_in("trunk")
         self.push(at, "trunk")
+        git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=self.dir / "app.git")
         git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk", cwd=primary)
         self.assertIn(str(at), self.refused("trunk", cwd=ws))
         self.assertEqual(self.branch_config("branch.trunk.epicycleStart", at), "")

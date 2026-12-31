@@ -343,9 +343,10 @@ def fetch_remote(primary: str | Path, remote: str) -> None:
     pruning its remote-tracking branches alone, whatever git's settings say of tags and pruning.
     With upstream, origin's fetches keep the sends too."""
     git(
-        *("fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules"),
+        *("fetch", "--quiet", "--prune", "--no-tags"),
         *("--no-write-fetch-head", "--refmap=", remote, f"+refs/heads/*:refs/remotes/{remote}/*"),
         cwd=primary,
+        limited=False,  # the first fetch of a new remote takes as long as its history needs
     )
     # A remote with no HEAD of its own leaves none here.
     read_git("remote", "set-head", remote, "--auto", cwd=primary)

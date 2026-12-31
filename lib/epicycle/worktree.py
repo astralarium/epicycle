@@ -1424,7 +1424,7 @@ def in_use(
     whatever the user's config says of submodules and protocols."""
     primary, ref = layout.path(ws, repo), f"refs/heads/{branch}"
     options = ("-q", "--dry-run", "--no-write-fetch-head", "--no-tags", "--no-auto-gc")
-    args = ("fetch", *options, "--no-recurse-submodules", ".", f"{ref}:{ref}")
+    args = ("fetch", *options, ".", f"{ref}:{ref}")
     run = run_git(args, primary, {"GIT_ALLOW_PROTOCOL": "file"})
     held = re.search(r"checked out at '(.*)'", run.stderr)
     if run.returncode == 0 or not held and tip_of(primary, branch) is None:
@@ -2312,7 +2312,7 @@ def landed_commit(
         history.fetch_head(ws, repo, merged)
         heads = [merged.sha]
     elif has_origin(primary):
-        git("fetch", "-q", "--no-recurse-submodules", "--prune", "origin", cwd=primary)
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
         heads.append(f"refs/remotes/origin/{feature}")
     heads = [ref for ref in heads if has_ref(primary, ref)]
     if not heads:

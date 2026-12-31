@@ -1500,7 +1500,6 @@ def task_log(
     tasks: those its Task: trailers name."""
     log = git(
         "log",
-        "--no-show-signature",
         "--format=%H%x00%P%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
         *args,
         cwd=primary,

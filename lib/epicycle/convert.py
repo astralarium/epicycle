@@ -838,7 +838,7 @@ def relink(tree: Linked, moves: list[Move], journal: Journal) -> None:
 
 
 SUBMODULE_STATUS = (
-    *("--no-optional-locks", "status", "--porcelain"),
+    *("status", "--porcelain"),
     *("--untracked-files=no", "--ignore-submodules=all"),
 )
 

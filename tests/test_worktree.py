@@ -1944,7 +1944,9 @@ class PeerTest(WorktreeTestCase):
 
 
 class RunGitTest(unittest.TestCase):
-    def test_git_has_its_limits_on_a_transfer_and_an_agents_git_asks_for_no_password(self) -> None:
+    def test_git_has_the_kits_settings_and_asks_no_password_of_an_agent_or_for_ls_remote(
+        self,
+    ) -> None:
         folder = Path(tempfile.mkdtemp(dir=tmp()))
         stub = folder / "git"
         stub.write_text('#!/bin/sh\necho "prompt=$GIT_TERMINAL_PROMPT $*"\n')
@@ -1952,19 +1954,29 @@ class RunGitTest(unittest.TestCase):
         agent = ("EPICYCLE_AGENT", "CLAUDECODE", "GIT_TERMINAL_PROMPT")
         person = {name: value for name, value in ENV.items() if name not in agent}
         person["PATH"] = f"{folder}{os.pathsep}{person['PATH']}"
-        limits = "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60"
+        settings = (
+            "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "
+            "-c log.showSignature=false -c fetch.recurseSubmodules=false"
+        )
+        follow = " -c remote.origin.followRemoteHEAD=always"
         for session, prompt in (
             ({}, ""),
             ({"EPICYCLE_AGENT": "1"}, "0"),
             ({"CLAUDECODE": "1"}, "0"),
         ):
-            for command in ("fetch origin", "clone url", "remote set-head origin --auto"):
+            for command, added, asked in (
+                ("fetch origin", follow, prompt),
+                ("fetch origin main", "", prompt),
+                ("ls-remote url", "", "0"),
+                ("clone url", "", prompt),
+                ("remote set-head origin --auto", "", prompt),
+            ):
                 with (
                     self.subTest(session=session, command=command),
                     mock.patch.dict(os.environ, {**person, **session}, clear=True),
                 ):
                     out = run_git(command.split(), folder).stdout
-                    self.assertEqual(out, f"prompt={prompt} {limits} {command}\n")
+                    self.assertEqual(out, f"prompt={asked} {settings}{added} {command}\n")
 
 
 class WorktreeRemoveTest(WorktreeTestCase):

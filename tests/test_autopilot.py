@@ -209,6 +209,26 @@ class StartableTaskTest(PilotCase):
         self.assertTrue(any(line.startswith("owner/repo#33: ") for line in self.next()))
 
 
+class PollTest(PilotCase):
+    def test_a_poll_past_its_limit_ends_with_its_transport(self) -> None:
+        ws = config.load_workspace(self.ws)
+        pilot = autopilot.Autopilot(ws, mock.Mock(), io.StringIO(), io.StringIO(), [])
+        pid, ssh = self.ws / "pid", self.ws / "ssh"
+        ssh.write_text(f"#!/bin/sh\necho $$ >'{pid}'\nexec sleep 90\n")
+        ssh.chmod(0o755)
+        git("remote", "set-url", "origin", "git.example.invalid:app.git", cwd=self.primary)
+        env = {**ENV, "GIT_SSH_COMMAND": f"'{ssh}'", "GIT_SSH_VARIANT": "ssh"}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(autopilot, "READ_SECONDS", 2),
+        ):
+            self.assertIn("timed out", pilot.read_branch_tips())
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(100):
+                os.kill(int(pid.read_text()), 0)
+                time.sleep(0.05)
+
+
 class UpstreamTest(PilotCase):
     def test_a_move_of_upstreams_default_branch_changes_the_tips_the_autopilot_polls(self) -> None:
         upstream = add_upstream(self)
