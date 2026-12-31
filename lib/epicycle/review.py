@@ -437,6 +437,18 @@ def held_line(review: Review) -> fields.TaskLine:
         raise Failure(str(error)) from None
 
 
+def refuse_closed(review: Review) -> None:
+    """Refuses a new round of review, a task review, where the task line in its holder says
+    that the task is finished or cancelled."""
+    assert review.task is not None and review.fix is not None
+    if held_line(review).rank == fields.DONE:
+        raise Failure(finished_refusal(review))
+    try:
+        tasks.open_entry(review.holder.body, review.holder.reference, review.task, review.fix)
+    except ValueError as error:
+        raise Failure(str(error)) from None
+
+
 def task_review(
     ws: layout.Workspace,
     task: layout.Task,
@@ -459,12 +471,7 @@ def task_review(
     )
     if not ranged:
         return review
-    if held_line(review).rank == fields.DONE:
-        raise Failure(finished_refusal(review))
-    try:
-        tasks.open_entry(issue.body, issue.reference, task, fix)
-    except ValueError as error:
-        raise Failure(str(error)) from None
+    refuse_closed(review)
     primary, named = layout.path(ws, task.repo), task_branch(titled, task)
     if not has_ref(primary, f"refs/heads/{named}"):
         raise Failure(f"{task.repo} has no task branch {named}; run `epc task start {task}`")
@@ -790,6 +797,8 @@ def record(
             refusal = tracking.owned_body(review.session, holder)
             if refusal:
                 raise Failure(refusal)
+            if ruled is None and review.task:
+                refuse_closed(replace(review, holder=holder))
             return recorded(ws, review, outputs, found, ruled, round_number, out, again)
     except (provider.HostError, history.Unread) as error:
         raise Failure(f"{error}; run `{again}` again") from None
@@ -898,13 +907,7 @@ def recorded(
         }
         for past in rounds
     ] + [held]
-    written = rendered(review, rounds)
-    if review.task:
-        status = fields.review_status(len(rounds))
-        edit = items.Edit(None, tasks.with_status, where, review.task, review.fix, status)
-        tasks.write(review.session, review.holder, edit, again)
-        print(f"{where} task {review.task}: {status}", file=out)
-    write(review, comment, written)
+    write(review, comment, rendered(review, rounds))
     print(
         f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): "
         + counts(found)

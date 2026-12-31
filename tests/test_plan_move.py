@@ -956,7 +956,9 @@ class PlanLocalTest(PlanMoveCase):
     def test_epc_plan_cancel_of_a_feature_with_tasks_removes_their_folders_and_branches(
         self,
     ) -> None:
-        self.host.edit(REPO, 13, body="## Tasks\n\n- [ ] `#13.1` One\n- [ ] `#13.2` Two\n")
+        self.host.edit(
+            REPO, 13, body="## Tasks\n\n- [ ] `#13.1` One: Planned\n- [ ] `#13.2` Two: Planned\n"
+        )
         self.started_without_folder("repo#13.2")
         self.epc("task", "start", "repo#13.1")
         self.commit(self.ws / ".tasks" / "feat/y" / "repo-13.1" / "repo", "wip")

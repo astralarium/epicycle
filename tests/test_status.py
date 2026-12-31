@@ -52,9 +52,8 @@ class ProgressTest(unittest.TestCase):
             (("Planned", "Planned"), None),
             (("Planned", "Cancelled: dropped"), None),
             ((COMMIT, "Cancelled: dropped"), "all tasks finished, in final review"),
-            (("In progress", "Review 1"), "2 tasks open, in fixes after review"),
             (("Blocked by #30", "In progress"), "2 tasks open, in progress"),
-            ((COMMIT, "Blocked by #30: a note", "Planned"), "2 tasks open, waits for #30"),
+            ((COMMIT, "Blocked by #30", "Planned"), "2 tasks open, waits for #30"),
             ((COMMIT, "Planned"), "1 task open"),
         ]
         for states, said in cases:
@@ -99,7 +98,7 @@ class StatusCommandTest(StatusCase):
         self.issue(32, "`feat/vat`: Show the VAT", merged + tasks(32, COMMIT))
         self.host.pull(REPO, 33, "alice", head="feat/vat", draft=True, body="- Closes #32")
         self.host.check_run(REPO, f"{33:040x}", "test", "in_progress")
-        self.issue(20, "`feat/import`: Import invoices", tasks(20, COMMIT, "Review 1"))
+        self.issue(20, "`feat/import`: Import invoices", tasks(20, COMMIT, "In progress"))
         self.issue(22, "`feat/later`: Send reminders", tasks(22, "Planned"))
         self.issue(30, "Invoices")
         self.issue(9, "`feat/first`: Create invoices", tasks(9, COMMIT))
@@ -120,7 +119,7 @@ class StatusCommandTest(StatusCase):
                 "  #32  Show the VAT            done, to be marked ready",
                 "",
                 "In progress",
-                "  #20  Import invoices         1 task open, in fixes after review",
+                "  #20  Import invoices         1 task open, in progress",
                 "",
                 "Epic: Invoices                 1 of 5 features merged",
                 STOPPED,

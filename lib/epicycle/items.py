@@ -667,12 +667,60 @@ def edit(
         if titles:
             retitle(session, details, old, new, cwd)
         else:
-            edit = Edit(details.reference, without_send, details, cwd, body.replaced, old, new)
+            edit = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
             session.edit_body(repo, number, edit)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
     return 0
+
+
+def replaced_closed(text: str, old: str, new: str) -> str:
+    """body.replaced, raising ValueError where the edit leaves a fenced block open,
+    at the end of the line in which the passage ends or at the end of the body,
+    where the body had none open there, or puts into a block a heading below the passage
+    that epc reads."""
+    out = body.replaced(text, old, new)
+    held, result = ("\n".join(body.lines_of(part)[0]) for part in (text, out))
+    at = held.find(old)
+    head, tail = held[:at], held[at + len(old) :]
+    # The whole lines below the passage; an empty new drops the blank ones above them.
+    below = tail.lstrip("\n").count("\n") + tail.startswith("\n")
+    pairs = (
+        (through(held, head + old), through(result, head + new)),
+        (held.split("\n"), result.split("\n")),
+    )
+    advice = "add or remove the two fences of a block together, in --old and --new"
+    before = headings(held, below)
+    if hidden := before.keys() - headings(result, below).keys():
+        raise ValueError(
+            f'the edit puts the heading "{before[max(hidden)]}" into a fenced block; {advice}'
+        )
+    if any(body.ends_open(b) and not body.ends_open(a) for a, b in pairs):
+        raise ValueError(f"the edit leaves a fenced block open; {advice}")
+    return out
+
+
+def headings(text: str, last: int) -> dict[int, str]:
+    """The headings epc reads outside a fence among the last lines of text,
+    each under its place from the end."""
+    from epicycle import tracking
+
+    named = (tracking.TASKS, body.NEEDS_ATTENTION, body.DECISIONS)
+    lines = text.split("\n")
+    return {
+        len(lines) - i: lines[i].strip()
+        for i in body.unfenced(lines)
+        if len(lines) - i <= last
+        and body.HEADING.match(lines[i])
+        and (body.title(lines[i]) in named or fields.opening_task(lines[i]))
+    }
+
+
+def through(text: str, passage: str) -> list[str]:
+    """The lines of text through the one in which passage, a start of text, ends."""
+    passage = passage.rstrip("\n")
+    return text.split("\n")[: passage.count("\n") + 1] if passage else []
 
 
 def check_draft(
@@ -916,15 +964,33 @@ def settled(text: str, again: str) -> str:
     return put_waiting(text, [])
 
 
-def unfinished(text: str, repo: str) -> str:
-    """Each task line of an issue's text that is neither finished nor cancelled:
-    the task of the workspace's repo, then its status."""
+def unfinished(issue: provider.Details, repo: str) -> list[str]:
+    """The gates of the tasks of a feature issue of the workspace's repo:
+    one for the tasks neither finished nor cancelled,
+    one for what the issue shows of a task and epc cannot read."""
     from epicycle import tracking
 
-    lines = tracking.task_lines(body.lines_of(text)[0], repo)
+    lines = body.lines_of(issue.body)[0]
     ended = (fields.DONE, fields.CANCELLED)
-    left = (f"{task} {line.status}" for task, (_, line) in lines.items() if line.rank not in ended)
-    return ", ".join(left)
+    left = ", ".join(
+        f"{task} {line.status}"
+        for task, (_, line) in tracking.task_lines(lines, repo).items()
+        if line.rank not in ended
+    )
+    out = []
+    if left:
+        out.append(
+            f"{issue.reference} has unfinished tasks ({left}): finish each, "
+            "or run `epc task cancel <task> --reason <text>`"
+        )
+    if unread := tracking.unreadable(lines, issue.number):
+        out.append(
+            f"{issue.reference}: cannot read {'; '.join(unread)}; with `epc issue edit "
+            f"{issue.reference}`, write each task's line once under ## {tracking.TASKS} as "
+            f"{tracking.line_form('#<n>.<k>')}, move other text out of {tracking.TASKS} "
+            "or indent it below a task, and close an open fence"
+        )
+    return out
 
 
 def waited_issues(
@@ -1035,11 +1101,8 @@ def gates(
             fix = f"run `{tracking.base_command(pull, session.default_branch(pull.repo))}`"
             return [history.ended_reason(pull.base, merged, fix)], []
     out = list(own)
-    if issue and place and (left := unfinished(issue.body, place[1])):
-        out.append(
-            f"{issue.reference} has unfinished tasks ({left}): finish each, "
-            "or run `epc task cancel <task> --reason <text>`"
-        )
+    if issue and place:
+        out += unfinished(issue, place[1])
     waited, together = feature_waits(session, issue) if issue else ([], [])
     out += waited
     out += review.ready_gates(session, pull, issue, cwd, checks) + task_gates(pull, cwd)

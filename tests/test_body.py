@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -94,6 +95,12 @@ class BodyTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(body.fenced(text, "Up"), held)
 
+    def test_a_fence_run_is_read_once(self) -> None:
+        line = "`" * 256_000 + "x`"
+        start = time.monotonic()
+        self.assertEqual(body.fences([line]), [])
+        self.assertLess(time.monotonic() - start, 1)
+
     def test_a_dropped_item_goes_with_its_sub_bullets_and_the_rest_stays(self) -> None:
         head, tail = "Top.\n\n## Needs attention\n\n", "\n\n## Next\n\n  - c\n"
         item, other = "- [ ] **Send.** Read.\n  - a\n  - b", "- [ ] **Ask.** Which?\n  - c"
@@ -135,7 +142,7 @@ class DecisionTest(unittest.TestCase):
 
     def test_a_new_decision_replaces_the_empty_section_line(self) -> None:
         self.assertEqual(
-            body.put_decision(f"{DECISIONS}Nothing yet.\n\n## Notes\n\nx", "a", "A"),
+            body.put_decision(f"{DECISIONS}Nothing open.\n\n## Notes\n\nx", "a", "A"),
             f"{DECISIONS}- **a.** A\n\n## Notes\n\nx",
         )
 

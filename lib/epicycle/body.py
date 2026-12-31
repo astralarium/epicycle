@@ -14,16 +14,14 @@ if TYPE_CHECKING:
 
 # A section's opening line: a # or ## heading, or a collapsed section's.
 HEADING = re.compile(rf"#{{1,2}}\s|(?:{fields.COLLAPSED.pattern})\Z")
-# Backticks after the opening ones make a code span.
-FENCE = re.compile(r"\s{0,3}(`{3,}(?!.*`)|~{3,})")
+# Backticks after the opening ones make a code span. The possessive + reads a fence run once.
+FENCE = re.compile(r"\s{0,3}(`{3,}+(?!.*`)|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# The empty-section line of a list with no entry yet.
-EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-EMPTY = re.compile("|".join(map(re.escape, (EMPTY_LIST, EMPTY_AGAIN))))
+EMPTY = re.compile(re.escape(EMPTY_AGAIN))
 
 
 def lines_of(body: str) -> tuple[list[str], str]:
@@ -105,6 +103,11 @@ def unfenced(lines: list[str]) -> list[int]:
     return [index for index in range(len(lines)) if index not in held]
 
 
+def ends_open(lines: list[str]) -> bool:
+    """Whether lines end inside a fenced block."""
+    return len(lines) not in unfenced([*lines, ""])
+
+
 def fenced(text: str, name: str) -> list[str]:
     """The text of each fenced block under the section name; a block left open is none."""
     lines = lines_of(text)[0]
@@ -181,7 +184,7 @@ def content(lines: list[str], span: tuple[int, int]) -> list[str]:
 def check_closed(lines: list[str], of: str) -> None:
     """Raises ValueError, naming the section of,
     where lines leave a fenced block open or their <details> tags do not pair."""
-    if len(lines) not in unfenced([*lines, ""]):
+    if ends_open(lines):
         raise ValueError(f"{of} has an unclosed fenced block; add its closing fence")
     block = fields.collapsed(DECISIONS, lines)
     if block_ends(block, (0, len(block)))[0] != len(block) - 1:

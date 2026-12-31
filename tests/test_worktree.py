@@ -4720,8 +4720,7 @@ class AgentCommitTest(HostCase):
         self.app()
         checkout = self.task()
         self.feature_issue(
-            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress "
-            "(`task/feat/x/repo-18.1`)"
+            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress"
         )
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
         run = self.finish(ok=False)
@@ -4749,8 +4748,7 @@ class AgentCommitTest(HostCase):
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
         self.app()
         self.feature_issue(
-            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress "
-            "(`task/feat/x/repo-18.1`)"
+            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress"
         )
         run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)

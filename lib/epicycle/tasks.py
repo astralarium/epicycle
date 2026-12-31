@@ -51,14 +51,10 @@ if TYPE_CHECKING:
 
 
 TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
-STATUS_IN_TITLE = "has a task's status after its colon; reword the title"
 
 
 def title_of(title: str) -> str:
-    held = items.one_line(title, "--title", "the task's title")
-    if fields.holds_status(held):
-        raise Failure(f"--title {held!r} {STATUS_IN_TITLE}")
-    return held
+    return items.one_line(title, "--title", "the task's title")
 
 
 def section_text(path: str | Path) -> list[str]:
@@ -151,21 +147,24 @@ def listed(entries: Iterable[str]) -> str:
     return ", ".join(entries) or "none"
 
 
-def uncoded_refusal(lines: list[str], reference: str, task: layout.Task) -> str | None:
-    """The refusal of a line under Tasks holding task's name outside code; None without one."""
-    held = tracking.uncoded_lines(lines).get(task.name)
-    return f"{reference} lists no task {task}: {tracking.coding_fix(held)}" if held else None
+def check_fences(text: str, reference: str) -> None:
+    """Refuses a body in which a fence left open hides text from the task lines."""
+    if hidden := tracking.open_fence(body.lines_of(text)[0]):
+        raise Failure(
+            f"{reference}: cannot read {hidden}; close it with `epc issue edit {reference}`"
+        )
 
 
 def entry(text: str, reference: str, task: layout.Task, item: str) -> tuple[int, fields.TaskLine]:
     """Returns (index, the line) of task in text.
     Refuses a task without a line.
     item: the feature issue as a fix names it."""
+    check_fences(text, reference)
     lines = body.lines_of(text)[0]
     entries = tracking.task_lines(lines, task.repo)
     if task not in entries:
-        if refusal := uncoded_refusal(lines, reference, task):
-            raise ValueError(refusal)
+        if fix := tracking.unread_fix(lines, task):
+            raise ValueError(f"{reference} lists no task {task}: {fix}")
         raise ValueError(
             f"{reference} lists no task {task}; its tasks: {listed(entries)}; run "
             f"`epc task add {item} --title <title>`"
@@ -202,6 +201,7 @@ def added(
     """Returns (text with the new task's line and section, the task).
     Refuses a title an open task's line holds, naming that task:
     after a lost answer, a rerun names the task added."""
+    check_fences(text, reference)
     entries = tracking.task_lines(body.lines_of(text)[0], repo)
     held = [
         task
@@ -464,6 +464,7 @@ def finished_refusal(task: str, commit: str) -> str:
 
 def check_going(ws: layout.Workspace, issue: provider.Details, task: layout.Task) -> None:
     """Refuses a finish where the line of task in issue is cancelled or blocked."""
+    check_fences(issue.body, issue.reference)
     held = tracking.task_lines(body.lines_of(issue.body)[0], task.repo).get(task)
     if held is None:
         return
@@ -696,8 +697,7 @@ def read_wait(
     issue = found[1]
     entries = tracking.task_lines(body.lines_of(issue.body)[0], repo)
     if waited not in entries:
-        held = tracking.uncoded_lines(body.lines_of(issue.body)[0]).get(waited.name)
-        fix = None if held is None else tracking.coding_fix(held)
+        fix = tracking.unread_fix(body.lines_of(issue.body)[0], waited)
         raise WaitError(f"{issue.reference} has no line for {waited}", task=waited, fix=fix)
     line = entries[waited][1]
     if issue.dropped or issue.state != "open" and line.rank < fields.DONE:
@@ -1055,11 +1055,12 @@ def finish(
         check_owner(session, issue, f"the finish of {task} on {titled} goes on")
         branch = titled
     if issue is not None:
+        check_fences(issue.body, issue.reference)
         lines = body.lines_of(issue.body)[0]
         held = tracking.task_lines(lines, repo).get(task)
         # The finish would add a second line beside it.
-        if held is None and (refusal := uncoded_refusal(lines, issue.reference, task)):
-            raise Failure(refusal)
+        if held is None and (fix := tracking.unread_fix(lines, task)):
+            raise Failure(f"{issue.reference} lists no task {task}: {fix}")
     rerun = tracking.finish_command(task, branch)
     commit = worktree.task_commit(ws, repo, branch, task)
     if issue is not None and commit is None:
