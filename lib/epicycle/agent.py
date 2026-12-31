@@ -587,7 +587,8 @@ def covering(
 
 
 def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
-    """A new token of the repos of asked, owned's of repo, that the app is installed on."""
+    """A new token of the repos of asked, owned's of repo, that the app is installed on,
+    with no permission outside PERMISSIONS where the host lists what the installation grants."""
     session = app_session(app)
     try:
         found, moved = covering(session, repo, cwd)
@@ -599,7 +600,16 @@ def mint(app: App, repo: str, asked: dict[str, str], cwd: str | Path) -> Grant:
     def ask(opened: dict[str, str]) -> Grant:
         url = f"{session.host.base()}/app/installations/{found['id']}/access_tokens"
         names = [held.split("/")[1] for held in opened.values()]
-        data = session.get(url, method="POST", data={"repositories": names})[0]
+        body: dict[str, object] = {"repositories": names}
+        granted = found.get("permissions")
+        if granted is not None:
+            # The host answers 422 to a request for more than the installation grants.
+            body["permissions"] = {
+                key: min(value, granted[key], key=level)
+                for key, value in PERMISSIONS.items()
+                if level(granted.get(key))
+            }
+        data = session.get(url, method="POST", data=body)[0]
         return grant({**data, "repos": opened})
 
     try:

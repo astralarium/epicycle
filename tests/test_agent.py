@@ -64,6 +64,55 @@ class TokenTest(AgentCase):
         self.assertIn("/repos/owner/repo/installation", self.host.requests)
         self.assertEqual([path for path, _ in self.host.writes], [MINT.format(101)])
 
+    def test_a_token_is_asked_for_with_the_permissions_of_epc_alone(self) -> None:
+        self.configure()
+        self.host.app(installed=[REPO])
+        self.host.installations["owner"]["permissions"]["administration"] = "write"
+        self.token(REPO)
+        [(_, asked)] = self.host.writes
+        self.assertEqual(asked["permissions"], agent.PERMISSIONS)
+
+    def test_a_token_is_asked_for_without_permissions_where_the_installation_lists_none(
+        self,
+    ) -> None:
+        self.configure()
+        self.host.app(installed=[REPO])
+        del self.host.installations["owner"]["permissions"]
+        self.assertEqual(self.token(REPO), "ghs_minted1")
+        [(_, asked)] = self.host.writes
+        self.assertNotIn("permissions", asked)
+
+    def test_a_write_gets_its_token_where_the_installation_grants_less_than_epc_asks_for(
+        self,
+    ) -> None:
+        self.configure()
+        self.user_config.chmod(0o700)
+        self.host.app(installed=[REPO])
+        held = self.host.installations["owner"]["permissions"]
+        del held["checks"]
+        held["pull_requests"] = "read"
+        self.host.issue(REPO, 7, "alice")
+        ws = self.workspace(REPO)
+        path = ws / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "user": "alice"}))
+        run = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "needs", f"{REPO}#7"]
+            + ["--ask", "name", "Choose the name"],
+            cwd=ws,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        [asked] = [data for path, data in self.host.writes if path == MINT.format(100)]
+        self.assertEqual(asked["permissions"], held)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            [finding] = agent.doctor(ws, [("repo", REPO)])
+        self.assertIn("checks: read", finding.text)
+        self.assertIn("pull_requests: write", finding.text)
+        self.assertIn("https://github.com/settings/installations/100", finding.text)
+
     def test_agent_token_signs_a_jwt_that_verifies_as_rs256_against_the_apps_key_issued_60_seconds_back_expiring_within_ten_minutes_the_apps_id_its_issuer(
         self,
     ) -> None:

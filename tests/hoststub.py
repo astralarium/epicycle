@@ -739,7 +739,8 @@ sys.exit(answer["status"])
         GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
         Each repo of installed answers its installation, one per owner.
         Its POST of access_tokens mints a token of the repos it names,
-        expiring expires seconds after now, and answers 422 where the app is left out of one.
+        expiring expires seconds after now, and answers 422 where the app is left out of one,
+        or for a permission or level that the installation lacks.
         installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {
             "id": number,
@@ -781,7 +782,7 @@ sys.exit(answer["status"])
             "html_url": f"https://github.com/settings/installations/{number}",
         }
         self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
-            self.expires, account, data["repositories"]
+            self.expires, account, data
         )
 
     def install(self, repo: str) -> None:
@@ -869,11 +870,18 @@ sys.exit(answer["status"])
         opened = self.minted_repos.get(token)
         return opened is None or repo.lower() in opened
 
-    def mint(self, expires: int, account: str, names: Sequence[str]) -> Reply:
-        repos = {f"{account}/{name}".lower() for name in names}
+    def mint(self, expires: int, account: str, data: Json) -> Reply:
+        repos = {f"{account}/{name}".lower() for name in data["repositories"]}
         paths = {path.lower() for path in self.answers}
         if not repos or any(f"/repos/{repo}/installation" not in paths for repo in repos):
             return 422, {"message": "a repository is not accessible to the installation"}
+        held = self.installations[account].get("permissions", {})
+        levels = [None, "read", "write", "admin"]
+        if any(
+            levels.index(level) > levels.index(held.get(name))
+            for name, level in data.get("permissions", {}).items()
+        ):
+            return 422, {"message": "a permission is not granted to the installation"}
         now = (
             datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc
