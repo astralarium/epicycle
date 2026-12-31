@@ -16,6 +16,9 @@ from unittest import mock
 import hoststub
 import kit  # noqa: F401
 from cases import SessionCase
+from cases import TaskCase
+from hoststub import FOOTER
+from kit import ISSUE
 from kit import PROVIDER_REPO as REPO
 from kit import TOKEN
 from kit import holds
@@ -271,6 +274,126 @@ class LastingTest(SessionCase):
         ):
             with self.subTest(name):
                 self.assertEqual(error.lasting, lasting)
+
+
+class BodyWriteTest(SessionCase):
+    PATH = f"/repos/{REPO}/issues/7"
+    PEER = "Text.\n\nPeer."
+
+    def opened(self, body: str = "Text.") -> None:
+        self.host.issue(REPO, 7, "alice", body=body)
+        self.host.edits.clear()
+        self.host.queries.clear()
+
+    def body(self) -> str:
+        return self.host.answers[self.PATH]["body"]
+
+    def peer(self, body: str = PEER) -> None:
+        """Another writer's edit ahead of the next write."""
+        self.host.between(self.PATH, lambda: self.host.edit(REPO, 7, editor="bob", body=body))
+
+    def add(self) -> bool:
+        return self.session.edit_body(REPO, 7, lambda held: held + "\n\nOurs.")
+
+    def sizes(self) -> list[int]:
+        return [variables["size"] for _, variables in self.host.queries]
+
+    def test_a_write_reads_five_past_edits_and_a_hundred_where_those_lack_the_edit_below_it(
+        self,
+    ) -> None:
+        self.opened()
+        self.add()
+        self.assertEqual(self.sizes(), [5])
+        self.opened()
+        self.peer()
+
+        def repeated(data: dict[str, Any]) -> tuple[int, object]:
+            del self.host.server.patches[self.PATH]
+            self.host.patch(self.PATH, data)
+            for _ in range(5):
+                self.host.edit(REPO, 7, editor="third", body=data["body"])
+            return 200, self.host.answers[self.PATH]
+
+        self.host.server.patches[self.PATH] = repeated
+        self.add()
+        self.assertEqual(self.sizes(), [5, 100, 5])
+        self.assertEqual(self.body(), f"{self.PEER}\n\nOurs.")
+
+    def test_a_write_made_and_answered_502_still_keeps_an_edit_made_in_between(self) -> None:
+        self.host.lose_answer(self.PATH)
+        for name, body, write, left in (
+            ("an edit", "Text.", self.add, f"{self.PEER}\n\nOurs."),
+            (
+                "a footer drop",
+                f"Text.{FOOTER}",
+                lambda: self.session.drop_footer(REPO, 7),
+                self.PEER,
+            ),
+        ):
+            with self.subTest(name):
+                self.opened(body)
+                self.peer(self.PEER + (FOOTER if FOOTER in body else ""))
+                write()
+                self.assertEqual(self.body(), left)
+
+    def test_another_writers_edit_put_back_and_answered_502_leaves_the_run_settled(self) -> None:
+        self.host.lose_answer(self.PATH)
+        self.opened()
+        self.peer()
+
+        def ours(held: str) -> str:
+            if held == self.PEER:
+                raise provider.Refused("not on this text")
+            return f"{held}\n\nOurs."
+
+        with (
+            mock.patch.object(provider, "UNSETTLED", []) as unsettled,
+            self.assertRaises(provider.Refused),
+        ):
+            self.session.edit_body(REPO, 7, ours)
+        self.assertEqual((self.body(), unsettled), (self.PEER, []))
+
+    def test_a_write_not_made_fails(self) -> None:
+        self.host.refuse(self.PATH, 502)
+        for name, body, write in (
+            ("an edit", "Text.", self.add),
+            ("a footer drop", f"Text.{FOOTER}", lambda: self.session.drop_footer(REPO, 7)),
+        ):
+            with self.subTest(name):
+                self.opened(body)
+                with self.assertRaises(provider.HostError) as caught:
+                    write()
+                self.assertEqual(caught.exception.status, 502)
+                self.assertEqual(self.body(), body)
+
+
+class UnansweredWriteTest(TaskCase):
+    def test_epc_task_add_and_issue_edit_go_on_where_the_write_is_made_and_answered_502(
+        self,
+    ) -> None:
+        self.feature()
+        self.host.lose_answer(ISSUE)
+        self.assertEqual(self.epc("task", "add", "12", "--title", "Fix x").stdout, "repo#12.3\n")
+        old, new = self.section("old.md", "The first."), self.section("new.md", "The only one.")
+        self.epc("issue", "edit", "repo#12", "--old", old, "--new", new)
+        body = self.host.answers[ISSUE]["body"]
+        self.assertIn("`#12.3` Fix x: Planned", body)
+        self.assertIn("The only one.", body)
+
+    def test_epc_task_add_whose_write_is_not_made_fails_naming_the_rerun(self) -> None:
+        self.feature()
+        self.host.refuse(ISSUE, 502)
+        run = self.epc("task", "add", "12", "--title", "Fix x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("run `epc task add 12 --title 'Fix x'` again", run.stderr)
+
+
+class StatusTest(SessionCase):
+    def test_an_issue_in_draft_advances(self) -> None:
+        self.host.issue(REPO, 7, "alice")
+        self.host.set_status(REPO, 7, "Draft")
+        self.assertTrue(self.session.advance(self.session.details(REPO, 7), "In review"))
+        self.assertEqual(self.host.status_name(REPO, 7), "In review")
 
 
 class ScopeFixTest(unittest.TestCase):

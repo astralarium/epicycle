@@ -128,7 +128,8 @@ class Handler(BaseHTTPRequestHandler):
     server.denied[path] answers each GET past its first ones.
     server.unserved[path] answers its first GETs 404.
     server.refused[path] answers each write its status and headers.
-    server.status_refused answers each PATCH of a status 422."""
+    server.status_refused answers each PATCH of a status 422.
+    server.unanswered holds the paths whose writes are made and then answered 502."""
 
     server: Server  # ty: ignore[incompatible-mutable-override]
 
@@ -318,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                 answered = status, {"message": "refused"}
             else:
                 answered = handler(path, data)
+                if path in self.server.unanswered and answered is not None:
+                    answered = 502, {"message": "Server Error"}
         finally:
             stub.acting = None
         if answered is None:
@@ -374,6 +377,7 @@ class Server(HTTPServer):
     unserved: dict[str, int]
     # path -> the media type a GET needs for an answer with a body.
     media: dict[str, str]
+    unanswered: set[str]
 
 
 class HostStub:
@@ -394,7 +398,7 @@ class HostStub:
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
-        self.server.failing = None
+        self.server.failing, self.server.unanswered = None, set()
         self.server.unserved, self.server.media = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
@@ -412,6 +416,8 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
+        # Each GraphQL query's (text, variables), mutations too.
+        self.queries: list[tuple[str, Json]] = []
         # The id of the last comment made;
         # (repo, login) -> the author_association of login's text in repo.
         self.comment_ids, self.associations = 0, {}
@@ -494,6 +500,10 @@ class HostStub:
             self.server.refused.pop(path, None)
         else:
             self.server.refused[path] = status, headers or {}
+
+    def lose_answer(self, path: str) -> None:
+        """Makes each write of path and answers it 502."""
+        self.server.unanswered.add(path)
 
     def fail_write(self, number: int) -> None:
         """Answers the number-th write from now 500; each other write passes."""
@@ -1044,6 +1054,7 @@ sys.exit(answer["status"])
         """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id.
         Else the body and a page of body edits of the item the variables name,
         after the cursor after."""
+        self.queries.append((data["query"], data.get("variables") or {}))
         if self.rate_limited:
             self.rate_limited -= 1
             assert self.now is not None
@@ -1067,7 +1078,7 @@ sys.exit(answer["status"])
             return 200, {"data": {"repository": None}, "errors": [{"message": "Could not resolve"}]}
         edits = self.edits.get((repo, variables["number"]), [])
         start = int(variables.get("after") or 0)
-        end = start + self.edits_page
+        end = start + min(self.edits_page, variables.get("size", 100))
         return 200, {
             "data": {
                 "repository": {
@@ -1696,6 +1707,10 @@ sys.exit(answer["status"])
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
+        self.answers[f"/repos/{repo}/actions/organization-secrets"] = {
+            "total_count": 0,
+            "secrets": [],
+        }
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         self.answers[f"/repos/{repo}/actions/permissions/workflow"] = {
             "default_workflow_permissions": "read",
@@ -1872,13 +1887,17 @@ sys.exit(answer["status"])
             "merge_type": "fast-forward",
         }
 
-    def secret(self, repo: str, name: str, environment: str | None = None) -> None:
+    def secret(
+        self, repo: str, name: str, environment: str | None = None, organization: bool = False
+    ) -> None:
+        """organization: a secret of the organization that is shared with repo."""
         place = (
             f"/environments/{urllib.parse.quote(environment, safe='')}"
             if environment
             else "/actions"
         )
-        secrets = self.answers[f"/repos/{repo}{place}/secrets"]
+        listed = "organization-secrets" if organization else "secrets"
+        secrets = self.answers[f"/repos/{repo}{place}/{listed}"]
         secrets["secrets"].append({"name": name, "created_at": "2026-01-01T00:00:00Z"})
         secrets["total_count"] = len(secrets["secrets"])
 

@@ -69,7 +69,7 @@ UNNAMED = 60
 # each page is read once a command until a fetch moves the branch,
 # a plan of epc next starting afresh.
 MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
-STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
+STATUSES = ("Draft", "Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
 
@@ -931,6 +931,10 @@ class GitHub:
         )
         return f"{self.api(repo)}{place}/secrets?per_page=100"
 
+    def org_secrets_url(self, repo: str) -> str:
+        """The organization's secrets that are shared with repo."""
+        return f"{self.api(repo)}/actions/organization-secrets?per_page=100"
+
     def environments_url(self, repo: str) -> str:
         return f"{self.api(repo)}/environments?per_page=100"
 
@@ -956,7 +960,10 @@ class GitHub:
 
     def secrets_note(self, repo: str, branch: str, count: int) -> str:
         secrets = "1 Actions secret" if count == 1 else f"{count} Actions secrets"
-        return f"a workflow on a branch besides {branch} can read {secrets} of {repo}"
+        return (
+            f"a workflow on a branch besides {branch} can read {secrets} of {repo}; "
+            f"keep each in an environment that deploys from {branch} alone"
+        )
 
     def parts_urls(
         self, repo: str, number: int, pr: bool, since: str | None = None
@@ -1197,7 +1204,7 @@ class GitHub:
         return f"{self.item_url(repo, number)}/sub_issue"
 
     def comments_url(self, repo: str, number: int) -> str:
-        return f"{self.api(repo)}/issues/{number}/comments"
+        return f"{self.api(repo)}/issues/{number}/comments?per_page=100"
 
     def comment_url(self, repo: str, comment: int) -> str:
         return f"{self.api(repo)}/issues/comments/{comment}"
@@ -1228,24 +1235,30 @@ class GitHub:
         return f"{base}/{repo}.git"
 
     def body_history(
-        self, repo: str, number: int, after: str | None = None
+        self, repo: str, number: int, after: str | None = None, size: int = 100
     ) -> tuple[str, dict[str, Any]]:
         """(the GraphQL URL, the query of the item's body and a page of its body edits,
-        newest first)."""
+        newest first), size edits to the page."""
         owner, name = repo.split("/", 1)
         fields = (
-            "body userContentEdits(first: 100, after: $after) "
+            "body userContentEdits(first: $size, after: $after) "
             "{ nodes { editedAt diff editor { login __typename } } pageInfo { hasNextPage endCursor } }"
         )
         query = (
-            "query($owner: String!, $name: String!, $number: Int!, $after: String) "
+            "query($owner: String!, $name: String!, $number: Int!, $size: Int!, $after: String) "
             "{ repository(owner: $owner, name: $name) "
             f"{{ issueOrPullRequest(number: $number) {{ ... on Issue {{ {fields} }} "
             f"... on PullRequest {{ {fields} }} }} }} }}"
         )
         return f"{self.base()}/graphql", {
             "query": query,
-            "variables": {"owner": owner, "name": name, "number": number, "after": after},
+            "variables": {
+                "owner": owner,
+                "name": name,
+                "number": number,
+                "size": size,
+                "after": after,
+            },
         }
 
     def history_page(self, data: dict[str, Any]) -> tuple[str, list[Edit], str | None]:
@@ -2063,6 +2076,7 @@ class Session:
                 return []
 
         count = len(shown(self.host.secrets_url(repo), "secrets"))
+        count += len(shown(self.host.org_secrets_url(repo), "secrets"))
         for place in shown(self.host.environments_url(repo), "environments"):
             name = place["name"]
             if self.host.custom_policies(place):
@@ -2245,7 +2259,8 @@ class Session:
         footer: bool = False,
     ) -> bool:
         """edit_body under the item's lock; where footer, a body with a proxy's footer is written
-        without it, also where edit changes nothing."""
+        without it, also where edit changes nothing.
+        A write that the host made and answered with an error counts as made."""
         from epicycle import tracking
 
         url = self.host.item_url(repo, number)
@@ -2265,14 +2280,22 @@ class Session:
                 answered = isinstance(error, Refused) or (
                     error.status is not None and error.status < 500
                 )
-                if not answered and self.changed(url, before):
-                    lost = self.other_body(repo, number, before, written, True) is not None
-                else:
-                    # A repair that went unwritten leaves the write below it.
-                    lost = count > 1
-                if lost:
-                    overwrote(item.reference)
-                raise
+                held = None if answered else self.read_back(url)
+                # Where the write only drops a footer, the text reads the same before and after.
+                if held is None or normalised(written) != normalised(
+                    held.get("body") or "" if footed else self.host.text(held)
+                ):
+                    changed = not answered and (
+                        held is None or normalised(self.host.text(held)) != normalised(before)
+                    )
+                    if changed:
+                        lost = self.other_body(repo, number, before, written, True) is not None
+                    else:
+                        # A repair that went unwritten leaves the write below it.
+                        lost = count > 1
+                    if lost:
+                        overwrote(item.reference)
+                    raise
             other = self.other_body(repo, number, before, written)
             if other is None:
                 break
@@ -2291,17 +2314,20 @@ class Session:
             before, written = written, repaired
         return True
 
-    def changed(self, url: str, before: str) -> bool:
-        """Whether the item's body differs from before, or goes unread."""
+    def read_back(self, url: str) -> dict[str, Any] | None:
+        """The item's entry, read anew; None where it goes unread."""
         try:
-            return normalised(self.host.text(self.get(url)[0])) != normalised(before)
+            return self.get(url)[0]
         except HostError:
-            return True
+            return None
 
     def write_back(self, url: str, reference: str, other: str) -> None:
         try:
             self.get(url, "PATCH", {"body": other})
         except HostError as error:
+            held = self.read_back(url)
+            if held is not None and normalised(self.host.text(held)) == normalised(other):
+                return
             print(
                 f"epc: {reference}: this command's edit overwrote another writer's, and writing that one back failed: "
                 f"{error}; restore it from the edit history of {reference}",
@@ -2323,10 +2349,13 @@ class Session:
         try:
             for wait in (0, 1):
                 time.sleep(wait)
-                edits = self.host.history_page(
-                    self.graphql(repo, self.host.body_history(repo, number))
-                )[1]
-                held = [normalised(edit.body) == normalised(written) for edit in edits]
+                # The long page only where the short one lacks this edit with another below.
+                for size in (5, 100):
+                    query = self.host.body_history(repo, number, size=size)
+                    _, edits, after = self.host.history_page(self.graphql(repo, query))
+                    held = [normalised(edit.body) == normalised(written) for edit in edits]
+                    if after is None or True in held and False in held[held.index(True) :]:
+                        break
                 if True in held:
                     break
         except NoGraphQL:
