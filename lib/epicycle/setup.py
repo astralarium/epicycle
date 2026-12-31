@@ -199,7 +199,7 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, f"{rule}run `epc repo add <url>...`")
     if nameless or not held.repos:
         return
-    if harness.unhooked_line(root):
+    if harness.unhooked():
         new_session(root, held)
         return
     pending, offered, kitless = False, [], []
@@ -280,7 +280,8 @@ def new_session(root: Path, held: layout.Workspace) -> None:
             repos.append(repo)
     app_step(root, repos)
     # The new session would run no hook either.
-    if problem := harness.hooks_problem(root):
+    off, unread = harness.settings_faults(root)
+    if problem := off or unread.get(root / harness.CLAUDE_SETTINGS):
         step(USER, problem, again=False)
     if environment.REMOTE_SESSION.read():
         step(AGENT, harness.NO_HOOKS, again=False)

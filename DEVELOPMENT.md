@@ -136,10 +136,16 @@ from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
-`epc doctor` names the settings file that turns the hooks off with `"disableAllHooks": true`.
+`epc doctor` names the settings file that turns the hooks off with `"disableAllHooks": true`,
+and each settings file that cannot be read.
 Of the workspace's `.claude/settings.local.json`, the workspace's `.claude/settings.json`
 and the user's `~/.claude/settings.json`,
-the first that holds the key, or that cannot be read as JSON, counts.
+the first that can be read and holds the key decides.
+A link in place of the workspace's `.claude/settings.json`, or a file there that cannot be read,
+fails `epc sync`, which writes the rest.
+`epc sync` replaces or removes a link in `.claude/skills/` or `.claude/agents/`
+only where it leads to the entry of that name in `.epicycle/kit/`, in `.epicycle/agents/`
+or in the same folder of a checkout in `main/`; every other entry there is the user's.
 `epc sync` writes each entry of the kit into the settings once and keeps the user's.
 A guard hook in another wording,
 and a command hook of `SessionStart` or `PreCompact` that opens with `epc agent `,
@@ -339,8 +345,9 @@ whether or not its start hook ran.
 There the commands only the user runs refuse,
 `epc` takes the user's token from `gh`, not from `GH_TOKEN`,
 and without the agents' login its writes wait for the user.
-A process that a stdio MCP server starts counts as the user's unless `EPICYCLE_AGENT` is set there:
-Claude Code sets no `CLAUDE_CODE_CHILD_SESSION` for such a server.
+A process of a stdio MCP server, or of a tmux session that Claude Code starts,
+counts as the user's unless `EPICYCLE_AGENT` is set there:
+Claude Code's docs list neither as having `CLAUDE_CODE_CHILD_SESSION`.
 
 ## Repository settings
 

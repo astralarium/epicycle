@@ -684,6 +684,8 @@ class WorkspaceTest(SetupTest):
         self.assertTrue(off.startswith("user: "), off)
         self.assertIn(str(local), off)
         self.assertEqual(rest, [agents, user])
+        local.write_text("{")
+        self.assertEqual(steps(self.printed(self.ws, session)), [agents, user])
         local.unlink()
         for env in (self.env, dict(session, EPICYCLE_AGENT="1")):
             out = self.printed(self.ws, env)

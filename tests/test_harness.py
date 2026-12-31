@@ -582,7 +582,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_a_copy_of_the_kit_that_fails_leaves_the_gh_shim_and_the_guards_hook(self) -> None:
         ws = self.workspace()
-        written = [ws / harness.GH_SHIM, ws / harness.CLAUDE_SETTINGS]
+        written = [ws / harness.GH_SHIM, ws / harness.CLAUDE_SETTINGS, ws / "AGENTS.md"]
         held = [path.read_text() for path in written]
         for path in written:
             path.unlink()
@@ -998,6 +998,10 @@ class HarnessTest(unittest.TestCase):
             settings.unlink()
             settings.symlink_to(mine / "linked.json")
 
+        def settings_linked_to_broken() -> None:
+            settings_linked()
+            (mine / "linked.json").write_text("{\n")
+
         def broken() -> None:
             settings.write_text("{\n")
 
@@ -1011,7 +1015,12 @@ class HarnessTest(unittest.TestCase):
         for name, make, lines in (
             (".claude a link", folder_linked, {"sync": 1, "doctor": 1}),
             (".claude a file", folder_a_file, {"sync": 1, "doctor": 1}),
-            ("settings a link", settings_linked, {"sync": 1, "doctor": 1}),
+            ("settings a link", settings_linked, {"sync": 1, "doctor": 1, "doctor --fix": 1}),
+            (
+                "settings a link to a broken file",
+                settings_linked_to_broken,
+                {"sync": 1, "doctor": 1},
+            ),
             ("settings not JSON", broken, {"sync": 1, "doctor": 1}),
             ("the user's settings not JSON too", both_broken, {"sync": 1, "doctor": 2}),
         ):
@@ -1026,7 +1035,8 @@ class HarnessTest(unittest.TestCase):
                 for path in written:
                     path.unlink()
                 for command, count in lines.items():
-                    result = run(sys.executable, "-B", EPC, command, cwd=ws, env=env, check=False)
+                    argv = [sys.executable, "-B", EPC, *command.split()]
+                    result = run(*argv, cwd=ws, env=env, check=False)
                     out = result.stdout + result.stderr
                     self.assertEqual(result.returncode, 1, out)
                     found = re.findall(r"^.*(?:is a link|is a file|not valid JSON).*$", out, re.M)
@@ -1034,6 +1044,94 @@ class HarnessTest(unittest.TestCase):
                     for path in written:
                         self.assertTrue(path.is_file(), path)
                 self.assertEqual(folder.read_text() if folder.is_file() else held(), before)
+        with self.subTest("two refusals"):
+            settings.unlink()
+            settings.symlink_to(mine / "linked.json")
+            (ws / "AGENTS.md").unlink()
+            (ws / "AGENTS.md").symlink_to(mine / "linked.json")
+            (user / "settings.json").unlink()
+            argv = [sys.executable, "-B", EPC, "doctor", "--fix"]
+            result = run(*argv, cwd=ws, env=env, check=False)
+            out = result.stdout + result.stderr
+            self.assertEqual(len(re.findall(r"^.*is a link.*$", out, re.M)), 2, out)
+
+    def test_each_fault_of_a_settings_file_is_named_once_with_the_step_of_the_session(
+        self,
+    ) -> None:
+        ws = self.workspace().resolve()
+        local, shared = ws / harness.LOCAL_SETTINGS, ws / harness.CLAUDE_SETTINGS
+        user = self.dir / "user" / "settings.json"
+        user.parent.mkdir()
+        person = dict(self.env, CLAUDE_CONFIG_DIR=str(user.parent))
+        agent = {**person, "EPICYCLE_AGENT": "", "CLAUDE_CODE_CHILD_SESSION": "1"}
+        cloud = {**agent, "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first"}
+        sessions = {"person": person, "agent": agent, "cloud": cloud}
+        written = shared.read_text()
+        for file in (local, shared, user):
+            for fault, text in (("not valid JSON", "{"), (harness.HOOKS_OFF, None)):
+                shared.write_text(written)
+                for other in (local, user):
+                    other.unlink(missing_ok=True)
+                if text is None:
+                    held = json.loads(file.read_text()) if file.exists() else {}
+                    text = json.dumps({**held, harness.HOOKS_OFF: True})
+                file.write_text(text)
+                off = fault == harness.HOOKS_OFF
+                for session, env in sessions.items():
+                    for command in ("sync", "doctor"):
+                        with self.subTest(file=file.name, fault=fault, session=session, c=command):
+                            argv = [sys.executable, "-B", EPC, command]
+                            result = run(*argv, cwd=ws, env=env, check=False)
+                            lines = (result.stdout + result.stderr).splitlines()
+                            unhooked = session != "person"
+                            # epc sync names what stops it or its session's hooks.
+                            named = command == "doctor" or (unhooked if off else file == shared)
+                            found = [line for line in lines if fault in line]
+                            self.assertEqual(len(found), int(named), lines)
+                            self.assertTrue(all(str(file) in line for line in found), lines)
+                            told = [
+                                line for line in lines if re.search("hooks? (do|did) not", line)
+                            ]
+                            self.assertEqual(len(told), int(unhooked), lines)
+                            for line in told:
+                                new = f"open a new session in {ws}"
+                                setup_script = "`epc agent settings > ~/.claude/settings.json`"
+                                self.assertIn(setup_script if session == "cloud" else new, line)
+                                self.assertEqual(str(file) in line, off or file == shared, line)
+
+    def test_settings_that_take_no_write_or_read_stop_that_part_alone_in_one_line(self) -> None:
+        ws = self.workspace().resolve()
+        folder, settings = ws / ".claude", ws / harness.CLAUDE_SETTINGS
+        settings.write_text("{}\n")
+        (ws / "AGENTS.md").unlink()
+        self.addCleanup(folder.chmod, 0o755)
+        argv = [sys.executable, "-B", EPC]
+        folder.chmod(0o555)
+        result = run(*argv, "sync", cwd=ws, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        (line,) = result.stderr.splitlines()
+        self.assertIn(f"{settings}: ", line)
+        self.assertTrue((ws / "AGENTS.md").is_file())
+        folder.chmod(0o000)
+        result = run(*argv, "doctor", cwd=ws, env=self.env, check=False)
+        lines = (result.stdout + result.stderr).splitlines()
+        self.assertEqual(len([line for line in lines if f"{settings}: " in line]), 1, lines)
+        folder.chmod(0o755)
+        skills = folder / "skills"
+        self.addCleanup(skills.chmod, 0o755)
+        skills.chmod(0o000)
+        result = run(*argv, "doctor", "--fix", cwd=ws, env=self.env, check=False)
+        lines = (result.stdout + result.stderr).splitlines()
+        self.assertEqual(len([line for line in lines if f"{skills}" in line]), 1, lines)
+
+    def test_a_copy_of_the_kit_that_takes_no_write_is_named_by_its_own_folder(self) -> None:
+        folder = self.dir / "closed" / "kit"
+        folder.parent.mkdir()
+        folder.parent.chmod(0o555)
+        self.addCleanup(folder.parent.chmod, 0o755)
+        with self.assertRaises(PermissionError) as caught:
+            harness.replace(folder, Path.mkdir, lambda: False)
+        self.assertEqual(caught.exception.filename, str(folder))
 
     def test_epc_sync_keeps_a_users_link_into_a_repo_and_removes_that_of_a_skill_the_repo_drops(
         self,

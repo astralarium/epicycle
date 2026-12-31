@@ -237,6 +237,8 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
 def write_harness(ws: layout.Workspace) -> list[str]:
     try:
         harness.write(ws.root)
+    except harness.Refused as error:
+        return [f"the harness: {refusal}" for refusal in error.refused]
     except (config.ConfigError, layout.LayoutError) as error:
         return [f"the harness: {error}"]
     return []

@@ -84,14 +84,6 @@ class SyncTest(WorktreeTestCase):
                 out = self.sync(cwd=ws).stdout
                 self.assertEqual("`--settings`" in out, said, out)
                 self.assertEqual(fix in out, setup_script, out)
-        settings = ws / ".claude" / "settings.local.json"
-        settings.parent.mkdir(exist_ok=True)
-        settings.write_text("{")
-        (ws / ".claude" / "settings.json").unlink(missing_ok=True)
-        self.env = agent
-        (line,) = [line for line in self.sync(cwd=ws).stdout.splitlines() if "start hook" in line]
-        self.assertIn(str(settings.resolve()), line)
-        self.assertTrue((ws / ".claude" / "settings.json").is_file())
 
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(
         self,

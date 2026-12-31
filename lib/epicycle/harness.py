@@ -59,12 +59,13 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 # Claude Code's switch for every hook.
 HOOKS_OFF = "disableAllHooks"
-# What a cloud session without the hooks is told.
-NO_HOOKS = (
-    "the kit's hooks do not run in this session; ask the user to put "
-    "`epc agent settings > ~/.claude/settings.json` in the environment's setup script "
-    "and to start a new session"
+# The way to the hooks in a cloud session.
+SETUP_SCRIPT = (
+    "ask the user to put `epc agent settings > ~/.claude/settings.json` "
+    "in the environment's setup script and to start a new session"
 )
+# What a cloud session without the hooks is told.
+NO_HOOKS = f"the kit's hooks do not run in this session; {SETUP_SCRIPT}"
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 # The SessionStart hook of the matcher compact: its output joins the compacted session's context.
@@ -155,6 +156,14 @@ class Failure(config.ConfigError):
     """The message is the user-facing reason; the command exits 1."""
 
 
+class Refused(Failure):
+    """The parts of the harness that were not written, once all else is; refused: why, each."""
+
+    def __init__(self, refused: list[str]) -> None:
+        super().__init__("; ".join(refused))
+        self.refused = refused
+
+
 def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
@@ -185,6 +194,8 @@ def read_lines(path: Path) -> list[str]:
             return file.readlines()
     except FileNotFoundError:
         return []
+    except OSError as error:
+        raise Failure(f"cannot read {path}: {error.strerror or error}") from None
     except UnicodeDecodeError as error:
         raise Failure(
             f"{path.name} is not valid UTF-8 ({error.reason} at byte {error.start})"
@@ -286,40 +297,53 @@ def with_entries(data: dict[str, Any], root: Path) -> dict[str, Any]:
     return data
 
 
-def hooks_problem(root: Path, refused: Path | None = None) -> str | None:
-    """The settings file that turns off every hook in the workspace at root, or that cannot be read,
-    with what to do about it; else None.
-    In Claude Code's order, the first file that states HOOKS_OFF or cannot be read decides.
-    That the file refused cannot be read is left to its refusal."""
+def settings_faults(root: Path) -> tuple[str | None, dict[Path, str]]:
+    """(the line on the file that turns off every hook in the workspace at root, else None;
+    {each settings file that cannot be read: its line}).
+    Claude Code skips a file it cannot read; of the others,
+    the first in its order that states HOOKS_OFF decides."""
     user = environment.CLAUDE_CONFIG_DIR.read() or os.path.join(os.path.expanduser("~"), ".claude")
+    stated: list[tuple[Path, object]] = []
+    unread = {}
     for path in (root / LOCAL_SETTINGS, root / CLAUDE_SETTINGS, Path(user) / "settings.json"):
         try:
-            held = read_json(path, str(path))[1]
-        except (Failure, OSError) as error:
-            if path == refused:
-                continue
-            if isinstance(error, OSError):
-                error = f"cannot read {path}: {error.strerror or error}"
-            return f"{error}; fix the file"
+            held = read_json(path)[1]
+        except Failure as error:
+            # The harness refuses a link in place of the workspace's settings, whatever it holds.
+            if path != root / CLAUDE_SETTINGS or not os.path.islink(path):
+                unread[path] = f"{error}; fix the file"
+            continue
         if HOOKS_OFF in held:
-            off = held[HOOKS_OFF] is True
-            return f"{path} sets {HOOKS_OFF} to true; delete the key there" if off else None
-    return None
+            stated.append((path, held[HOOKS_OFF]))
+    off = None
+    if stated and stated[0][1] is True:
+        off = f"{stated[0][0]} sets {HOOKS_OFF} to true; delete the key there"
+    return off, unread
+
+
+def unhooked() -> bool:
+    """Whether an agent runs this in a session whose start hook did not run."""
+    # The start hook sets EPICYCLE_AGENT.
+    return environment.session_harness() is not None and not environment.AGENT.read().strip()
 
 
 def unhooked_line(root: Path) -> str | None:
     """What to tell an agent's session whose start hook did not run; None in any other session."""
-    # The start hook sets EPICYCLE_AGENT.
-    if not environment.session_harness() or environment.AGENT.read().strip():
+    if not unhooked():
         return None
-    unhooked = "this session's start hook did not run:"
+    started = "this session's start hook did not run:"
+    cloud = environment.REMOTE_SESSION.read()
+    way_on = SETUP_SCRIPT if cloud else f"ask the user to open a new session in {root}"
+    off, unread = settings_faults(root)
+    # The kit's hooks are in the workspace's settings; another broken file stops none of them.
+    shared = root / CLAUDE_SETTINGS
+    if cause := off or (f"{shared} cannot be read; fix the file" if shared in unread else None):
+        return f"{started} {cause}, then {way_on}"
     unseen = "neither managed settings nor `--settings` turns the hooks off"
-    if problem := hooks_problem(root):
-        return f"{unhooked} {problem}, then ask the user to open a new session in {root}"
-    if environment.REMOTE_SESSION.read():
+    if cloud:
         return f"{NO_HOOKS}; if the hooks still do not run, ask them to check that {unseen}"
     return (
-        f"{unhooked} ask the user to open a new session in {root}; "
+        f"{started} {way_on}; "
         "if that session shows this line too, ask them to check that `epc` is on the "
         "`PATH` of the program that starts it, that it loads the project's settings "
         f"and that {unseen}"
@@ -348,19 +372,19 @@ def json_text(data: object, before: str | None) -> str:
     return json.dumps(data, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
 
 
-def read_json(path: Path, rel: str) -> tuple[str, dict[str, Any]]:
+def read_json(path: Path) -> tuple[str, dict[str, Any]]:
     """(text, JSON object) of the file at path; ("", {}) if it is missing."""
-    if not path.exists():
-        return "", {}
     try:
         text = path.read_text(encoding="utf-8")
         data = json.loads(text)
+    except (FileNotFoundError, NotADirectoryError):
+        return "", {}
     except OSError as error:
-        raise Failure(f"cannot read {rel}: {error.strerror or error}")
+        raise Failure(f"cannot read {path}: {error.strerror or error}")
     except ValueError as error:
-        raise Failure(f"{rel} is not valid JSON: {error}")
+        raise Failure(f"{path} is not valid JSON: {error}")
     if not isinstance(data, dict):
-        raise Failure(f"{rel} must be a JSON object")
+        raise Failure(f"{path} must be a JSON object")
     return text, data
 
 
@@ -427,20 +451,26 @@ def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bo
     """Has write make folder, or a link, anew at a path beside it, then renames that into place.
     What was there goes, of a link the link alone,
     unless placed says that another process has put what is wanted there meanwhile."""
-    with beside(folder) as aside:
-        made = aside / "made"
-        write(made)
-        for last in (False, True):
-            try:
-                os.rename(made, folder)
-                break
-            except OSError:
-                if placed():
+    try:
+        with beside(folder) as aside:
+            made = aside / "made"
+            write(made)
+            for last in (False, True):
+                try:
+                    os.rename(made, folder)
                     break
-                if last:
-                    raise
-            with contextlib.suppress(FileNotFoundError):
-                os.rename(folder, aside / "former")
+                except OSError:
+                    if placed():
+                        break
+                    if last:
+                        raise
+                with contextlib.suppress(FileNotFoundError):
+                    os.rename(folder, aside / "former")
+    except OSError as error:
+        # Not the temporary folder, which is gone.
+        if PLACING in str(error.filename2 or error.filename):
+            error.filename, error.filename2 = str(folder), None
+        raise
 
 
 def with_effort(text: str, effort: str) -> str:
@@ -534,7 +564,12 @@ class Harness:
             if same:
                 path.chmod(0o755)
             else:
-                layout.write_whole(path, text, 0o755 if executable else None)
+                try:
+                    layout.write_whole(path, text, 0o755 if executable else None)
+                except OSError as error:
+                    # Not the temporary file that write_whole names.
+                    error.filename, error.filename2 = str(path), None
+                    raise
         self.changed.append(self.rel(path))
 
     def owned(self, link: Path, rel: str, key: str) -> bool:
@@ -561,13 +596,14 @@ class Harness:
             raise Failure(f"{said}; put a folder in its place")
 
     def folder(self, rel: str) -> Path | None:
-        """The harness folder rel; None where a link or file holds its place,
-        with a note unless a part has refused the same."""
+        """The harness folder rel; None where a link or file holds its place or one above it."""
         folder = self.root / rel
-        said = self.taken(folder)
-        if said and not any(refusal.startswith(f"{said};") for refusal in self.refused):
-            self.note(f"{said}; epc writes nothing there")
-        return None if said else folder
+        if said := self.taken(folder):
+            # The settings part refuses what stands in place of .claude.
+            if not self.taken(folder.parent):
+                self.note(f"{said}; epc writes nothing there")
+            return None
+        return folder
 
     def kit_names(self, key: str, suffix: str) -> list[str]:
         folder = self.source / key
@@ -765,22 +801,20 @@ class Harness:
     def gh_shim(self) -> None:
         """Raises where it cannot write the shim: without it, an agent's gh has the user's login."""
         path = self.root / GH_SHIM
-        try:
-            self.real_folder(path.parent)
-            if path.is_symlink() or path.is_dir():
-                kind = "link" if path.is_symlink() else "folder"
-                raise Failure(f"{GH_SHIM} is a {kind}; delete it")
-            self.write_file(path, GH_SHIM_TEXT, executable=True)
-        except OSError as error:
-            raise Failure(f"cannot write {GH_SHIM}: {error.strerror or error}") from None
+        self.real_folder(path.parent)
+        if path.is_symlink() or path.is_dir():
+            kind = "link" if path.is_symlink() else "folder"
+            raise Failure(f"{GH_SHIM} is a {kind}; delete it")
+        self.write_file(path, GH_SHIM_TEXT, executable=True)
 
     def settings(self) -> None:
         path = self.root / CLAUDE_SETTINGS
         self.real_folder(path.parent)
-        if path.is_symlink():
+        # Unlike is_symlink, raises nothing where the folder cannot be read: the read names that.
+        if os.path.islink(path):
             raise Failure(f"{CLAUDE_SETTINGS} is a link; put a file in its place")
         try:
-            text, held = read_json(path, CLAUDE_SETTINGS)
+            text, held = read_json(path)
         except Failure as error:
             raise Failure(f"{error}; fix the file") from None
         data = with_entries(deepcopy(held), self.root)
@@ -833,6 +867,10 @@ class Harness:
                 part()
             except (config.ConfigError, layout.LayoutError) as error:
                 self.refused.append(str(error))
+            except OSError as error:
+                # A rename or a link names the path it makes second.
+                path = error.filename2 or error.filename
+                self.refused.append(f"{path}: {error.strerror or error}")
         return self
 
 
@@ -874,5 +912,5 @@ def write(root: str | Path) -> Harness:
     if shown:
         print(f"epc: wrote the harness at {done.root}: {', '.join(sorted(shown))}")
     if done.refused:
-        raise Failure("; ".join(done.refused))
+        raise Refused(done.refused)
     return done
