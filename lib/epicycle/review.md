@@ -23,8 +23,7 @@ Defects:
   that its host enforces or its guide, template or default branch's files state;
   sign-off and the CLA are the user's items and no finding;
 - UI that departs from its acceptance entry, if `AGENTS.md` names accepted designs,
-  without a recorded decision: compare the new golden files with the accepted ones at the base,
-  viewed with `git show <revision>:<path>`.
+  without a recorded decision: compare the new golden files with the accepted ones at the base.
 
 Suggestions, where no rule above makes them a defect:
 naming, structure, duplication, simplification, comments, test clarity, any other missing test,
@@ -45,7 +44,7 @@ Read the host's API with `gh api` GET requests only; write nothing to the host.
 Run no check.
 
 For a new epic, review the order of its features and its Decisions.
-For a feature with its tasks, also try its risky parts, in a prototype in the scratch folder.
+For a feature with its tasks, also try its risky parts, in a prototype in the scratchpad.
 An outline has a goal, Decisions, open questions and one task section with a Goal:
 the tasks, files and tests it leaves out are no defect.
 

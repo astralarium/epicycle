@@ -19,7 +19,6 @@ review only how the conflicts were resolved.
   Add the spec sections if `AGENTS.md` names a spec,
   and the acceptance entries if it names accepted designs.
 - Review in the worktree the view prints, else the brief's.
-- Scratch files go in a `mktemp -d` folder.
 - Explore the code yourself; trust only what you verify.
   To prove a finding, run the one test or command that shows it.
   Never run the task's check, nor a whole module to look for failures.
