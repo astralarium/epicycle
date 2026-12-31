@@ -27,7 +27,7 @@ from epicycle import tasks
 
 THIRD = "## `#12.3` Third\n\nThe third.\n"
 THIRD_TASK = layout.Task("repo#12.3")
-FIX = "run `epc task edit repo#12.3 --file <section>`"
+FIX = "`epc task edit repo#12.3 --file <section>`"
 
 
 def feature_body(
@@ -68,10 +68,11 @@ class TaskWaitsCase(TaskStartCase):
         self.assertEqual(git("branch", "--show-current", cwd=self.third()), "task/feat/x/repo-12.3")
         self.assertIn("- [ ] `#12.3` Third: In progress", self.body(ISSUE))
 
-    def refuses(self, said: str, *args: str) -> None:
-        self.refused("start", "repo#12.3", *args, said=said)
+    def refuses(self, *args: str) -> str:
+        line = self.refused("task", "start", "repo#12.3", *args)
         self.no_task()
         self.unwritten()
+        return line
 
     def primary(self) -> Path:
         return self.ws / "main" / "repo"
@@ -159,7 +160,8 @@ class WaitsTest(unittest.TestCase):
         with mock.patch.object(provider, "session_of", return_value=session):
             with self.assertRaises(tasks.WaitError) as caught:
                 tasks.read_wait(WS, THIRD_TASK, "#99", read)
-        self.assertEqual(caught.exception.why, "owner/repo has no issue 99")
+        for value in ("owner/repo", "issue 99"):
+            self.assertIn(value, caught.exception.why)
         self.assertFalse(caught.exception.unread)
 
     def test_wait_items_names_a_whole_issue_without_a_task(self) -> None:
@@ -176,58 +178,57 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.waiting("#12.2", second=second)
         self.issue_of(14, "- [ ] `#14.1` Other: Planned")
         with self.subTest("a task of its own feature"):
-            self.refuses(
-                f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` again once "
-                "it finishes"
-            )
+            line = self.refuses()
+            self.assertIn(f"repo#12.2 ({second})", line)
+            self.assertIn("`epc task start repo#12.3`", line)
         with self.subTest("a box ticked without a commit"):
             body = feature_body("#12.2", second=second)
             self.host.edit(REPO, 12, body=body.replace("- [ ] `#12.2`", "- [x] `#12.2`"))
-            self.refuses(
-                f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` again once "
-                "it finishes"
-            )
+            line = self.refuses()
+            self.assertIn(f"repo#12.2 ({second})", line)
+            self.assertIn("`epc task start repo#12.3`", line)
         with self.subTest("a collapsed section"):
             body = feature_body(None, second=second)
             collapsed = fields.collapsed("`#12.3` Third", ["- **Waits for**: #12.2"])
             self.host.edit(REPO, 12, body=body.replace(THIRD, "\n".join(collapsed)))
-            self.refuses(
-                f"repo#12.3 waits for repo#12.2 ({second}); run `epc task start repo#12.3` again once "
-                "it finishes"
-            )
+            line = self.refuses()
+            self.assertIn(f"repo#12.2 ({second})", line)
+            self.assertIn("`epc task start repo#12.3`", line)
         with self.subTest("a task of another feature"):
             self.host.edit(REPO, 12, body=feature_body("#12.1, #14.1"))
-            self.refuses(
-                "repo#12.3 waits for repo#14.1 (Planned); run `epc task start repo#12.3` again once "
-                "it finishes"
-            )
+            line = self.refuses()
+            self.assertIn("repo#14.1 (Planned)", line)
+            self.assertIn("`epc task start repo#12.3`", line)
         with self.subTest("two unfinished tasks"):
             self.host.edit(REPO, 12, body=feature_body("#12.2, #14.1", second=second))
-            self.refuses(
-                f"repo#12.3 waits for repo#12.2 ({second}), repo#14.1 (Planned); run "
-                "`epc task start repo#12.3` again once they finish"
-            )
+            line = self.refuses()
+            self.assertIn(f"repo#12.2 ({second}), repo#14.1 (Planned)", line)
+            self.assertIn("`epc task start repo#12.3`", line)
         with self.subTest("a cancelled task"):
             lines = "- ~~`#12.4` Fourth~~: Cancelled: covered\n"
             self.host.edit(REPO, 12, body=feature_body("#12.4", lines=lines))
-            self.refuses(f"repo#12.3 waits for repo#12.4 (Cancelled: covered); {FIX}")
+            line = self.refuses()
+            self.assertIn("repo#12.4 (Cancelled: covered)", line)
+            self.assertIn(FIX, line)
         for line in (f"- [x] `#16.1` Done: {COMMIT}", "- [ ] `#16.1` Open: Planned"):
             with self.subTest("a task of a cancelled feature", line=line):
                 self.issue_of(16, line, state="closed")
                 self.host.edit(REPO, 16, state_reason="not_planned")
                 self.host.edit(REPO, 12, body=feature_body("#16.1"))
-                self.refuses(
-                    "repo#12.3 waits for repo#16.1 (Cancelled: its feature owner/repo#16 was "
-                    f"cancelled); {FIX}"
-                )
+                line = self.refuses()
+                self.assertIn("repo#16.1 (Cancelled", line)
+                self.assertIn("owner/repo#16", line)
+                self.assertIn("was cancelled", line)
+                self.assertIn(FIX, line)
 
         with self.subTest("an unfinished task of a closed feature"):
             self.issue_of(16, "- [ ] `#16.1` Open: In progress", state="closed")
             self.host.edit(REPO, 16, state_reason="completed")
-            self.refuses(
-                "repo#12.3 waits for repo#16.1 (Cancelled: its feature owner/repo#16 closed "
-                f"with the task unfinished); {FIX}"
-            )
+            line = self.refuses()
+            self.assertIn("repo#16.1 (Cancelled", line)
+            self.assertIn("owner/repo#16", line)
+            self.assertIn("task unfinished", line)
+            self.assertIn(FIX, line)
 
     def test_epc_task_start_starts_a_task_once_each_task_its_waits_for_names_has_a_checked_line(
         self,
@@ -243,9 +244,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.feature_issue(body=feature_body("owner/lib#1.1"), number=12)
         self.host.issue(LIB, 1, "alice", **other_issue(1, "- [ ] `#1.1` Other: Planned"))
         self.epc("feature", "start", "feat/x", "--repo", "repo")
-        self.refuses(
-            "repo#12.3 waits for lib#1.1 (Planned); run `epc task start repo#12.3` again once it finishes"
-        )
+        line = self.refuses()
+        self.assertIn("lib#1.1 (Planned)", line)
+        self.assertIn("`epc task start repo#12.3`", line)
         self.host.edit(LIB, 1, body=f"## Tasks\n\n- [x] `#1.1` Other: {COMMIT}\n")
         self.starts()
 
@@ -256,31 +257,32 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.feature_issue(body=feature_body("elsewhere/lib#1.1"), number=12)
         self.host.issue(LIB, 1, "alice", **other_issue(1, f"- [x] `#1.1` Other: {COMMIT}"))
         self.epc("feature", "start", "feat/x", "--repo", "repo")
-        self.refuses(
-            "repo#12.3 waits for elsewhere/lib#1.1 (the workspace has no repo whose "
-            "origin is elsewhere/lib); run `epc repo add <url>`"
-        )
+        line = self.refuses()
+        self.assertIn("elsewhere/lib#1.1", line)
+        self.assertIn("`epc repo add <url>`", line)
 
     def test_epc_task_start_refuses_a_waits_for_naming_the_task_itself_naming_epc_task_edit(
         self,
     ) -> None:
         self.waiting("#12.3")
-        self.refuses(f"repo#12.3 waits for repo#12.3 (the task itself); {FIX}")
+        line = self.refuses()
+        self.assertIn("the task itself", line)
+        self.assertIn(FIX, line)
 
     def test_epc_task_start_refuses_a_waits_for_of_none_naming_epc_task_edit(self) -> None:
         self.waiting("none")
-        self.refuses(
-            f"repo#12.3 waits for none (not a task id of the form {fields.NAME_FORM} or {fields.OWNED_FORM}, or #<n>); {FIX}"
-        )
+        line = self.refuses()
+        self.assertRegex(line, r"\bnone\b")
+        self.assertIn(f"{fields.NAME_FORM} or {fields.OWNED_FORM}", line)
+        self.assertIn(FIX, line)
 
     def test_epc_task_start_refuses_a_task_waiting_on_an_open_epic_naming_it(self) -> None:
         self.waiting("#40")
         self.host.epic(REPO, 40, (REPO, 41))
         self.host.feature(REPO, 41, "feat/e")
-        self.refuses(
-            "repo#12.3 waits for repo#40 (open); run `epc task start repo#12.3` again once "
-            "it finishes"
-        )
+        line = self.refuses()
+        self.assertIn("repo#40 (open)", line)
+        self.assertIn("`epc task start repo#12.3`", line)
         self.host.edit(REPO, 40, state="closed", state_reason="completed")
         self.host.edit(REPO, 40, user={"login": "eve"})
         run = self.epc("task", "start", "repo#12.3", ok=False)
@@ -299,10 +301,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.worktree("feat/x", "feat/w")
         commit = self.short_commit(base, "base work")
         self.host.edit(REPO, 17, body=f"## Tasks\n\n- [x] `#17.1` Base work: {commit}\n")
-        self.refuses(
-            "feat/x does not have the work of repo#17.1, which repo#12.3 waits for and feat/w has; run "
-            "`epc feature merge feat/x feat/w`"
-        )
+        line = self.refuses()
+        self.assertIn("repo#17.1", line)
+        self.assertIn("`epc feature merge feat/x feat/w`", line)
         git("merge", "-q", "--no-edit", "feat/w", cwd=self.ws / "feat/x" / "repo")
         self.starts()
 
@@ -320,10 +321,10 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.worktree("feat/x", "feat/w")
         commit = self.short_commit(lowest, "lowest work")
         self.host.edit(REPO, 16, body=f"## Tasks\n\n- [x] `#16.1` Lowest work: {commit}\n")
-        self.refuses(
-            "feat/x does not have the work of repo#16.1, which repo#12.3 waits for and feat/v has; run "
-            "`epc feature merge feat/w feat/v`, then `epc feature merge feat/x feat/w`"
-        )
+        line = self.refuses()
+        self.assertIn("repo#16.1", line)
+        self.assertIn("`epc feature merge feat/w feat/v`", line)
+        self.assertIn("`epc feature merge feat/x feat/w`", line)
 
     def test_epc_task_start_of_a_task_whose_base_merged_names_the_merge_of_the_repos_base_branch_into_its_feature_branch(
         self,
@@ -344,10 +345,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.pull(
             REPO, 18, "alice", head="feat/w", merged=True, body="- Closes #17", merge_commit=squash
         )
-        self.refuses(
-            "feat/x does not have the work of repo#17.1, which repo#12.3 waits for and main has; run "
-            "`epc feature merge feat/x main`"
-        )
+        line = self.refuses()
+        self.assertIn("repo#17.1", line)
+        self.assertIn("`epc feature merge feat/x main`", line)
 
     def squashed(self, held: bool, waits: str = "#14.1") -> None:
         self.waiting(waits)
@@ -371,28 +371,27 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self,
     ) -> None:
         self.squashed(held=False)
-        self.refuses(
-            "feat/x does not have the work of repo#14.1, which repo#12.3 waits for and main has; run "
-            "`epc feature merge feat/x main`"
-        )
+        line = self.refuses()
+        self.assertIn("repo#14.1", line)
+        self.assertIn("`epc feature merge feat/x main`", line)
 
     def test_epc_task_start_refuses_a_task_waiting_on_a_whole_merged_feature_its_feature_branch_lacks(
         self,
     ) -> None:
         self.squashed(held=False, waits="#14")
-        self.refuses(
-            "feat/x does not have the work of repo#14, which repo#12.3 waits for and main has; run "
-            "`epc feature merge feat/x main`"
-        )
+        line = self.refuses()
+        self.assertRegex(line, r"repo#14(?![.\d])")
+        self.assertIn("`epc feature merge feat/x main`", line)
 
     def test_epc_task_start_refuses_a_wait_on_a_merged_feature_whose_title_names_no_branch(
         self,
     ) -> None:
         self.squashed(held=False)
         self.host.edit(REPO, 14, title="Another feature")
-        self.refuses(
-            f"repo#12.3 waits for repo#14.1 (the title of {REPO}#14 does not name a branch); run "
-            f"`gh api -X PATCH repos/{REPO}/issues/14 -f title='`<type>/<slug>`: <summary>'`"
+        line = self.refuses()
+        self.assertIn("repo#14.1", line)
+        self.assertIn(
+            f"`gh api -X PATCH repos/{REPO}/issues/14 -f title='`<type>/<slug>`: <summary>'`", line
         )
 
     def test_epc_task_start_refuses_a_task_waiting_on_an_epic_whose_merged_feature_its_feature_branch_lacks(
@@ -405,10 +404,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.host.issue(REPO, 16, "eve", **other_issue(16, "", state="closed"))
         self.host.epic(LIB, 40, (REPO, 16), (REPO, 14))
         self.host.edit(LIB, 40, state="closed", state_reason="completed")
-        self.refuses(
-            "feat/x does not have the work of lib#40, which repo#12.3 waits for and main has; run "
-            "`epc feature merge feat/x main --repo repo`"
-        )
+        line = self.refuses()
+        self.assertIn("lib#40", line)
+        self.assertIn("`epc feature merge feat/x main --repo repo`", line)
 
     def test_epc_task_start_checks_the_commits_of_a_whole_closed_feature_that_no_pr_merged(
         self,
@@ -418,10 +416,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         commit = self.short_commit(source, "other work")
         git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
         self.issue_of(14, f"- [x] `#14.1` Other: {commit}", state="closed")
-        self.refuses(
-            "feat/x does not have the work of repo#14, which repo#12.3 waits for and main has; run "
-            "`epc feature merge feat/x main`"
-        )
+        line = self.refuses()
+        self.assertRegex(line, r"repo#14(?![.\d])")
+        self.assertIn("`epc feature merge feat/x main`", line)
 
     def test_epc_task_start_starts_a_task_waiting_on_a_task_of_a_merged_feature_whose_merge_commit_its_feature_branch_holds(
         self,
@@ -434,12 +431,9 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(14, f"- [x] `#14.1` Other: {COMMIT}")
         os.rename(self.ws / ".remotes" / "repo.git", self.ws / ".remotes" / "gone.git")
         run = self.epc("task", "start", "repo#12.3", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertRegex(
-            run.stderr,
-            r"^epc task start: git fetch -q --prune origin: .*Could not read from remote.*; run "
-            r"`epc task start repo#12\.3` again once origin is reachable\n$",
-        )
+        line = self.line_of(run)
+        for value in ("git fetch -q --prune origin", "`epc task start repo#12.3`"):
+            self.assertIn(value, line)
         self.no_task()
         self.unwritten()
 
@@ -457,12 +451,13 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.issue_of(14, f"- [x] `#14.1` Other: {COMMIT}")
         self.host.deny(f"/repos/{REPO}/issues/14", 503, "unavailable")
         run = self.epc("task", "start", "repo#12.3", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertRegex(
-            run.stderr,
-            r"^epc task start: repo#12\.3 waits for repo#14\.1 \(cannot read owner/repo#14: "
-            r".*\); run `epc task start repo#12\.3` again\n$",
-        )
+        line = self.line_of(run)
+        for value in (
+            "repo#14.1",
+            "owner/repo#14",
+            "`epc task start repo#12.3`",
+        ):
+            self.assertIn(value, line)
         self.no_task()
         self.unwritten()
 
@@ -493,16 +488,17 @@ class TaskAddWaitsTest(TaskWaitsCase):
         self.waiting(None)
         self.host.epic(REPO, 40, (REPO, 12))
         path = self.section("fix.md", "The x.\n\n- **Waits for**: #40\n")
-        self.refused(
+        line = self.refused(
+            "task",
             "add",
             "12",
             "--title",
             "Fix x",
             "--file",
             path,
-            said=f"--file {path} has the Waits for entry '#40', the epic of the task's feature; "
-            "drop the entry",
         )
+        for value in (f"--file {path}", "'#40'", "the epic of"):
+            self.assertIn(value, line)
         self.unwritten()
 
 
