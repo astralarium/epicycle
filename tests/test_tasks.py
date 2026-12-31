@@ -98,6 +98,11 @@ class TaskAddTest(TaskCase):
             ),
         )
 
+    def test_epc_task_add_gives_out_no_id_that_stands_in_a_fence(self) -> None:
+        self.feature("```\n- [ ] `#12.1` One: Planned\n## #12.2 Two\n```")
+        run = self.epc("task", "add", "12", "--title", "Three")
+        self.assertEqual(run.stdout, "repo#12.3\n")
+
     def test_epc_task_add_waits_for_the_issues_writer_and_numbers_its_task_from_the_body_left(
         self,
     ) -> None:
@@ -619,6 +624,28 @@ class TaskStartTest(TaskStartCase):
         )
         self.assertEqual(self.body(ISSUE), BODY)
 
+    def test_the_epc_task_commands_refuse_a_fence_left_open_above_the_list(self) -> None:
+        self.started()
+        hidden = BODY.replace("## Tasks", "```make\n\n## Tasks")
+        self.host.edit(REPO, 12, body=hidden)
+        self.host.writes.clear()
+        for args in (
+            ("add", "12", "--title", "Third"),
+            ("start", "repo#12.2"),
+            ("finish", "repo#12.2", "-m", "feat: x"),
+            ("edit", "repo#12.2", "--title", "Other"),
+            ("block", "repo#12.2", "30"),
+            ("unblock", "repo#12.2"),
+            ("cancel", "repo#12.2", "--reason", "x"),
+        ):
+            with self.subTest(args[0]):
+                run = self.epc("task", *args, ok=False)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn('"```make"', run.stderr)
+                self.assertEqual(self.body(ISSUE), hidden)
+        self.no_task()
+        self.unwritten()
+
     def test_epc_task_start_refuses_naming_the_fix_and_adds_no_worktree(self) -> None:
         self.started()
 
@@ -1096,6 +1123,21 @@ class TaskFinishTest(TaskStartCase):
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
         return feature
+
+    def test_epc_task_finish_refuses_a_fence_left_open_while_it_runs(self) -> None:
+        feature = self.committed_task()
+        head = git("rev-parse", "HEAD", cwd=feature)
+        hidden = STARTED.replace("## Tasks", "```make\n\n## Tasks")
+        self.host.after_read(
+            f"/repos/{REPO}/issues/12", lambda: self.host.edit(REPO, 12, body=hidden)
+        )
+        self.host.writes.clear()
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn('"```make"', run.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
+        self.assertEqual(self.body(ISSUE), hidden)
+        self.unwritten()
 
     def test_epc_task_finish_refuses_naming_the_fix_and_commits_nothing(self) -> None:
         feature = self.committed_task()

@@ -33,6 +33,10 @@ BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(?: (.*))?: ({STATUS})")
 STRUCK = re.compile(rf"- ~~`({NAME})`(?: (.*?))?~~: ({CANCELLED_WORD}: \S.*)")
 # A list item that opens as a task line does: a box or a strike, then a name, the group.
 OPENS_AS_TASK = re.compile(rf"\s*(?:[-*+]|\d+[.)])\s*(?:\[[ xX]?\]\s*(?:~~)?|~~)`?({NAME})")
+# A line that opens with a task's name, in code or not: a heading, a list item or the name itself.
+OPENS_WITH_TASK = re.compile(
+    rf"\s*(?:#+\s+|(?:[-*+]|\d+[.)])\s*(?:\[[ xX]?\]\s*)?(?:~~)?)?`?({NAME})"
+)
 HEADING = re.compile(rf"##\s+`({NAME})`(?:\s.*)?")
 DECISIONS = "Decisions"
 # The opening line of a collapsed section, Decisions or a task's: its name, then the task.
@@ -124,6 +128,12 @@ def heading_task(line: str) -> str | None:
         return found[1]
     held = COLLAPSED.fullmatch(line)
     return held[2] if held else None
+
+
+def opening_task(line: str) -> str | None:
+    """Returns the name of the task a line opens with."""
+    found = OPENS_WITH_TASK.match(line)
+    return found[1] if found else heading_task(line)
 
 
 # The line a Waits for starts on: its label, in any case, opens the line,

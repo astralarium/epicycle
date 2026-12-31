@@ -1743,11 +1743,38 @@ class EditTest(WriteCase):
                 self.assertEqual(self.body(ISSUE), text)
                 self.assertEqual(self.host.writes, [])
 
+    def test_epc_issue_edit_refuses_to_hide_a_heading_that_epc_reads_naming_the_first(
+        self,
+    ) -> None:
+        self.host.issue(REPO, 7, "alice")
+        decisions = "<details><summary><b>Decisions</b></summary>"
+        task = "<details><summary><b><code>#7.1</code> One</b></summary>"
+        # A fence of one block changes, and a later opening with an info string cannot close it.
+        for heading, below in (
+            ("## Needs attention", "```sh\nls\n```"),
+            ("## Tasks", "```sh\nls\n```"),
+            (decisions, "</details>\n\n```sh\nls\n```"),
+            (task, "</details>\n\n```sh\nls\n```"),
+            ("## `#7.1` One", "## Tasks\n\n```sh\nls\n```"),
+        ):
+            text = f"Aim.\n\n```\nmake\n```\n\n{heading}\n\n{below}"
+            for old, new in (("make", "make\n```\nthen"), ("```\nmake", "make")):
+                with self.subTest(heading=heading, new=new):
+                    self.host.edit(REPO, 7, body=text)
+                    self.host.writes.clear()
+                    run = self.edit(old, new, ok=False)
+                    self.assertIn(f'"{heading}"', run.stderr)
+                    self.assertEqual(self.body(ISSUE), text)
+                    self.assertEqual(self.host.writes, [])
+
     def test_epc_issue_edit_passes_an_edit_that_leaves_no_new_fence_open(self) -> None:
         self.host.issue(REPO, 7, "alice")
         stray = "Aim.\n\n```\n\n## Design\n\n```\ncode\n```\n\n## Tasks"
+        # The repair hides a line of the lower block that looks like a heading.
+        listed = "Aim.\n\n```\n\n## Tasks\n\n## `#7.1` A\n\n```\n{}\nmake\n```"
+        repairs = [stray, listed.format("# build it"), listed.format("## build it")]
         for text, old, new, out in (
-            (stray, "Aim.\n\n```", "Aim.", stray.replace("\n\n```", "", 1)),
+            *((t, "Aim.\n\n```", "Aim.", t.replace("\n\n```", "", 1)) for t in repairs),
             ("A\n\n```\ncode\n```\n\nB", "code", "more", "A\n\n```\nmore\n```\n\nB"),
             ("A\n\nB", "A", "```\nx\n```", "```\nx\n```\n\nB"),
             ("```\ncode\n\nB", "code", "code\n```", "```\ncode\n```\n\nB"),

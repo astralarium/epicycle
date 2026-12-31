@@ -87,11 +87,12 @@ def listing(lines: list[str]) -> list[tuple[int, str]]:
     return [(at, lines[at].rstrip()) for at in body.unfenced(lines) if span[0] < at < span[1]]
 
 
-def unread_lines(lines: list[str]) -> list[str]:
-    """The lines that epc cannot read as the tasks they show.
-    Under Tasks: each unindented line that is no task line, a fence's opening among them,
-    and each indented one that opens as a task line does.
-    Outside it: each line that opens as a task line does and names a task without a line."""
+def unread_lines(lines: list[str], number: int) -> list[str]:
+    """The lines that epc cannot read as the tasks they show, in the issue number.
+    Under Tasks: each unindented line that is no task line or repeats a task's,
+    a fence's opening among them, and each indented one that opens as a task line does.
+    Outside it: each line that opens as a task line does
+    and names a task of the issue without a line."""
     span = body.section(lines, TASKS)
     named = named_lines(lines)
     shown = {*body.unfenced(lines), *(start for start, _ in body.fences(lines))}
@@ -100,29 +101,45 @@ def unread_lines(lines: list[str]) -> list[str]:
         line = lines[at].rstrip()
         opens = fields.OPENS_AS_TASK.match(line)
         if span is None or not span[0] < at < span[1]:
-            if opens and opens[1] not in named:
+            if opens and opens[1].startswith(f"#{number}.") and opens[1] not in named:
                 out.append(line)
         elif line and not body.EMPTY.fullmatch(line):
-            if opens if line[:1].isspace() else not fields.task_line(line):
+            if line[:1].isspace():
+                unread = opens
+            else:
+                found = fields.task_line(line)
+                unread = not found or named[found.name][0] != at
+            if unread:
                 out.append(line)
     return out
 
 
-def unreadable(lines: list[str]) -> list[str]:
-    """Names each thing that a feature issue shows of a task and epc cannot read."""
-    out = [f'the line "{line}"' for line in unread_lines(lines)]
+def open_fence(lines: list[str]) -> str | None:
+    """Names what a fence left open hides; None where lines leave none open."""
+    if not body.ends_open(lines):
+        return None
+    opening = lines[body.fences(lines)[-1][0]].strip()
+    return f'the text past the fence "{opening}", which is not closed'
+
+
+def unreadable(lines: list[str], number: int) -> list[str]:
+    """Names each thing that the feature issue number shows of a task and epc cannot read."""
+    out = [f'the line "{line}"' for line in unread_lines(lines, number)]
     if body.section(lines, TASKS) is None:
         out.append(f"the tasks, as it has no ## {TASKS} section")
     named = named_lines(lines)
-    headed = (fields.heading_task(lines[index]) for index in body.unfenced(lines))
+    headed = (
+        fields.opening_task(lines[index])
+        for index in body.unfenced(lines)
+        if body.HEADING.match(lines[index])
+    )
     out += [
         f"the task of the section of {name}, which has no task line"
         for name in dict.fromkeys(filter(None, headed))
         if name not in named
     ]
-    if body.ends_open(lines):
-        opening = lines[body.fences(lines)[-1][0]].strip()
-        out.append(f'the text past the fence "{opening}", which is not closed')
+    if hidden := open_fence(lines):
+        out.append(hidden)
     return out
 
 
@@ -140,7 +157,8 @@ def unread_fix(lines: list[str], task: layout.Task) -> str | None:
     """Quotes the unread line that names task, with the line to write;
     None without one."""
     name = re.compile(rf"{re.escape(task.name)}(?![0-9])")
-    held = next((line for line in unread_lines(lines) if name.search(line)), None)
+    unread = unread_lines(lines, task.number)
+    held = next((line for line in unread if name.search(line)), None)
     if held is None:
         return None
     return f'cannot read its line "{held}"; write it under ## {TASKS} as {line_form(task.name)}'
@@ -1940,11 +1958,10 @@ def next_k(issue: provider.Details, repo: str) -> int:
 
 
 def next_number(text: str, repo: str, number: int) -> int:
-    """Struck lines count, and so do an unread line and a task's section without a line."""
+    """Counts each name a line opens with, in a fence too, and each one in an unread line."""
     lines = body.lines_of(text)[0]
-    headed = (fields.heading_task(lines[index]) for index in body.unfenced(lines))
-    unread = re.findall(layout.NAME, " ".join(unread_lines(lines)))
-    names = [*named_lines(lines), *unread, *filter(None, headed)]
+    unread = re.findall(layout.NAME, " ".join(unread_lines(lines, number)))
+    names = [*unread, *filter(None, map(fields.opening_task, lines))]
     named = (layout.Task(repo, name) for name in names)
     return 1 + max((task.k for task in named if task.number == number), default=0)
 

@@ -147,10 +147,19 @@ def listed(entries: Iterable[str]) -> str:
     return ", ".join(entries) or "none"
 
 
+def check_fences(text: str, reference: str) -> None:
+    """Refuses a body in which a fence left open hides text from the task lines."""
+    if hidden := tracking.open_fence(body.lines_of(text)[0]):
+        raise Failure(
+            f"{reference}: cannot read {hidden}; close it with `epc issue edit {reference}`"
+        )
+
+
 def entry(text: str, reference: str, task: layout.Task, item: str) -> tuple[int, fields.TaskLine]:
     """Returns (index, the line) of task in text.
     Refuses a task without a line.
     item: the feature issue as a fix names it."""
+    check_fences(text, reference)
     lines = body.lines_of(text)[0]
     entries = tracking.task_lines(lines, task.repo)
     if task not in entries:
@@ -192,6 +201,7 @@ def added(
     """Returns (text with the new task's line and section, the task).
     Refuses a title an open task's line holds, naming that task:
     after a lost answer, a rerun names the task added."""
+    check_fences(text, reference)
     entries = tracking.task_lines(body.lines_of(text)[0], repo)
     held = [
         task
@@ -454,6 +464,7 @@ def finished_refusal(task: str, commit: str) -> str:
 
 def check_going(ws: layout.Workspace, issue: provider.Details, task: layout.Task) -> None:
     """Refuses a finish where the line of task in issue is cancelled or blocked."""
+    check_fences(issue.body, issue.reference)
     held = tracking.task_lines(body.lines_of(issue.body)[0], task.repo).get(task)
     if held is None:
         return
@@ -1044,6 +1055,7 @@ def finish(
         check_owner(session, issue, f"the finish of {task} on {titled} goes on")
         branch = titled
     if issue is not None:
+        check_fences(issue.body, issue.reference)
         lines = body.lines_of(issue.body)[0]
         held = tracking.task_lines(lines, repo).get(task)
         # The finish would add a second line beside it.

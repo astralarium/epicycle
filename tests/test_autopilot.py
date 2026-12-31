@@ -343,13 +343,15 @@ class StartableTaskTest(PilotCase):
         section = "\n\n## `#12.1` T\n\n- **Waits for**: #20.1"
         self.host.edit(REPO, 12, body=body + section, editor=BOT)
 
-        def state(old: str, new: str) -> None:
-            text = self.host.issues[REPO][20]["body"].replace(f"First: {old}", f"First: {new}")
+        def state(old: str, new: str, box: str = " ") -> None:
+            text = self.host.issues[REPO][20]["body"].replace(
+                f"- [ ] `#20.1` First: {old}", f"- [{box}] `#20.1` First: {new}"
+            )
             self.host.edit(REPO, 20, body=text, editor=BOT)
 
         state("Planned", "In progress")
         self.assertEqual(self.starting(), [])
-        run = self.pilot(lambda: state("In progress", "0" * 12))
+        run = self.pilot(lambda: state("In progress", "0" * 12, "x"))
         self.assertEqual((run.status, run.lines), (0, []), run.err)
         self.assertIn("repo#12.1: can start (no epic)", run.next or [])
         self.assertEqual(self.pilot().status, None)

@@ -155,7 +155,7 @@ class UnreadableTest(unittest.TestCase):
                 text = f"## Tasks\n\n{read}\n{line}\n"
                 if line == "```":
                     text += "```\n"
-                [named, *_] = tracking.unreadable(lines_of(text)[0])
+                [named, *_] = tracking.unreadable(lines_of(text)[0], 12)
                 self.assertIn(line, named)
         for name, text, said in (
             ("a lower heading", f"### Tasks\n\n{read}", [read, "## Tasks"]),
@@ -165,6 +165,8 @@ class UnreadableTest(unittest.TestCase):
             ("a line above", f"{other}\n## Tasks\n{read}", [other]),
             ("an indented line outside", f"## Tasks\n{read}\n## Notes\n  {other}", [other]),
             ("a fence above", f"```sh\n\n## Tasks\n\n{read}", ["## Tasks", "```sh"]),
+            ("an id twice", f"## Tasks\n{read}\n{read}", [read]),
+            ("an uncoded section", f"## Tasks\n{read}\n\n## #12.3 X", ["#12.3"]),
             (
                 "a section without its line",
                 f"## Tasks\n\n{read}\n\n## `#12.1` A\n\n## `#12.3` X",
@@ -172,7 +174,7 @@ class UnreadableTest(unittest.TestCase):
             ),
         ):
             with self.subTest(name):
-                named_things = tracking.unreadable(lines_of(text)[0])
+                named_things = tracking.unreadable(lines_of(text)[0], 12)
                 self.assertEqual(len(named_things), len(said), named_things)
                 for named, value in zip(named_things, said):
                     self.assertIn(value, named)
@@ -182,12 +184,13 @@ class UnreadableTest(unittest.TestCase):
     ) -> None:
         for text in (
             "## Tasks\n\nNothing open.\n\n## Notes\n\n- #12.3 waits\n- [ ] ask about #12.3",
+            "## Tasks\n\n## Notes\n\n- [x] #99.1 lands first",
             "- [ ] `#12.1` A: Planned\n\n## Tasks\n\n- [ ] `#12.1` A: Planned",
             "## Tasks\n\n- [ ] `#12.1` A: Planned\n  - a note on #12.3\n  - [ ] a step\n"
             "  ```\n  - [ ] #12.4\n  ```",
         ):
             with self.subTest(text=text):
-                self.assertEqual(tracking.unreadable(lines_of(text)[0]), [])
+                self.assertEqual(tracking.unreadable(lines_of(text)[0], 12), [])
 
 
 class TaskLineTest(unittest.TestCase):

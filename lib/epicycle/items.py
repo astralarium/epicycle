@@ -676,22 +676,45 @@ def edit(
 
 
 def replaced_closed(text: str, old: str, new: str) -> str:
-    """body.replaced, raising ValueError where the edit leaves a fenced block open:
-    at the end of the line in which the passage ends, or at the end of the body,
-    where the body had none open there."""
+    """body.replaced, raising ValueError where the edit leaves a fenced block open,
+    at the end of the line in which the passage ends or at the end of the body,
+    where the body had none open there, or puts into a block a heading below the passage
+    that epc reads."""
     out = body.replaced(text, old, new)
     held, result = ("\n".join(body.lines_of(part)[0]) for part in (text, out))
-    head = held[: held.find(old)]
+    at = held.find(old)
+    head, tail = held[:at], held[at + len(old) :]
+    # The whole lines below the passage; an empty new drops the blank ones above them.
+    below = tail.lstrip("\n").count("\n") + tail.startswith("\n")
     pairs = (
         (through(held, head + old), through(result, head + new)),
         (held.split("\n"), result.split("\n")),
     )
-    if any(body.ends_open(after) and not body.ends_open(before) for before, after in pairs):
+    advice = "add or remove the two fences of a block together, in --old and --new"
+    before = headings(held, below)
+    if hidden := before.keys() - headings(result, below).keys():
         raise ValueError(
-            "the edit leaves a fenced block open; "
-            "add or remove the two fences of a block together, in --old and --new"
+            f'the edit puts the heading "{before[max(hidden)]}" into a fenced block; {advice}'
         )
+    if any(body.ends_open(b) and not body.ends_open(a) for a, b in pairs):
+        raise ValueError(f"the edit leaves a fenced block open; {advice}")
     return out
+
+
+def headings(text: str, last: int) -> dict[int, str]:
+    """The headings epc reads outside a fence among the last lines of text,
+    each under its place from the end."""
+    from epicycle import tracking
+
+    named = (tracking.TASKS, body.NEEDS_ATTENTION, body.DECISIONS)
+    lines = text.split("\n")
+    return {
+        len(lines) - i: lines[i].strip()
+        for i in body.unfenced(lines)
+        if len(lines) - i <= last
+        and body.HEADING.match(lines[i])
+        and (body.title(lines[i]) in named or fields.opening_task(lines[i]))
+    }
 
 
 def through(text: str, passage: str) -> list[str]:
@@ -960,11 +983,12 @@ def unfinished(issue: provider.Details, repo: str) -> list[str]:
             f"{issue.reference} has unfinished tasks ({left}): finish each, "
             "or run `epc task cancel <task> --reason <text>`"
         )
-    if unread := tracking.unreadable(lines):
+    if unread := tracking.unreadable(lines, issue.number):
         out.append(
             f"{issue.reference}: cannot read {'; '.join(unread)}; with `epc issue edit "
-            f"{issue.reference}`, write each task under ## {tracking.TASKS} as "
-            f"{tracking.line_form('#<n>.<k>')}, a note indented below it"
+            f"{issue.reference}`, write each task's line once under ## {tracking.TASKS} as "
+            f"{tracking.line_form('#<n>.<k>')}, move other text out of {tracking.TASKS} "
+            "or indent it below a task, and close an open fence"
         )
     return out
 
