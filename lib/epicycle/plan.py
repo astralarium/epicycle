@@ -850,7 +850,9 @@ def base_key(session: provider.Session, issue: provider.Details) -> tuple[str, i
 
 
 def check_open_pull(session: provider.Session, issue: provider.Details, branch: str) -> None:
-    """A move calls it where the Base changes, and into the backlog; a cancel always calls it."""
+    """A move calls it into the backlog, and into an epic that changes the Base.
+    A cancel calls it where no other open issue names the branch,
+    and again once it has waited for the feature's merge."""
     pulls = tracking.branch_pulls(session, issue.repo, branch, needed=True)
     pull = next(
         (
@@ -1282,15 +1284,17 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
                 check_no_tasks(ws, name, branch, issue, twin, shlex.join(rerun))
             elif (layout.path(ws, name) / ".git").exists():
                 dropping = worktree.discarding(ws, name, branch, shlex.join(rerun))
-        found = moving(session, issue, None, None)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
-    # First, so that a cancel that stops leaves no feature outside its epic without a reason.
     items.comment_reason(session, issue, held, shlex.join(rerun), out)
-    write_move(session, issue, None, found, rerun, out)
     if name and dropping is not None:
         with finishing_merge(ws, branch, shlex.join(rerun), wait=True):
-            # Judged again: the merge may have landed during the wait.
+            # Judged again: a PR may have opened, or the merge landed, during the wait.
+            tracking.SENT.clear()
+            try:
+                check_open_pull(session, issue, branch)
+            except provider.HostError as error:
+                raise items.Failure(f"{error}; run `{shlex.join(rerun)}` again") from None
             dropping = worktree.discarding(ws, name, branch, shlex.join(rerun))
             failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
         if failed:

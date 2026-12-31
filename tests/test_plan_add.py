@@ -646,7 +646,7 @@ class PlanAddTest(unittest.TestCase):
         )
         self.post(*args, ok=False)
         self.recover(*args)
-        self.assertEqual(self.subs(), [12, 35, 36, 13])
+        self.assertEqual(self.subs(), [12, 34, 35, 36, 13])
         self.assertIn("- **Waits for**: #35.1\n", self.entry(36)["body"])
 
     def test_the_commands_of_a_rerun_refusing_a_changed_issue_replace_one_with_unfilled_ids(
