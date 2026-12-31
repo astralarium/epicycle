@@ -110,10 +110,6 @@ def task_headings(
                 f"{path}:{first + index}: a second section of {found['name']}; give each task one "
                 f"{SECTION}"
             )
-        if fields.holds_status(found["title"]):
-            raise items.Failure(
-                f"{path}:{first + index}: the title {found['title']!r} {tasks.STATUS_IN_TITLE}"
-            )
         seen.add(found["name"])
         out.append((index, found))
     return out

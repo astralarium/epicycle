@@ -19,11 +19,9 @@ FENCE = re.compile(r"\s{0,3}(`{3,}+(?!.*`)|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: indent and marker, check, box end, text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# The empty-section line of a list with no entry yet.
-EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list emptied again.
 EMPTY_AGAIN = "Nothing open."
-EMPTY = re.compile("|".join(map(re.escape, (EMPTY_LIST, EMPTY_AGAIN))))
+EMPTY = re.compile(re.escape(EMPTY_AGAIN))
 
 
 def lines_of(body: str) -> tuple[list[str], str]:

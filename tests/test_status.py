@@ -53,7 +53,7 @@ class ProgressTest(unittest.TestCase):
             (("Planned", "Cancelled: dropped"), None),
             ((COMMIT, "Cancelled: dropped"), "all tasks finished, in final review"),
             (("Blocked by #30", "In progress"), "2 tasks open, in progress"),
-            ((COMMIT, "Blocked by #30: a note", "Planned"), "2 tasks open, waits for #30"),
+            ((COMMIT, "Blocked by #30", "Planned"), "2 tasks open, waits for #30"),
             ((COMMIT, "Planned"), "1 task open"),
         ]
         for states, said in cases:

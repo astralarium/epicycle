@@ -941,15 +941,32 @@ def settled(text: str, again: str) -> str:
     return put_waiting(text, [])
 
 
-def unfinished(text: str, repo: str) -> str:
-    """Each task line of an issue's text that is neither finished nor cancelled:
-    the task of the workspace's repo, then its status."""
+def unfinished(issue: provider.Details, repo: str) -> list[str]:
+    """The gates of the tasks of a feature issue of the workspace's repo:
+    one for the tasks neither finished nor cancelled,
+    one for what the issue shows of a task and epc cannot read."""
     from epicycle import tracking
 
-    lines = tracking.task_lines(body.lines_of(text)[0], repo)
+    lines = body.lines_of(issue.body)[0]
     ended = (fields.DONE, fields.CANCELLED)
-    left = (f"{task} {line.status}" for task, (_, line) in lines.items() if line.rank not in ended)
-    return ", ".join(left)
+    left = ", ".join(
+        f"{task} {line.status}"
+        for task, (_, line) in tracking.task_lines(lines, repo).items()
+        if line.rank not in ended
+    )
+    out = []
+    if left:
+        out.append(
+            f"{issue.reference} has unfinished tasks ({left}): finish each, "
+            "or run `epc task cancel <task> --reason <text>`"
+        )
+    if unread := tracking.unreadable(lines):
+        out.append(
+            f"{issue.reference}: cannot read {'; '.join(unread)}; with `epc issue edit "
+            f"{issue.reference}`, write each task under ## {tracking.TASKS} as "
+            f"{tracking.line_form('#<n>.<k>')}, a note indented below it"
+        )
+    return out
 
 
 def waited_issues(
@@ -1060,11 +1077,8 @@ def gates(
             fix = f"run `{tracking.base_command(pull, session.default_branch(pull.repo))}`"
             return [history.ended_reason(pull.base, merged, fix)], []
     out = list(own)
-    if issue and place and (left := unfinished(issue.body, place[1])):
-        out.append(
-            f"{issue.reference} has unfinished tasks ({left}): finish each, "
-            "or run `epc task cancel <task> --reason <text>`"
-        )
+    if issue and place:
+        out += unfinished(issue, place[1])
     waited, together = feature_waits(session, issue) if issue else ([], [])
     out += waited
     out += review.ready_gates(session, pull, issue, cwd, checks) + task_gates(pull, cwd)

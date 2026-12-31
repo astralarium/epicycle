@@ -20,57 +20,46 @@ def read(line: str) -> tuple[str, str, str, int]:
 
 class TaskLineTest(unittest.TestCase):
     def test_a_line_of_each_status_reads_back_with_its_box_or_strike(self) -> None:
-        for status, rank, mark in (
-            (fields.PLANNED_STATUS, fields.PLANNED, "- [ ] `#12.2` fix: the x:"),
-            (fields.STARTED_STATUS, fields.STARTED, "- [ ] `#12.2` fix: the x:"),
-            (fields.blocked_status("#30"), fields.STARTED, "- [ ] `#12.2` fix: the x:"),
-            (COMMIT, fields.DONE, "- [x] `#12.2` fix: the x:"),
-            (fields.cancelled_status("covered"), fields.CANCELLED, "- ~~`#12.2` fix: the x~~:"),
+        for status, rank, mark, end in (
+            (fields.PLANNED_STATUS, fields.PLANNED, "- [ ] ", ""),
+            (fields.STARTED_STATUS, fields.STARTED, "- [ ] ", ""),
+            (fields.blocked_status("#30"), fields.STARTED, "- [ ] ", ""),
+            (fields.blocked_status("owner/lib#4"), fields.STARTED, "- [ ] ", ""),
+            (COMMIT, fields.DONE, "- [x] ", ""),
+            (fields.cancelled_status("covered: by #12.1"), fields.CANCELLED, "- ~~", "~~"),
         ):
-            with self.subTest(status=status):
-                line = fields.TaskLine("#12.2", "fix: the x", status).text()
-                self.assertEqual(line, f"{mark} {status}")
-                self.assertEqual(read(line), ("#12.2", "fix: the x", status, rank))
+            for title in (
+                "fix: the x",
+                "Report: Planned",
+                "Report: Blocked by #5",
+                "a: Planned b",
+                "",
+            ):
+                with self.subTest(status=status, title=title):
+                    line = fields.TaskLine("#12.2", title, status).text()
+                    named = f"`#12.2` {title}" if title else "`#12.2`"
+                    self.assertEqual(line, f"{mark}{named}{end}: {status}")
+                    self.assertEqual(read(line), ("#12.2", title, status, rank))
 
-    def test_the_status_decides_the_reading_whatever_the_box_holds(self) -> None:
-        started = fields.STARTED_STATUS
-        for line, status, rank in (
-            (f"- [x] `#12.2` X: {started}", started, fields.STARTED),
-            ("- [x] `#12.2` X: Planned", "Planned", fields.PLANNED),
-            (f"- [ ] `#12.2` X: {COMMIT}", COMMIT, fields.DONE),
-            ("- [x] `#12.2` X", "Planned", fields.PLANNED),
-            ("- [x] `#12.2` X: checked", "Planned", fields.PLANNED),
-            (f"- [x] `#12.2` X: {COMMIT} reverted", "Planned", fields.PLANNED),
-            ("- [ ] `#12.2` X: Cancelled: covered", "Planned", fields.PLANNED),
+    def test_the_box_is_free_and_any_other_status_or_form_is_no_task_line(self) -> None:
+        self.assertEqual(read("- [X] `#12.2` X: Planned")[2], fields.PLANNED_STATUS)
+        self.assertEqual(read(f"- [X] `#12.2` X: In progress: {COMMIT}")[2], COMMIT)
+        for line in (
+            "- [ ] `#12.2` X",
+            f"- [ ] `#12.2` X: {COMMIT}",
+            f"- [ ] `#12.2` X: In progress: rebased onto: {COMMIT}",
+            f"- [ ] `#12.2` X: In progress: {COMMIT}",
+            f"- [ ] `#12.2` X: Blocked by #5: fixed in: {COMMIT}",
+            "- [x] `#12.2` X: checked",
+            f"- [x] `#12.2` X: {COMMIT} reverted",
+            "- [ ] `#12.2` X: In progress, on hold",
+            "- [ ] `#12.2` X: Blocked by the weather",
+            "- [ ] `#12.2` X: Cancelled: covered",
+            "- ~~`#12.2` X~~: Cancelled",
+            "- ~~`#12.2` X~~: Planned",
         ):
             with self.subTest(line=line):
-                self.assertEqual(read(line)[2:], (status, rank))
-
-    def test_a_note_after_a_started_statuss_opening_words_keeps_the_task_started(self) -> None:
-        for status in (
-            "In progress, on hold",
-            f"{fields.STARTED_STATUS}: waiting: CI",
-            "Blocked by the user's word: see the PR",
-            f"{fields.STARTED_STATUS}: rebased onto: {COMMIT}",
-            "Blocked by #30, was: Planned",
-        ):
-            with self.subTest(status=status):
-                line = f"- [ ] `#12.2` fix: the x: {status}"
-                self.assertEqual(read(line)[1:], ("fix: the x", status, fields.STARTED))
-
-    def test_a_title_that_opens_a_status_after_a_colon_holds_a_status(self) -> None:
-        for title, held in (
-            ("Report: Blocked by items", True),
-            ("Blocked by lines read whole", False),
-            ("fix: the x: Planned lines", False),
-        ):
-            with self.subTest(title=title):
-                self.assertEqual(fields.holds_status(title), held)
-
-    def test_a_struck_line_reads_cancelled_whatever_its_status(self) -> None:
-        for end in ("", " Planned", f" {COMMIT}"):
-            with self.subTest(end=end):
-                self.assertEqual(read(f"- ~~`#12.2` X~~:{end}")[3], fields.CANCELLED)
+                self.assertIsNone(fields.task_line(line))
 
 
 class HeadingTest(unittest.TestCase):

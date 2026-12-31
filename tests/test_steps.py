@@ -1997,7 +1997,9 @@ class StartableTaskTest(StepsCase):
         """The feature issue number with the task lines, its first task waiting for waits."""
         section = f"\n\n## `#{number}.1` First\n\n- **Waits for**: {waits}" if waits else ""
         items = f"\n\n## Needs attention\n\n- [ ] {needs}" if needs else ""
-        listed = "\n".join(f"- [ ] `#{number}.{k}` T: {line}" for k, line in enumerate(lines, 1))
+        listed = "\n".join(
+            fields.TaskLine(f"#{number}.{k}", "T", line).text() for k, line in enumerate(lines, 1)
+        )
         self.host.edit("owner/repo", number, body=f"## Tasks\n\n{listed}{section}{items}")
 
     def test_epc_next_names_a_features_first_task_that_can_start_also_beside_one_in_progress(
@@ -2333,9 +2335,8 @@ class FeatureLineTest(StepsCase):
                 (record_of("#12.6", round_of(done)),),
                 f"#12.6 round 1 left no defect, {committed}",
             ),
-            ("blocked, with a note", {1: "Blocked by #7: run it"}, (), "#12.1 blocked by #7"),
+            ("blocked", {1: "Blocked by #7"}, (), "#12.1 blocked by #7"),
             ("blocked elsewhere", {1: "Blocked by o/lib#7"}, (), "#12.1 blocked by o/lib#7"),
-            ("blocked by no item", {1: "Blocked by the weather"}, (), "#12.1 blocked"),
             (
                 "planned ones",
                 {1: "Planned", 2: finished, 5: "Planned"},

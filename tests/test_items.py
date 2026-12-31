@@ -1979,7 +1979,8 @@ class ReadyTest(WriteCase):
         held = self.host.issues[REPO].items()
         found = next((n for n, entry in held if entry["title"].startswith(titled)), 100 + number)
         if found == 100 + number:
-            self.host.issue(REPO, found, "alice", title=f"{titled}a feature", **(issue or {}))
+            fields = {"body": "## Tasks\n", **(issue or {})}
+            self.host.issue(REPO, found, "alice", title=f"{titled}a feature", **fields)
         git("config", f"branch.{head}.epc-checked", self.sha, cwd=self.primary)
         self.host.review_record(REPO, found, self.sha)
 
@@ -2109,8 +2110,13 @@ class ReadyTest(WriteCase):
                 "3 In progress",
                 "108.2",
             ),
-            ("checked items", f"{NEEDS}- [x] Old\n", "", ""),
-            ("an unchecked item", f"{NEEDS}- [x] Old\n- [ ] A name", "#108: A name", "Old"),
+            ("checked items", f"## Tasks\n\n{NEEDS}- [x] Old\n", "", ""),
+            (
+                "an unchecked item",
+                f"## Tasks\n\n{NEEDS}- [x] Old\n- [ ] A name",
+                "#108: A name",
+                "Old",
+            ),
             ("a wait", f"{done}{waits}", "owner/second#5 is open", "circle"),
         ):
             with self.subTest(name):
@@ -2160,7 +2166,9 @@ class ReadyTest(WriteCase):
                 judged(self.host, Path(outside), 8)
 
     def test_epc_pr_ready_joins_its_gates_in_one_line_and_writes_nothing(self) -> None:
-        self.pull(8, draft=True, issue={"body": f"{NEEDS}- [ ] **name.** Choose the name"})
+        self.pull(
+            8, draft=True, issue={"body": f"## Tasks\n\n{NEEDS}- [ ] **name.** Choose the name"}
+        )
         self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
         self.assertEqual(
             self.ready("8", "-R", REPO, ok=False).stderr,
@@ -2267,7 +2275,7 @@ class ReadyTest(WriteCase):
         self,
     ) -> None:
         text = "- Closes #18\n\n## Needs attention\n\n- [ ] A task of the reader's\n\nText."
-        answered = f"{NEEDS}- [x] **name.** Choose the name"
+        answered = f"## Tasks\n\n{NEEDS}- [x] **name.** Choose the name"
         self.pull(8, draft=True, body=text, issue={"body": answered})
         self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
@@ -2279,7 +2287,7 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_whose_body_write_fails_leaves_a_draft_and_finishes_when_run_again(
         self,
     ) -> None:
-        held = f"{NEEDS}- Ready once #40 merges"
+        held = f"## Tasks\n\n{NEEDS}- Ready once #40 merges"
         self.pull(8, draft=True, issue={"body": held})
         self.host.refuse(FEATURE)
         run = self.ready(f"{REPO}#8", ok=False)
@@ -2294,7 +2302,7 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_leaves_a_draft_whose_head_moves_after_its_gates_naming_the_new_head(
         self,
     ) -> None:
-        self.pull(8, draft=True, issue={"body": f"{NEEDS}- Ready once #40 merges"})
+        self.pull(8, draft=True, issue={"body": f"## Tasks\n\n{NEEDS}- Ready once #40 merges"})
         moved = "ab" * 20
         self.host.between(
             FEATURE,
@@ -2306,8 +2314,8 @@ class ReadyTest(WriteCase):
         self.assertIn("- Ready once #40 merges", self.body(FEATURE))
 
     def test_epc_pr_ready_refuses_where_an_item_lands_after_its_gates(self) -> None:
-        self.pull(8, draft=True, issue={"body": f"{NEEDS}- Ready once #40 merges"})
-        asked = f"{NEEDS}- [ ] **q.** Which?"
+        self.pull(8, draft=True, issue={"body": f"## Tasks\n\n{NEEDS}- Ready once #40 merges"})
+        asked = f"## Tasks\n\n{NEEDS}- [ ] **q.** Which?"
         self.host.between(
             FEATURE, lambda: self.host.edit(REPO, 108, editor="other[bot]", body=asked)
         )
@@ -2325,13 +2333,13 @@ class ReadyTest(WriteCase):
             head="feat/b",
             base="feat/a",
             draft=True,
-            issue={"body": f"{NEEDS}Nothing open.\n"},
+            issue={"body": f"## Tasks\n\n{NEEDS}Nothing open.\n"},
         )
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         for args in (("--ask", "q", "Which?"), ("--done", "q")):
             run = self.epc("issue", "needs", "141", "-R", REPO, *args, env={"PATH": self.path})
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        waiting = f"{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges\n"
+        waiting = f"## Tasks\n\n{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges\n"
         for _ in range(2):
             run = self.ready("41", "-R", REPO)
             pending, stays = run.stdout.splitlines()
@@ -2341,7 +2349,7 @@ class ReadyTest(WriteCase):
             self.assertEqual(self.body(f"/repos/{REPO}/issues/141"), waiting)
 
     def test_a_done_feature_issue_keeps_its_status_when_a_pr_of_it_is_marked_ready(self) -> None:
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="## Tasks\n")
         self.host.set_status(REPO, 18, "Done")
         self.pull(8, head="feat/x", draft=True, body="- Closes #18")
         self.ready(f"{REPO}#8")
@@ -2353,7 +2361,9 @@ class ReadyTest(WriteCase):
         self.host.now = T1
         runs = []
         for number, pull, refused in ((18, 8, False), (19, 9, True)):
-            self.host.issue(REPO, number, "alice", title=f"`feat/{number}`: a feature")
+            self.host.issue(
+                REPO, number, "alice", title=f"`feat/{number}`: a feature", body="## Tasks\n"
+            )
             self.host.set_status(REPO, number, "In progress", refused=refused)
             self.pull(
                 pull,
@@ -2416,7 +2426,7 @@ class ReadyTest(WriteCase):
         self,
     ) -> None:
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.")
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="## Tasks\n")
         self.host.set_status(REPO, 18, "In progress")
         self.host.sub_issues(REPO, 33, (REPO, 18))
         self.pull(
@@ -2685,7 +2695,7 @@ class DraftTest(WriteCase):
         self.assertTrue(self.draft())
 
     def test_epc_pr_draft_turns_the_feature_issue_from_in_review_to_in_progress(self) -> None:
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="## Tasks\n")
         self.host.set_status(REPO, 18, "In review")
         self.ready_pull(head="feat/x", body="- Closes #18")
         self.draft_run()
@@ -2711,7 +2721,7 @@ class DraftTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_draft_goes_on_where_the_status_write_is_refused(self) -> None:
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="## Tasks\n")
         self.host.set_status(REPO, 18, "In review", refused=True)
         self.ready_pull(head="feat/x", body="- Closes #18")
         run = self.draft_run()
@@ -2895,6 +2905,21 @@ class ReadyRecordsTest(ReviewCase):
         head = self.commit(self.primary, "chore: main moves", name=name)
         git("push", "-q", "origin", "main", cwd=self.primary)
         return head
+
+    def test_epc_pr_ready_names_a_task_line_it_cannot_read_and_the_pr_stays_a_draft(self) -> None:
+        self.finished(2, [])
+        head = self.finished(3, [])
+        self.rounds_at(head)
+        self.moved()
+        text = self.host.issues[REPO][12]["body"]
+        off = "- [ ] #12.4 Fourth: Planned"
+        self.host.edit(REPO, 12, body=text + off + "\n")
+        held = self.host.issues[REPO][12]["body"]
+        run = self.epc("pr", "ready", "13", env={"PATH": self.path}, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn(off, run.stderr)
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.assertEqual(self.host.issues[REPO][12]["body"], held)
 
     def test_closing_words_outside_a_closes_line_hold_a_draft_whose_head_has_an_epicycle_json(
         self,
@@ -3159,7 +3184,7 @@ class ReadyRecordsTest(ReviewCase):
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = head
         self.host.commit(REPO, head, T1)
-        self.host.edit(REPO, 12, body=f"{NEEDS}- [x] **name.** Choose the name\n")
+        self.host.edit(REPO, 12, body=f"{NEEDS}- [x] **name.** Choose the name\n\n## Tasks\n")
         self.host.requests.clear()
         self.assertIn("owner/repo#13 ready\n", self.ready().stdout)
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
@@ -4115,7 +4140,7 @@ class NeedsBodyTest(unittest.TestCase):
         )
 
     def test_a_list_drops_each_empty_sections_line_at_its_first_entry(self) -> None:
-        for empty in ("Nothing yet.", "Nothing open."):
+        for empty in ("Nothing open.",):
             with self.subTest(empty=empty):
                 self.assertEqual(
                     body.put_need(f"{NEEDS}{empty}\n\n## Next", "a", "A"),

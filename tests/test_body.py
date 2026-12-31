@@ -142,7 +142,7 @@ class DecisionTest(unittest.TestCase):
 
     def test_a_new_decision_replaces_the_empty_section_line(self) -> None:
         self.assertEqual(
-            body.put_decision(f"{DECISIONS}Nothing yet.\n\n## Notes\n\nx", "a", "A"),
+            body.put_decision(f"{DECISIONS}Nothing open.\n\n## Notes\n\nx", "a", "A"),
             f"{DECISIONS}- **a.** A\n\n## Notes\n\nx",
         )
 

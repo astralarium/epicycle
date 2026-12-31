@@ -907,7 +907,6 @@ class PlanAddTest(unittest.TestCase):
             (f"{good}## `#N.2` Two\n", 6, "## `#N.2` Two"),
             (f"{good}## repo#N.2 Two\n", 6, "## repo#N.2 Two"),
             (f"{good}{good}", 6, "#N.1"),
-            (f"{good}## #N.2 Two: Blocked by x\n", 6, "'Two: Blocked by x'"),
             (f"{waits}none\n", 7, "'none'"),
             (f"{waits}N.1\n", 7, "'N.1'"),
             (f"{waits}repo#N.1 repo#N.2\n", 7, "'repo#N.1 repo#N.2'"),

@@ -128,6 +128,9 @@ So `epc pr ready` trusts only what `epc` recorded and GitHub's checks.
 `epc` writes no list into an epic: GitHub shows its sub-issues and their PRs.
 Code for GitHub's API goes in `lib/epicycle/provider.py`,
 and code for the agents' app in `lib/epicycle/agent.py`.
+Where a gate, a removal, a finish or a write to the host depends on a thing that `epc` cannot read,
+the thing is never taken as absent:
+the command refuses, or the gate holds and names it.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
 Security-sensitive code: the guard, the hooks,

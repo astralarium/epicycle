@@ -46,6 +46,7 @@ from epicycle import privacy  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tracking  # noqa: E402
 from epicycle import worktree  # noqa: E402
+from epicycle.body import lines_of  # noqa: E402
 from epicycle.git import Failure  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
@@ -134,13 +135,62 @@ def task(k: int) -> layout.Task:
     return layout.Task(f"repo#1.{k}")
 
 
-class TaskLineTest(unittest.TestCase):
-    def test_a_line_without_a_status_keeps_its_text_as_its_title_on_moving_forward(self) -> None:
-        self.assertEqual(
-            tracking.put("## Tasks\n\n- [ ] `#1.1` Write the docs", task(1), "In progress"),
-            "## Tasks\n\n- [ ] `#1.1` Write the docs: In progress",
-        )
+class UnreadableTest(unittest.TestCase):
+    def test_each_thing_shown_of_a_task_that_epc_cannot_read_is_named(self) -> None:
+        read = "- [ ] `#12.1` A: Planned"
+        other = "- [ ] `#12.2` B: Planned"
+        for line in (
+            "- [ ] #12.3 X: Planned",
+            "* [ ] `#12.3` X: Planned",
+            "  - [ ] `#12.3` X: Planned",
+            "  * ~~`#12.3` X~~: Cancelled: y",
+            "1. [ ] `#12.3` X: Planned",
+            "+ [ ] `#12.3` X: Planned",
+            "- [] `#12.3` X: Planned",
+            "- [ ]  `#12.3` X: Planned",
+            "- [ ] `#12.3` X: In progress (on hold)",
+            "```",
+        ):
+            with self.subTest(line=line):
+                text = f"## Tasks\n\n{read}\n{line}\n"
+                if line == "```":
+                    text += "```\n"
+                [named, *_] = tracking.unreadable(lines_of(text)[0])
+                self.assertIn(line, named)
+        for name, text, said in (
+            ("a lower heading", f"### Tasks\n\n{read}", [read, "## Tasks"]),
+            ("a longer title", f"## Tasks (this week)\n\n{read}", [read, "## Tasks"]),
+            ("a second list", f"## Tasks\n{read}\n## Tasks\n{other}", [other]),
+            ("a split list", f"## Tasks\n{read}\n## Follow-ups\n{other}", [other]),
+            ("a line above", f"{other}\n## Tasks\n{read}", [other]),
+            ("an indented line outside", f"## Tasks\n{read}\n## Notes\n  {other}", [other]),
+            ("a fence above", f"```sh\n\n## Tasks\n\n{read}", ["## Tasks", "```sh"]),
+            (
+                "a section without its line",
+                f"## Tasks\n\n{read}\n\n## `#12.1` A\n\n## `#12.3` X",
+                ["#12.3"],
+            ),
+        ):
+            with self.subTest(name):
+                named_things = tracking.unreadable(lines_of(text)[0])
+                self.assertEqual(len(named_things), len(said), named_things)
+                for named, value in zip(named_things, said):
+                    self.assertIn(value, named)
 
+    def test_a_note_an_empty_section_line_and_a_mention_that_opens_no_task_line_are_free(
+        self,
+    ) -> None:
+        for text in (
+            "## Tasks\n\nNothing open.\n\n## Notes\n\n- #12.3 waits\n- [ ] ask about #12.3",
+            "- [ ] `#12.1` A: Planned\n\n## Tasks\n\n- [ ] `#12.1` A: Planned",
+            "## Tasks\n\n- [ ] `#12.1` A: Planned\n  - a note on #12.3\n  - [ ] a step\n"
+            "  ```\n  - [ ] #12.4\n  ```",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(tracking.unreadable(lines_of(text)[0]), [])
+
+
+class TaskLineTest(unittest.TestCase):
     def test_a_tasks_name_ends_at_a_colon(self) -> None:
         self.assertEqual(
             tracking.put("## Tasks\n\n- [ ] `#1.3`: Planned", task(3), "In progress"),
@@ -195,10 +245,10 @@ class TaskLineTest(unittest.TestCase):
             "## Tasks\n\n- [ ] `#1.1` First: Planned\n- [x] `#1.2` Second: 0123456789ab\n\n## Decisions\n\nSome.",
         )
 
-    def test_a_new_line_replaces_the_line_of_a_tasks_section_that_reads_nothing_yet(self) -> None:
+    def test_a_new_line_replaces_the_line_of_a_tasks_section_that_reads_nothing_open(self) -> None:
         self.assertEqual(
             tracking.put(
-                "## Tasks\n\nNothing yet.\n\n## Decisions\n\nSome.",
+                "## Tasks\n\nNothing open.\n\n## Decisions\n\nSome.",
                 task(1),
                 "0123456789ab",
                 "First",
@@ -208,8 +258,8 @@ class TaskLineTest(unittest.TestCase):
 
     def test_a_new_line_keeps_an_empty_section_line_inside_a_fenced_block_of_tasks(self) -> None:
         self.assertEqual(
-            tracking.put("## Tasks\n\n```\nNothing yet.\n```", task(1), "0123456789ab", "First"),
-            "## Tasks\n\n```\nNothing yet.\n```\n- [x] `#1.1` First: 0123456789ab",
+            tracking.put("## Tasks\n\n```\nNothing open.\n```", task(1), "0123456789ab", "First"),
+            "## Tasks\n\n```\nNothing open.\n```\n- [x] `#1.1` First: 0123456789ab",
         )
 
     def test_a_body_without_the_tasks_section_gains_it_at_its_end(self) -> None:
@@ -618,14 +668,14 @@ class TrackingTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo", "lib")
-        self.feature_issue(body="## Tasks\n\n- ~~`#18.1` First~~:")
+        self.feature_issue(body="## Tasks\n\n- ~~`#18.1` First~~: Cancelled: dropped")
         self.epc("feature", "start", "feat/x", "--repo", "repo")
         run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
         self.assertEqual(
             (run.returncode, run.stderr),
             (
                 1,
-                "epc task start: repo#18.1 is Cancelled; to do its "
+                "epc task start: repo#18.1 is Cancelled: dropped; to do its "
                 "work, run `epc task add owner/repo#18 --title <title>`\n",
             ),
         )

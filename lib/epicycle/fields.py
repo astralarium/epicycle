@@ -15,7 +15,6 @@ BLOCKED = "Blocked by "
 CANCELLED_WORD = "Cancelled"
 COMMIT = "[0-9a-f]{12}"
 STARTED_STATUS = "In progress"
-OPENINGS = f"{STARTED_STATUS}|{BLOCKED}"
 
 NAME_FORM = "#<n>.<k>"
 OWNED_FORM = f"<owner>/<repo>{NAME_FORM}"
@@ -25,15 +24,15 @@ WAIT = re.compile(rf"(?P<own>{OWNER_REPO})?#(?P<number>[1-9][0-9]*)(?P<k>\.[1-9]
 # The start of a line of an issue that waits for a merge.
 AFTER_MERGE = re.compile(rf"After (?:{OWNER_REPO})?#[1-9][0-9]* merges:")
 
-# A task line holds its name as code: the name, rest.
-BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(.*)")
-# A list item that opens with a task's name outside code: box, strike, name, rest.
-UNCODED = re.compile(rf"- (\[[ xX]\] )?(~~)?({NAME})(.*)")
+# The statuses of a task line that is not cancelled; an item is <owner>/<repo>#<n>, or #<n>.
+ITEM = rf"(?:{OWNER_REPO})?#[1-9][0-9]*"
+STATUS = rf"{PLANNED_STATUS}|{STARTED_STATUS}|{BLOCKED}{ITEM}|{COMMIT}"
+# A task line: task name, title, status.
+BOXED = re.compile(rf"- \[[ xX]\] `({NAME})`(?: (.*))?: ({STATUS})")
 # A struck task line: task name, title, status.
-STRUCK = re.compile(rf"- ~~`({NAME})`\s*(.*?)~~:\s*(.*)")
-# A title may hold `: `, and so may a note after a started status, which is read first.
-EXACT = re.compile(rf"(.*): +({PLANNED_STATUS}|{COMMIT})")
-NOTED = re.compile(rf"(.*): +((?:{OPENINGS}).*)")
+STRUCK = re.compile(rf"- ~~`({NAME})`(?: (.*?))?~~: ({CANCELLED_WORD}: \S.*)")
+# A list item that opens as a task line does: a box or a strike, then a name, the group.
+OPENS_AS_TASK = re.compile(rf"\s*(?:[-*+]|\d+[.)])\s*(?:\[[ xX]?\]\s*(?:~~)?|~~)`?({NAME})")
 HEADING = re.compile(rf"##\s+`({NAME})`(?:\s.*)?")
 DECISIONS = "Decisions"
 # The opening line of a collapsed section, Decisions or a task's: its name, then the task.
@@ -67,7 +66,7 @@ class TaskLine:
     def rank(self) -> int:
         if re.fullmatch(COMMIT, self.status):
             return DONE
-        if re.match(OPENINGS, self.status):
+        if self.status == STARTED_STATUS or self.blocked:
             return STARTED
         return CANCELLED if self.status.startswith(CANCELLED_WORD) else PLANNED
 
@@ -78,10 +77,7 @@ class TaskLine:
     @property
     def blocker(self) -> str:
         """The item that blocks the task, as the line names it; empty for a task not blocked."""
-        if not self.blocked:
-            return ""
-        # A note may follow the item.
-        return self.status.removeprefix(BLOCKED).partition(" ")[0].rstrip(",:;.")
+        return self.status.removeprefix(BLOCKED) if self.blocked else ""
 
     def text(self) -> str:
         named = section_name(self.name, self.title) if self.title else f"`{self.name}`"
@@ -95,55 +91,16 @@ def section_name(name: str, title: str) -> str:
     return f"`{name}` {title}"
 
 
-def title_status(rest: str) -> tuple[str, str]:
-    """rest: a task line past its task name."""
-    if rest.startswith(":"):
-        return "", rest[1:].strip()
-    held = rest.strip()
-    found = NOTED.fullmatch(held) or EXACT.fullmatch(held)
-    if found:
-        return found[1], found[2]
-    title, colon, status = held.rpartition(": ")
-    return (title, status.strip()) if colon else (held, "")
-
-
 def task_line(line: str) -> TaskLine | None:
-    """Reads a line without its trailing space.
-    The box is not read: a boxed line that is neither started nor finished is Planned.
-    A struck line's status opens with Cancelled, whatever the line holds."""
-    struck = STRUCK.fullmatch(line)
-    if struck:
-        name, title, status = (part.strip() for part in struck.groups())
-        if not status.startswith(CANCELLED_WORD):
-            status = cancelled_status(status) if status else CANCELLED_WORD
-        return TaskLine(name, title, status)
-    boxed = BOXED.fullmatch(line)
-    if not boxed:
+    """Reads a line without its trailing space; None for any form but those of TaskLine.text.
+    The box is free, except that a commit needs it checked."""
+    found = STRUCK.fullmatch(line) or BOXED.fullmatch(line)
+    if not found:
         return None
-    found = TaskLine(boxed[1], *title_status(boxed[2]))
-    if found.rank not in (STARTED, DONE):
-        found.status = PLANNED_STATUS
-    return found
-
-
-def coded_line(line: str) -> str:
-    """line, which UNCODED matches, as task_line reads it: a box it has stays."""
-    found = UNCODED.match(line)
-    assert found, line
-    box, struck, name, rest = found.groups()
-    if not struck:
-        return f"- {box or '[ ] '}`{name}`{rest}"
-    title, _, status = rest.partition("~~")
-    status = status.lstrip(": ")
-    if not status.startswith(CANCELLED_WORD):
-        status = cancelled_status(status) if status else CANCELLED_WORD
-    return TaskLine(name, title.strip(), status).text()
-
-
-def holds_status(title: str) -> bool:
-    """Whether a Planned line of the title reads back with another title or status."""
-    found = task_line(TaskLine("#1.1", title, PLANNED_STATUS).text())
-    return found is None or (found.title, found.status) != (title, PLANNED_STATUS)
+    name, title, status = found.groups()
+    if line.startswith("- [ ]") and re.fullmatch(COMMIT, status):
+        return None
+    return TaskLine(name, (title or "").strip(), status)
 
 
 def collapsed(name: str, held: list[str]) -> list[str]:

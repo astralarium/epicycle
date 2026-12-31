@@ -112,7 +112,7 @@ class WaitsTest(unittest.TestCase):
         read = cast("Any", {("repo", 12): (CORE, issue)})
         with self.assertRaises(tasks.WaitError) as caught:
             tasks.read_wait(WS, THIRD_TASK, "#12.1", read)
-        self.assertIn('"- [ ] `#12.1` First: Planned"', caught.exception.fix or "")
+        self.assertIn('"- [ ] #12.1 First: Planned"', caught.exception.fix or "")
 
     def test_read_wait_refuses_an_entry_naming_no_task_of_the_issue(self) -> None:
         issue = waited_details("## Tasks\n\n- [ ] `#12.1` First: Planned\n")
