@@ -61,7 +61,7 @@ class LifecycleTest(HostCase):
         self.host.issue(REPO, 33, "alice", title="An epic")
         feature = self.ws / "feat/x" / "repo"
 
-        self.epc("plan", "add", "33", self.write("x.md", PLAN))
+        self.epc("plan", "add", "--epic", "33", self.write("x.md", PLAN))
         issue = max(self.host.issues[REPO])
         task = f"repo#{issue}.1"
         self.epc("feature", "start", str(issue))

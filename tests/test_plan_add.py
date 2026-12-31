@@ -151,7 +151,7 @@ class PlanAddTest(unittest.TestCase):
         return name
 
     def post(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
-        return self.epc("plan", "add", EPIC, *args, ok=ok)
+        return self.epc("plan", "add", "--epic", EPIC, *args, ok=ok)
 
     def entry(self, number: int) -> dict[str, Any]:
         return self.host.issues[REPO][number]
@@ -180,7 +180,7 @@ class PlanAddTest(unittest.TestCase):
             self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13), (REPO, 34))
 
         run = overtaken(
-            ("plan", "add", EPIC, self.file("a.md", "`feat/a`: one")),
+            ("plan", "add", "--epic", EPIC, self.file("a.md", "`feat/a`: one")),
             {**ENV, **self.host.env()},
             self.scratch,
             "repo",
@@ -346,7 +346,7 @@ class PlanAddTest(unittest.TestCase):
 
     def test_epc_plan_add_takes_a_branch_of_two_slashes_only_where_origin_has_it(self) -> None:
         files = (self.file("a.md", "`feat/ui/button`: A button"),)
-        for args in (("plan", "add", EPIC), ("plan", "add", "--backlog")):
+        for args in (("plan", "add", "--epic", EPIC), ("plan", "add", "--backlog")):
             with self.subTest(args=args):
                 run = self.epc(*args, *files, ok=False)
                 self.assert_refused(
@@ -358,7 +358,7 @@ class PlanAddTest(unittest.TestCase):
         self.post(*files)
         self.assertEqual(self.entry(34)["title"], "`feat/ui/button`: A button")
 
-    def test_epc_plan_add_refuses_before_with_backlog_and_no_epic_naming_its_usage(
+    def test_epc_plan_add_refuses_before_with_backlog_and_an_epic_given_as_no_option(
         self,
     ) -> None:
         self.file("a.md", "`feat/a`: one", rest=section())
@@ -367,15 +367,8 @@ class PlanAddTest(unittest.TestCase):
                 ("--backlog", "--before", "13", "a.md"),
                 "--before places features among an epic's sub-issues",
             ),
-            (
-                ("--backlog", "33", "a.md"),
-                "--backlog posts outside an epic; drop the epic 33: epc plan add ",
-            ),
-            (
-                ("a.md",),
-                "epc plan add: name the epic, or pass --backlog: epc plan add (<epic> "
-                "[--before <issue>] | --backlog) <file>...\n",
-            ),
+            (("33", "a.md"), f"name the epic, or pass --backlog: {plan.USAGE}\n"),
+            (("--epic", "", "a.md"), "--epic is empty"),
         ):
             with self.subTest(args=args):
                 run = self.epc("plan", "add", *args, ok=False)
@@ -390,7 +383,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_refuses_an_empty_before_in_one_line_posting_nothing(self) -> None:
         self.spawned = True
         self.file("a.md", "`feat/a`: one", rest=section())
-        run = self.epc("plan", "add", EPIC, "--before", "", "a.md", ok=False)
+        run = self.epc("plan", "add", "--epic", EPIC, "--before", "", "a.md", ok=False)
         self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
         self.assertIn("--before is empty", run.stderr)
         self.assertEqual(self.host.writes, [])
@@ -531,7 +524,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn("posting b.md failed: ", run.stderr)
         self.assertIn(
             f"; posted {REPO}#34; still to do: the steps of b.md, c.md; "
-            f"run `epc plan add 33 a.md b.md c.md` again\n",
+            f"run `epc plan add --epic 33 a.md b.md c.md` again\n",
             run.stderr,
         )
         self.assertEqual(len(calls), 2)
@@ -575,6 +568,7 @@ class PlanAddTest(unittest.TestCase):
         run = self.epc(
             "plan",
             "add",
+            "--epic",
             EPIC,
             self.file("a.md", "`feat/a`: one"),
             ok=False,
@@ -683,7 +677,7 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn(f"{REPO}#34: its place among {EPIC}'s sub-issues failed: ", run.stderr)
         self.assertIn(
             f"; posted {REPO}#34; still to do: {REPO}#34 lacks its place among {EPIC}'s sub-issues; "
-            f"the steps of b.md; run `epc plan add 33 a.md b.md` again\n",
+            f"the steps of b.md; run `epc plan add --epic 33 a.md b.md` again\n",
             run.stderr,
         )
         self.assertEqual(self.entry(34)["body"], one_task())
@@ -692,7 +686,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_refuses_posting_nothing_an_epic_that_is_a_feature_an_outsiders_issue_or_a_pr(
         self,
     ) -> None:
-        run = self.epc("plan", "add", "12", self.file("a.md", "`feat/a`: one"), ok=False)
+        run = self.epc("plan", "add", "--epic", "12", self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, f"{REPO}#12 is a feature")
         self.host.issue(REPO, 33, "bob", title="The epic")
         self.host.permission(REPO, "bob", "read")
@@ -712,7 +706,7 @@ class PlanAddTest(unittest.TestCase):
         self,
     ) -> None:
         self.host.issue(REPO, 40, "alice", title="A plan")
-        self.epc("plan", "add", "40", self.file("a.md", "`feat/a`: one"))
+        self.epc("plan", "add", "--epic", "40", self.file("a.md", "`feat/a`: one"))
         self.assertEqual(self.host.subs[(REPO, 40)], [(REPO, 41)])
 
     def test_epc_plan_add_counts_an_open_feature_issue_only_from_a_core_author(self) -> None:

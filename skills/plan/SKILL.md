@@ -69,8 +69,9 @@ use `epc`, else `gh api repos/<owner>/<repo>/…`, never the session's own GitHu
 
 1. Make a new epic's issue with `gh issue create`, one issue in one repo of the workspace,
    from `templates/epic.md.tmpl`, of type Epic where the host offers types.
-2. Post the features in merge order with `epc plan add`.
+2. Post the features in merge order with `epc plan add --epic <epic>`.
    They become the epic's sub-issues, from any repo of the workspace.
+   Post a feature outside every epic with `epc plan add --backlog`.
 3. Post each question with `gh issue create --parent <epic>`, which needs gh 2.94,
    from `templates/question.md.tmpl`; leave out `--parent` where no epic holds it.
    Raise what the user can answer now with `epc issue needs`.

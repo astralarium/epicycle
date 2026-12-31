@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-USAGE = "epc plan add (<epic> [--before <issue>] | --backlog) <file>..."
+USAGE = "epc plan add (--epic <epic> [--before <issue>] | --backlog) <file>..."
 MOVE_USAGE = "epc plan move <issue> (--epic <epic> [--before <issue>] | --backlog)"
 EMPTY_BEFORE = "--before is empty; name a feature after it, or drop --before"
 ISSUE_TYPE = "Feature"
@@ -739,33 +739,20 @@ def opening_features(
 
 
 def main(
-    text: str | None,
+    epic_text: str | None,
     before: str | None,
     files: list[str],
     backlog: bool = False,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
-    """text: the epic, or with backlog the first file."""
-    if backlog and text is not None:
-        if worktree.item_of(text) is not None:
-            raise items.Failure(f"--backlog posts outside an epic; drop the epic {text}: {USAGE}")
-        text, files = None, [text, *files]
-    if not backlog and (text is None or worktree.item_of(text) is None):
-        raise items.Failure(f"name the epic, or pass --backlog: {USAGE}")
-    if backlog and before is not None:
-        raise items.Failure(
-            "--before places features among an epic's sub-issues; drop --before, or name the epic in "
-            "place of --backlog"
-        )
+    check_place(epic_text, before, backlog, USAGE)
     if not files:
         raise items.Failure(f"name the feature files: {USAGE}")
-    if before == "":
-        raise items.Failure(EMPTY_BEFORE)
     place = None
     host = provider.PROVIDERS[0]
-    if text is not None:
-        host, repo, number = items.resolve(text, None, cwd)
+    if epic_text is not None:
+        host, repo, number = items.resolve(epic_text, None, cwd)
         place = (repo, number)
     ahead = item_ref(before, place[0]) if before is not None and place else None
     names = epic.workspace_names(layout.find_workspace(Path(cwd)), host)
@@ -773,7 +760,7 @@ def main(
         "epc",
         "plan",
         "add",
-        *([fix_ref(names, place)] if place else ["--backlog"]),
+        *(["--epic", fix_ref(names, place)] if place else ["--backlog"]),
         *(["--before", fix_ref(names, ahead)] if ahead else []),
         *files,
     ]
@@ -1153,6 +1140,21 @@ def held_repo(names: dict[str, str | None] | None, repo: str) -> str | None:
     )
 
 
+def check_place(epic_text: str | None, before: str | None, backlog: bool, usage: str) -> None:
+    """Checks --epic, --before and --backlog, before any of them is read."""
+    if backlog == (epic_text is not None):
+        raise items.Failure(f"name the epic, or pass --backlog: {usage}")
+    if backlog and before is not None:
+        raise items.Failure(
+            "--before places features among an epic's sub-issues; drop --before, or name the epic in "
+            "place of --backlog"
+        )
+    if epic_text == "":
+        raise items.Failure(f"--epic is empty; name the epic after it: {usage}")
+    if before == "":
+        raise items.Failure(EMPTY_BEFORE)
+
+
 def move(
     text: str,
     epic_text: str | None = None,
@@ -1161,17 +1163,7 @@ def move(
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
-    if backlog == (epic_text is not None):
-        raise items.Failure(f"name the epic, or pass --backlog: {MOVE_USAGE}")
-    if backlog and before is not None:
-        raise items.Failure(
-            "--before places features among an epic's sub-issues; drop --before, or name the epic in "
-            "place of --backlog"
-        )
-    if epic_text == "":
-        raise items.Failure(f"--epic is empty; name the epic after it: {MOVE_USAGE}")
-    if before == "":
-        raise items.Failure(EMPTY_BEFORE)
+    check_place(epic_text, before, backlog, MOVE_USAGE)
     host, repo, number = items.resolve(text, None, cwd)
     target = items.resolve(epic_text, None, cwd)[1:] if epic_text is not None else None
     ahead = item_ref(before, target[0]) if before is not None and target else None

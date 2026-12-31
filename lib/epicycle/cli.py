@@ -308,8 +308,8 @@ for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
 an epic's open sub-issues in order, and the Decisions of the issues' epics.
 With --code, print only the rules of a code review, without reading GitHub."""
-PLAN_ADD = """Post each file as a feature issue: in <epic> as its last sub-issue, or before --before,
-or with --backlog outside any epic, with status Backlog.
+PLAN_ADD = """Post each file as a feature issue: in an epic (--epic, before the --before sub-issue,
+else last) or outside any epic with status Backlog (--backlog).
 A file is a title line, "`<type>/<slug>`: <summary>", a blank line and a body.
 The body has `- Base: <branch or item>`, its Decisions and a section `## #N.<k> <title>` per task.
 To post the issue in another repo, head its task sections `## <owner>/<repo>#N.<k> <title>`;
@@ -1249,21 +1249,21 @@ def parser() -> Root:
         run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
     command.usage_of(lambda: epicycle.plan.USAGE)
-    command.file(
-        "epic",
-        nargs="?",
+    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    mode = command.exclusive()
+    mode.argument(
+        "--epic",
         metavar="<epic>",
         type=item_name,
         help=f"the epic the features join, {ITEM_FORMS}",
     )
-    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    mode.argument("--backlog", action="store_true", help="post to the backlog")
     command.argument(
         "--before",
         metavar="<issue>",
         type=item_name,
         help=f"the feature the new ones precede, {ITEM_FORMS}",
     )
-    command.argument("--backlog", action="store_true", help="post to the backlog")
     command = add_command(
         actions,
         "move",
