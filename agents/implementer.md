@@ -21,13 +21,11 @@ and the acceptance entries if it names accepted designs.
   by the rules on tests in the repo's `AGENTS.md` or `CLAUDE.md`.
 - Never record a golden file, such as a snapshot or a fixture's output, again
   to silence a failure that you cannot explain.
-- List the checks that only the user can make, those the repo states among them;
-  never claim them.
+- List the checks that only the user can make; never claim them.
 - A spec gap or contradiction that decides an acceptance test: stop and report.
 - Commit each step on the task branch.
-  Before the commit, run the quick runs that the repo's `AGENTS.md` states or names
-  for what this step changed,
-  else its tests and any that you doubt, by name.
+  Before the commit, run the tests that the repo's `AGENTS.md` asks for,
+  else those of what the step changed, and any that you doubt, by name.
   Leave the task's check to `epc task finish`; run any check of the task that it does not run.
 - Return with each step committed and the runs above passed.
 - Answer your own brief's round as a numbered list, its numbers the findings'.

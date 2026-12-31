@@ -481,7 +481,6 @@ and ran on the last PR merged into the default branch.
 
 ## Tests
 
-The checks to run on your machine: `AGENTS.md`, Checks.
 The full check of a pull request is GitHub's checks, `check.yml` and `title.yml`.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
@@ -527,6 +526,15 @@ python3 -m venv <build venv>
 
 To make that file again after a change to `.github/build-requirements.in`,
 go to `.github/` and run the command that its header names.
+
+The package tests alone, from that venv:
+
+```sh
+PATH="<build venv>/bin:$PATH" KIT_PACKAGE_TESTS=1 tests/run-tests test_bootstrap
+```
+
+Run them after a change to `pyproject.toml`, `.github/release.py`
+or one of `environment.py`, `launcher.py`, `layout.py` and `lock.py` in `lib/epicycle/`.
 
 ## Releases
 

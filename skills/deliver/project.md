@@ -11,7 +11,7 @@ Name these in it, each with its path, skill or rule:
 
 | Name | What follows | Without it |
 | -- | -- | -- |
-| Checks: the check per change kind, the quick runs and the checks only the user can make, or the file that states them | A task's plan takes its check from the check per change kind. The implementer runs the quick runs for what a step changed, before its commit. It lists the user's checks that the change needs, and claims none. | a plan takes `check.task`, else the tests that the change touches. The implementer runs the tests of what changed, and judges which checks only the user can make |
+| Checks: what to run for which change, and what only the user can check | Plans and implementers follow it. | `check.task`, and the tests of what changed |
 | Commit style: the form, the scopes, the mark of a breaking change | Commit messages and PR titles follow it; `epc` checks no commit style. A feature or patch that breaks an interface carries the mark, and two reviewers of the largest sizes read it. | the style of the repo's last commits |
 | Attribution | Commits and PRs carry the attribution lines it asks for, or none. | the harness decides |
 | Pre-authorized actions | Agents take these actions without asking the user. The guard still refuses what it blocks. | agents ask as usual |
