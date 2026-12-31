@@ -9,11 +9,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from base64 import b64encode
 from collections.abc import Mapping
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from typing import NamedTuple
@@ -23,6 +27,7 @@ from unittest import mock
 import kit
 from hoststub import HOOKLESS
 from kit import ROOT
+from kit import on_terminal
 from kit import restricted_path
 
 from epicycle import config as kit_config
@@ -90,6 +95,61 @@ def app(base: Path, data: Mapping[str, object] | None, branch: str = "main", *in
     git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=checkout)
     kit_hooks.write_entries(checkout)
     return checkout
+
+
+# Runs argv[1:] with its stdin, a terminal, as its controlling terminal.
+ON_ITS_TERMINAL = """import fcntl, os, sys, termios
+os.setsid()
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execvp(sys.argv[1], sys.argv[1:])"""
+
+
+def password_server(case: unittest.TestCase, remote: Path) -> str:
+    """The URL of remote served over HTTP to user with password secret, until case ends."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.headers["Authorization"] != f"Basic {b64encode(b'user:secret').decode()}":
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="git"')
+                self.end_headers()
+                return
+            path, _, query = self.path.partition("?")
+            body = self.rfile.read(int(self.headers["Content-Length"] or 0))
+            cgi = dict(
+                ENV,
+                GIT_PROJECT_ROOT=str(remote.parent),
+                GIT_HTTP_EXPORT_ALL="1",
+                REMOTE_USER="user",
+                REQUEST_METHOD=self.command,
+                PATH_INFO=path,
+                QUERY_STRING=query,
+                CONTENT_TYPE=self.headers["Content-Type"] or "",
+                CONTENT_LENGTH=str(len(body)),
+                HTTP_CONTENT_ENCODING=self.headers["Content-Encoding"] or "",
+                HTTP_GIT_PROTOCOL=self.headers["Git-Protocol"] or "",
+            )
+            out = subprocess.run(
+                ["git", "http-backend"], env=cgi, input=body, capture_output=True, check=True
+            ).stdout
+            head, _, answer = out.partition(b"\r\n\r\n")
+            headers = dict(line.split(": ", 1) for line in head.decode().splitlines())
+            self.send_response(int(headers.pop("Status", "200").split()[0]))
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(answer)
+
+        do_POST = do_GET
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    case.addCleanup(server.server_close)
+    case.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_port}/{remote.name}"
 
 
 # setUpModule's folder.
@@ -604,6 +664,70 @@ class HookTest(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "feat: clean", cwd=checkout)
         for remote in ("public", public):
             push(remote, "feat/held", ok=True)
+
+    def test_a_push_to_a_remote_that_cannot_be_read_is_refused_and_one_to_an_empty_remote_passes(
+        self,
+    ) -> None:
+        checkout, remote = app(self.dir, config()), self.dir / "remote.git"
+        git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
+        git("remote", "add", "origin", "git.example.invalid:app.git", cwd=checkout)
+        ssh = self.dir / "ssh"
+        # A transport that takes a push, and answers a read only once the file readable is there.
+        ssh.write_text(
+            f"#!/bin/sh\ncase $* in *receive-pack*) exec git receive-pack '{remote}';; esac\n"
+            f"test -e '{self.dir}/readable' && exec git upload-pack '{remote}'\n"
+        )
+        ssh.chmod(0o755)
+        env = dict(ENV, GIT_SSH_COMMAND=f"'{ssh}'", GIT_SSH_VARIANT="ssh")
+        refused = git("push", "-q", "origin", "main", cwd=checkout, env=env, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("origin", refused.stderr)
+        self.assertEqual(git("for-each-ref", cwd=remote).stdout, "")
+        (self.dir / "readable").touch()
+        git("push", "-q", "origin", "main", cwd=checkout, env=env)
+
+    def test_a_persons_push_is_asked_for_the_password_and_an_agents_hook_never_asks(
+        self,
+    ) -> None:
+        checkout, remote = app(self.dir, config()), self.dir / "remote.git"
+        git("init", "-q", "--bare", "-b", "main", remote, cwd=self.dir)
+        git("remote", "add", "origin", password_server(self, remote), cwd=checkout)
+        git("config", "http.proxy", "", cwd=checkout)
+        # git asks on the controlling terminal, which the push gets here.
+        push = [sys.executable, "-c", ON_ITS_TERMINAL, "git", "push", "origin", "main"]
+        asked = ["user\n", "secret\n"]
+
+        agent = dict(ENV, EPICYCLE_AGENT="1", GIT_TERMINAL_PROMPT="1")
+        # git's own push asks, run by a person for the agent.
+        status, shown, _ = on_terminal(push, checkout, agent, asked * 2, merged=True)
+        self.assertEqual(status, 1, shown)
+        self.assertEqual(shown.count("Password for"), 1, shown)
+        self.assertIn("origin", shown)
+        self.assertIn("`--no-verify`", shown)
+
+        status, shown, _ = on_terminal(push, checkout, ENV, asked * 2, merged=True)
+        self.assertEqual(status, 0, shown)
+        self.assertEqual(shown.count("Password for"), 2, shown)
+
+    def test_pre_push_reads_a_renamed_default_branch_after_epc_sync(
+        self,
+    ) -> None:
+        checkout = app(self.dir, config())
+        remote = self.remote(checkout)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=checkout)
+        git("fetch", "-q", "origin", cwd=checkout)
+        listed = {"repos": {"app": {"remotes": {"origin": str(remote)}}}}
+        (self.dir / "ws" / "epicycle.json").write_text(json.dumps(listed))
+        for branch in ("main", "trunk"):
+            with self.subTest(branch):
+                if branch != "main":
+                    git("branch", "-m", "main", branch, cwd=remote)
+                    run("epc", "sync", cwd=checkout, env=ENV, check=False)
+                git("commit", "-q", "--allow-empty", "-m", "feat: more", cwd=checkout)
+                refused = git("push", "-q", "origin", f"HEAD:{branch}", cwd=checkout, check=False)
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn(branch, refused.stderr)
+                self.assertIn("origin", refused.stderr)
 
     def test_a_refusal_names_the_fetch_that_shows_what_the_remote_has(self) -> None:
         checkout, fork = app(self.dir, None), self.dir / "fork.git"

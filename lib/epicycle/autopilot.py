@@ -25,6 +25,7 @@ from . import style
 from . import tracking
 from . import watch
 from .git import Failure
+from .git import run_git
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,6 +50,8 @@ SYNCED = "epc sync: "
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
 # The plan in a row that an unread origin stops and that ends the run.
 LAST_UNREAD = 3
+# The limit of each git read of read_branch_tips, shorter than a fetch's: the autopilot polls.
+READ_SECONDS = 30
 # What read_branch_tips leaves out: the commit of a task branch, the HEAD line of a worktree.
 TASK_COMMITS = re.compile(r"^[0-9a-f]+(?=\trefs/heads/task/)|^HEAD .*\n", re.MULTILINE)
 
@@ -258,17 +261,10 @@ class Autopilot:
                 *([["ls-remote", "--symref", config.UPSTREAM, "HEAD"]] if upstream else []),
             ):
                 try:
-                    run = subprocess.run(
-                        ["git", *command],
-                        cwd=primary,
-                        capture_output=True,
-                        text=True,
-                        env=dict(config.project_env(), GIT_TERMINAL_PROMPT="0"),
-                        timeout=30,
-                    )
+                    run = run_git(command, primary, limited=READ_SECONDS)
                     tips = TASK_COMMITS.sub("", run.stdout)
                     found.append(f"{repo}\n{tips}{run.returncode}")
-                except subprocess.TimeoutExpired:
+                except Failure:
                     found.append(f"{repo}\ntimed out")
         return "\n".join(found)
 

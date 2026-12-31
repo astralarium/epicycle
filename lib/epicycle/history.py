@@ -41,7 +41,6 @@ def fetch_upstream(primary: Path) -> None:
     if has_origin(primary):
         workspace.keep_sends(primary)
     git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
-    git("remote", "set-head", config.UPSTREAM, "--auto", cwd=primary)
 
 
 def listed_base(
@@ -125,13 +124,13 @@ def single_parents(primary: Path, commits: Sequence[str], held: Sequence[str]) -
 
 
 class Past(NamedTuple):
-    """The commits past a ref that some starts hold."""
+    """The commits that some start commits have and a ref lacks."""
 
     times: dict[str, int]  # commit -> its time
     parents: dict[str, list[str]]  # commit -> the commits it holds directly
 
     def held(self, starts: Iterable[str]) -> set[str]:
-        """The commits that starts, some of its own, hold."""
+        """The commits reachable from `starts`, among those of this Past."""
         out: set[str] = set()
         ahead = list(starts)
         while ahead:
@@ -143,11 +142,9 @@ class Past(NamedTuple):
 
 
 def commits_past(primary: Path, starts: Sequence[str], ref: str, known: Sequence[Graft]) -> Past:
-    """The Past of ref for starts, commits; a holder of a commit of known, the grafts,
-    holds its parents there too."""
-    log = git(
-        "log", "--no-show-signature", "--format=%H %ct %P", *starts, "--not", ref, cwd=primary
-    )
+    """The commits reachable from `starts` and not from `ref`.
+    A commit that is a graft in `known` also counts the graft's parents as its own."""
+    log = git("log", "--format=%H %ct %P", *starts, "--not", ref, cwd=primary)
     past = Past({}, {})
     for commit, time, *parents in map(str.split, log.splitlines()):
         past.times[commit], past.parents[commit] = int(time), parents
@@ -193,7 +190,7 @@ def merged_of(ws: layout.Workspace, repo: str) -> Merged | None:
 
 def commit_times(primary: Path, *args: str) -> dict[str, int]:
     """commit -> its time, for each commit git log lists for args, in git's order."""
-    log = git("log", "--no-show-signature", "--format=%H %ct", *args, cwd=primary)
+    log = git("log", "--format=%H %ct", *args, cwd=primary)
     return {commit: int(time) for commit, time in map(str.split, log.splitlines())}
 
 
@@ -564,6 +561,9 @@ def ending_pull(ws: layout.Workspace, repo: str, branch: str, tip: str) -> provi
     None for a branch that goes on. Raises HostError and Failure."""
     primary, merged = layout.path(ws, repo), merged_of(ws, repo)
     if merged is None or not has_commit(primary, tip):
+        return None
+    tip, default = (git("rev-parse", f"{rev}^{{commit}}", cwd=primary) for rev in (tip, merged.ref))
+    if tip == default:
         return None
     oldest = oldest_own(primary, tip, merged.ref)
     if oldest is None:

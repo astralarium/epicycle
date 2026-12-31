@@ -30,6 +30,21 @@ class MergedHistoryTest(MergedCase):
             provider.MERGED.clear()
             return history.finished(config.load_workspace(self.ws), "app", name, tip) or ""
 
+    def test_the_default_branch_is_ended_by_no_pr_and_no_history_is_read_for_it(self) -> None:
+        git("fetch", "-q", "origin", cwd=self.main)
+        ref = "refs/remotes/origin/main"
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            ws = config.load_workspace(self.ws)
+            for tip in (self.head(ref, self.main), ref):
+                with (
+                    self.subTest(tip),
+                    mock.patch.object(history, "oldest_own") as oldest,
+                    mock.patch.object(history, "commit_times") as times,
+                ):
+                    self.assertIsNone(history.ending_pull(ws, "app", "feat/x", tip))
+                    oldest.assert_not_called()
+                    times.assert_not_called()
+
     def test_a_stacked_feature_lacks_a_siblings_merge_only_where_it_holds_the_siblings_commits(
         self,
     ) -> None:

@@ -25,7 +25,6 @@ from .git import has_origin
 from .git import has_ref
 from .git import is_ancestor
 from .git import ls_remote
-from .git import origin_default
 from .git import read_git
 from .git import symref_target
 from .git import task_branch
@@ -332,7 +331,7 @@ def work(
     """What `epc sync` has to do, found without changing anything.
     heads: more (repo, branch) pairs to compare with origin.
     fetching=False skips asking origin.
-    defaults: repo -> origin_default, where the caller has read it.
+    defaults: repo -> origin's default branch, where the caller has read it.
     opened: the (repo, branch) of each feature known to have an open PR.
     Removals are judged by the commits already fetched."""
     found = Work()
@@ -356,7 +355,7 @@ def work(
                 if reasons:
                     found.fetch[repo] = "; ".join(reasons)
         if defaults is None:
-            default = origin_default(primary, ask=fetching)
+            default = default_branch("origin", cwd=primary, ask=fetching)
         else:
             default = defaults[repo]
         upstream, stuck = forwarding(primary, default)

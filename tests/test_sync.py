@@ -138,9 +138,13 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         switch = f"`git -C {primary} switch main`"
         git("remote", "set-head", "origin", "-d", cwd=primary)
-        git("config", "remote.origin.followRemoteHEAD", "never", cwd=primary)
+        # A lock left there keeps each fetch from setting it again.
+        head_ref = primary / ".git" / "refs" / "remotes" / "origin" / "HEAD"
+        head_ref.parent.mkdir(parents=True, exist_ok=True)
+        head_ref.with_name("HEAD.lock").touch()
         git("switch", "-q", "-c", "feat/x", cwd=primary)
         result = self.sync()
+        self.assertFalse(head_ref.exists())
         self.assertIn(switch, result.stdout)
         self.assertNotIn("set-upstream-to", result.stdout + result.stderr)
         git("branch", "-q", "--set-upstream-to", "origin/main", cwd=primary)
@@ -683,6 +687,7 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         at = self.moved_in("trunk")
         self.push(at, "trunk")
+        git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=self.dir / "app.git")
         git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk", cwd=primary)
         self.assertIn(str(at), self.refused("trunk", cwd=ws))
         self.assertEqual(self.branch_config("branch.trunk.epicycleStart", at), "")
