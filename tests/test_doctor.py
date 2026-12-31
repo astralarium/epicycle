@@ -208,7 +208,7 @@ class DoctorTest(KitTest):
         # The folder itself, not a path inside it.
         folder = re.escape(str(ws)) + r"(?![\w/])"
         usual = run(EPC, "doctor", cwd=ws, env=self.env, check=False)
-        env = dict(self.env, CLAUDECODE="1")
+        env = dict(self.env, CLAUDE_CODE_CHILD_SESSION="1")
         found = run(EPC, "doctor", cwd=ws, env=env, check=False)
         self.assertEqual(found.returncode, usual.returncode, found.stdout + found.stderr)
         (line,) = [line for line in found.stdout.splitlines() if "start hook" in line]

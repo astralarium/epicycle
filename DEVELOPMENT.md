@@ -18,6 +18,7 @@ Git 2.54 is the first that runs hooks named in its config, as the kit installs i
 Where a system's git is older, get a newer one from Homebrew on macOS
 or from the `git-core` PPA on Ubuntu, as `README.md`, Cloud sessions, does.
 Python 3.11 is the oldest that still gets security fixes: 3.10's support ended in October 2026.
+The oldest Claude Code is 2.1.172, the first that sets `CLAUDE_CODE_CHILD_SESSION`.
 Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
 (`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
@@ -331,11 +332,13 @@ With Claude Code 2.1.295 or later, so does one that runs longer than 60 seconds.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
-A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDECODE` is set,
+A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDE_CODE_CHILD_SESSION` is set,
 whether or not its start hook ran.
 There the commands only the user runs refuse,
 `epc` takes the user's token from `gh`, not from `GH_TOKEN`,
 and without the agents' login its writes wait for the user.
+A process that a stdio MCP server starts counts as the user's unless `EPICYCLE_AGENT` is set there:
+Claude Code sets no `CLAUDE_CODE_CHILD_SESSION` for such a server.
 
 ## Repository settings
 

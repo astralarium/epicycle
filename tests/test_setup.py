@@ -142,7 +142,7 @@ class LoginTest(SetupTest):
                 self.assertTrue(line.startswith("user: "), line)
                 self.assertIn(named, line)
         # An agent session reads the gh login alone, so GH_TOKEN would change nothing there.
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 line = self.step(self.outside, dict(self.env, **{name: "1"}))
                 self.assertIn("`gh auth login`", line)
@@ -498,7 +498,7 @@ class WorkspaceTest(SetupTest):
     def test_a_finding_that_setup_gives_the_user_speaks_to_the_user(self) -> None:
         ws = self.laid_out()
         account = {**self.env, **self.host.account_env()}
-        session = {"GH_TOKEN": "", "CLAUDECODE": "1", "EPICYCLE_AGENT": "1"}
+        session = {"GH_TOKEN": "", "CLAUDE_CODE_CHILD_SESSION": "1", "EPICYCLE_AGENT": "1"}
         self.host.gh_users["alice"] = "gho_stored"
         no_check = ws / "main" / "consumer" / "epicycle.json"
 
@@ -664,7 +664,7 @@ class WorkspaceTest(SetupTest):
     def test_a_session_whose_start_hook_did_not_run_hands_over_to_a_new_one(self) -> None:
         path = self.laid_out() / "epicycle.json"
         listed = path.read_text()
-        session = dict(self.env, CLAUDECODE="1")
+        session = dict(self.env, CLAUDE_CODE_CHILD_SESSION="1")
         self.host.stored = "token"
         path.write_text(json.dumps({"repos": {}, "user": "alice"}))
         (add,) = steps(self.printed(self.ws, session))
@@ -684,7 +684,7 @@ class WorkspaceTest(SetupTest):
         agent.ACCOUNT_USERS.clear()
         self.host.permission("alice/consumer", "octo-agent", "write")
         cloud = {**self.env, **self.host.cloud_env("cse_first")}
-        cloud.update(CLAUDECODE="1", EPICYCLE_AGENT="")
+        cloud.update(CLAUDE_CODE_CHILD_SESSION="1", EPICYCLE_AGENT="")
         out = self.printed(self.ws, cloud)
         (line,) = steps(out)
         self.assertIn("environment's setup script", line)
@@ -696,7 +696,7 @@ class WorkspaceTest(SetupTest):
         self.add("lib")
         self.host.deny("/repos/alice/lib/installation", 404)
         self.host.stored = "token"
-        out = self.printed(self.ws, dict(self.env, CLAUDECODE="1"))
+        out = self.printed(self.ws, dict(self.env, CLAUDE_CODE_CHILD_SESSION="1"))
         app, _, user = steps(out)
         self.assertTrue(app.startswith("user: "), app)
         self.assertIn("alice/lib", app)

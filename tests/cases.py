@@ -858,7 +858,7 @@ class SendCase(ReadyCase):
         """What epc feature send prints, or its refusal, run in this process.
         env: variables to set, or to drop where None. answer: what the user types.
         opened gets each page it opens, status its exit status."""
-        given = {**ENV, **self.host.env(), "CLAUDECODE": None, **(env or {})}
+        given = {**ENV, **self.host.env(), "CLAUDE_CODE_CHILD_SESSION": None, **(env or {})}
         kept = {name: value for name, value in given.items() if value is not None}
         out = io.StringIO()
         with (

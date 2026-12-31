@@ -72,7 +72,7 @@ class SyncTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app")
         env = {k: v for k, v in self.env.items() if k != "EPICYCLE_AGENT"}
-        cloud = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first", "CLAUDECODE": "1"}
+        cloud = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first", "CLAUDE_CODE_CHILD_SESSION": "1"}
         for session, count in (
             (cloud, 1),
             ({**cloud, "EPICYCLE_AGENT": "1"}, 0),

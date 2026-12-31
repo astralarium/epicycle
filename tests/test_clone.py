@@ -559,7 +559,7 @@ class ForkCloneTest(CloneCase):
 
     def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
         upstream, env = "https://github.com/up/lib.git", self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(
@@ -570,7 +570,7 @@ class ForkCloneTest(CloneCase):
                 self.assertFalse((self.outside / "ws").exists())
         self.env = env
         self.clone("https://github.com/alice/lib.git", "--dir", "held")
-        self.env = {**env, "CLAUDECODE": "1"}
+        self.env = {**env, "CLAUDE_CODE_CHILD_SESSION": "1"}
         self.assertIn(
             f"run `epc repo add --fork {upstream}`",
             self.refused("--fork", upstream, cwd=self.outside / "held"),
