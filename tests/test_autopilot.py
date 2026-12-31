@@ -585,9 +585,10 @@ class ExitTest(PilotCase):
             self.advance(fetch=False)
 
         run = self.pilot(merged, polls=3)
-        mismatch = [line for line in run.lines if line.startswith("owner/repo#12 ")]
+        said = [*run.lines, *(run.next or [])]
+        mismatch = [line for line in said if line.startswith("owner/repo#12 is open")]
         self.assertEqual(run.status, 0)
-        self.assertEqual(len(mismatch), 1, run.lines)
+        self.assertEqual(len(mismatch), 1, said)
         self.assertEqual(run.ran()[0], "epc sync")
 
     def test_epc_autopilot_exits_once_an_epic_is_over(self) -> None:
@@ -660,6 +661,18 @@ class ShownTest(PilotCase):
                 self.assertEqual(sum(said in line for line in run.next or []), 1, run.next)
                 again = self.pilot(start=at(60 * hour + 30))
                 self.assertEqual((again.status, again.lines), (None, []))
+
+    def test_the_line_on_an_ended_pr_that_a_sync_prints_too_is_said_once(self) -> None:
+        self.host.feature(REPO, 12, "feat/x", owner=NAME)
+        self.host.pull(REPO, 13, "alice", head="feat/x", merged=True, state="closed",
+                       body="- Closes #12")  # fmt: skip
+        run = self.pilot(seen=False)
+        said = [*run.lines, *(run.next or [])]
+        self.assertEqual((run.status, sum("PR merged" in line for line in said)), (0, 1), said)
+        self.advance(fetch=False)
+        run = self.pilot(start=at(60))
+        self.assertEqual((run.status, run.ran()), (None, ["epc sync"]), run.lines)
+        self.assertEqual([line for line in run.lines if "PR merged" in line], [])
 
     def test_a_failure_in_the_first_steps_ends_the_run_and_not_the_next_one(self) -> None:
         self.advance(fetch=False)
@@ -1375,10 +1388,10 @@ class StateTest(PilotCase):
 
         print_held = autopilot.Autopilot.print_held
 
-        def again(pilot: autopilot.Autopilot) -> None:
+        def again(pilot: autopilot.Autopilot, *found: Any) -> None:
             if stepped.exists():
                 os.kill(os.getpid(), signal.SIGINT)
-            print_held(pilot)
+            print_held(pilot, *found)
 
         with (
             mock.patch("epicycle.steps.due", interrupted),

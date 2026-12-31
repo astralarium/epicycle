@@ -317,12 +317,15 @@ class Autopilot:
             if step.reason not in due if due else step.kind == steps.SYNC:
                 print(line, file=self.err)
                 self.held_failure = None
-        self.print_held()
+        self.print_held(found)
 
-    def print_held(self) -> None:
-        """Prints the lines and the failure held."""
+    def print_held(self, found: Sequence[steps.Step] = ()) -> None:
+        """Prints the lines and the failure held, without a line that the last output showed
+        or that a step of the plan found shows."""
+        planned = {key_of(step) for step in found if step.for_orchestrator}
         for line in self.held_lines:
-            self.relay(line, SYNCED + line)
+            if line not in planned | self.shown:
+                self.relay(line, SYNCED + line)
         if self.held_failure is not None:
             _, line = self.held_failure
             self.relay(line, line)

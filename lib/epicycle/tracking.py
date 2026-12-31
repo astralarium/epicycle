@@ -1754,14 +1754,41 @@ def merged_work(
     return pull, issue
 
 
+def unanswered(issue: provider.Details) -> bool:
+    """Whether an item of issue stays open past its feature's merge,
+    which answers the item Send."""
+    return bool(body.pending(body.drop_need(issue.body, items.SEND)))
+
+
+def merged_line(
+    session: provider.Session, issue: provider.Details, branch: str, pull: provider.Details
+) -> str:
+    """The line on issue, which is open while pull, the last PR of its branch, merged.
+    Raises HostError or Failure."""
+    from . import history
+
+    place = repo_of(session, issue.repo)
+    sent = place and upstream_of(*place)
+    left = history.past_sends(*place, branch, pull) if place and sent else []
+    close = f"`{state_command(issue, 'closed')}`"
+    if left:
+        assert place is not None  # past_sends needs it
+        ws, repo = place
+        named = f" --repo {shlex.quote(repo)}" if len(ws.repos) > 1 else ""
+        return (
+            f"{pull.reference}, the PR of {branch}, merged without "
+            f"{', '.join(commit[:12] for commit in left)}; put the work on a new branch: run "
+            f"`epc feature start <branch>{named} --title <title>`, then {close}"
+        )
+    return f"{issue.reference} is open and its PR merged; run {close}"
+
+
 def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Names each open feature issue whose feature merged and whose Needs attention holds no
     unchecked item but Send; refuses two open issues for one branch in one repo.
     Where its merged upstream PR lacks commits of the branch, names the commits.
     elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
-    from . import history
-
     found, failed, titled = [], [], {}
     for repo in issues.repos:
         try:
@@ -1783,30 +1810,14 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
         if (repo, branch) in elsewhere:
             continue
         try:
-            # The merge upstream answers the item Send.
-            rest = body.drop_need(issue.body, items.SEND)
-            pull = None if body.pending(rest) else merged_pull(issues.session, issue)
+            pull = None if unanswered(issue) else merged_pull(issues.session, issue)
             if pull is None:
                 continue
-            place = repo_of(issues.session, repo)
-            sent = place and upstream_of(*place)
-            left = history.past_sends(*place, branch, pull) if place and sent else []
+            line = merged_line(issues.session, issue, branch, pull)
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: cannot read its PRs: {error}; run `epc sync` again")
             continue
-        if left:
-            print(
-                f"{pull.reference}, the PR of {branch}, merged without "
-                f"{', '.join(commit[:12] for commit in left)}; put the work on a new branch: run "
-                "`epc feature start <branch> --title <title>`, then "
-                f"`{state_command(issue, 'closed')}`",
-                flush=True,
-            )
-            continue
-        print(
-            f"{issue.reference} is open and its PR merged; run `{state_command(issue, 'closed')}`",
-            flush=True,
-        )
+        print(line, flush=True)
     return failed
 
 
@@ -1825,6 +1836,31 @@ def closed_pull(
     ]
     going = any(pull.state in ("open", "draft") for pull in pulls)
     return pulls[-1] if pulls and pulls[-1].state == "closed" and not going else None
+
+
+def closed_line(
+    ws: layout.Workspace,
+    repo: str,
+    branch: str,
+    issue: provider.Details,
+    pull: provider.Details,
+) -> str:
+    """The line on pull, the PR of the open feature issue, which closed unmerged."""
+    from . import worktree
+
+    item, root = fix_item(ws, issue), layout.path(ws, repo, branch)
+    lead = f"{pull.reference}, the PR of {branch}, closed unmerged"
+    # An upstream PR is the user's to reopen.
+    if pull.repo == issue.repo:
+        reopen = f"run `{state_command(pull, 'open')}`"
+    else:
+        reopen = f"ask the user to reopen {pull.reference}"
+    backlog = f"`epc plan move {item} --backlog`"
+    cancel = f"or run `epc plan cancel {item} --reason <text>`"
+    if not (root / ".git").exists() or worktree.is_peer(root):
+        return f"{lead}; {reopen}; or run {backlog}; {cancel}"
+    remove = f"or run `epc worktree remove {shlex.quote(branch)}`, then {backlog}"
+    return f"{lead}, and its worktree is {root}; {reopen}; {remove}; {cancel}"
 
 
 def check_features(
@@ -2112,13 +2148,6 @@ def check_closed(
         pull = closed_pull(issues.session, own, branch, issue)
     except provider.HostError as error:
         return [f"cannot read the PRs of {branch} in {own}: {error}; run `epc sync` again"]
-    if pull is None:
-        return []
-    item = fix_item(ws, issue)
-    print(
-        f"{pull.reference}, the PR of {branch}, closed unmerged, and its worktree is "
-        f"{layout.path(ws, repo, branch)}; run `{state_command(pull, 'open')}`; or run `epc worktree remove {shlex.quote(branch)}`, "
-        f"then `epc plan move {item} --backlog`; or run `epc plan cancel {item} --reason <text>`",
-        flush=True,
-    )
+    if pull is not None:
+        print(closed_line(ws, repo, branch, issue, pull), flush=True)
     return []

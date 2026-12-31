@@ -76,9 +76,8 @@ Take the rest to its next step, the first in this list that fits:
   then run `epc task finish <task> -m <message>`.
 - `records of rounds`: `epc review view` names their comments; ask the user to delete all but one.
 - `planned`: What to work on says when to start it.
-- `ready to send`: run `epc feature ready <branch>` before you work on its feature,
-  which takes the item `Send` away.
-- `sent as` an open PR, with no task in progress, blocked or planned:
+- `sent as` an open PR, or `cannot read its upstream PR`,
+  with no task in progress, blocked or planned:
   wait for the watch to report a review or the merge.
 - `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
