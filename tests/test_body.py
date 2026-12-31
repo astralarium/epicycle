@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -93,6 +94,12 @@ class BodyTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 self.assertEqual(body.fenced(text, "Up"), held)
+
+    def test_a_fence_run_is_read_once(self) -> None:
+        line = "`" * 256_000 + "x`"
+        start = time.monotonic()
+        self.assertEqual(body.fences([line]), [])
+        self.assertLess(time.monotonic() - start, 1)
 
     def test_a_dropped_item_goes_with_its_sub_bullets_and_the_rest_stays(self) -> None:
         head, tail = "Top.\n\n## Needs attention\n\n", "\n\n## Next\n\n  - c\n"

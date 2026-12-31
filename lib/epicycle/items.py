@@ -667,12 +667,37 @@ def edit(
         if titles:
             retitle(session, details, old, new, cwd)
         else:
-            edit = Edit(details.reference, without_send, details, cwd, body.replaced, old, new)
+            edit = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
             session.edit_body(repo, number, edit)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
     return 0
+
+
+def replaced_closed(text: str, old: str, new: str) -> str:
+    """body.replaced, raising ValueError where the edit leaves a fenced block open:
+    at the end of the line in which the passage ends, or at the end of the body,
+    where the body had none open there."""
+    out = body.replaced(text, old, new)
+    held, result = ("\n".join(body.lines_of(part)[0]) for part in (text, out))
+    head = held[: held.find(old)]
+    pairs = (
+        (through(held, head + old), through(result, head + new)),
+        (held.split("\n"), result.split("\n")),
+    )
+    if any(body.ends_open(after) and not body.ends_open(before) for before, after in pairs):
+        raise ValueError(
+            "the edit leaves a fenced block open; "
+            "add or remove the two fences of a block together, in --old and --new"
+        )
+    return out
+
+
+def through(text: str, passage: str) -> list[str]:
+    """The lines of text through the one in which passage, a start of text, ends."""
+    passage = passage.rstrip("\n")
+    return text.split("\n")[: passage.count("\n") + 1] if passage else []
 
 
 def check_draft(

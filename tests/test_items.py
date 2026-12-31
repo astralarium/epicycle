@@ -1717,6 +1717,52 @@ class EditTest(WriteCase):
         self.host.edit(REPO, 7, body=held.replace("Question", "Send"))
         self.edit("## Needs attention", "Aim.\n\n## Needs attention")
 
+    def test_epc_issue_edit_refuses_to_leave_a_fence_open(self) -> None:
+        held = "Aim.\n\n```\ncode\n```\n\n## Tasks"
+        # The fence in --new is closed by the bare fence of a later block, over the Tasks heading.
+        later = "Aim.\n\n## Tasks\n\n```sh\nls\n```"
+        lined = "Aim.\n\n## Tasks\n\n- [ ] `#7.1` One: Planned"
+        design = "## Design\n\nRun:\n\n```sh\nls\n```\n\n## Tasks"
+        self.host.issue(REPO, 7, "alice", body=held)
+        for text, old, new in (
+            (held, "Aim.", "Aim.\n\n~~~"),
+            (held, "code\n```", "code"),
+            (later, "Aim.", "Aim.\n\n```"),
+            (f"{later}\n\n```", "Aim.", "Aim.\n\n```"),
+            ("Aim. Then.\n\n## Tasks", "Aim.", "Aim.\n```"),
+            # The first text after the passage opens a later block.
+            (f"{lined}\n\n```sh\nls\n```", lined, f"```\n{lined}"),
+            (design, "Run:", "Run:\n\n```\nmake"),
+        ):
+            with self.subTest(text=text, new=new):
+                self.host.edit(REPO, 7, body=text)
+                self.host.writes.clear()
+                run = self.edit(old, new, ok=False)
+                self.assertIn(f"{REPO}#7", run.stderr)
+                self.assertIn("--new", run.stderr)
+                self.assertEqual(self.body(ISSUE), text)
+                self.assertEqual(self.host.writes, [])
+
+    def test_epc_issue_edit_passes_an_edit_that_leaves_no_new_fence_open(self) -> None:
+        self.host.issue(REPO, 7, "alice")
+        stray = "Aim.\n\n```\n\n## Design\n\n```\ncode\n```\n\n## Tasks"
+        for text, old, new, out in (
+            (stray, "Aim.\n\n```", "Aim.", stray.replace("\n\n```", "", 1)),
+            ("A\n\n```\ncode\n```\n\nB", "code", "more", "A\n\n```\nmore\n```\n\nB"),
+            ("A\n\nB", "A", "```\nx\n```", "```\nx\n```\n\nB"),
+            ("```\ncode\n\nB", "code", "code\n```", "```\ncode\n```\n\nB"),
+            ("```\nx\n```\nDrop\n\n", "Drop", "", "```\nx\n```\n"),
+        ):
+            with self.subTest(text=text, new=new):
+                self.host.edit(REPO, 7, body=text)
+                self.edit(old, new)
+                self.assertEqual(self.body(ISSUE), out)
+
+    def test_epc_issue_edit_passes_tags_and_an_open_fence_it_did_not_touch(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Aim.\n\n<details>\n\n```\ncode")
+        self.edit("Aim.", "The aim.")
+        self.assertEqual(self.body(ISSUE), "The aim.\n\n<details>\n\n```\ncode")
+
     def test_a_rerun_of_an_insertion_by_epc_issue_edit_refuses_writing_nothing(self) -> None:
         self.host.issue(REPO, 7, "alice", body="Ship 0.1.\nEnd.")
         self.edit("End.\n", "Then 0.2.\nEnd.\n")
