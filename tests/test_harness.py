@@ -307,9 +307,12 @@ class HarnessTest(unittest.TestCase):
             for entry in (ws / rel).iterdir():
                 with self.subTest(entry=f"{rel}/{entry.name}"):
                     self.assertTrue(self.link(entry).startswith("../../.epicycle/kit/"))
+        # Each sync writes its own number in its lock file.
         before = snapshot(ws / ".epicycle")
         self.assertNotIn("wrote the harness", self.epc("sync", cwd=ws).stdout)
-        self.assertEqual(snapshot(ws / ".epicycle"), before)
+        after = snapshot(ws / ".epicycle")
+        del before["sync.lock"], after["sync.lock"]
+        self.assertEqual(after, before)
 
     def test_the_harness_removes_a_link_to_an_entry_its_copy_lacks_and_keeps_the_users_links(
         self,

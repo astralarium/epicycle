@@ -1760,6 +1760,17 @@ def unanswered(issue: provider.Details) -> bool:
     return bool(body.pending(body.drop_need(issue.body, items.SEND)))
 
 
+def merged_issue(
+    session: provider.Session, issue: provider.Details
+) -> tuple[provider.Details | None, str]:
+    """(the merged PR of the feature of the open issue, the line on the issue);
+    no line while an item of it waits. Raises HostError or Failure."""
+    pull = merged_pull(session, issue)
+    if pull is None or unanswered(issue):
+        return pull, ""
+    return pull, merged_line(session, issue, str(title_branch(issue.title)), pull)
+
+
 def merged_line(
     session: provider.Session, issue: provider.Details, branch: str, pull: provider.Details
 ) -> str:
@@ -1807,17 +1818,15 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
                 failed.append(f"{error}; run `epc sync` again")
             continue
         issue = held[0]
-        if (repo, branch) in elsewhere:
+        if (repo, branch) in elsewhere or unanswered(issue):
             continue
         try:
-            pull = None if unanswered(issue) else merged_pull(issues.session, issue)
-            if pull is None:
-                continue
-            line = merged_line(issues.session, issue, branch, pull)
+            line = merged_issue(issues.session, issue)[1]
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: cannot read its PRs: {error}; run `epc sync` again")
             continue
-        print(line, flush=True)
+        if line:
+            print(line, flush=True)
     return failed
 
 

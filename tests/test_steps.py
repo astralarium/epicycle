@@ -1832,12 +1832,12 @@ class UnplacedUpstreamTest(StepsCase):
         self.host.feature("owner/lib", 14, "feat/y", owner=NAME)
         self.earlier = git("rev-parse", "feat/x~1", cwd=self.primary)
 
-    def sent(self, merged: bool) -> None:
+    def sent(self, merged: bool, head: str = "") -> None:
         self.host.pull(
             *("up/repo", 5, "alice"),
             head="send/feat/x",
             head_repo="owner/repo",
-            sha=self.earlier,
+            sha=head or self.earlier,
             merged=merged,
             state="closed",
         )
@@ -1852,6 +1852,36 @@ class UnplacedUpstreamTest(StepsCase):
         command = line.split("`")[1].replace("<branch>", "feat/z").replace("<title>", "More")
         self.assertIn("--repo repo ", command)
         self.epc(*shlex.split(command)[1:], "--peers", "none", env=self.next_env())
+
+    def test_a_merged_upstream_pr_whose_head_goes_unfetched_names_no_new_branch(self) -> None:
+        self.sent(merged=True, head="f" * 40)
+        lines = self.next()
+        synced = self.epc("sync", env=self.next_env(), ok=None)
+        for said in ("\n".join(lines), synced.stdout + synced.stderr):
+            self.assertIn("owner/repo#12: cannot read its PRs", said)
+            self.assertNotIn("merged without", said)
+            self.assertNotIn("new branch", said)
+
+    def test_a_pr_of_the_fork_that_another_machine_merged_is_read_from_origin(self) -> None:
+        origin = git("remote", "get-url", "origin", cwd=self.primary)
+        other = self.ws.parent / "other"
+        git("clone", "-q", "-b", "main", origin, str(other), cwd=self.ws)
+        git("fetch", "-q", str(self.primary), "feat/x", cwd=other)
+        git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=other)
+        self.commit(other, "feat: last", name="last.txt")
+        git("push", "-q", "origin", "HEAD:refs/pull/13/head", cwd=other)
+        head = git("rev-parse", "HEAD", cwd=other)
+        self.host.pull(
+            *("owner/repo", 13, "alice"),
+            head="feat/x",
+            sha=head,
+            merged=True,
+            state="closed",
+            body="- Closes #12",
+        )
+        lines = self.next()
+        self.assertEqual([line for line in lines if "cannot read" in line], [])
+        self.assertTrue(any("issues/12 -f state=closed" in line for line in lines), lines)
 
     def test_epc_next_names_the_ways_on_for_a_closed_upstream_pr(self) -> None:
         self.sent(merged=False)

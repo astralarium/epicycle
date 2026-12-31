@@ -451,8 +451,8 @@ def past_sends(ws: layout.Workspace, repo: str, branch: str, pull: provider.Deta
     held = [found for found in refs if has_ref(primary, found)]
     if not held:
         return []
-    brought = [pull.sha] if has_commit(primary, pull.sha) else []
-    args = ("--first-parent", "--reverse", *held, "--not", ref, *brought)
+    fetch_head(ws, repo, pull)
+    args = ("--first-parent", "--reverse", *held, "--not", ref, pull.sha)
     return git("rev-list", *args, cwd=primary).split()
 
 

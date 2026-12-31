@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import NoReturn
 
 from . import agent
-from . import autopilot
 from . import config
 from . import environment
 from . import epic
@@ -57,14 +56,28 @@ LOCK = "sync.lock"
 def one_at_a_time(root: Path) -> Generator[None]:
     """Holds the workspace's sync lock until the block ends, waiting for another sync.
     Restarts where the wait brought new code.
-    Refuses in a command of the sync that holds the lock."""
+    Refuses in a command of the sync that holds the lock.
+    Holds none where the lock file cannot be opened, and says so."""
     path = root / layout.LOCAL / LOCK
-    path.parent.mkdir(exist_ok=True)
-    # The descriptor is not inheritable: no process that outlives the sync keeps the lock.
-    with open(path, "a+", encoding="utf-8") as handle:
-        if not autopilot.try_flock(handle, fcntl.LOCK_EX):
+    try:
+        path.parent.mkdir(exist_ok=True)
+        # The descriptor is not inheritable: no process that outlives the sync keeps the lock.
+        opened = open(path, "a+", encoding="utf-8")
+    except OSError as error:
+        opened = None
+        lock.say(
+            f"epc sync: cannot open {path}: {error.strerror}; "
+            "start no other sync until this one ends"
+        )
+    if opened is None:
+        yield
+        return
+    with opened as handle:
+        if not lock.try_flock(handle, fcntl.LOCK_EX):
             handle.seek(0)
-            if environment.SYNC.read() == handle.read().strip() != "":
+            # A sync that restarted finds its own number until the next holder writes one.
+            holder = handle.read().strip()
+            if holder != str(os.getpid()) and environment.SYNC.read() == holder != "":
                 raise Failure(
                     "`epc sync` runs this command already; take `epc sync` out of the command"
                 )

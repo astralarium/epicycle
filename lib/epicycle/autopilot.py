@@ -19,6 +19,7 @@ from . import history
 from . import items
 from . import launcher
 from . import layout
+from . import lock
 from . import provider
 from . import steps
 from . import style
@@ -68,8 +69,8 @@ def alone(root: str | Path) -> Generator[None]:
     folder = Path(root) / layout.LOCAL
     folder.mkdir(exist_ok=True)
     with open(folder / LOCK, "a") as handle:
-        while not try_flock(handle, fcntl.LOCK_EX):
-            if not try_flock(handle, fcntl.LOCK_SH):
+        while not lock.try_flock(handle, fcntl.LOCK_EX):
+            if not lock.try_flock(handle, fcntl.LOCK_SH):
                 raise Failure("an autopilot runs in this workspace already; run `epc watch`")
             # Only running() holds it shared, for a moment.
             fcntl.flock(handle, fcntl.LOCK_UN)
@@ -77,25 +78,11 @@ def alone(root: str | Path) -> Generator[None]:
         yield
 
 
-def try_flock(handle: TextIO, kind: int) -> bool:
-    """Whether the lock of kind is taken without waiting; False where another holds it."""
-    try:
-        fcntl.flock(handle, kind | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    except OSError as error:
-        raise Failure(
-            f"cannot lock {handle.name}: {error.strerror}; "
-            "keep the workspace on a local file system"
-        ) from None
-    return True
-
-
 def running(root: str | Path) -> bool:
     """Whether an autopilot runs in the workspace at root. Creates no file."""
     try:
         with open(Path(root) / layout.LOCAL / LOCK) as handle:
-            return not try_flock(handle, fcntl.LOCK_SH)
+            return not lock.try_flock(handle, fcntl.LOCK_SH)
     except FileNotFoundError:
         return False
 
@@ -176,6 +163,7 @@ class Autopilot:
     plan_times         the host's times at which to plan again though nothing changed (steps.due)
     retry_wait         the seconds the host asked to wait before the next read; 0 for none
     unread_plans       how many plans an unread origin stopped since the last one that succeeded
+    read_at            the monotonic time of the watch's last read
     process            the step's process while it runs, else None
     early_signal       a signal that came before the step's process stood, else None
 
@@ -198,7 +186,7 @@ class Autopilot:
         self.lines: set[str] = set()
         self.unpassed_branches, self.plan_times = [], []
         self.held_failure: tuple[steps.Step, str] | None = None
-        self.retry_wait = 0.0
+        self.retry_wait = self.read_at = 0.0
         self.unread_plans = 0
         self.branch_tips = self.process = self.early_signal = None
         self.has_news = False
@@ -241,7 +229,9 @@ class Autopilot:
             self.keep(left)
 
     def report(self, lines: Sequence[str]) -> None:
-        """Prints the watch's lines, which end the run, then keeps how far they reach."""
+        """Prints the watch's lines, which end the run, then keeps how far they reach.
+        Each read of the watch comes here."""
+        self.read_at = time.monotonic()
         for line in lines:
             self.say(line)
         assert self.watch.window is not None
@@ -285,7 +275,7 @@ class Autopilot:
         except Failure as error:
             host = error.error if isinstance(error, history.Unread) else None
             if host is not None:
-                ends = host.lasting or host.status == 401
+                ends = host.standing
             else:
                 self.unread_plans += 1
                 ends = self.unread_plans == LAST_UNREAD
@@ -381,7 +371,6 @@ class Autopilot:
         command = step.command()
         self.last_reason[command] = step.reason
         self.retry_at.pop(command, None)
-        started = time.monotonic()
         self.step_running, self.early_signal = True, None
         try:
             proc = subprocess.Popen(
@@ -397,8 +386,8 @@ class Autopilot:
                 proc.send_signal(self.early_signal)
             stdout, stderr = proc.communicate()
             if proc.returncode:
-                # The watch's last read is from before the step.
-                wait = RETRY_SECONDS + int(time.monotonic() - started)
+                # The watch's last read can be many steps back.
+                wait = RETRY_SECONDS + int(time.monotonic() - self.read_at)
                 now = self.watch.host_time(self.watch.session.now)
                 self.retry_at[command] = watch.shifted(now, wait)
             self.read(step, stdout, stderr, proc.returncode)

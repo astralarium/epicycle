@@ -1038,6 +1038,29 @@ class FailureTest(PilotCase):
             self.pilot(count, count, count, count, polls=0, epc=self.epc_command)
         self.assertEqual(ran, [1, 1, 1, 1])
 
+    def test_epc_autopilot_counts_a_failed_steps_wait_from_its_end_after_a_long_step(self) -> None:
+        self.calls.write_text("")
+        script = Path(self.epc_command[0])
+        script.write_text(f'#!/bin/sh\necho "$1" >>{self.calls}\n[ "$1" = sync ]\n')
+        plan = [
+            steps.Step(steps.SYNC, "repo", "behind", ["sync"]),
+            steps.Step(steps.DRAFT, "owner/repo#13", "a gate", ["pr", "draft", "repo#12"]),
+        ]
+
+        def clock() -> int:
+            return 1200 if "sync" in self.calls.read_text() else 0
+
+        with (
+            mock.patch.object(autopilot, "RETRY_SECONDS", 90),
+            mock.patch.object(autopilot, "time", monotonic=clock),
+            mock.patch("epicycle.steps.due", return_value=plan),
+        ):
+            self.pilot(epc=self.epc_command)  # ends at the failure, which the next run keeps
+            self.calls.write_text("")
+            run = self.pilot(polls=4, epc=self.epc_command)
+        self.assertEqual(run.status, None, run.err)
+        self.assertEqual(self.calls.read_text().split(), ["sync", "pr"])
+
     def test_epc_autopilot_merges_beside_an_assignment_the_host_refuses_and_names_it_once(
         self,
     ) -> None:
@@ -1600,16 +1623,24 @@ class WaitingTest(WaitingCase):
             self.assertEqual(git("rev-parse", "feat/b", cwd=self.primary), head)
             self.assertIn(("/repos/owner/repo/pulls/15", {"base": "main"}), self.host.writes)
 
-    def test_epc_autopilot_ends_where_a_waiting_line_names_a_missing_issue(self) -> None:
+    def test_a_waiting_line_that_names_a_missing_issue_is_a_step_the_autopilot_goes_on_past(
+        self,
+    ) -> None:
         self.waiting()
         text = self.waiting_body() + "\n\n## Needs attention\n\n- Ready once #999 merges"
         self.host.edit(REPO, 14, body=text)
-        run = self.pilot()
-        self.assertEqual((run.status, run.waits), (0, []), run.err)
-        (line,) = self.said(run)
-        self.assertIn("issues/999", line)
-        self.assertNotIn("again", line)
-        self.assertIn("Autopilot: not running here", self.epc("status").stdout)
+        self.host.issue(REPO, 5, "alice", body="- [ ] Unplanned")
+        with self.subTest("epc next"):
+            lines = self.epc("next").stdout.splitlines()
+            (line,) = [line for line in lines if "#999" in line]
+            for said in (f"{REPO}#15", f"{REPO}#14", "Ready once #999 merges", "issue edit"):
+                self.assertIn(said, line)
+            self.assertTrue([other for other in lines if other.startswith("In progress")], lines)
+        first = self.pilot(seen=False)
+        self.assertEqual(first.status, 0, first.err)
+        self.assertIn(line, first.next or [])
+        again = self.pilot()
+        self.assertEqual((again.status, self.said(again)), (None, []), again.err)
 
     def test_epc_pr_ready_refused_a_write_keeps_the_waiting_line_and_epc_next_names_it_again(
         self,

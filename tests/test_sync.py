@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import fcntl
 import json
 import os
 import shlex
@@ -29,6 +30,7 @@ from kit import run
 from kit import tmp
 from kit import tree
 
+from epicycle import environment
 from epicycle import hooks
 from epicycle import sync
 
@@ -162,6 +164,38 @@ class SyncTest(WorktreeTestCase):
         self.assertEqual(outer.returncode, 0, out + err)
         self.assertEqual(self.log.read_text().splitlines(), ["inner 1"])
         self.assertIn("take `epc sync` out of the command", err)
+
+    def test_a_restarted_sync_waits_for_one_that_has_not_written_its_number(self) -> None:
+        self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
+        lock = self.ws / ".epicycle" / sync.LOCK
+        lock.parent.mkdir(exist_ok=True)
+        # A restarted sync finds its own number in the file and in its environment,
+        # and the lock with the sync that has yet to write another.
+        script = f'echo $$ >{shlex.quote(str(lock))}; {environment.SYNC.name}=$$ exec "$@"'
+        command = ["sh", "-c", script, "sh", sys.executable, "-B", str(EPC), "sync"]
+        with open(lock, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            restarted = subprocess.Popen(
+                command,
+                cwd=self.ws,
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(restarted.communicate)
+            self.addCleanup(restarted.kill)
+            assert restarted.stderr is not None
+            self.assertIn("waiting for another `epc sync`", restarted.stderr.readline())
+        out, err = restarted.communicate(timeout=120)
+        self.assertEqual(restarted.returncode, 0, out + err)
+
+    def test_a_sync_whose_lock_file_cannot_be_opened_names_it_and_does_its_work(self) -> None:
+        self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
+        lock = self.ws / ".epicycle" / sync.LOCK
+        lock.touch()
+        lock.chmod(0o444)
+        self.assertIn(f"cannot open {lock.resolve()}", self.epc("sync", cwd=self.ws).stderr)
 
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(
         self,

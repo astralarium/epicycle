@@ -38,12 +38,14 @@ Where it names none, it is code that handles credentials, keys or permissions, o
 
 ## The loop
 
+If a line of `epc sync`, `epc next` or the autopilot offers a choice, ask the user.
+
 Each session:
 
 1. Run `epc sync`, then the fix each line names.
-   If a line offers a choice, ask the user.
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
    The line on the autopilot is not such a step; step 3 starts it.
+   Go on past a line that waits for the user.
    For a failed check or a task that can start, follow What to work on;
    for an epic that is over, A feature's end; for a quiet feature, Owners.
 3. Start `epc autopilot` in the background, if the harness can.
