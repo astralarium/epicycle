@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import os
 import pkgutil
@@ -161,32 +162,22 @@ class TurnRefused(Failure):
 class Relay:
     """Copies the bytes of pipe, a file, to sink as they come.
     The last complete line is held back until more comes or hold seconds pass.
-    Once a write to sink fails, the bytes are only read, so that pipe's writer never blocks,
-    and sink's descriptor is the null device for the rest of the process.
+    A write to sink may fail, as on a full disk: pipe is read to its end all the same,
+    so its writer never blocks.
 
     held   the line held back, b"" for none
     last   the last line read
     shown  whether last went to sink
-    gone   whether a write to sink failed
     """
 
     def __init__(self, pipe: IO[bytes], sink: IO[bytes], hold: float) -> None:
         self.pipe, self.sink, self.hold = pipe, sink, hold
         self.held, self.last, self.shown = b"", b"", False
-        self.gone = False
 
     def write(self, data: bytes) -> None:
-        if self.gone:
-            return
-        try:
+        with contextlib.suppress(OSError):
             self.sink.write(data)
             self.sink.flush()
-        except OSError:
-            self.gone = True
-            # What sink still buffers, and the process's later lines, then go nowhere quietly.
-            null = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(null, self.sink.fileno())
-            os.close(null)
 
     def run(self) -> None:
         while True:

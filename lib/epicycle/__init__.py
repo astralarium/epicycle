@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 
@@ -14,6 +15,43 @@ TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import ModuleType
+
+    from _typeshed import ReadableBuffer
+
+
+class Stream(io.FileIO):
+    """The descriptor under stdout or stderr, which outlives its reader:
+    once a write finds the reader gone, the descriptor is the null device."""
+
+    def write(self, data: ReadableBuffer) -> int:
+        try:
+            return super().write(data)
+        except BrokenPipeError:
+            # The processes this one starts later inherit the null device too.
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, self.fileno())
+            os.close(null)
+            return super().write(data)
+
+
+def set_streams(outlive: bool = True) -> None:
+    """Makes stdout and stderr print a character their encoding lacks as a backslash escape.
+    outlive: replaces both with streams over a Stream, so no write fails for a gone reader.
+    Call it before the modules that bind a default to a stream load."""
+    for name in ("stdout", "stderr"):
+        old = getattr(sys, name)
+        if old is None:  # the descriptor was closed at the start
+            continue
+        if not outlive:
+            old.reconfigure(errors="backslashreplace")
+            continue
+        stream = io.TextIOWrapper(
+            io.BufferedWriter(Stream(old.fileno(), "w", closefd=False)),
+            encoding=old.encoding,
+            errors="backslashreplace",
+            line_buffering=old.line_buffering or old.write_through,
+        )
+        setattr(sys, name, stream)
 
 
 def python_refusal() -> str | None:
@@ -103,6 +141,12 @@ def main(argv: list[str], installed: bool = False) -> int:
 
     if argv[:1] == ["guard"] and argv[1:] not in HELP:
         return guard_status(lambda: serve(argv, asks=installed))
+    helps = argv[1:] in HELP
+    # epc lock hands its command the caller's streams.
+    if argv[:1] != ["lock"] or helps:
+        # autopilot and watch end once their reader has gone:
+        # autopilot records a line as shown only after it has printed it.
+        set_streams(outlive=argv[:1] not in (["autopilot"], ["watch"]) or helps)
     try:
         return serve(argv, asks=installed)
     except KeyboardInterrupt:

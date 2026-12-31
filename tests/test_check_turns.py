@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import io
 import json
 import os
 import select
@@ -214,6 +216,8 @@ os.kill(chain[-3], signal.SIGKILL)
 TIMEOUT = 60
 WAITING = "epc: waiting for the check of "
 MESSAGE = "feat: land the work"
+# A check that writes to stderr more than a pipe holds, its first line FLOOD.
+FLOOD = "printf 'FL%s\\n' OOD >&2; yes | head -c 300000 >&2"
 
 
 def setUpModule() -> None:
@@ -226,6 +230,28 @@ def tearDownModule() -> None:
 
 def records(record: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
+
+
+class FullDisk(io.RawIOBase):
+    """A file whose every write fails."""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: object) -> int:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+class RelayTest(unittest.TestCase):
+    def test_a_relay_whose_writes_fail_reads_its_pipe_to_the_end(self) -> None:
+        program = "import sys; sys.stderr.write('a line\\n' * 50000 + 'the last\\n')"
+        with subprocess.Popen([sys.executable, "-c", program], stderr=subprocess.PIPE) as process:
+            assert process.stderr is not None
+            self.addCleanup(process.kill)
+            relay = turn.Relay(process.stderr, io.BufferedWriter(FullDisk()), hold=0)
+            relay.run()
+            self.assertEqual(process.wait(timeout=20), 0)
+        self.assertEqual(relay.last.strip(), b"the last")
 
 
 class TurnCase(test_worktree.WorktreeTestCase):
@@ -294,16 +320,19 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.until(started.exists, "the held turn")
         return release
 
-    def piped(self, argv: Sequence[object], cwd: Path) -> subprocess.Popen[bytes]:
+    def piped(
+        self, argv: Sequence[object], cwd: Path, merged: bool = False
+    ) -> subprocess.Popen[bytes]:
         """argv with stdin and stderr pipes, in a process group of its own,
-        which is killed where argv still runs at the test's end."""
+        which is killed where argv still runs at the test's end.
+        merged: stdout and stderr share one pipe, process.stdout."""
         process = subprocess.Popen(
             [str(a) for a in argv],
             cwd=cwd,
             env=self.env,
             stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE if merged else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if merged else subprocess.PIPE,
             start_new_session=True,
         )
 
@@ -311,18 +340,21 @@ class TurnCase(test_worktree.WorktreeTestCase):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()
-            for pipe in (process.stdin, process.stderr):
-                assert pipe is not None
-                pipe.close()
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
 
         self.addCleanup(stop)
         return process
 
-    def unread(self, argv: Sequence[object], cwd: Path, first: str) -> subprocess.Popen[bytes]:
-        """argv as piped runs it, its stderr closed by the reader once first shows there."""
-        process = self.piped(argv, cwd)
-        assert process.stderr is not None
-        stderr, seen = process.stderr, bytearray()
+    def unread(
+        self, argv: Sequence[object], cwd: Path, first: str, merged: bool = False
+    ) -> subprocess.Popen[bytes]:
+        """argv as piped runs it, the pipe of its stderr closed by the reader
+        once first shows there."""
+        process = self.piped(argv, cwd, merged)
+        stderr, seen = process.stdout if merged else process.stderr, bytearray()
+        assert stderr is not None
 
         def shows() -> bool:
             if select.select([stderr], [], [], 0)[0]:
@@ -972,6 +1004,62 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         (self.dir / "read").unlink(missing_ok=True)
         self.finish("app#1.1")
         self.assertEqual(self.read(), [f"task {head}", f"commit {head}"])
+
+    def test_a_finish_whose_one_reader_goes_away_in_a_passing_check_lands_the_task(
+        self,
+    ) -> None:
+        feature, _ = self.plain(check=FLOOD)
+        self.publish(feature)
+        head = self.head("HEAD", feature)
+        argv = self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE)
+        process = self.unread(argv, self.ws, "FLOOD", merged=True)
+        self.assertEqual(process.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(self.head("HEAD~", feature), head)
+        self.assertEqual(
+            git("rev-parse", "feat/x", cwd=self.dir / "plain.git"), self.head("HEAD", feature)
+        )
+
+    def test_a_finish_whose_one_reader_goes_away_in_a_failing_check_changes_nothing(
+        self,
+    ) -> None:
+        feature, checkout = self.plain(check=f"{FLOOD}; exit 1")
+        bare = self.dir / "plain.git"
+        self.publish(feature)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["remotes"]["origin"] = "https://github.com/example/plain.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/plain")
+        host.permission("example/plain", "alice", "write")
+        body = "## Tasks\n\n- [ ] `#1.1` First: Planned"
+        host.issue("example/plain", 1, "alice", title="`feat/x`: a feature", body=body)
+        self.env = dict(self.env, **host.env())
+        head, refs = self.head("HEAD", feature), git("for-each-ref", cwd=bare)
+        argv = self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE)
+        process = self.unread(argv, self.ws, "FLOOD", merged=True)
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1)
+        self.kept(feature, checkout, "plain#1.1", head)
+        self.assertEqual(git("for-each-ref", cwd=bare), refs)
+        self.assertEqual(host.issues["example/plain"][1]["body"], body)
+
+    def test_epc_check_with_no_reader_from_the_start_reports_a_silent_failing_check(
+        self,
+    ) -> None:
+        checkout = self.standalone({"check": "exit 3"})
+        read, write = os.pipe()
+        os.close(read)
+        self.addCleanup(os.close, write)
+        process = subprocess.run(
+            [str(a) for a in self.epc_argv("check")],
+            cwd=checkout,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            stdout=write,
+            stderr=write,
+            timeout=TIMEOUT,
+        )
+        self.assertEqual(process.returncode, 1)
 
     def test_a_finish_waiting_for_the_turn_leaves_its_task_worktree_on_the_task_branch(
         self,
