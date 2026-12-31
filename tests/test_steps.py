@@ -2262,7 +2262,7 @@ class FeatureLineTest(StepsCase):
         feature = git("rev-parse", "feat/x~1", cwd=self.primary)
         done = self.commit(self.ws / "feat/x" / "repo", "feat: six\n\nTask: #12.6", name="six.txt")
         committed = f"committed as {done[:12]}, its line not written"
-        started, reviewed, finished = "In progress", "Review 1", "a1b2c3d4e5f6"
+        started, finished = "In progress", "a1b2c3d4e5f6"
         round_1 = "#12.2 round 1"
         cases = (
             ("no commits", {1: started}, (), "#12.1 in progress, 0 commits, no review"),
@@ -2274,37 +2274,37 @@ class FeatureLineTest(StepsCase):
             ),
             (
                 "an unruled defect",
-                {2: reviewed},
+                {2: started},
                 (record_of("#12.2", round_of(read, "refuted", None)),),
                 f"{round_1}, finding 2 unruled, 1 commit since, uncommitted changes",
             ),
             (
                 "a defect ruled fixed",
-                {2: reviewed},
+                {2: started},
                 (record_of("#12.2", round_of(read, "fixed")),),
                 f"{round_1}, finding 1 ruled fixed, 1 commit since, uncommitted changes",
             ),
             (
                 "a passed round",
-                {2: "Review 2"},
+                {2: started},
                 (record_of("#12.2", round_of(read, None), round_of(read)),),
                 "#12.2 round 2 left no defect, 1 commit since, uncommitted changes",
             ),
             (
                 "a round whose commit git lacks",
-                {2: reviewed},
+                {2: started},
                 (record_of("#12.2", round_of("f" * 40)),),
                 f"{round_1} left no defect, uncommitted changes",
             ),
             (
                 "a round that read another repo",
-                {2: reviewed},
+                {2: started},
                 (record_of("#12.2", round_of(read, repo="owner/lib")),),
                 f"{round_1} left no defect, uncommitted changes",
             ),
             (
                 "two records of one review",
-                {1: reviewed},
+                {1: started},
                 (record_of("#12.1", round_of(read)),) * 2,
                 "#12.1 2 records of rounds",
             ),
@@ -2322,12 +2322,6 @@ class FeatureLineTest(StepsCase):
             ),
             ("no branch", {5: started}, (), "#12.5 in progress, no worktree here, no review"),
             (
-                "a status without its record",
-                {1: "Review 1"},
-                (),
-                "#12.1 in progress, 0 commits, no review",
-            ),
-            (
                 "committed, its line not written",
                 {6: started},
                 (),
@@ -2335,7 +2329,7 @@ class FeatureLineTest(StepsCase):
             ),
             (
                 "committed after a round",
-                {6: reviewed},
+                {6: started},
                 (record_of("#12.6", round_of(done)),),
                 f"#12.6 round 1 left no defect, {committed}",
             ),
@@ -2404,7 +2398,7 @@ class WorkInProgressTest(StepsCase):
         self.host.end_tasks("owner/repo", 12)
         text = self.host.issues["owner/repo"][14]["body"]
         for old, new in (
-            ("First: Planned", "First: Review 1"),
+            ("First: Planned", "First: In progress"),
             ("Second: Planned", "Second: Blocked by #7"),
         ):
             text = text.replace(old, new)

@@ -141,14 +141,6 @@ class TaskLineTest(unittest.TestCase):
             "## Tasks\n\n- [ ] `#1.1` Write the docs: In progress",
         )
 
-    def test_a_line_under_review_counts_as_started(self) -> None:
-        text = "## Tasks\n\n- [ ] `#1.1` First: Review 1"
-        self.assertEqual(tracking.put(text, task(1), "In progress"), text)
-        self.assertEqual(
-            tracking.put(text, task(1), "0123456789ab"),
-            "## Tasks\n\n- [x] `#1.1` First: 0123456789ab",
-        )
-
     def test_a_tasks_name_ends_at_a_colon(self) -> None:
         self.assertEqual(
             tracking.put("## Tasks\n\n- [ ] `#1.3`: Planned", task(3), "In progress"),

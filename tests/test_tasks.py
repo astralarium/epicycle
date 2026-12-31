@@ -1008,7 +1008,7 @@ class TaskTakeTest(TaskStartCase):
     def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(
         self,
     ) -> None:
-        body = MINE.replace("Second: Planned", "Second: Review 1")
+        body = MINE.replace("Second: Planned", "Second: In progress")
         feature = self.held(body)
         head = self.commit(feature, "feat: earlier work")
         self.start("repo#12.2", "--take")
@@ -1032,7 +1032,7 @@ class TaskTakeTest(TaskStartCase):
 
     def taken(self, off_branch: bool) -> tuple[str, str]:
         """Returns (its task branch's start, its head)."""
-        feature = self.held(MINE.replace("Second: Planned", "Second: Review 1"))
+        feature = self.held(MINE.replace("Second: Planned", "Second: In progress"))
         start = git("rev-parse", "feat/x", cwd=feature)
         reviewed = (
             git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature)

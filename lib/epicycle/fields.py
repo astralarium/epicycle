@@ -15,7 +15,7 @@ BLOCKED = "Blocked by "
 CANCELLED_WORD = "Cancelled"
 COMMIT = "[0-9a-f]{12}"
 STARTED_STATUS = "In progress"
-OPENINGS = f"{STARTED_STATUS}|Review [0-9]+|{BLOCKED}"
+OPENINGS = f"{STARTED_STATUS}|{BLOCKED}"
 
 NAME_FORM = "#<n>.<k>"
 OWNED_FORM = f"<owner>/<repo>{NAME_FORM}"
@@ -47,10 +47,6 @@ UNFILLED_OPENING = re.compile(r"(<details><summary><b><code>#)N(?=\.[0-9]+</code
 BACKTICKED = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)")
 CODE = re.compile(r"<code>(.*?)</code>")
 CODE_SPAN = re.compile(r"(<code>.*?</code>)")
-
-
-def review_status(number: int) -> str:
-    return f"Review {number}"
 
 
 def blocked_status(item: str) -> str:

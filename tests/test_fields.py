@@ -23,7 +23,6 @@ class TaskLineTest(unittest.TestCase):
         for status, rank, mark in (
             (fields.PLANNED_STATUS, fields.PLANNED, "- [ ] `#12.2` fix: the x:"),
             (fields.STARTED_STATUS, fields.STARTED, "- [ ] `#12.2` fix: the x:"),
-            (fields.review_status(2), fields.STARTED, "- [ ] `#12.2` fix: the x:"),
             (fields.blocked_status("#30"), fields.STARTED, "- [ ] `#12.2` fix: the x:"),
             (COMMIT, fields.DONE, "- [x] `#12.2` fix: the x:"),
             (fields.cancelled_status("covered"), fields.CANCELLED, "- ~~`#12.2` fix: the x~~:"),
@@ -50,7 +49,7 @@ class TaskLineTest(unittest.TestCase):
     def test_a_note_after_a_started_statuss_opening_words_keeps_the_task_started(self) -> None:
         for status in (
             "In progress, on hold",
-            f"{fields.review_status(1)}: waiting: CI",
+            f"{fields.STARTED_STATUS}: waiting: CI",
             "Blocked by the user's word: see the PR",
             f"{fields.STARTED_STATUS}: rebased onto: {COMMIT}",
             "Blocked by #30, was: Planned",
@@ -62,7 +61,6 @@ class TaskLineTest(unittest.TestCase):
     def test_a_title_that_opens_a_status_after_a_colon_holds_a_status(self) -> None:
         for title, held in (
             ("Report: Blocked by items", True),
-            ("The guard: Review 2 rounds", True),
             ("Blocked by lines read whole", False),
             ("fix: the x: Planned lines", False),
         ):

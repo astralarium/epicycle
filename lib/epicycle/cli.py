@@ -289,7 +289,7 @@ EDIT_PULL = """
 --title <old> <new> replaces the whole title instead; <old> is the title as it is now.
 Edit works only on a draft: run `epc pr draft` on a ready PR first."""
 REVIEW_RECORD = """Record a review round in one comment on the feature or epic issue.
-A task's round goes on its feature issue, and its task line then reads `Review <n>`.
+A task's round goes on its feature issue.
 Give the reviewers' outputs (--xl, --lg, --md, each repeatable)
 and --commit <sha>, the commit they read; for an epic, one for each repo that it spans.
 A reviewer output is a numbered list of findings, each `<n>. defect <place> <text>`
