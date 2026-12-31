@@ -119,7 +119,9 @@ class SelfConsumptionTest(unittest.TestCase):
                 result = run(kit / "bin/epc", "doctor", cwd=cwd, env=self.env, check=False)
                 self.assert_ok(result)
                 self.assertEqual(
-                    result.stdout, f"epc doctor: ok: the kit's working tree at {kit.resolve()}\n"
+                    result.stdout,
+                    "epc doctor: note: 0 private terms in .epicycle/private-terms\n"
+                    f"epc doctor: ok: the kit's working tree at {kit.resolve()}\n",
                 )
 
     def test_an_epc_that_runs_from_a_checkout_takes_a_repo_of_any_minimum_version(

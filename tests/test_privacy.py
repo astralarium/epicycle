@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -70,6 +71,10 @@ class MatcherTest(unittest.TestCase):
                     (Path(folder) / privacy.LIST).write_bytes(text.encode())
                     held = privacy.listed(Path(folder))
                     self.assertEqual([term.text for term in held], terms)
+
+
+# A commit's signature, which only the stub of gpg reads.
+SIGNATURE = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n stub\n -----END PGP SIGNATURE-----\n"
 
 
 class ScanTest(unittest.TestCase):
@@ -145,6 +150,150 @@ class ScanTest(unittest.TestCase):
                     self.assertIn("'acme'", found[0])
                 self.git("reset", "-q", "--hard", "origin/main")
 
+    def first(self) -> str:
+        return self.commit("feat: x", {"new.txt": "acme\n"})
+
+    def added(self, name: str = "new.txt") -> str:
+        (self.repo / name).parent.mkdir(exist_ok=True)
+        return self.commit("feat: x", {name: "acme\n"})
+
+    def message(self) -> str:
+        return self.commit("feat: for acme", {})
+
+    def signed(self) -> str:
+        stub = self.repo / ".git" / "stub-gpg"
+        stub.write_text("#!/bin/sh\necho 'gpg: stub' >&2\n")
+        stub.chmod(0o755)
+        self.git("config", "gpg.program", str(stub))
+        tree, parent = self.git("rev-parse", "HEAD^{tree}", "HEAD").split()
+        who = "test <test@example.invalid> 1 +0000"
+        (self.repo / ".git" / "made").write_text(
+            f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n{SIGNATURE}\nfor acme\n"
+        )
+        made = self.git("hash-object", "-t", "commit", "-w", ".git/made")
+        self.git("reset", "-q", "--hard", made)
+        return made[:12]
+
+    def converted(self) -> str:
+        (self.repo / ".git" / "info" / "attributes").write_text("*.txt diff=none\n")
+        return self.added()
+
+    def renamed(self) -> str:
+        self.git("mv", "old.txt", "new.txt")
+        return self.commit("refactor: x", {})
+
+    def moved_submodule(self) -> str:
+        kept = self.repo
+        self.repo = kept / "sub"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.commit("chore: start", {"file.txt": "one\n"})
+        self.repo = kept
+        self.commit("chore: add the submodule", {})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.repo = kept / "sub"
+        self.commit("feat: x", {"file.txt": "acme\n"})
+        self.repo = kept
+        return self.commit("chore: move the submodule", {})
+
+    def replaced(self) -> str:
+        commit = self.message()
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        clean = self.git("commit-tree", tree, "-p", "HEAD~", "-m", "feat: x")
+        self.git("replace", commit, clean)
+        return commit
+
+    def gitlink(self) -> str:
+        head = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{head},acme")
+        self.git("commit", "-q", "-m", "feat: x")
+        return self.git("rev-parse", "--short=12", "HEAD")
+
+    def seen_from_a_subfolder(self) -> str:
+        commit = self.added()
+        self.repo = self.repo / "sub"
+        self.repo.mkdir()
+        return commit
+
+    def grafted(self) -> str:
+        commit = self.message()
+        self.commit("feat: y", {})
+        head, base = self.git("rev-parse", "HEAD", "HEAD~2").split()
+        (self.repo / ".git" / "info" / "grafts").write_text(f"{head} {base}\n")
+        return commit
+
+    def merged(self, sides: int = 1) -> str:
+        """A merge that adds a line to a file, of sides whose own lines origin has."""
+        names = [f"side{side}" for side in range(sides)]
+        for name in names:
+            self.git("switch", "-q", "-c", name, "main")
+            # A NUL in a parent's line, which the merge does not add.
+            self.commit("feat: side", {f"{name}.txt": "acme \0\n" if name == "side0" else "acme\n"})
+            self.git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
+            self.git("switch", "-q", "main")
+        self.commit("feat: main", {"main.txt": "main\n"})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("merge", "-q", "--no-ff", "--no-commit", *names)
+        with (self.repo / "side0.txt").open("a") as file:
+            file.write("acme\n")
+        return self.commit("merge", {})
+
+    def merged_as_binary(self, sides: int = 1) -> str:
+        (self.repo / ".git" / "info" / "attributes").write_text("*.txt -diff\n")
+        return self.merged(sides)
+
+    def test_a_scan_reads_a_commit_whole_under_each_git_setting(self) -> None:
+        line, message = "new.txt:1 in {}", "the message of {}"
+        # (setting, its value or None where unset, the commit, the places found in it)
+        rows: list[tuple[str, str | None, Callable[[], str], list[str]]] = [
+            ("color.ui", "always", self.added, [line]),
+            ("log.showRoot", "false", self.first, [line]),
+            ("log.showSignature", "true", self.signed, [message]),
+            ("diff.none.textconv", "true", self.converted, [line]),
+            ("diff.noprefix", "true", lambda: self.added("b/new.txt"), ["b/" + line]),
+            ("i18n.logOutputEncoding", "UTF-16", self.message, [message]),
+            ("diff.renames", "false", self.renamed, []),
+            ("diff.submodule", "diff", self.moved_submodule, []),
+            (
+                "core.quotePath",
+                None,
+                lambda: self.added("caf\u00e9.txt"),
+                ["caf\u00e9.txt:1 in {}"],
+            ),
+            ("a replace ref", None, self.replaced, [message]),
+            ("diff.ignoreSubmodules", "all", self.gitlink, ["the file name 'acme' in {}"]),
+            ("diff.relative", "true", self.seen_from_a_subfolder, [line]),
+            ("a graft", None, self.grafted, [message]),
+            ("i18n.commitEncoding", "UTF-16", lambda: self.commit("feat: acme!", {}), [message]),
+            ("merge attribute", None, self.merged_as_binary, ["side0.txt:2 in {}"]),
+            ("three parents", None, lambda: self.merged_as_binary(2), ["side0.txt:2 in {}"]),
+        ]
+        for number, (setting, value, make, places) in enumerate(rows):
+            with self.subTest(setting):
+                self.repo = self.list.parent.parent / "main" / f"row{number}"
+                self.repo.mkdir()
+                self.git("init", "-q", "-b", "main")
+                if make != self.first:
+                    self.commit("chore: start", {"old.txt": "acme\n"})
+                    self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+                if value is not None:
+                    self.git("config", setting, value)
+                commit = make()
+                found = [found.partition(" has the private term ")[0] for found in self.scan()]
+                self.assertEqual(found, [place.format(commit) for place in places])
+
+    def test_a_scan_reads_a_merge_in_a_shallow_and_in_a_partial_clone(self) -> None:
+        commit = self.merged()
+        self.git("config", "uploadpack.allowFilter", "true")
+        ws = self.list.parents[1]
+        for option in ("--depth=2", "--filter=blob:none"):
+            with self.subTest(option):
+                clone = ws / option.strip("-").partition("=")[0]
+                self.git("clone", "-q", option, f"file://{self.repo}", str(clone))
+                found = privacy.scan(clone, ["HEAD"], workspace=ws, remotes=[])
+                own = [line for line in found if commit in line]
+                self.assertEqual([line.split()[0] for line in own], ["side0.txt:2"])
+
     def test_a_scan_reads_the_new_path_of_a_renamed_file(self) -> None:
         self.git("mv", "old.txt", "acme.txt")
         commit = self.commit("refactor: x", {})
@@ -213,6 +362,51 @@ class ScanTest(unittest.TestCase):
                 self.assertIn(f"the tag merged in {made[:12]}", found)
                 self.assertIn("'acme'", found)
 
+    def test_a_scan_reads_each_file_whose_name_is_not_utf_8(self) -> None:
+        blobs = []
+        for text in ("for Acme\n", "plain\n"):
+            (self.repo / ".git" / "made").write_text(text)
+            blobs.append(self.git("hash-object", "-w", ".git/made").encode())
+        entries = b"".join(
+            b"100644 blob %s\tcaf%s.txt\0" % (blob, end)
+            for blob, end in zip(blobs, (b"\xe8", b"\xe9"), strict=True)
+        )
+        run = subprocess.run(
+            ["git", "mktree", "-z"], cwd=self.repo, check=True, capture_output=True, input=entries
+        )
+        made = self.git("commit-tree", "-p", "HEAD", "-m", "feat: x", run.stdout.decode().strip())
+        (found,) = privacy.scan(self.repo, [made])
+        self.assertIn(f"caf\ufffd.txt:1 in {made[:12]}", found)
+
+    def test_a_scan_reads_a_commit_in_the_encoding_it_names_and_names_each_place_once(self) -> None:
+        self.list.write_text("caf\u00e9\nacme\n", encoding="utf-8")
+        tree, parent = self.git("rev-parse", "HEAD^{tree}", "HEAD").split()
+        side = self.git("rev-parse", self.commit("feat: side", {}))
+        self.git("update-ref", "refs/remotes/origin/side", side)
+        who = "Caf\u00e9 Acme <test@example.invalid> 1 +0000"
+        commit = (
+            f"tree {tree}\nparent {parent}\nparent {side}\nauthor {who}\ncommitter {who}\n"
+            f"encoding ISO-8859-1\nmergetag object {parent}\n type commit\n tag v1\n"
+            f" tagger test <test@example.invalid> 1 +0000\n \n for Caf\u00e9\n\nfor Caf\u00e9\n"
+        )
+        for encoding in ("latin-1", "utf-8"):
+            with self.subTest(encoding):
+                (self.repo / ".git" / "made").write_bytes(commit.encode(encoding))
+                made = self.git("hash-object", "-t", "commit", "-w", ".git/made")
+                places = [
+                    "the author of",
+                    "the committer of",
+                    "the message of",
+                    "the tag merged in",
+                ]
+                wanted = [(place, "'caf\u00e9'") for place in places]
+                wanted += [(place, "'acme'") for place in places[:2]]
+                found = [
+                    (line.partition(f" {made[:12]}")[0], line.rpartition(" ")[2])
+                    for line in privacy.scan(self.repo, [made])
+                ]
+                self.assertEqual(sorted(found), sorted(wanted))
+
     def test_a_scan_for_a_third_remote_leaves_out_what_that_remote_holds_alone(self) -> None:
         commit = self.commit("feat: for Acme", {})
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -224,6 +418,13 @@ class ScanTest(unittest.TestCase):
         self.assertIn("cannot scan", privacy.refusals(self.repo, ["0" * 39 + "1"], "fix")[0])
         self.list.write_bytes(b"\xff\n")
         self.assertIn(privacy.LIST, privacy.refusals(self.repo, ["HEAD"], "fix")[0])
+        ws = self.list.parents[1]
+        for link in (self.list, self.list.parent):
+            with self.subTest("a link to nothing", link=link.name):
+                link.rename(ws / f"moved-{link.name}")
+                link.symlink_to(ws / "missing")
+                (line,) = privacy.refusals(self.repo, ["HEAD"], "fix")
+                self.assertIn(f"cannot read {self.list}", line)
 
     def test_a_folder_of_a_worktree_outside_the_workspace_is_held_by_the_workspace(self) -> None:
         outside = self.list.parents[2] / "outside"

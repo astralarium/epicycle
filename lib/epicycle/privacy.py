@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import itertools
+import os
 import re
 import subprocess
 import tempfile
@@ -59,11 +61,16 @@ def named(terms: Sequence[Term]) -> str:
 def listed(root: Path | None) -> list[Term]:
     """The terms of the list of the workspace at root; none without a workspace or a list.
     A # opens a comment at the start of a line or after a space."""
-    try:
-        text = (root / LIST).read_text(encoding="utf-8-sig") if root else ""
-    except FileNotFoundError:
+    if not root:
         return []
+    path = root / LIST
+    try:
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as error:
+        # Only a list that is not there counts as none.
+        dangles = path.is_symlink() or (path.parent.is_symlink() and not path.parent.exists())
+        if isinstance(error, FileNotFoundError) and not dangles:
+            return []
         reason = error.strerror if isinstance(error, OSError) else "it is not UTF-8 text"
         raise layout.LayoutError(f"cannot read {root}/{LIST}: {reason}") from None
     lines = (re.sub(r"(?<!\S)#.*", "", line).strip() for line in text.splitlines())
@@ -107,12 +114,25 @@ def tag_texts(place: str, tag: str) -> Iterator[tuple[str, str]]:
     yield place, f"{name}\n{message}"
 
 
-def merged_tags(out: bytes) -> Iterator[tuple[str, str]]:
-    """(place, text) of each signed tag that a merge in `log -z --format=raw` holds whole."""
-    for commit in map(decoded, out.split(b"\0")):
-        head = commit.partition("\n\n")[0]
+def raw_texts(out: bytes) -> Iterator[tuple[str, str]]:
+    """(place, text) in `log -z --format=raw --encoding=none` of each signed tag that a merge
+    holds whole, and of each commit that names an encoding, read as UTF-8 and in that encoding."""
+    commits = []
+    for data in out.split(b"\0"):
+        commits.append(decoded(data))
+        if encoding := re.search(rb"^encoding (.+)", data.partition(b"\n\n")[0], re.MULTILINE):
+            # A name that python does not know leaves the reading as UTF-8.
+            with contextlib.suppress(LookupError, ValueError):
+                commits.append(data.decode(decoded(encoding[1]), "replace"))
+    for commit in commits:
+        head, _, message = commit.partition("\n\n")
+        made = commit[7:19]
         for tag in re.findall(r"^mergetag (.*(?:\n .*)*)", head, re.MULTILINE):
-            yield from tag_texts(f"the tag merged in {commit[7:19]}", tag.replace("\n ", "\n"))
+            yield from tag_texts(f"the tag merged in {made}", tag.replace("\n ", "\n"))
+        if re.search(r"^encoding ", head, re.MULTILINE):
+            for role, identity in re.findall(r"^(author|committer) (.*>)", head, re.MULTILINE):
+                yield maker(role, made), identity
+            yield f"the message of {made}", message
 
 
 def messages_and_paths(out: bytes) -> Iterator[tuple[str, str]]:
@@ -165,11 +185,15 @@ def log(
 ) -> Iterator[bytes]:
     """git log's output as read yields it. Raises OSError after the last where git failed."""
     command = ["git", "--no-replace-objects"]
-    command += ["-c", "core.quotePath=false", "log", "--no-color", "--no-show-signature"]
-    command += ["--encoding=UTF-8", "--root", "-M", *options, *revisions, "--"]
+    command += ["-c", "core.quotePath=false", "-c", "advice.graftFileDeprecated=false"]
+    command += ["log", "--no-color", "--no-show-signature"]
+    command += ["--encoding=UTF-8", "--root", "-M", "--no-relative", "--ignore-submodules=none"]
+    command += [*options, *revisions, "--"]
+    # The scan reads each commit's own parents.
+    env = {**config.project_env(), "GIT_GRAFT_FILE": os.devnull}
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(
-            command, cwd=checkout, stdout=subprocess.PIPE, stderr=errors, env=config.project_env()
+            command, cwd=checkout, stdout=subprocess.PIPE, stderr=errors, env=env
         ) as run:
             assert run.stdout is not None
             yield from read(run.stdout)
@@ -179,33 +203,37 @@ def log(
 
 
 def added_files(lines: Iterable[bytes]) -> Iterator[tuple[str, str, list[tuple[int, bytes]]]]:
-    """(commit, path, numbered added lines) of each file in `log -p --cc --unified=0
-    --format=%x00%H`; a combined diff adds the lines no parent held.
+    """(commit, path, numbered added lines) of each file in
+    `log -p --diff-merges=separate --unified=0 --format=%x00%H %P`.
+    A merge adds the lines that its diff with each parent adds.
     A file whose added lines hold a NUL is binary and left out."""
-    commit = path = ""
-    parents = number = 0
-    added: list[tuple[int, bytes]] = []
-    binary = False
-    for line in itertools.chain(lines, [b"diff "]):
+    commit, path = "", b""
+    parents, number, hunks = 1, 0, False
+    added: dict[int, bytes] = {}
+    # For each path of the commit: its diffs that add lines, and the lines that all of them add.
+    files: dict[bytes, tuple[int, dict[int, bytes]]] = {}
+    for line in itertools.chain(lines, [b"\0"]):
         if line.startswith((b"\0", b"diff ")):
             if added:
-                yield commit, path, added
-            added, parents, binary = [], 0, False
+                diffs, common = files.get(path, (0, added))
+                files[path] = diffs + 1, {at: text for at, text in common.items() if at in added}
+            added, hunks = {}, False
             if line.startswith(b"\0"):
-                commit = line[1:13].decode()
+                made, *above = line[1:].decode().split() or [""]
+                if made[:12] != commit:
+                    for name, (diffs, common) in files.items():
+                        if diffs == parents and not any(b"\0" in text for text in common.values()):
+                            yield commit, decoded(name), list(common.items())
+                    commit, parents, files = made[:12], max(len(above), 1), {}
         elif line.startswith(b"@@"):
-            marks, ranges = line.split(b" ", 1)
-            parents = len(marks) - 1
-            number = int(re.findall(rb"\+(\d+)", ranges.split(marks)[0])[-1])
-        elif not parents:
+            number = int(re.findall(rb"\+(\d+)", line)[0])
+            hunks = True
+        elif not hunks:
             if line.startswith(b"+++ "):
-                path = decoded(line[4:].rstrip(b"\t")).replace("b/", "", 1)
-        elif not line.startswith(b"\\") and b"-" not in line[:parents]:
-            if line[:parents] == b"+" * parents and not binary:
-                if b"\0" in line:
-                    added, binary = [], True
-                else:
-                    added.append((number, line[parents:]))
+                path = line[4:].rstrip(b"\t").replace(b"b/", b"", 1)
+        elif not line.startswith((b"-", b"\\")):
+            if line.startswith(b"+"):
+                added[number] = line[1:]
             number += 1
 
 
@@ -250,10 +278,9 @@ def scan(
         "-z",
         "--name-status",
         NAMES_FORMAT,
-        "--no-textconv",
     )
-    merges = log(checkout, revisions, chunks, "--merges", "-z", "--format=raw", "--no-notes")
-    texts = itertools.chain(messages_and_paths(b"".join(names)), merged_tags(b"".join(merges)))
+    raw = log(checkout, revisions, chunks, "-z", "--format=raw", "--encoding=none")
+    texts = itertools.chain(messages_and_paths(b"".join(names)), raw_texts(b"".join(raw)))
     for place, text in texts:
         keep(held, place, text)
     patch = log(
@@ -261,15 +288,13 @@ def scan(
         revisions,
         lines_of,
         "-p",
-        "--cc",
+        "--diff-merges=separate",
         "--text",
         "--unified=0",
-        "--no-ext-diff",
         "--no-textconv",
         "--submodule=short",
-        "--src-prefix=a/",
         "--dst-prefix=b/",
-        "--format=%x00%H",
+        "--format=%x00%H %P",
     )
     for commit, path, added in added_files(patch):
         # One pass over the file drops the terms no line of it can hold, which most are.
@@ -277,7 +302,8 @@ def scan(
         if near:
             for at, line in added:
                 keep(near, f"{path}:{at} in {commit}", decoded(line))
-    return list(out.values())
+    # One identity can have two readings, which print the same.
+    return list(dict.fromkeys(out.values()))
 
 
 def refusals(
