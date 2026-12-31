@@ -585,9 +585,7 @@ class OverTest(unittest.TestCase):
             return item(number, f"`feat/n{number}`: a feature", body=body, **ended, **more)
 
         asks = "## Needs attention\n\n- [{}] **release.** Cut v2?"
-        record = (
-            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
-        )
+        record = '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": [], "size": "xl"}]} -->'
         reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
         unruled = record.replace('"findings": []', '"findings": [{"kind": "defect"}]')
         defective = [{"id": 1, "body": unruled, "user": {"login": "alice"}}]
@@ -2061,7 +2059,8 @@ class UnplannedTest(StepsCase):
 def round_of(sha: str, *defects: str | None, repo: str = "owner/repo") -> dict[str, Any]:
     """A review round that read sha, with a defect for each ruling of defects, None for unruled."""
     findings = [{"kind": "defect", **({"ruling": ruling} if ruling else {})} for ruling in defects]
-    return {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": findings}
+    ranges = [{"repo": repo, "from": sha, "to": sha}]
+    return {"size": "md", "ranges": ranges, "findings": findings}
 
 
 def record_of(review: str, *rounds: dict[str, Any]) -> str:

@@ -303,7 +303,7 @@ A defect passes when ruled refuted, documented, declined, answered or confirmed.
 Review committed fixes in a new round on their commit.
 A new round on the last round's commit needs a ruling on each defect, at least one of them fixed."""
 REVIEW_VIEW = """Print what a reviewer needs: the rules of the review that is due
-(those of a fix review if there are only fixes to read),
+(those of a fix review if the last round has a defect ruled fixed),
 then the commits since the last round, the rulings and the Decisions;
 for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,

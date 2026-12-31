@@ -33,7 +33,6 @@ from . import tasks
 from . import tracking
 from . import worktree
 from .feature import CHECKED_KEY
-from .feature import change
 from .feature import change_id
 from .feature import diverged
 from .feature import takes_host_checks
@@ -45,7 +44,6 @@ from .git import has_commit
 from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
-from .git import read_git
 from .git import same_files
 from .git import task_branch
 from .items import Failure
@@ -138,11 +136,10 @@ class Unknown(Failure):
 
 def flags(kind: str, rounds: Sequence[dict[str, Any]] = ()) -> str:
     """The flags of a task, feature or epic review round: --commit, then an output per size.
-    Once rounds exist, the flag is round 1's recorded size where SIZES holds it,
-    else the kind's strongest size."""
+    Once rounds exist, the size is round 1's alone."""
     sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
     if rounds:
-        sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
+        sizes = (rounds[0]["size"],)
     commit = "--commit <sha> [--commit <sha>...]" if kind == "epic" else "--commit <sha>"
     return " ".join([commit, *(f"--{size} <file>" for size in sizes)])
 
@@ -217,7 +214,7 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
             if not line.strip():
                 continue
             where = f"--file {path}: line {at}"
-            match = RULING.fullmatch(line.strip().replace("\u2019", "'"))
+            match = RULING.fullmatch(line.strip())
             if not match:
                 raise Failure(f"{where} `{line.strip()}` is not a ruling; write {RULING_FORM}")
             number, ruling = int(match.group(1)), match.group(2)
@@ -243,8 +240,11 @@ def valid(data: object) -> TypeGuard[dict[str, Any]]:
     if not isinstance(data, dict) or not KEY.fullmatch(str(data.get("review"))):
         return False
     rounds = data.get("rounds")
-    return isinstance(rounds, list) and all(
+    if not isinstance(rounds, list):
+        return False
+    return all(
         isinstance(held, dict)
+        and (at > 0 or held.get("size") in SIZES)
         and isinstance(held.get("ranges"), list)
         and isinstance(held.get("findings"), list)
         and all(
@@ -255,7 +255,7 @@ def valid(data: object) -> TypeGuard[dict[str, Any]]:
         and all(
             isinstance(found, dict) and found.get("kind") in KINDS for found in held["findings"]
         )
-        for held in rounds
+        for at, held in enumerate(rounds)
     )
 
 
@@ -867,7 +867,7 @@ def recorded(
 
     if ruled is not None:
         assert round_number is not None
-        rule(ws, review, rounds, round_number, ruled)
+        rule(review, rounds, round_number, ruled)
         if review.key == "feature" and any(number in ruled for number, _ in defects_left(rounds)):
             items.refuse_ready(review.session, review.holder, ws.root, again)
         covered = ""
@@ -997,7 +997,6 @@ def unchanged(
 
 
 def rule(
-    ws: layout.Workspace,
     review: Review,
     rounds: list[dict[str, Any]],
     number: int,
@@ -1073,45 +1072,12 @@ def round_lines(rounds: list[dict[str, Any]], name: str) -> list[str]:
     return out
 
 
-def kind(rounds: list[dict[str, Any]], unread: bool = False) -> str:
-    """The section of RULES for the next review of an item with rounds.
-    unread: whether its range holds a commit that is no fix and no review read."""
+def kind(records: Sequence[Record]) -> str:
+    """The section of RULES for the next review of the item of records.
+    Code where two or more hold the review, since none of them has its last round."""
+    rounds = records[0].rounds if len(records) == 1 else []
     fixed = rounds and any(ruling == "fixed" for _, ruling in defects_left(rounds))
-    return "Fix" if fixed and not unread else "Code"
-
-
-def kind_of(ws: layout.Workspace, review: Review, records: list[Record]) -> str:
-    """The kind of review's next round:
-    Fix only where each span holds the commit a round last read in its repo,
-    and each commit past that one counts as a fix."""
-    if len(records) != 1 or kind(records[0].rounds) == "Code":
-        return "Code"
-    heads = last_heads(records[0].rounds)
-    reads = [
-        (span, reached(span.primary, heads.get(span.repo.lower()), span.head))
-        for span in review.spans
-    ]
-    fixes = reads and all(read and settled(ws, review, span, read) for span, read in reads)
-    return kind(records[0].rounds, unread=not fixes)
-
-
-def settled(ws: layout.Workspace, review: Review, span: Span, read: str) -> bool:
-    """Whether each commit of span past read, the head of a round, counts as a fix.
-    A feature's open PR, or its change in a repo with an upstream,
-    tells its fixes from other commits;
-    nothing tells more of a task's or an epic's commits, so each counts."""
-    if review.key != "feature" or read == span.head:
-        return True
-    pulls = epic.feature_pulls(review.session, review.holder)
-    # The range ends at the branch here, which may be ahead of the PR's head.
-    pulls = [pull for pull in pulls if pull.state in ("open", "draft")]
-    repo = repo_of(ws, review.holder.repo)
-    if not pulls and tracking.upstream_of(ws, repo):
-        pulls = [change(ws, repo, review.holder)]
-    pulls = [replace(pull, sha=span.head) for pull in pulls]
-    return bool(pulls) and not any(
-        unreviewed(ws, review, pull, span.primary, read) for pull in pulls
-    )
+    return "Fix" if fixed else "Code"
 
 
 def rules(name: str) -> list[str]:
@@ -1156,8 +1122,8 @@ def view(
             lines = opening("Plan") + plan_lines(ws, named, cwd)
         elif layout.TYPED_TASK.fullmatch(named[0]):
             task = worktree.task_named(ws, named[0], cwd)
-            held, review, records = tasks.feature_view(ws, task.repo, task, again)
-            lines = opening(kind_of(ws, review, records)) + held
+            held, records = tasks.feature_view(ws, task.repo, task, again)
+            lines = opening(kind(records)) + held
         else:
             lines = item_view(ws, named[0], cwd)
     except (provider.HostError, history.Unread) as error:
@@ -1180,7 +1146,7 @@ def item_view(ws: layout.Workspace, item: str, cwd: Path) -> list[str]:
         ranged.append(f"range{repo}: {short(since(span, heads))}..{short(span.head)}")
     (count, *rounds), *others = record_lines(review.label, review.name, records)
     lines = [
-        *opening(kind_of(ws, review, records)),
+        *opening(kind(records)),
         f"{review.holder.reference} {count}",
         *ranged,
         *rounds,
@@ -1537,15 +1503,8 @@ def feature_due(
     return unread_gap(str(task), item, held_record(task_gate(ws, gated, task)).rounds)
 
 
-def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
-    """Whether pull's head commit holds epicycle.json.
-    False for a head primary lacks, which ready_gates names."""
-    held = f"{pull.sha}:{layout.CONFIG}"
-    return bool(pull.sha) and read_git("cat-file", "-e", held, cwd=primary) is not None
-
-
-def head_config(primary: Path, pull: provider.Details) -> dict[str, Any] | None:
-    """The fields of the epicycle.json that pull's head commit holds; None without one,
+def head_blob(primary: Path, pull: provider.Details) -> bytes | None:
+    """The bytes of the epicycle.json that pull's head commit holds; None without one,
     and for a head primary lacks, which ready_gates names.
     A link leads to the file of the same commit, as it does in a checkout."""
     if not pull.sha:
@@ -1558,7 +1517,13 @@ def head_config(primary: Path, pull: provider.Details) -> dict[str, Any] | None:
         capture_output=True,
     )
     found, _, text = run.stdout.partition(b"\n")
-    return None if found.endswith(b" missing") else config.as_object(config.parse(text))
+    return None if found.endswith(b" missing") else text
+
+
+def head_config(primary: Path, pull: provider.Details) -> dict[str, Any] | None:
+    """The fields of head_blob; None without one."""
+    text = head_blob(primary, pull)
+    return None if text is None else config.as_object(config.parse(text))
 
 
 def config_gate(primary: Path, pull: provider.Details) -> list[str]:
@@ -1633,7 +1598,6 @@ def closing_words(text: str) -> list[str]:
 
 
 def message_gates(
-    ws: layout.Workspace,
     pull: provider.Details,
     primary: Path,
     item: str,
@@ -1642,7 +1606,7 @@ def message_gates(
     each names the edit.
     None for a head without epicycle.json: such a repo keeps its own PR conventions,
     which may close issues by these words."""
-    if not head_uses_kit(primary, pull):
+    if head_blob(primary, pull) is None:
         return []
     title = f"run `epc pr edit {item} --title <old> <new>`"
     description = f"run `epc pr edit {item} --old <file> --new <file>`"
@@ -1683,7 +1647,7 @@ def ready_gates(
     item = items.fix_item(pull, cwd)
     held = config_gate(primary, pull)
     if pull.kind == "pr" and pull.state == "draft":
-        held += message_gates(ws, pull, primary, item)
+        held += message_gates(pull, primary, item)
     checked = branch_config(primary, pull.head, CHECKED_KEY)
     branch = f"refs/heads/{pull.head}"
     local = rev(primary, branch) if has_ref(primary, branch) else ""

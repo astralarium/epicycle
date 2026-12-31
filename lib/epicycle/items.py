@@ -395,14 +395,14 @@ def opened(
     kind: str,
     repo: str,
     number: int,
-    on_pr: Callable[[provider.Details], Failure] | None = None,
+    other: Callable[[provider.Details], Failure] | None = None,
     usage: str | None = None,
 ) -> provider.Details:
-    """Refuses another kind (a PR as on_pr gives, an issue naming usage)
+    """Refuses an item of another kind, as other gives or else naming usage,
     and an item opened by an author outside the core trust level."""
     details = session.details(repo, number)
-    if details.kind != kind and on_pr is not None:
-        raise on_pr(details)
+    if details.kind != kind and other is not None:
+        raise other(details)
     if details.kind != kind:
         raise Failure(f"{details.reference} is an issue; run `{usage}`")
     if not session.trusted(repo, details.author):
@@ -541,7 +541,7 @@ def needs(
     rest = " ".join([given, *["<text>"] * bool(text)])
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull: provider.Details) -> Failure:
+    def other(pull: provider.Details) -> Failure:
         issues = tracking.Issues(session, [repo])
         if session.trusted(repo, pull.author):
             tracking.check_owner(session, pull, issues)
@@ -549,7 +549,7 @@ def needs(
 
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "issue", repo, number, on_pr)
+        details = opened(session, "issue", repo, number, other)
         if details.state != "open":
             raise Failure(f"{details.reference} is {details.state}")
         refusal = tracking.owned_body(session, details)
@@ -614,13 +614,13 @@ def decide(
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull: provider.Details) -> Failure:
+    def other(pull: provider.Details) -> Failure:
         rest = shlex.join([name, "--file", str(path)])
         return takes_issue(session, pull, cwd, "epc issue decide", rest)
 
     try:
         session = provider.session_of(host, cwd)
-        holder = opened(session, "issue", repo, number, on_pr)
+        holder = opened(session, "issue", repo, number, other)
         write_decision(session, holder, name, text, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -755,22 +755,13 @@ def retitle(
     session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
 ) -> None:
     """Gives pull, which check_draft passed, the title new in place of old.
-    Reads the title last, and then the event of the write, which names the title it replaced."""
-    title = session.pull(pull.repo, pull.number).title
-    if title != old:
+    Reads the title last, right ahead of the write."""
+    if session.pull(pull.repo, pull.number).title != old:
         raise Failure(
             f"{pull.reference} has another title than <old>; read it with "
             f"`epc pr view {fix_item(pull, cwd)}` and pass it as <old>"
         )
     session.set_title(pull.repo, pull.number, new)
-    renames = [event for event in session.events(pull.repo, pull.number) if event.rename]
-    if len(renames) > 1 and renames[-1].rename[1] == new:
-        lost, author = renames[-1].rename[0], renames[-2].actor
-        if lost != title:
-            by = labelled(author, session.trust_level(pull.repo, author))
-            raise Failure(
-                f"{pull.reference} edited, replacing the title {lost!r} that {by} set meanwhile"
-            )
 
 
 def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -1216,17 +1207,11 @@ def ready(
     again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
     try:
         session = provider.session_of(host, cwd)
-        details = session.details(repo, number)
-        if details.kind != "pr":
-            raise Failure(f"{details.reference} is an issue")
+        details = opened(
+            session, "pr", repo, number, lambda held: Failure(f"{held.reference} is an issue")
+        )
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}")
-        if not session.trusted(repo, details.author):
-            shown = "pr (fork)" if details.fork else details.kind
-            raise Failure(
-                f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                "outside the core trust level; epc writes nothing there"
-            )
         from epicycle import tracking
 
         issues = tracking.Issues(session, [repo])
@@ -1402,17 +1387,11 @@ def draft(
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        details = session.details(repo, number)
-        if details.kind != "pr":
-            raise Failure(f"{details.reference} is an issue")
+        details = opened(
+            session, "pr", repo, number, lambda held: Failure(f"{held.reference} is an issue")
+        )
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}")
-        if not session.trusted(repo, details.author):
-            shown = "pr (fork)" if details.fork else details.kind
-            raise Failure(
-                f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                "outside the core trust level; epc writes nothing there"
-            )
         from epicycle import tracking
 
         issues = tracking.Issues(session, [repo])

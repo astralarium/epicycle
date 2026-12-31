@@ -155,12 +155,10 @@ class FindingsTest(unittest.TestCase):
                 for part in (f"--file {path}", *parts):
                     self.assertIn(part, str(raised.exception))
 
-    def test_the_fix_review_names_round_1s_size_alone_else_the_kinds_first(self) -> None:
-        unsized = {"findings": [{"kind": "defect", "size": "md", "own": 1, "at": "a"}]}
+    def test_the_fix_review_names_round_1s_size_alone(self) -> None:
         for rounds, named in (
             ([{"size": "xl"}], "--commit <sha> --xl <file>"),
             ([{"size": "lg"}, {"size": "md"}], "--commit <sha> --lg <file>"),
-            ([unsized], "--commit <sha> --lg <file>"),
         ):
             with self.subTest(rounds=rounds):
                 self.assertEqual(review.flags("feature", rounds), named)
@@ -1687,6 +1685,7 @@ class TaskTakeRecordTest(ReviewCase):
         )
         rounds = [
             {
+                "size": "md",
                 "ranges": [{"repo": REPO, "from": start, "to": reviewed}],
                 "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}],
             }
@@ -1883,20 +1882,6 @@ class EpicReposTest(ReviewCase):
         self.epc(*round_of, "--commit", repo[1], "--commit", fix)
         self.assertEqual(self.spans(self.record(33, "epic")[1])[1], ((lib[1], fix),))
 
-    def test_an_epic_view_prints_the_fix_rules_until_a_pr_merges_in_a_repo_no_round_read(
-        self,
-    ) -> None:
-        self.epic()
-        item = "owner/repo#33"
-        self.epc("review", "record", item, "--md", self.file("f", FINDINGS))
-        self.rule(item, "1. fixed\n")
-        self.commit(self.primary, "fix: x", name="fix.txt")
-        git("push", "-q", "origin", "main", cwd=self.primary)
-        self.shown("Fix", item)
-        self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
-        self.merged(LIB, 5, 6, "feat/y", name="lib")
-        self.shown("Code", item)
-
     def test_epc_review_record_of_an_epic_leaves_out_a_repo_where_no_pr_of_it_merged(self) -> None:
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.issue(LIB, 5, "alice", title="`feat/y`: a feature", body=FEATURE)
@@ -2052,7 +2037,7 @@ class ReviewViewTest(ReviewCase):
         reviewed = self.head("feat/x")
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.assertEqual(
-            self.shown("Code", "12"),
+            self.shown("Fix", "12"),
             "\n".join(
                 [
                     "owner/repo#12 feature review: 1 round recorded",
@@ -2128,45 +2113,22 @@ class ReviewViewTest(ReviewCase):
         self.rule("repo#12.2", "1. fixed\n")
         self.assertIn("its findings `#12.2 R1F<n>`:\n", self.shown("Fix", "repo#12.2"))
 
-    def test_a_task_view_prints_the_fix_rules_while_its_branch_holds_the_commit_a_round_read(
-        self,
-    ) -> None:
-        checkout = self.task_review()
-        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
-        self.rule("repo#12.2", "1. fixed\n")
-        self.commit(checkout, "fix: x", name="fix.txt")
-        self.shown("Fix", "repo#12.2")
-        git("reset", "-q", "--soft", self.head("feat/x"), cwd=checkout)
-        git("commit", "-q", "-m", "wip again", cwd=checkout)
-        self.shown("Code", "repo#12.2")
-
-    def test_a_feature_view_without_an_open_pr_prints_the_code_rules_once_a_commit_follows_the_round(
-        self,
-    ) -> None:
-        self.feature_pull()
-        self.host.edit(REPO, 13, state="closed")
-        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
-        self.rule("12", "1. fixed\n")
-        self.shown("Fix", "12")
-        self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
-        self.shown("Code", "12")
-
-    def test_the_kind_is_fix_where_a_defect_is_ruled_fixed_and_no_other_commit_is_unread(
-        self,
-    ) -> None:
+    def test_the_kind_is_fix_where_the_last_round_has_a_defect_ruled_fixed(self) -> None:
         def ruled(*rulings: str | None) -> dict[str, Any]:
             return {"findings": [{"kind": "defect", "ruling": ruling} for ruling in rulings]}
 
-        for name, rounds, unread, kind in (
-            ("no round", [], False, "Code"),
-            ("a round without rulings", [ruled(None)], False, "Code"),
-            ("a defect ruled fixed", [ruled("refuted", "fixed")], False, "Fix"),
-            ("a passed round with later commits", [ruled("confirmed")], True, "Code"),
-            ("a passed round after a fix", [ruled("fixed"), ruled()], False, "Code"),
-            ("a fix and a commit no round read", [ruled("fixed")], True, "Code"),
+        for name, records, kind in (
+            ("no record", [], "Code"),
+            ("no round", [[]], "Code"),
+            ("a round without rulings", [[ruled(None)]], "Code"),
+            ("a defect ruled fixed", [[ruled("refuted", "fixed")]], "Fix"),
+            ("a passed round", [[ruled("confirmed")]], "Code"),
+            ("a passed round after a fix", [[ruled("fixed"), ruled()]], "Code"),
+            ("two records", [[ruled("fixed")], [ruled("fixed")]], "Code"),
         ):
             with self.subTest(name):
-                self.assertEqual(review.kind(rounds, unread), kind)
+                held = [review.Record(rounds=rounds) for rounds in records]
+                self.assertEqual(review.kind(held), kind)
 
     def plan(self, author: str = "alice") -> None:
         """Epic 33 and its features 12 and 14, 14 by author."""
@@ -2271,13 +2233,13 @@ class SizesKindsAndRulingsTest(ReviewCase):
             "1",
             "--file",
             self.file(
-                "r", "".join(f"{at}. {word}: {word} why\n" for at, word in enumerate(words, 1))
+                "r", "".join(f"{at}. {word}: {word}’s why\n" for at, word in enumerate(words, 1))
             ),
         )
         _, data = self.record(12, "feature")
         self.assertEqual(
             [(found["ruling"], found["reason"]) for found in data["rounds"][0]["findings"]],
-            [(word, f"{word} why") for word in words],
+            [(word, f"{word}’s why") for word in words],
         )
 
     def test_epc_review_record_refuses_an_unknown_ruling_naming_the_rulings(self) -> None:
@@ -2292,7 +2254,7 @@ class SizesKindsAndRulingsTest(ReviewCase):
         for ruling in review.RULINGS:
             self.assertIn(ruling, line)
 
-    def test_a_ruling_confirmed_that_names_no_test_or_command_is_refused(self) -> None:
+    def test_a_ruling_confirmed_with_an_empty_reason_is_refused(self) -> None:
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         before = self.comments(12)[0]["body"]
@@ -2431,12 +2393,17 @@ class OtherReleaseTest(ReadyCase):
     ) -> None:
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         self.checked()
-        rounds = [{"ranges": [], "findings": [{"kind": "question"}]}]
+        rounds = [{"size": "md", "ranges": [], "findings": [{"kind": "question"}]}]
+        unsized = [{"ranges": [], "findings": []}]
         record = ("record", "12", "--md", self.file("f", FINDINGS))
         for case, text in (
             (
                 "an unknown kind of finding",
                 review.marker({"review": "feature", "rounds": rounds}),
+            ),
+            (
+                "a first round without a size",
+                review.marker({"review": "feature", "rounds": unsized}),
             ),
             ("an unknown key", review.marker({"review": "repo#12.1", "rounds": []})),
             ("another form of the data", "<!-- epc-review\n{}\n-->"),
@@ -2484,15 +2451,6 @@ class ReadyRoundTest(ReadyCase):
 
 
 class FixViewTest(ReadyCase):
-    def test_a_feature_view_prints_the_fix_rules_until_a_commit_no_round_read(self) -> None:
-        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
-        self.round(("md", FINDINGS))
-        self.rule("12", "1. fixed\n")
-        self.finish_reviewed_task("2")
-        self.shown("Fix", "12")
-        self.commit(self.ws / "feat/x" / "repo", "feat: more", name="more.txt")
-        self.shown("Code", "12")
-
     def test_a_feature_view_prints_the_code_rules_where_two_records_hold_its_review(self) -> None:
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         self.round(("md", FINDINGS))
@@ -2803,21 +2761,6 @@ class ReadyChecksTest(ReadyCase):
         self.checked()
         self.assertIn("finding 1 has no ruling", self.ready_refused())
 
-    def test_epc_pr_ready_passes_a_last_round_whose_defects_are_ruled_confirmed(self) -> None:
-        self.round(("lg", FINDINGS))
-        self.epc(
-            "review",
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "1. confirmed: test_x\n"),
-        )
-        self.checked()
-        self.ready()
-        self.assertFalse(self.host.pulls[REPO][13]["draft"])
-
     def test_epc_review_record_takes_a_round_on_the_last_rounds_head_where_one_defect_is_ruled_fixed_and_another_confirmed(
         self,
     ) -> None:
@@ -3022,15 +2965,6 @@ class ReadyChecksTest(ReadyCase):
         self.rule("12", "1. fixed\n")
         self.epc(*again)
         self.assertEqual(len(self.record(12, "feature")[1]["rounds"]), 2)
-
-    def test_epc_pr_ready_refuses_a_merge_of_a_branch_other_than_the_base(self) -> None:
-        self.round()
-        checkout = self.ws / "feat/x" / "repo"
-        tree = git("rev-parse", "main^{tree}", cwd=checkout)
-        other = git("commit-tree", "-p", "main", "-m", "feat: unread", tree, cwd=checkout)
-        git("merge", "-q", "--no-ff", "-m", "Merge other", other, cwd=checkout)
-        self.checked()
-        self.assertIn(f"{self.head('feat/x')[:12]} (a merge of", self.ready_refused())
 
     def test_epc_pr_ready_refuses_a_finished_task_of_another_feature(self) -> None:
         self.round()

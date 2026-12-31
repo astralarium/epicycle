@@ -1451,8 +1451,6 @@ class FinishTest(UpstreamCase):
         self.epc("task", "finish", "repo#12.2", "-m", "fix: work")
         rules = "\n".join(review.rules("Fix"))
         self.assertTrue(self.epc("review", "view", "12").stdout.startswith(rules))
-        self.work("more.txt")
-        self.assertFalse(self.epc("review", "view", "12").stdout.startswith(rules))
 
     def test_the_first_epc_task_finish_opens_no_pr_and_epc_sync_names_none_missing(self) -> None:
         self.task("1", number=12)

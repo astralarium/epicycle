@@ -1885,12 +1885,6 @@ class PrEditTest(WriteCase):
         self.refused("--title", "feat: a parser", "fix: a slip")
         self.assertEqual(self.host.issues[REPO][8]["title"], "feat: my parser")
 
-    def test_epc_pr_edit_names_the_title_its_write_replaced_unread(self) -> None:
-        self.host.between(PULL, self.retitled)
-        run = self.edit("--title", "feat: a parser", "fix: a slip")
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("'feat: my parser' that alice (core)", run.stderr)
-
     def test_epc_pr_edit_refuses_the_title_of_a_pr_another_orchestrator_owns(self) -> None:
         self.host.app(installed=[REPO])
         self.host.edit(REPO, 7, body="- Owner: `other[bot]/22222222`\n\n## Tasks\n")
