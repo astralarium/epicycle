@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_tracking import git
+from kit import git
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from epicycle.git import Failure  # noqa: E402
-from epicycle.git import merge_tree  # noqa: E402
+from epicycle.git import Failure
+from epicycle.git import merge_tree
 
 LINES = "".join(f"line {n}\n" for n in range(1, 21))
 TAIL = LINES.splitlines(keepends=True)[1:]

@@ -6,30 +6,21 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
-import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
-import test_epicycle
-from test_clone import snapshot
-from test_epicycle import KIT_BIN
-from test_epicycle import KitTest
-from test_epicycle import release_epc
+from cases import KitTest
+from kit import KIT_BIN
+from kit import release_epc
+from kit import run
+from kit import snapshot
+from kit import tmp
+from kit import write_harness
 
-sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
-from epicycle import harness  # noqa: E402
+from epicycle import harness
 
 HOLD_TIMEOUT = 30
-
-
-def setUpModule() -> None:
-    test_epicycle.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_epicycle.tearDownModule()
 
 
 def lock_folder(cache: str | Path) -> Path:
@@ -48,14 +39,14 @@ class SandboxSettingsTest(KitTest):
 
     def write(self, env: Mapping[str, str] | None = None) -> str:
         """Writes the harness; returns the output."""
-        epc = release_epc(test_epicycle.TMP, self.release)
-        return test_epicycle.write_harness(self.ws, epc, env or self.env)
+        epc = release_epc(tmp(), self.release)
+        return write_harness(self.ws, epc, env or self.env)
 
     def doctor(
         self, ok: bool | None = True, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = test_epicycle.run(
-            release_epc(test_epicycle.TMP, self.release),
+        result = run(
+            release_epc(tmp(), self.release),
             "doctor",
             cwd=self.ws,
             env=env or self.env,
@@ -180,7 +171,3 @@ class SandboxSettingsTest(KitTest):
         self.doctor()
         self.assertEqual(snapshot(self.ws), before)
         self.assertTrue((self.lock / "check").is_file())
-
-
-if __name__ == "__main__":
-    unittest.main()

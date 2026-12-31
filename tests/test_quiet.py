@@ -2,29 +2,23 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import NAME  # noqa: E402
-from test_autopilot import T0  # noqa: E402
-from test_autopilot import PilotCase  # noqa: E402
-from test_autopilot import at  # noqa: E402
-from test_send import add_upstream  # noqa: E402
-from test_tracking import git  # noqa: E402
+from cases import PilotCase
+from cases import add_upstream
+from hoststub import NAME
+from kit import REPO
+from kit import T0
+from kit import at
+from kit import git
 
-from epicycle import fields  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import quiet  # noqa: E402
+from epicycle import fields
+from epicycle import provider
+from epicycle import quiet
 
-REPO = "owner/repo"
 OTHER, THIRD = "agents[bot]/22222222", "agents[bot]/33333333"
 DAY = 24 * 60
 OLD = at(-3 * DAY)
@@ -286,7 +280,3 @@ class QuietStepTest(PilotCase):
         del self.host.requests[:]
         self.assertEqual(self.next(), [])
         self.assertIn("/repos/owner/lib/issues/50", self.host.requests)
-
-
-if __name__ == "__main__":
-    unittest.main()

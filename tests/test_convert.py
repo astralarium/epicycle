@@ -23,26 +23,27 @@ from typing import NoReturn
 from unittest import mock
 
 from hoststub import HostStub
-from test_clone import SETUP
-from test_clone import snapshot
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import release_epc
-from test_epicycle import run
-from test_tracking import overtaken
-from test_worktree import follow
+from kit import ENV
+from kit import SETUP
+from kit import Snapshot
+from kit import Unstamped
+from kit import follow
+from kit import git
+from kit import overtaken
+from kit import release_epc
+from kit import run
+from kit import snapshot
+from kit import unstamped
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import convert  # noqa: E402
-from epicycle import git as kit_git  # noqa: E402
-from epicycle import hooks  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import work  # noqa: E402
-from epicycle.convert import Plan  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-from epicycle.workspace import spec  # noqa: E402
+from epicycle import convert
+from epicycle import git as kit_git
+from epicycle import hooks
+from epicycle import launcher
+from epicycle import provider
+from epicycle import work
+from epicycle.convert import Plan
+from epicycle.git import Failure
+from epicycle.workspace import spec
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
 HARNESS = [
@@ -52,10 +53,6 @@ HARNESS = [
     "AGENTS.md",
     "CLAUDE.md",
 ]
-
-# What snapshot returns, and the same with a mtime left out.
-Snapshot = dict[str, tuple[str | bytes | None, int, int]]
-Unstamped = dict[str, tuple[str | bytes | None, int, int | None]]
 
 
 # setUpModule's folder, and release_epc's epc.
@@ -84,11 +81,6 @@ def without(tree: Snapshot, *prefixes: str) -> Snapshot:
         for path, entry in tree.items()
         if not any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)
     }
-
-
-def unstamped(tree: Snapshot, folder: str) -> Unstamped:
-    content, mode, _ = tree[folder]
-    return dict(tree, **{folder: (content, mode, None)})
 
 
 def unstamped_folders(tree: Snapshot) -> Unstamped:
@@ -2125,7 +2117,3 @@ class ConvertTest(unittest.TestCase):
             with self.subTest(cwd=str(cwd.relative_to(app))):
                 self.convert(cwd=cwd)
                 self.assertEqual(snapshot(self.outside), before)
-
-
-if __name__ == "__main__":
-    unittest.main()

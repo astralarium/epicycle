@@ -9,7 +9,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,62 +16,39 @@ from typing import TYPE_CHECKING
 from typing import Any
 from unittest import mock
 
+from cases import BODY
+from cases import LINES
+from cases import TaskCase
+from cases import TaskStartCase
 from hoststub import ID
 from hoststub import NAME
 from hoststub import orchestrator
-from test_epic import main_here
-from test_review import FINDINGS
-from test_tracking import ENV
-from test_tracking import REPO
-from test_tracking import ROOT
-from test_tracking import HostCase
-from test_tracking import epc_env
-from test_tracking import git
-from test_tracking import overtaken
+from kit import COMMIT
+from kit import DOWN
+from kit import ENV
+from kit import FINDINGS
+from kit import ISSUE
+from kit import REPO
+from kit import epc_env
+from kit import git
+from kit import main_here
+from kit import overtaken
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import body  # noqa: E402
-from epicycle import fields  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tasks  # noqa: E402
-from epicycle import workspace  # noqa: E402
-from epicycle import worktree  # noqa: E402
+from epicycle import body
+from epicycle import fields
+from epicycle import layout
+from epicycle import provider
+from epicycle import tasks
+from epicycle import workspace
+from epicycle import worktree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-ISSUE = f"/repos/{REPO}/issues/12"
-COMMIT = "0123456789ab"
-LINES = f"- [x] `#12.1` First: {COMMIT}\n- [ ] `#12.2` Second: Planned"
-SECTIONS = "## `#12.1` First\n\nThe first.\n\n## `#12.2` Second\n\nThe second.\n"
-BODY = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n## Decisions\n\n- **one.** A Decision.\n\n{SECTIONS}"
 
 
 def block(name: str, *text: str) -> str:
     """The collapsed section name holding the lines text, as epc writes it."""
     return "\n".join(fields.collapsed(name, list(text))) + "\n"
-
-
-class TaskCase(HostCase):
-    def feature(self, body: str = BODY) -> None:
-        self.workspace("repo")
-        self.feature_issue(body=body, number=12)
-
-    def refused(self, *args: str, said: str) -> None:
-        run = self.epc("task", *args, ok=False)
-        self.assertEqual(
-            (run.returncode, run.stderr), (1, f"epc task {args[0]}: {said}\n"), run.stdout
-        )
-        self.assertNotIn("Traceback", run.stderr)
-
-    def section(self, name: str, text: str) -> str:
-        path = self.ws / name
-        path.write_text(text)
-        return str(path)
-
-    def unwritten(self) -> None:
-        self.assertEqual([path for path, _ in self.host.writes if path == ISSUE], [])
 
 
 class TaskAddTest(TaskCase):
@@ -380,7 +356,6 @@ class TaskUnblockTest(TaskCase):
 
 
 STARTED = BODY.replace("Second: Planned", "Second: In progress")
-DOWN = {"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"}
 
 
 class TaskTextTest(unittest.TestCase):
@@ -587,20 +562,6 @@ class TaskTextTest(unittest.TestCase):
             "owner/repo", 12, "issue", "open", "alice", "", BODY, (), "", "", False
         )
         self.assertEqual(tasks.blocker("owner/lib#4", "repo#12.2", issue), "owner/lib#4")
-
-
-class TaskStartCase(TaskCase):
-    def started(self, body: str = BODY) -> Path:
-        self.feature(body)
-        self.epc("feature", "start", "feat/x")
-        return self.ws / "feat/x" / "repo"
-
-    def checkout(self, task: str = "repo#12.2", branch: str = "feat/x") -> Path:
-        return self.ws / ".tasks" / branch / task.replace("#", "-") / "repo"
-
-    def no_task(self) -> None:
-        self.assertFalse((self.ws / ".tasks").exists())
-        self.assertNotIn("task/", git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"))
 
 
 class TaskStartTest(TaskStartCase):
@@ -2036,7 +1997,3 @@ class TaskViewTest(TaskStartCase):
             said="owner/repo#12 lists no task repo#12.5; its tasks: repo#12.1, repo#12.2; run "
             "`epc task add 12 --title <title>`",
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -11,16 +11,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import commit
-from test_epicycle import git
-from test_epicycle import guard_input
-from test_epicycle import run
-from test_epicycle import workspace
-from test_epicycle import write_harness
-
-sys.path.insert(0, str(ROOT / "lib"))
+from kit import ENV
+from kit import ROOT
+from kit import commit
+from kit import git
+from kit import guard_input
+from kit import run
+from kit import workspace
+from kit import write_harness
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 
@@ -270,7 +268,3 @@ class SelfConsumptionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by epc guard", result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

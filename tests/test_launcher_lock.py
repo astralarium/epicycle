@@ -18,10 +18,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import release_epc
+from cases import HOLD
+from kit import ENV
+from kit import ROOT
+from kit import WAITING
+from kit import git
+from kit import release_epc
 
 from epicycle import hooks
 from epicycle import lock
@@ -42,16 +44,6 @@ with open(os.path.join(os.path.dirname(check), "holder")) as f:
 with open(record, "a") as f:
     f.write(json.dumps({"held": held, "marker": os.environ.get("EPICYCLE_TURN"), "holder": holder}) + "\n")
 sys.exit(int(sys.argv[3]) if len(sys.argv) > 3 else 0)
-"""
-
-# `HOLD <started> <release>`: marks started, then waits for release.
-HOLD = r"""
-import os, sys, time
-open(sys.argv[1], "w").close()
-while not os.path.exists(sys.argv[2]):
-    if not os.path.isdir(os.path.dirname(sys.argv[2])):
-        sys.exit(1)
-    time.sleep(0.02)
 """
 
 # `PARENT <pid file> <command>...`: runs the command as its child, writes the child's pid, waits.
@@ -82,7 +74,6 @@ print(json.dumps(held))
 """
 
 TIMEOUT = 30
-WAITING = "epc: waiting for the check of "
 UPGRADE = "`pipx install --force epicycle`"
 
 
@@ -450,7 +441,3 @@ class LauncherLockTest(unittest.TestCase):
             timeout=TIMEOUT,
         )
         self.assertEqual((result.returncode, result.stdout), (0, "ran\n"), result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

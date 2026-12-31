@@ -6,23 +6,20 @@ import json
 import subprocess
 import sys
 import time
-import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-from hoststub import NAME  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_epic import main_here  # noqa: E402
-from test_epicycle import ROOT  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import REPO  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from cases import HostCase
+from hoststub import NAME
+from hoststub import orchestrator
+from kit import ENV
+from kit import REPO
+from kit import ROOT
+from kit import epc_env
+from kit import git
+from kit import main_here
 
 TASKS = "## Tasks\n\n- [ ] `#{n}.1` First: Planned\n"
 
@@ -1077,7 +1074,3 @@ class PlanLocalTest(PlanMoveCase):
             git("rev-parse", branch, cwd=primary), git("rev-parse", "main", cwd=primary)
         )
         self.assertEqual(self.entry(13)["state"], "open")
-
-
-if __name__ == "__main__":
-    unittest.main()

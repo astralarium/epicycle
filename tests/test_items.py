@@ -21,35 +21,29 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import FOOTER  # noqa: E402
-from hoststub import NAME  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import Json  # noqa: E402
-from hoststub import Reply  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_review import FINDINGS  # noqa: E402
-from test_review import ReviewCase  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from cases import ReviewCase
+from hoststub import FOOTER
+from hoststub import NAME
+from hoststub import HostStub
+from hoststub import Json
+from hoststub import Reply
+from hoststub import orchestrator
+from kit import ENV
+from kit import FINDINGS
+from kit import REPO
+from kit import ROOT
+from kit import TOKEN
+from kit import epc_env
+from kit import git
 
-from epicycle import body  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import environment  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import privacy  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import tracking  # noqa: E402
+from epicycle import body
+from epicycle import cli
+from epicycle import items
+from epicycle import privacy
+from epicycle import provider
+from epicycle import review
+from epicycle import tracking
 
-TOKEN = environment.Secret("token", "the test")
-
-REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 CLEAN = "Defects: 0, suggestions: 0\n"
 # The host's own failures of a GraphQL query: a server error, and errors without a type.
@@ -73,16 +67,7 @@ class HostCase(unittest.TestCase):
     def epc(
         self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        env = {
-            **{
-                k: v
-                for k, v in os.environ.items()
-                if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-            },
-            **self.host.env(),
-            **(env or {}),
-        }
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1")
+        env = {**ENV, **self.host.env(), **(env or {})}
         return subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
             cwd=cwd or self.scratch,
@@ -1329,16 +1314,14 @@ class BodyCheckTest(WriteCase):
 
     def ask_here(self) -> tuple[int, str]:
         """(epc's exit status, its stderr) of ask, in this process with its wait mocked."""
-        env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-        }
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", PATH=self.path)
         argv = ["issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name"]
         err, held = io.StringIO(), os.getcwd()
         os.chdir(self.scratch)
         try:
             with (
-                mock.patch.dict(os.environ, epc_env({**env, **self.host.env()}), clear=True),
+                mock.patch.dict(
+                    os.environ, epc_env({**ENV, **self.host.env(), "PATH": self.path}), clear=True
+                ),
                 mock.patch.object(provider.time, "sleep"),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(err),
@@ -4207,7 +4190,3 @@ class NeedsBodyTest(unittest.TestCase):
         self.assertIs(body.pending(f"{NEEDS}```\n- [ ] A\n```"), False)
         self.assertEqual(body.boxes(f"{NEEDS}```\n- [x] A\n```"), (set(), set()))
         self.assertTrue(body.pending(f"{NEEDS}- [ ] A"))
-
-
-if __name__ == "__main__":
-    unittest.main()

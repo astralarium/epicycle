@@ -7,7 +7,6 @@ import errno
 import io
 import json
 import os
-import select
 import shlex
 import shutil
 import signal
@@ -16,66 +15,25 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Callable
-from collections.abc import Generator
-from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
-from typing import IO
 from typing import Any
 
-import test_worktree
-from hoststub import HOOKLESS
+from cases import ENDED
+from cases import MESSAGE
+from cases import PAUSE
+from cases import RUNNING
+from cases import TurnCase
 from hoststub import HostStub
-from test_epicycle import KIT_BIN
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import run
-from test_hooks import restricted_path
+from kit import KIT_BIN
+from kit import ROOT
+from kit import TIMEOUT
+from kit import WAITING
+from kit import git
+from kit import records
+from kit import restricted_path
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import turn  # noqa: E402
-
-# `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked,
-# the marker.
-PROBE = r"""
-import fcntl, json, os, sys
-record, check = sys.argv[1], sys.argv[2]
-fd = os.open(check, os.O_RDWR)
-try:
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    held = False
-except OSError:
-    held = True
-os.close(fd)
-with open(record, "a") as f:
-    f.write(json.dumps({"held": held, "marker": os.environ.get("EPICYCLE_TURN")}) + "\n")
-"""
-
-# `HOLD <started> <release>`: marks started, then waits for release.
-HOLD = r"""
-import os, sys, time
-open(sys.argv[1], "w").close()
-while not os.path.exists(sys.argv[2]):
-    if not os.path.isdir(os.path.dirname(sys.argv[2])):
-        sys.exit(1)
-    time.sleep(0.02)
-"""
-
-# `RUNNING <started> <release> [<late>]`: writes its pid to started, waits for release,
-# then writes late.
-RUNNING = r"""
-import os, sys, time
-with open(sys.argv[1] + ".part", "w") as f:
-    f.write(str(os.getpid()))
-os.replace(sys.argv[1] + ".part", sys.argv[1])
-while not os.path.exists(sys.argv[2]):
-    if not os.path.isdir(os.path.dirname(sys.argv[2])):
-        sys.exit(1)
-    time.sleep(0.02)
-if len(sys.argv) > 3:
-    open(sys.argv[3], "w").close()
-"""
+from epicycle import turn
 
 # `IGNORING <started> <release>`: ignores a termination, writes its pid to started,
 # then waits for release.
@@ -132,21 +90,6 @@ while not os.path.exists(sys.argv[3]):
     time.sleep(0.02)
 """
 
-# `ENDED <pid>`: prints whether process pid has ended, a zombie counting as ended.
-# Reads /proc where it exists, else ps.
-ENDED = r"""
-import os, subprocess, sys
-if os.path.isdir("/proc/self"):
-    try:
-        with open(f"/proc/{sys.argv[1]}/stat") as stat:
-            data = stat.read()
-        state = data[data.rindex(")") + 2:].split()[0]
-    except OSError:
-        state = ""
-else:
-    state = subprocess.run(["ps", "-o", "stat=", "-p", sys.argv[1]], capture_output=True, text=True).stdout.strip()
-print("running" if state and not state.startswith("Z") else "ended")
-"""
 
 # `TAGGED <head> <tail>`: prints how many processes, zombies left out, hold the tag head + tail
 # in their command line, which its own arguments leave out.
@@ -216,30 +159,13 @@ while chain[-1] != launcher:
 os.kill(chain[-3], signal.SIGKILL)
 """
 
-TIMEOUT = 60
-WAITING = "epc: waiting for the check of "
-MESSAGE = "feat: land the work"
 # A check that writes to stderr more than a pipe holds, its first line FLOOD.
 FLOOD = "printf 'FL%s\\n' OOD >&2; yes | head -c 300000 >&2"
-# Longer than a short DRAIN.
-PAUSE = 2
 
 
 # More than all the pipes between a check and its reader hold, and a passing check that writes it.
 FLOODED = b"0123456789\n" * 100000
 FLOODING = f"yes 0123456789 | head -c {len(FLOODED)} >&2"
-
-
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
-
-
-def records(record: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in record.read_text().splitlines()] if record.exists() else []
 
 
 class FullDisk(io.RawIOBase):
@@ -264,339 +190,6 @@ class RelayTest(unittest.TestCase):
         relay.end()
         relay.write_out()
         self.assertEqual(relay.last.strip(), b"the last")
-
-
-class TurnCase(test_worktree.WorktreeTestCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.check = self.dir / "cache" / "lock" / "check"
-        self.record = self.dir / "record"
-        self.probe_script = self.dir / "probe.py"
-        self.probe_script.write_text(PROBE)
-        self.releases, self.processes = [], []
-        self.addCleanup(self.stop_all)
-
-    def stop_all(self) -> None:
-        for release in self.releases:
-            release.touch()
-        for process in self.processes:
-            try:
-                process.wait(timeout=TIMEOUT)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-
-    def until(self, predicate: Callable[[], object], what: str) -> None:
-        deadline = time.monotonic() + TIMEOUT
-        while not predicate():
-            if time.monotonic() > deadline:
-                raise AssertionError(f"timed out waiting for {what}")
-            time.sleep(0.02)
-
-    def probe(self) -> str:
-        return shlex.join(
-            [sys.executable, "-B", str(self.probe_script), str(self.record), str(self.check)]
-        )
-
-    def start(
-        self,
-        argv: Sequence[object],
-        cwd: Path | None = None,
-        env: Mapping[str, str] | None = None,
-        group: bool = False,
-    ) -> tuple[subprocess.Popen[bytes], Path, Path]:
-        """(the process, the stdout file, the stderr file)."""
-        n = len(self.processes)
-        out, err = self.dir / f"started-{n}.out", self.dir / f"started-{n}.err"
-        with open(out, "w") as stdout, open(err, "w") as stderr:
-            process = subprocess.Popen(
-                [str(a) for a in argv],
-                cwd=cwd or self.dir,
-                env=env or self.env,
-                stdin=subprocess.DEVNULL,
-                stdout=stdout,
-                stderr=stderr,
-                start_new_session=group,
-            )
-        self.processes.append(process)
-        return process, out, err
-
-    def hold(self) -> Path:
-        """The release file: making it ends the turn."""
-        n = len(self.releases)
-        started, release = self.dir / f"held-{n}", self.dir / f"release-{n}"
-        self.releases.append(release)
-        self.start(
-            [KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", HOLD, started, release]
-        )
-        self.until(started.exists, "the held turn")
-        return release
-
-    def piped(
-        self, argv: Sequence[object], cwd: Path, merged: bool = False
-    ) -> subprocess.Popen[bytes]:
-        """argv with stdin and stderr pipes, in a process group of its own,
-        which is killed where argv still runs at the test's end.
-        merged: stdout and stderr share one pipe, process.stdout."""
-        process = subprocess.Popen(
-            [str(a) for a in argv],
-            cwd=cwd,
-            env=self.env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE if merged else subprocess.DEVNULL,
-            stderr=subprocess.STDOUT if merged else subprocess.PIPE,
-            start_new_session=True,
-        )
-
-        def stop() -> None:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            for pipe in (process.stdin, process.stdout, process.stderr):
-                if pipe is not None:
-                    pipe.close()
-
-        self.addCleanup(stop)
-        return process
-
-    def unread(
-        self, argv: Sequence[object], cwd: Path, first: str, merged: bool = False
-    ) -> subprocess.Popen[bytes]:
-        """argv as piped runs it, the pipe of its stderr closed by the reader
-        once first shows there."""
-        process = self.piped(argv, cwd, merged)
-        stderr, seen = process.stdout if merged else process.stderr, bytearray()
-        assert stderr is not None
-
-        def shows() -> bool:
-            if select.select([stderr], [], [], 0)[0]:
-                seen.extend(os.read(stderr.fileno(), 4096))
-            return first.encode() in seen
-
-        self.until(shows, f"{first!r} on stderr")
-        stderr.close()
-        return process
-
-    def short_drain(self) -> Path:
-        """An epc, copied from the kit, whose DRAIN is short."""
-        kit = self.dir / "kit"
-        if not kit.exists():
-            for part in ("bin", "lib"):
-                shutil.copytree(ROOT / part, kit / part)
-            source = kit / "lib" / "epicycle" / "turn.py"
-            text = source.read_text()
-            self.assertIn("DRAIN = 1.0\n", text)
-            source.write_text(text.replace("DRAIN = 1.0\n", "DRAIN = 0.05\n"))
-        return kit / "bin" / "epc"
-
-    def start_on(self, write: int, argv: Sequence[object], cwd: Path) -> subprocess.Popen[bytes]:
-        """argv in a process group of its own, which is killed where argv still runs
-        at the test's end. write, closed here, is its stderr."""
-        process = subprocess.Popen(
-            [str(a) for a in argv],
-            cwd=cwd,
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=write,
-            start_new_session=True,
-        )
-        os.close(write)
-
-        def stop() -> None:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-
-        self.addCleanup(stop)
-        return process
-
-    @contextlib.contextmanager
-    def paused(
-        self,
-        args: Sequence[object],
-        cwd: Path,
-        ended: Callable[[], object],
-        blocking: bool = True,
-    ) -> Generator[tuple[subprocess.Popen[bytes], IO[bytes]]]:
-        """An epc of short_drain with args, its stderr a pipe that nothing reads.
-        Yields it and the pipe's read end once ended() is true, another request has had
-        the check turn, and PAUSE seconds more have passed with epc still running."""
-        read, write = os.pipe()
-        os.set_blocking(write, blocking)
-        with open(read, "rb") as stream:
-            argv = [sys.executable, "-B", self.short_drain(), *args]
-            process = self.start_on(write, argv, cwd)
-            self.until(ended, "the end of the check or steps")
-            argv = [KIT_BIN / "epc", "lock", "--", "true"]
-            subprocess.run(argv, cwd=self.dir, env=self.env, check=True, timeout=TIMEOUT)
-            time.sleep(PAUSE)
-            self.assertIsNone(process.poll())
-            yield process, stream
-
-    def waits(self, argv: Sequence[object], cwd: Path | None) -> tuple[int, str, str]:
-        """(its exit status, its stdout, its stderr)."""
-        release = self.hold()
-        process, out, err = self.start(argv, cwd=cwd)
-        self.until(lambda: WAITING in err.read_text(), "the waiting line")
-        self.assertIsNone(process.poll())
-        self.assertEqual(records(self.record), [])
-        release.touch()
-        status = process.wait(timeout=TIMEOUT)
-        return status, out.read_text(), err.read_text()
-
-    def in_turn(self) -> None:
-        (found,) = records(self.record)
-        self.assertTrue(found["held"])
-        self.assertTrue(
-            found["marker"].endswith(f":{os.path.realpath(self.check)}"), found["marker"]
-        )
-
-    def epc_argv(self, *args: object) -> list[object]:
-        return [sys.executable, "-B", test_worktree.EPC, *args]
-
-    def finish(
-        self,
-        task: str,
-        *args: object,
-        ok: bool = True,
-        env: Mapping[str, str] | None = None,
-        cwd: Path | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        result = subprocess.run(
-            [str(a) for a in self.epc_argv("task", "finish", task, "feat/x", "-m", MESSAGE, *args)],
-            cwd=cwd or self.ws,
-            env=env or self.env,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-        )
-        self.assertNotIn("Traceback", result.stderr)
-        self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
-        return result
-
-    def hooked(self, check: object) -> tuple[Path, Path]:
-        """(the feature worktree, the task worktree)."""
-        ws, feature = self.feature()
-        self.set_check(feature, check)
-        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
-        checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
-        self.commit(checkout)
-        return feature, checkout
-
-    def set_check(self, feature: Path, check: object) -> None:
-        data = json.loads((feature / "epicycle.json").read_text())
-        data["check"] = check
-        (feature / "epicycle.json").write_text(json.dumps(data))
-        git(*HOOKLESS, "commit", "-qam", "chore: set the check", cwd=feature)
-
-    def standalone(self, config: Mapping[str, object] | None = None) -> Path:
-        """A repository outside any workspace, config its epicycle.json."""
-        path = self.dir / "alone"
-        run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
-        if config is not None:
-            (path / "epicycle.json").write_text(json.dumps(config))
-        (path / "README.md").write_text("# alone\n")
-        git("add", "-A", cwd=path)
-        git("commit", "-qm", "chore: start", cwd=path)
-        return path
-
-    def plain(self, **entry: object) -> tuple[Path, Path]:
-        """(the feature worktree, the task worktree)."""
-        return self.plain_task(**entry)[1:]
-
-    def kept(self, feature: Path, checkout: Path, task: str, head: str) -> str:
-        """The task worktree's branch."""
-        self.assertEqual(self.head("HEAD", feature), head)
-        branch = f"task/feat/x/{task.replace('#', '-')}"
-        self.assertEqual(git("branch", "--show-current", cwd=checkout), branch)
-        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
-        return branch
-
-    def unchanged(self, feature: Path, checkout: Path, task: str, head: str, stderr: str) -> None:
-        self.kept(feature, checkout, task, head)
-        self.assertIn(f"; feat/x stays at {head[:12]}: fix the failure in {checkout}", stderr)
-        self.assertIn(f"run `epc task finish {task} feat/x -m <message>` again", stderr)
-
-    def finish_refused(
-        self, feature: Path, checkout: Path, task: str, head: str, stderr: str
-    ) -> None:
-        self.kept(feature, checkout, task, head)
-        self.assertTrue(
-            stderr.endswith(
-                f"; feat/x stays at {head[:12]}; run `epc task finish {task} feat/x -m "
-                "<message>` again\n"
-            ),
-            stderr,
-        )
-        self.assertNotIn("fix the failure", stderr)
-
-    def running(self, *late: object) -> tuple[str, Path]:
-        """(the command, its started file)."""
-        started, release = self.dir / "running-started", self.dir / "running-release"
-        self.releases.append(release)
-        return shlex.join(
-            [sys.executable, "-B", "-c", RUNNING, str(started), str(release), *map(str, late)]
-        ) + "; true", started
-
-    def ended_while_running(
-        self, argv: Sequence[object], cwd: Path, started: Path, signum: int = signal.SIGTERM
-    ) -> int:
-        """Asserts argv exits 128 + signum; returns the check's pid."""
-        process, out, err = self.start(argv, cwd=cwd)
-        self.until(started.exists, "the running check")
-        process.send_signal(signum)
-        self.assertEqual(
-            process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text()
-        )
-        self.assertNotIn("Traceback", err.read_text())
-        return int(started.read_text())
-
-    def ended_before_the_next_request(self, pid: int) -> None:
-        result = subprocess.run(
-            [str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
-            cwd=self.dir,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-        )
-        self.assertEqual((result.returncode, result.stdout), (0, "ended\n"), result.stderr)
-
-    def end(self, pid: int) -> None:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-        self.until(lambda: self.gone(pid), f"the process {pid} to end")
-
-    @staticmethod
-    def gone(pid: int) -> bool:
-        try:
-            with open(f"/proc/{pid}/stat") as stat:
-                data = stat.read()
-            return data[data.rindex(")") + 2 :].split()[0] == "Z"
-        except FileNotFoundError:
-            if os.path.isdir("/proc/self"):
-                return True
-        except OSError:
-            pass
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        return False
-
-    def free(self) -> None:
-        result = subprocess.run(
-            [str(KIT_BIN / "epc"), "lock", "--", "true"],
-            cwd=self.dir,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-        )
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
 
 class MergeAndFinishCase(TurnCase):
@@ -2147,7 +1740,3 @@ class LoadedTest(unittest.TestCase):
         for name, wait in waits.items():
             with self.subTest(name):
                 self.assertEqual(self.loaded(wait), self.kit())
-
-
-if __name__ == "__main__":
-    unittest.main()

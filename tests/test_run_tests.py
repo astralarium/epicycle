@@ -21,11 +21,13 @@ from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
-ROOT = Path(__file__).resolve().parent.parent
+import kit
+from kit import ROOT
+
+from epicycle import lock
+
 RUNNER = ROOT / "tests" / "run-tests"
 FIXTURES = ROOT / "tests" / "fixtures" / "run-tests"
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import lock  # noqa: E402
 
 ENV = {
     k: v
@@ -71,6 +73,7 @@ class Login(unittest.TestCase):
         self.assertIsNone(os.environ.get("GH_TOKEN"))
         self.assertIsNone(os.environ.get("GH_REPO"))
         self.assertIsNone(os.environ.get("EPICYCLE_AGENT"))
+        self.assertIsNone(os.environ.get("PYTHONDONTWRITEBYTECODE"))
         self.assertNotEqual(subprocess.run(["gh", "auth", "token"], capture_output=True).returncode, 0)
         subprocess.run(["git", "config", "--list"], capture_output=True, check=True)
 """
@@ -378,6 +381,7 @@ class RunTestsTest(unittest.TestCase):
             GH_REPO="owner/repo",
             GH_TOKEN="token",
             EPICYCLE_AGENT="1",
+            PYTHONDONTWRITEBYTECODE="1",
             PATH=f"{tools}{os.pathsep}{env['PATH']}",
         )
         result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
@@ -394,7 +398,7 @@ class RunTestsTest(unittest.TestCase):
         result = subprocess.run(
             [str(ROOT / "tests" / "bin" / "epc"), "lock", "--", *command],
             cwd=self.dir,
-            env=env,
+            env={**kit.ENV, **env},
             capture_output=True,
             text=True,
             timeout=60,
@@ -521,7 +525,3 @@ class RunTestsTest(unittest.TestCase):
         result = self.run_tests("passing")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(list(self.tmp.iterdir()), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

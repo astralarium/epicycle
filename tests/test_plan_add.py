@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shlex
 import subprocess
@@ -13,26 +12,22 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import HostStub  # noqa: E402
-from test_epic import main_here  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import overtaken  # noqa: E402
-from test_tracking import overwritten  # noqa: E402
+from cases import OTHER
+from hoststub import HostStub
+from kit import ENV
+from kit import REPO
+from kit import ROOT
+from kit import epc_env
+from kit import main_here
+from kit import overtaken
+from kit import overwritten
 
-from epicycle import body  # noqa: E402
-from epicycle import fields  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import plan  # noqa: E402
-from epicycle import tracking  # noqa: E402
+from epicycle import body
+from epicycle import fields
+from epicycle import items
+from epicycle import plan
+from epicycle import tracking
 
-REPO = "owner/repo"
-OTHER = "owner/other"
 EPIC = f"{REPO}#33"
 BASE = "- Base: `main`"
 
@@ -128,15 +123,7 @@ class PlanAddTest(unittest.TestCase):
     def epc(
         self, *args: str, ok: bool = True, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        given = env or {}
-        env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-        }
-        env.update(
-            GIT_CONFIG_GLOBAL=str(GITCONFIG),
-            GIT_CONFIG_NOSYSTEM="1",
-            **{**self.host.env(), **given},
-        )
+        env = {**ENV, **self.host.env(), **(env or {})}
         if args and not self.spawned:
             run = main_here(args, epc_env(env), self.scratch)
         else:
@@ -1053,7 +1040,3 @@ class PlanAddTest(unittest.TestCase):
                     self.entry(number)["body"],
                     one_task(number, f"- Epic: #33\n{BASE}", "- **Waits for**: #34.1"),
                 )
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -6,9 +6,9 @@ import importlib
 import sys
 import unittest
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import run
+from kit import ENV
+from kit import ROOT
+from kit import run
 
 sys.path.insert(0, str(ROOT / ".github"))
 commit_message = importlib.import_module("commit_message")
@@ -103,7 +103,3 @@ class CommitMessageTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn(value, result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

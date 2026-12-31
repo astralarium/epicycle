@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import html.parser
 import io
@@ -13,7 +12,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -21,145 +19,37 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import Handler  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from test_epicycle import guard_input  # noqa: E402
-from test_epicycle import isolated_env  # noqa: E402
+from cases import AGENT
+from cases import AgentCase
+from cases import decoded
+from cases import keys
+from hoststub import Handler
+from kit import MINT
+from kit import REPO
+from kit import ROOT
+from kit import agent_cache
+from kit import guard_input
 
-from epicycle import agent  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import guard  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import lock  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import style  # noqa: E402
-from epicycle import tracking  # noqa: E402
+from epicycle import agent
+from epicycle import cli
+from epicycle import config
+from epicycle import guard
+from epicycle import layout
+from epicycle import lock
+from epicycle import provider
+from epicycle import style
+from epicycle import tracking
 
-REPO = "owner/repo"
-AGENT = "octo-agent"
-MINT = "/app/installations/{}/access_tokens"
 CONVERSION = "/app-manifests/code1/conversions"
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nstub\n-----END RSA PRIVATE KEY-----\n"
 KIT_URL = "https://github.com/astralarium/epicycle"
 # Requests to the local page, past any proxy of the environment.
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
-# setUpModule's folder of the app's key pair.
-KEYS: Path
-
-
-def setUpModule() -> None:
-    global KEYS
-    KEYS = Path(tempfile.mkdtemp(prefix="epicycle-keys."))
-    subprocess.run(
-        ["openssl", "genrsa", "-out", str(KEYS / "app.pem"), "2048"],
-        check=True,
-        capture_output=True,
-    )
-    subprocess.run(
-        ["openssl", "rsa", "-in", str(KEYS / "app.pem"), "-pubout", "-out", str(KEYS / "app.pub")],
-        check=True,
-        capture_output=True,
-    )
-
-
-def tearDownModule() -> None:
-    shutil.rmtree(KEYS)
-
-
-def decoded(part: str) -> bytes:
-    return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
-
-
-def agent_cache(env: Mapping[str, str]) -> Path:
-    with mock.patch.dict(os.environ, env, clear=True):
-        return agent.cache_folder()
-
-
-class AgentCase(unittest.TestCase):
-    def setUp(self) -> None:
-        self.host = HostStub().__enter__()
-        self.addCleanup(self.host.__exit__)
-        self.scratch = Path(tempfile.mkdtemp(prefix="epicycle-"))
-        self.addCleanup(shutil.rmtree, self.scratch, True)
-        self.key = self.scratch / "app.pem"
-        shutil.copy(KEYS / "app.pem", self.key)
-        self.key.chmod(0o600)
-        self.env = dict(isolated_env(os.environ), **self.host.env())
-        self.user_config = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
-        self.cache = agent_cache(self.env)
-
-    def configure(self, app: int = 1, key: str | Path | None = None) -> None:
-        self.user_config.mkdir(parents=True, exist_ok=True)
-        (self.user_config / "agent.json").write_text(
-            json.dumps({"app": app, "key": str(key or self.key)})
-        )
-
-    def workspace(
-        self,
-        *repos: str,
-        agent: dict[str, object] | None = None,
-        models: dict[str, str] | None = None,
-        folder: str = "ws",
-    ) -> Path:
-        """A workspace of repos, each an owner/repo, or a name of owner's."""
-        data = {
-            "repos": {
-                repo.split("/")[-1]: {
-                    "remotes": {
-                        "origin": f"https://github.com/{repo if '/' in repo else f'owner/{repo}'}.git"
-                    }
-                }
-                for repo in repos
-            }
-        }
-        if agent is not None:
-            data["agent"] = agent
-        if models is not None:
-            data["harness"] = {"claude": {"models": models}}
-        (self.scratch / folder).mkdir(exist_ok=True)
-        (self.scratch / folder / "epicycle.json").write_text(json.dumps(data))
-        return self.scratch / folder
-
-    def token(
-        self, repo: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
-    ) -> str:
-        """agent.token of repo in cwd, else in a workspace of repo."""
-        cwd = cwd or self.workspace(repo, folder="listing")
-        with mock.patch.dict(os.environ, dict(self.env, **(env or {})), clear=True):
-            return agent.token(repo, cwd).reveal()
-
-    def default_repo(self, cwd: Path) -> str:
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            return agent.default_repo(cwd, agent.workspace_config(cwd)[1])
-
-    def refused(
-        self, repo: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
-    ) -> str:
-        """The refusal's message, one line."""
-        with self.assertRaises(config.ConfigError) as caught:
-            self.token(repo, cwd, env)
-        message = str(caught.exception)
-        self.assertEqual(len(message.splitlines()), 1, message)
-        return message
-
-    def jwts(self) -> list[str]:
-        return [header.split(" ", 1)[1] for _, _, header in self.host.authorizations if header]
-
-    def claims(self, token: str) -> dict[str, Any]:
-        return json.loads(decoded(token.split(".")[1]))
 
 
 class TokenTest(AgentCase):
@@ -192,7 +82,7 @@ class TokenTest(AgentCase):
                 "dgst",
                 "-sha256",
                 "-verify",
-                str(KEYS / "app.pub"),
+                str(keys() / "app.pub"),
                 "-signature",
                 str(self.scratch / "signature"),
                 str(self.scratch / "signed"),
@@ -1397,7 +1287,6 @@ class AppTest(AgentCase):
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         cache = agent_cache(os.environ)
         for label, env in (
-            ("isolated_env", isolated_env(os.environ)),
             ("HostStub.env", self.host.env()),
             ("AgentCase.env", self.env),
         ):
@@ -2037,7 +1926,3 @@ class AppPermissionsTest(unittest.TestCase):
                 line = finding.text
                 self.assertIn(f" agents {words}; ", line)
                 self.assertTrue(line.endswith(" PAGE"), line)
-
-
-if __name__ == "__main__":
-    unittest.main()

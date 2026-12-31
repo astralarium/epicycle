@@ -17,30 +17,25 @@ import zipfile
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import copy_tree
-from test_epicycle import git
-from test_epicycle import guard_input
-from test_epicycle import release_epc
-from test_epicycle import run
-from test_epicycle import tree
-from test_epicycle import write_package
+from kit import ENV
+from kit import INSTALLED
+from kit import ROOT
+from kit import bootstrap_workspace as workspace
+from kit import checkout
+from kit import copy_tree
+from kit import git
+from kit import guard_input
+from kit import release_epc
+from kit import run
+from kit import tree
+from kit import write_package
 
-import epicycle  # noqa: E402
-from epicycle import harness  # noqa: E402
-from epicycle import launcher  # noqa: E402
+import epicycle
+from epicycle import harness
+from epicycle import launcher
 
-# python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
-# PYTHONPATH names lib/.
-INSTALLED = ("-P", "-c", "import sys; from epicycle import launch; sys.exit(launch())")
-# The bin/epc of a checkout, which says so.
-STUB = """#!/bin/sh
-echo "a working tree's epc"
-"""
 # INSTALLED, naming on stderr each process that it starts.
 WATCHED = (
     "import sys; sys.addaudithook(lambda event, _: event in ('subprocess.Popen', 'os.exec', "
@@ -112,55 +107,6 @@ def assert_the_installed_kit_runs(
             result = run(*epc, *args, cwd=app, env=env, check=False, input=given)
             test.assertEqual(result.returncode, status, result.stderr)
             test.assertNotIn("a working tree's epc", result.stdout)
-
-
-def checkout(path: Path, *, minimum: str | None = None, kit: bool = False) -> Path:
-    """minimum writes an epicycle.json of that minimum version;
-    kit gives it an epicycle.json and the stub as bin/epc.
-    """
-    path.mkdir(parents=True)
-    run("git", "init", "-q", "-b", "main", path, cwd=path)
-    if minimum:
-        config = {"minimum_version": minimum, "check": "true"}
-        (path / "epicycle.json").write_text(json.dumps(config))
-    if kit:
-        (path / "bin").mkdir()
-        (path / "bin" / "epc").write_text(STUB)
-        (path / "bin" / "epc").chmod(0o755)
-        (path / "epicycle.json").write_text(json.dumps({"check": "true"}))
-    (path / "src").mkdir()
-    (path / "src" / "readme").write_text("src\n")
-    git("add", "-A", cwd=path)
-    git("commit", "-qm", "chore: start", cwd=path)
-    return path
-
-
-def workspace(root: Path, **primary: Any) -> Path:
-    """A one-repo workspace at root, holding primary's checkout() options."""
-    root.mkdir(parents=True)
-    config = {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}}
-    (root / "epicycle.json").write_text(json.dumps(config))
-    checkout(root / "main" / "app", **primary)
-    git(
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feat/data",
-        root / "feat/data" / "app",
-        cwd=root / "main" / "app",
-    )
-    git(
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "task/feat/data/1.1",
-        root / ".tasks" / "feat/data" / "1.1" / "app",
-        "feat/data",
-        cwd=root / "main" / "app",
-    )
-    return root
 
 
 class InstalledTest(unittest.TestCase):
@@ -700,7 +646,3 @@ class PackageTest(unittest.TestCase):
         )
         self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
         self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
-
-
-if __name__ == "__main__":
-    unittest.main()

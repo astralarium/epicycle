@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-CHECK = Path(__file__).resolve().parent.parent / "check"
+from kit import ROOT
+
+CHECK = ROOT / "check"
 
 
 class CheckScriptTest(unittest.TestCase):
@@ -194,7 +196,7 @@ class CheckScriptTest(unittest.TestCase):
             "tests/fixtures/file",
             "tests/hoststub.py",
             "tests/test_commit_message.py",
-            "tests/test_epicycle.py",
+            "tests/kit.py",
             "tests/test_one.py",
             "tests/test_release.py",
             "tests/test_two.py",
@@ -216,7 +218,7 @@ class CheckScriptTest(unittest.TestCase):
             ((".github/release.py",), ["test_release"]),
             ((".github/workflows/release.yml",), ["test_release"]),
             (("README.md", "lib/epicycle/untested.py"), None),
-            (("tests/test_one.py", "tests/test_epicycle.py"), []),
+            (("tests/test_one.py", "tests/kit.py"), []),
             (("tests/fixtures/file",), []),
             (("tests/hoststub.py",), []),
         ):
@@ -253,7 +255,3 @@ class CheckScriptTest(unittest.TestCase):
                 result, _ = self.run_check(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((self.root / "run-tests.package").read_text(), value)
-
-
-if __name__ == "__main__":
-    unittest.main()

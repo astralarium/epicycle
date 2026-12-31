@@ -5,36 +5,22 @@ from __future__ import annotations
 import itertools
 import os
 import subprocess
-import sys
 import time
-import unittest
 from pathlib import Path
 from unittest import mock
 
-import test_feature
-import test_send
-import test_worktree
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import run
+from cases import MergedCase
+from cases import ReworkCase
+from hoststub import METHODS
+from kit import git
+from kit import run
 
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import METHODS  # noqa: E402
-
-from epicycle import config  # noqa: E402
-from epicycle import history  # noqa: E402
-from epicycle import provider  # noqa: E402
+from epicycle import config
+from epicycle import history
+from epicycle import provider
 
 
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
-
-
-class MergedHistoryTest(test_feature.MergedCase):
+class MergedHistoryTest(MergedCase):
     def ended(self, clone: Path) -> str:
         """Why history.finished says that the branch of clone ended at its head, else ""."""
         tip, name = self.head("HEAD", clone), git("branch", "--show-current", cwd=clone)
@@ -184,15 +170,9 @@ class MergedHistoryTest(test_feature.MergedCase):
         )
 
 
-class SendsTest(test_send.ReworkCase):
+class SendsTest(ReworkCase):
     def test_a_send_whose_commit_the_branch_lacks_is_no_send_of_it(self) -> None:
-        other = test_send.git(
-            "commit-tree", "-m", "feat: other", "upstream/main^{tree}", cwd=self.primary
-        )
+        other = git("commit-tree", "-m", "feat: other", "upstream/main^{tree}", cwd=self.primary)
         sides = (self.primary, other, self.first, "upstream/main")
         self.assertEqual(history.sends(*sides), [])
         self.assertEqual(history.unmerged_sends(*sides), [self.first])
-
-
-if __name__ == "__main__":
-    unittest.main()

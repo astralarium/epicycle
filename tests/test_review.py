@@ -9,7 +9,6 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -19,168 +18,34 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
+from cases import EPIC
+from cases import FEATURE
+from cases import RECORD
+from cases import TASKS
+from cases import HostCase
+from cases import ReviewCase
 from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import NAME
 from hoststub import land
 from hoststub import orchestrator
-from test_tracking import ENV
-from test_tracking import LIB
-from test_tracking import REPO
-from test_tracking import ROOT
-from test_tracking import HostCase
-from test_tracking import git
-from test_tracking import overtaken
+from kit import ENV
+from kit import FINDINGS
+from kit import LIB
+from kit import REPO
+from kit import git
+from kit import overtaken
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import privacy  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle.git import has_commit  # noqa: E402
-from epicycle.git import merge_tree  # noqa: E402
+from epicycle import config
+from epicycle import launcher
+from epicycle import privacy
+from epicycle import provider
+from epicycle import review
+from epicycle.git import has_commit
+from epicycle.git import merge_tree
 
-TASKS = "## Tasks\n\n- [ ] `#12.2` Second: Planned"
-FEATURE = f"{TASKS}\n\n## Decisions\n\n- **Feature rule.** The feature decides.\n"
-EPIC = "## Aim\n\nAn aim.\n\n## Decisions\n\n- **Epic rule.** The epic decides.\n"
-FINDINGS = (
-    "A preamble.\n\n1. defect  lib/x.py:3\nClaim: x breaks.\nEvidence: a test.\n\n"
-    "2. suggestion  lib/y.py:1\nClaim: a name.\nEvidence: the line.\n\nDefects: 1, suggestions: 1\n"
-)
-RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 FORM = "`<n>. defect <place> <text>` or `<n>. suggestion <place> <text>`"
 TWO = "## Tasks\n\n- [ ] `#12.1` First: Planned\n- [ ] `#12.2` Second: Planned\n"
-
-
-class ReviewCase(HostCase):
-    repos = ("repo",)
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.workspace(*self.repos)
-        self.primary = self.ws / "main" / "repo"
-
-    def epc(self, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        """Adds to a round without --commit the head its item's reviewers would read."""
-        if args[:2] == ("review", "record") and {"--xl", "--lg", "--md"} & set(args):
-            if "--commit" not in args:
-                args = (*args, *(arg for sha in self.read(args[2]) for arg in ("--commit", sha)))
-        return super().epc(*args, **kwargs)
-
-    def read(self, item: str) -> list[str]:
-        """The head of the task branch of item, of main for an epic, else of feat/x;
-        main's where the primary lacks that branch."""
-        task = re.fullmatch(r"repo#([0-9.]+)", item)
-        ref = f"task/feat/x/repo-{task[1]}" if task else "main" if item.endswith("33") else "feat/x"
-        found = git("for-each-ref", "--format=%(objectname)", f"refs/heads/{ref}", cwd=self.primary)
-        return [found or self.head("main")]
-
-    def rule(self, item: str, lines: str, **kwargs: Any) -> None:
-        """Records the rulings of lines on item's round 1."""
-        path = self.file("rulings", lines)
-        self.epc("review", "record", item, "--round", "1", "--file", path, **kwargs)
-
-    def settle(self, item: str) -> str:
-        """The last line of the record of item's round 1 with findings."""
-        return (
-            "next: settle the findings, then rule on each defect and each suggestion you take: "
-            f"run `epc review record {item} --round 1 --file <rulings>`\n"
-        )
-
-    def file(self, name: str, text: str) -> str:
-        path = self.ws / name
-        path.write_text(text)
-        return str(path)
-
-    def shown(self, kind: str, *args: str) -> str:
-        """The text of epc review view args past the rules of kind and the line that ends them."""
-        rules, end, text = self.epc("review", "view", *args).stdout.partition(
-            "\n".join(["", *review.rules("End"), "", ""])
-        )
-        self.assertTrue(end)
-        self.assertEqual(rules, "\n".join([*review.rules(kind), ""]))
-        return text
-
-    def comments(self, number: int) -> list[dict[str, Any]]:
-        return self.host.answers[f"/repos/{REPO}/issues/{number}/comments"]
-
-    def record(self, number: int, key: str) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Returns (its comment, its data)."""
-        found = [
-            (comment, json.loads(match.group(1)))
-            for comment in self.comments(number)
-            if (match := RECORD.match(comment["body"]))
-        ]
-        found = [(comment, data) for comment, data in found if data["review"] == key]
-        self.assertEqual(len(found), 1, self.comments(number))
-        return found[0]
-
-    def head(self, ref: str, primary: Path | None = None) -> str:
-        return git("rev-parse", ref, cwd=primary or self.primary)
-
-    def spans(self, data: dict[str, Any]) -> list[tuple[tuple[str, str], ...]]:
-        return [
-            tuple((span["from"], span["to"]) for span in held["ranges"]) for held in data["rounds"]
-        ]
-
-    def refused(self, *args: str, said: str) -> None:
-        run = self.epc("review", *args, ok=False)
-        self.assertEqual(
-            (run.returncode, run.stderr), (1, f"epc review {args[0]}: {said}\n"), run.stdout
-        )
-
-    def task_review(self) -> Path:
-        self.feature_issue(body=FEATURE, number=12)
-        return self.task("2", number=12)
-
-    def feature_pull(self) -> str:
-        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE)
-        self.host.pull(
-            REPO, 13, "alice", head="feat/x", base="main", draft=True, body="- Closes #12"
-        )
-        start = self.head("main")
-        self.epc("feature", "start", "feat/x")
-        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
-        self.commit(self.primary, "chore: main moves", name="main.txt")
-        return start
-
-    def merged(
-        self, repo: str, number: int, pull: int, branch: str, name: str = "repo"
-    ) -> tuple[str, str]:
-        """Returns (main's commit before the merge, the merge)."""
-        primary = self.ws / "main" / name
-        self.host.issue(
-            repo,
-            number,
-            "alice",
-            title=f"`{branch}`: a feature",
-            body=FEATURE,
-            state="closed",
-        )
-        git("checkout", "-q", "-b", branch, cwd=primary)
-        sha = self.commit(primary, "feat: work", name="feature.txt")
-        git("checkout", "-q", "main", cwd=primary)
-        before = self.commit(primary, "chore: main moves", name="main.txt")
-        git("merge", "-q", "--no-ff", "-m", f"Merge {branch}", branch, cwd=primary)
-        git("push", "-q", "origin", "main", cwd=primary)
-        self.host.pull(
-            repo,
-            pull,
-            "alice",
-            head=branch,
-            base="main",
-            merged=True,
-            body=f"- Closes #{number}",
-            sha=sha,
-        )
-        return before, self.head("main", primary)
-
-    def epic(self, state: str = "open") -> tuple[str, str]:
-        """Returns (main's commit before the merge, the merge)."""
-        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC, state=state)
-        self.host.sub_issues(REPO, 33, (REPO, 12))
-        return self.merged(REPO, 12, 13, "feat/x")
 
 
 class FindingsTest(unittest.TestCase):

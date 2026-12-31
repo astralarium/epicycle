@@ -18,42 +18,32 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import ID  # noqa: E402
-from hoststub import NAME  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from hoststub import ID
+from hoststub import NAME
+from hoststub import HostStub
+from hoststub import orchestrator
+from kit import ENV
+from kit import LIB
+from kit import REPO
+from kit import ROOT
+from kit import T0
+from kit import TOKEN
+from kit import at
+from kit import epc_env
+from kit import git
 
-from epicycle import agent  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import environment  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import sync  # noqa: E402
-from epicycle import watch  # noqa: E402
+from epicycle import agent
+from epicycle import config
+from epicycle import provider
+from epicycle import sync
+from epicycle import watch
 
-TOKEN = environment.Secret("token", "the test")
-
-REPO, LIB = "owner/repo", "owner/lib"
 # A body whose Needs attention leaves the user nothing to do.
 SETTLED = "## Needs attention\n\n- [x] A question, answered.\n"
 BOT = "agents[bot]"
 OTHER_BOT = "peer[bot]"
 # Two more workspaces of the agents' app, beside NAME's.
 SECOND, THIRD = f"{BOT}/22222222", f"{BOT}/33333333"
-T0 = "2026-03-01T12:00:00Z"
-
-
-def at(minutes: float, start: str = T0) -> str:
-    return (
-        datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
-        + datetime.timedelta(minutes=minutes)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def epoch(stamp: str) -> float:
@@ -2854,10 +2844,7 @@ class WatchTest(WatchCase):
         self.assertIn("ISO 8601", run.stderr)
 
     def test_epc_watch_exits_1_without_a_token(self) -> None:
-        env = {
-            k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))
-        }
-        env.update(self.host.env(token=""), PATH="/nonexistent")
+        env = {**ENV, **self.host.env(token=""), "PATH": "/nonexistent"}
         run = subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"],
             cwd=self.ws,
@@ -3185,7 +3172,3 @@ class UpstreamTest(WatchCase):
         (line,) = self.changes(opened)
         self.assertTrue(line.startswith("up/repo#9 "), line)
         self.assertIn("opened by bob", line)
-
-
-if __name__ == "__main__":
-    unittest.main()

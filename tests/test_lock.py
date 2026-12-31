@@ -27,11 +27,11 @@ from typing import Any
 from typing import TextIO
 from unittest import mock
 
-from test_bootstrap import checkout
-from test_bootstrap import workspace
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
+from kit import ENV
+from kit import ROOT
+from kit import bootstrap_workspace as workspace
+from kit import checkout
+from kit import git
 
 from epicycle import layout
 from epicycle import lock
@@ -1007,7 +1007,3 @@ class OrderTest(LockTest):
         self.release("redirected")
         self.until(lambda: "end redirected" in self.logged(), "the command's end")
         self.until(lambda: not self.held(), "the turn to free")
-
-
-if __name__ == "__main__":
-    unittest.main()

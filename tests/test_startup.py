@@ -13,9 +13,9 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 
-from test_bootstrap import workspace
-from test_epicycle import ENV
-from test_epicycle import EPC
+from kit import ENV
+from kit import EPC
+from kit import bootstrap_workspace as workspace
 
 NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
 WORKSPACE_COMMANDS = tuple(
@@ -101,7 +101,3 @@ class StartupTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("epicycle.listing", modules)
         self.assertNoneImported(modules, NETWORK)
-
-
-if __name__ == "__main__":
-    unittest.main()

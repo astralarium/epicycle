@@ -5,18 +5,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_hooks import ENV
-from test_hooks import git
+from kit import ENV
+from kit import git
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle.check import check_env  # noqa: E402
+from epicycle.check import check_env
 
 
 class CheckBaseTest(unittest.TestCase):
@@ -49,7 +46,7 @@ class CheckBaseTest(unittest.TestCase):
 
     def commit(self, checkout: Path) -> str:
         git("commit", "-q", "--allow-empty", "-m", "chore: x", cwd=checkout)
-        return git("rev-parse", "HEAD", cwd=checkout).stdout.strip()
+        return git("rev-parse", "HEAD", cwd=checkout)
 
     def worktree(self, at: Path, *args: str) -> Path:
         git("worktree", "add", "-q", at, *args, cwd=self.primary)
@@ -98,7 +95,3 @@ class CheckBaseTest(unittest.TestCase):
         git("update-ref", "-d", "refs/remotes/origin/main", cwd=self.primary)
         git("config", "--unset", "branch.feat/x.epicycleBase", cwd=self.primary)
         self.assertIsNone(self.base(self.feature))
-
-
-if __name__ == "__main__":
-    unittest.main()

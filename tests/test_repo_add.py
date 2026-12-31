@@ -22,21 +22,19 @@ from unittest import mock
 
 from hoststub import HostStub
 from hoststub import Json
-from test_clone import SETUP
-from test_clone import snapshot
-from test_convert import unstamped
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import release_epc
-from test_epicycle import run
-from test_tracking import overtaken
+from kit import ENV
+from kit import SETUP
+from kit import git
+from kit import overtaken
+from kit import release_epc
+from kit import run
+from kit import snapshot
+from kit import unstamped
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import agent  # noqa: E402
-from epicycle import clone  # noqa: E402
-from epicycle import hooks  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
+from epicycle import agent
+from epicycle import clone
+from epicycle import hooks
+from epicycle.git import Failure
 
 UPSTREAM = "https://github.com/up/lib.git"
 FORK = "https://github.com/alice/lib.git"
@@ -1057,7 +1055,3 @@ class ForkTest(RepoAddCase):
         self.assertEqual(
             self.config()["repos"]["lib"]["remotes"]["origin"], self.read("alice/lib-1")
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

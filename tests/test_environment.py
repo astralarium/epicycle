@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import environment  # noqa: E402
+from kit import ROOT
+
+from epicycle import environment
 
 
 class VariableTest(unittest.TestCase):
@@ -108,7 +106,3 @@ class TableTest(unittest.TestCase):
     def test_the_module_imports_os_alone(self) -> None:
         source = (ROOT / "lib" / "epicycle" / "environment.py").read_text()
         self.assertEqual(re.findall(r"^(?:import|from) (\S+)", source, re.M), ["__future__", "os"])
-
-
-if __name__ == "__main__":
-    unittest.main()

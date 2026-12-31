@@ -14,23 +14,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import test_agent
-from test_agent import MINT
-from test_agent import ROOT
-from test_agent import AgentCase
+from cases import AgentCase
+from kit import MINT
+from kit import ROOT
 
-from epicycle import agent  # noqa: E402
-from epicycle import harness  # noqa: E402
-from epicycle import privacy  # noqa: E402
-from epicycle import shim  # noqa: E402
-
-
-def setUpModule() -> None:
-    test_agent.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_agent.tearDownModule()
+from epicycle import agent
+from epicycle import harness
+from epicycle import privacy
+from epicycle import shim
 
 
 class AccountCheckTest(AgentCase):

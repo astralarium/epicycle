@@ -18,22 +18,21 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from test_clone import snapshot
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import guard_input
-from test_epicycle import release_epc
-from test_epicycle import run
-from test_epicycle import tree
-from test_epicycle import workspace
-from test_epicycle import write_harness
+from kit import ENV
+from kit import ROOT
+from kit import git
+from kit import guard_input
+from kit import release_epc
+from kit import run
+from kit import snapshot
+from kit import tree
+from kit import workspace
+from kit import write_harness
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import harness  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import layout  # noqa: E402
+from epicycle import config
+from epicycle import harness
+from epicycle import launcher
+from epicycle import layout
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle import launch; sys.exit(launch())"
 
@@ -1519,7 +1518,3 @@ class ReplaceTest(unittest.TestCase):
                     sorted(p.name for p in place.parent.iterdir()),
                     [f"{harness.PLACING}alive", "kit"],
                 )
-
-
-if __name__ == "__main__":
-    unittest.main()

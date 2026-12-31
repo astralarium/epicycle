@@ -2,49 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
-import os
-import subprocess
-import sys
 import unittest
-from collections.abc import Mapping
-from collections.abc import Sequence
-from pathlib import Path
 from typing import cast
-from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
+import kit  # noqa: F401
 
-from epicycle import agent  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import epic  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tracking  # noqa: E402
-
-
-def main_here(
-    args: Sequence[str], env: Mapping[str, str], cwd: str | Path
-) -> subprocess.CompletedProcess[str]:
-    """`epc <args>` run by cli.main in this process with env and cwd."""
-    out, err = io.StringIO(), io.StringIO()
-    held = os.getcwd()
-    os.chdir(cwd)
-    try:
-        with (
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(agent, "REFUSED", []),
-            mock.patch.object(provider, "UNSETTLED", []),
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-        ):
-            status = cli.main(list(args))
-    finally:
-        os.chdir(held)
-    return subprocess.CompletedProcess(args, status, out.getvalue(), err.getvalue())
+from epicycle import epic
+from epicycle import provider
+from epicycle import tracking
 
 
 def issue(number: int, title: str, subs: int = 0, author: str = "alice") -> provider.Details:
@@ -105,7 +70,3 @@ class TitleTest(unittest.TestCase):
         ):
             with self.subTest(title=title):
                 self.assertEqual(tracking.title_branch(title), branch)
-
-
-if __name__ == "__main__":
-    unittest.main()

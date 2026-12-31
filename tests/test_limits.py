@@ -17,14 +17,17 @@ from typing import Any
 from unittest import mock
 
 import hoststub
-import test_epicycle
+from cases import AGENT
+from cases import ORG
+from cases import DoctorCase
+from cases import SessionCase
 from hoststub import Json
-from test_doctor import DoctorCase
-from test_doctor import on_terminal
-from test_epicycle import git
-from test_epicycle import release_epc
-from test_provider import REPO
-from test_provider import SessionCase
+from kit import ENV
+from kit import PROVIDER_REPO as REPO
+from kit import git
+from kit import on_terminal
+from kit import release_epc
+from kit import tmp
 
 from epicycle import agent
 from epicycle import config
@@ -33,8 +36,6 @@ from epicycle import hooks
 from epicycle import provider
 from epicycle import style
 
-ORG = "owner"
-AGENT = "octo-agent"
 WEB = f"https://github.com/{REPO}"
 RULES, ACCESS = f"{WEB}/settings/rules", f"{WEB}/settings/access"
 APP_PAGE = "https://github.com/settings/apps/agents/permissions"
@@ -48,14 +49,6 @@ WRITE_ROLE = {"actor_type": "RepositoryRole", "actor_id": 4, "bypass_mode": "alw
 APP_ACTOR = {"actor_type": "Integration", "actor_id": 9, "bypass_mode": "always"}
 FIX = "`epc doctor --fix`"
 ADMINS = provider.GitHub.ADMIN_ROLE
-
-
-def setUpModule() -> None:
-    test_epicycle.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_epicycle.tearDownModule()
 
 
 def add_workflow(primary: Path, init: bool = False) -> None:
@@ -82,7 +75,7 @@ class LimitsCase(SessionCase):
         (self.root / "epicycle.json").write_text(json.dumps({"repos": {"consumer": entry}}))
         (self.root / "tools").mkdir()
         env = {
-            **test_epicycle.ENV,
+            **ENV,
             **self.host.env(),
             "PATH": self.host.cli(self.root / "tools"),
         }
@@ -1027,7 +1020,7 @@ class RequiredChecksFixTest(FixCase):
         super().setUp()
         add_workflow(self.kit.parent, init=True)
         # For the read of the workflows.
-        os.environ["PATH"] += os.pathsep + test_epicycle.ENV["PATH"]
+        os.environ["PATH"] += os.pathsep + ENV["PATH"]
         self.host.answers[f"/repos/{REPO}/branches/main"] = {
             "protection": {"required_status_checks": {"contexts": []}}
         }
@@ -1273,7 +1266,7 @@ class DoctorFixTest(DoctorCase):
         self.organization()
         self.host.settings(REPO, limits=None, actions_approve=True)
         self.command = [
-            str(release_epc(test_epicycle.TMP, self.release)),
+            str(release_epc(tmp(), self.release)),
             "doctor",
             "--fix",
         ]
@@ -1506,7 +1499,3 @@ class RemarksTest(LimitsCase):
         with self.subTest("a malformed answer"):
             self.host.answers[environments] = {"environments": [{"id": 1}]}
             self.assertEqual(doctor.remarks(workspace, "consumer", {}), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

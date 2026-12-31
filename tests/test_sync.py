@@ -8,39 +8,24 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import test_epicycle
-import test_worktree
-from test_clone import SETUP
-from test_epicycle import ROOT
-from test_epicycle import KitTest
-from test_epicycle import commit
-from test_epicycle import git
-from test_epicycle import release_epc
-from test_epicycle import run
-from test_epicycle import tree
-from test_worktree import WorktreeTestCase
+from cases import KitTest
+from cases import WorktreeTestCase
+from hoststub import HOOKLESS
+from kit import SETUP
+from kit import commit
+from kit import git
+from kit import overtaken
+from kit import release_epc
+from kit import run
+from kit import tmp
+from kit import tree
 
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import HOOKLESS  # noqa: E402
-from test_tracking import overtaken  # noqa: E402
-
-from epicycle import hooks  # noqa: E402
-from epicycle import sync  # noqa: E402
-
-
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-    test_epicycle.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
-    test_epicycle.tearDownModule()
+from epicycle import hooks
+from epicycle import sync
 
 
 class SyncTest(WorktreeTestCase):
@@ -1136,7 +1121,7 @@ class NewerEpcTest(KitTest):
         checkout = self.ws / ".tasks" / "feat/x" / "consumer-1.1" / "consumer"
         self.edit_config(checkout, minimum_version="v0.10.0", gates="true")
         git("add", "-A", cwd=checkout)
-        epc = release_epc(test_epicycle.TMP, self.release)
+        epc = release_epc(tmp(), self.release)
         env = dict(self.env, PATH=os.pathsep.join((str(epc.parent), self.env["PATH"])))
 
         def state() -> tuple[object, ...]:
@@ -1317,7 +1302,3 @@ class ClosedFolderSyncTest(WorktreeTestCase):
         notes.symlink_to(elsewhere)
         self.epc("sync", cwd=ws)
         self.assertTrue((behind / "app-1").is_dir())
-
-
-if __name__ == "__main__":
-    unittest.main()

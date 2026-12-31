@@ -15,25 +15,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
-EPC = ROOT / "bin" / "epc"
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import agent  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import style  # noqa: E402
-from epicycle import watch  # noqa: E402
+from cases import WorktreeTestCase
+from kit import ENV
+from kit import EPC
+from kit import ROOT
 
-sys.path.insert(0, str(ROOT / "tests"))
-import test_worktree  # noqa: E402
-
-
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
+from epicycle import agent
+from epicycle import cli
+from epicycle import provider
+from epicycle import style
+from epicycle import watch
 
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
@@ -48,6 +39,7 @@ def epc(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-B", str(EPC), *args],
         cwd=ROOT,
+        env=ENV,
         capture_output=True,
         text=True,
         timeout=60,
@@ -79,6 +71,7 @@ class PythonFloorTest(unittest.TestCase):
                 run = subprocess.run(
                     [sys.executable, "-B", "-c", stubbed, str(EPC), *args],
                     cwd=ROOT,
+                    env=ENV,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -90,7 +83,7 @@ class PythonFloorTest(unittest.TestCase):
                 self.assertIn("3.9.6", run.stderr)
 
 
-class GoneReaderTest(test_worktree.WorktreeTestCase):
+class GoneReaderTest(WorktreeTestCase):
     def test_epc_feature_start_makes_each_worktree_after_its_reader_has_gone(self) -> None:
         ws = self.workspace("r1", "r2", "r3")
         argv = [sys.executable, "-B", str(EPC), "feature", "start", "feat/z"]
@@ -131,6 +124,7 @@ class OutputTest(unittest.TestCase):
         run = subprocess.run(
             [sys.executable, "-B", str(EPC), "-h"],
             cwd=ROOT,
+            env=ENV,
             stdout=write,
             stderr=subprocess.PIPE,
             timeout=60,
@@ -141,7 +135,7 @@ class OutputTest(unittest.TestCase):
         run = subprocess.run(
             [sys.executable, "-B", str(EPC), "-h"],
             cwd=ROOT,
-            env={**os.environ, "PYTHONIOENCODING": "ascii"},
+            env={**ENV, "PYTHONIOENCODING": "ascii"},
             capture_output=True,
             timeout=60,
         )
@@ -317,6 +311,7 @@ class RepoFolderTest(unittest.TestCase):
         run = subprocess.run(
             [sys.executable, "-B", str(EPC), "issue", "view", "app#7"],
             cwd=self.ws,
+            env=ENV,
             capture_output=True,
             text=True,
             timeout=60,
@@ -335,7 +330,3 @@ class RepoFolderTest(unittest.TestCase):
 class SinceTimeTest(unittest.TestCase):
     def test_a_time_with_an_offset_reads_as_utc(self) -> None:
         self.assertEqual(cli.since_time("2026-01-01T12:00:00+02:00"), "2026-01-01T10:00:00Z")
-
-
-if __name__ == "__main__":
-    unittest.main()

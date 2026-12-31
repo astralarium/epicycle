@@ -7,96 +7,36 @@ import io
 import json
 import os
 import subprocess
-import sys
 import tempfile
-import unittest
-import urllib.parse
 from collections.abc import Generator
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "lib"))
-from hoststub import METHODS  # noqa: E402
-from hoststub import land  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import GITCONFIG  # noqa: E402
-from test_tracking import REPO  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from cases import ReadyCase
+from cases import ReworkCase
+from cases import SendCase
+from cases import UpstreamCase
+from hoststub import METHODS
+from hoststub import orchestrator
+from kit import ENV
+from kit import GITCONFIG
+from kit import REPO
+from kit import epc_env
+from kit import git
 
-from epicycle import body  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import history  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import plan  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import send  # noqa: E402
-from epicycle import tracking  # noqa: E402
-from epicycle import worktree  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-
-
-def add_upstream(case: HostCase) -> Path:
-    """Lists up/repo as the upstream of the workspace's repo; returns its bare repository."""
-    upstream = case.ws / ".remotes" / "up.git"
-    git("clone", "-q", "--bare", str(case.ws / ".remotes" / "repo.git"), str(upstream), cwd=case.ws)
-    data = json.loads((case.ws / "epicycle.json").read_text())
-    data["repos"]["repo"]["remotes"]["upstream"] = "https://github.com/up/repo.git"
-    (case.ws / "epicycle.json").write_text(json.dumps(data))
-    primary = case.ws / "main" / "repo"
-    git("remote", "add", "upstream", str(upstream), cwd=primary)
-    sent = "+refs/epicycle/sent/*:refs/epicycle/sent/*"
-    git("config", "--add", "remote.origin.fetch", sent, cwd=primary)
-    case.host.repo(REPO, parent="up/repo")
-    case.host.repo("up/repo")
-    case.host.fork_remotes(REPO, case.ws / ".remotes" / "repo.git", upstream)
-    return upstream
-
-
-class UpstreamCase(HostCase):
-    """The feature feat/x of issue 12, started in a repo whose entry lists the upstream up/repo."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.workspace("repo")
-        self.primary = self.ws / "main" / "repo"
-        self.origin = self.ws / ".remotes" / "repo.git"
-        self.upstream = add_upstream(self)
-        self.host.feature(REPO, 12, "feat/x")
-        self.epc("feature", "start", "feat/x")
-        self.feature = self.ws / "feat/x" / "repo"
-
-    def list_upstream(self, url: str | None) -> None:
-        """Lists url as the repo's upstream; None drops the upstream from its entry."""
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["repo"]["remotes"].pop("upstream")
-        if url:
-            data["repos"]["repo"]["remotes"]["upstream"] = url
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
-
-    def head(self, ref: str = "feat/x") -> str:
-        return git("rev-parse", ref, cwd=self.primary)
-
-    def advance(self, remote: Path, name: str, message: str = "") -> str:
-        """Pushes a commit of the file name to the default branch of remote; returns it."""
-        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "scratch"
-        git("clone", "-q", str(remote), str(scratch), cwd=self.ws)
-        sha = self.commit(scratch, message or f"feat: add {name}", name=name)
-        git("push", "-q", "origin", "main", cwd=scratch)
-        return sha
-
-    def work(self, name: str = "work.txt", message: str = "feat: work") -> str:
-        """Pushes a commit of the file name to the feature; returns it."""
-        sha = self.commit(self.feature, message, name=name)
-        git("push", "-q", "-u", "origin", "feat/x", cwd=self.feature)
-        return sha
+from epicycle import body
+from epicycle import config
+from epicycle import history
+from epicycle import items
+from epicycle import plan
+from epicycle import provider
+from epicycle import review
+from epicycle import send
+from epicycle import tracking
+from epicycle import worktree
+from epicycle.git import Failure
 
 
 class BaseTest(UpstreamCase):
@@ -144,75 +84,6 @@ class BaseTest(UpstreamCase):
         self.advance(self.origin, "work.txt")
         run = self.epc("pr", "ready", "13", ok=False)
         self.assertIn("conflicts with main in work.txt", run.stderr)
-
-
-class ReadyCase(UpstreamCase):
-    """feat/x with one reviewed and checked commit on origin, its tasks done and its message set."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.host.set_status(REPO, 12, "In progress")
-        self.host.end_tasks(REPO, 12)
-        self.write("feat: a feature\n\nIt works, closes #7.")
-        self.pass_gates(self.work())
-
-    def pass_gates(self, sha: str) -> None:
-        git("config", "branch.feat/x.epc-checked", sha, cwd=self.primary)
-        self.host.review_record(REPO, 12, sha)
-
-    def text(self) -> str:
-        return self.host.issues[REPO][12]["body"]
-
-    def write(self, message: str) -> None:
-        """Puts message under Upstream, in place of the one there."""
-        tasks = self.text()[self.text().index("## Tasks") :]
-        ahead = self.text().partition("## Upstream")[0].partition("## Tasks")[0]
-        section = f"## Upstream\n\n```\n{message}\n```\n\n"
-        self.host.edit(REPO, 12, body=f"{ahead}{section}{tasks}")
-
-    def assigned(self) -> list[str]:
-        return [held["login"] for held in self.host.issues[REPO][12]["assignees"]]
-
-    def ready(self, **env: str) -> str:
-        """What epc feature ready prints, or its refusal, run in this process."""
-        out, held = io.StringIO(), os.getcwd()
-        os.chdir(self.ws)
-        try:
-            with mock.patch.dict(
-                os.environ, epc_env({**ENV, **self.host.env(), **env}), clear=True
-            ):
-                provider.MERGED.clear()
-                tracking.SENT.clear()
-                send.ready("feat/x", cwd=self.ws, out=out)
-        except Failure as error:
-            return f"refused: {error}"
-        finally:
-            os.chdir(held)
-        return out.getvalue()
-
-    def asked(self) -> str | None:
-        (item,) = [text for text in body.boxes(self.text())[0] if "**Send.**" in text] or [None]
-        return item
-
-    def assert_refused(self, *parts: str, **env: str) -> None:
-        """The gate named by parts refuses, and the issue stays as it was."""
-        self.host.writes.clear()
-        said = self.ready(**env)
-        self.assertTrue(said.startswith("refused: "), said)
-        for part in parts:
-            self.assertIn(part, said)
-        # The mint of the app's token and a read of gh's login are no write on the issue.
-        reads = ("/access_tokens", "/stub/gh")
-        writes = [path for path, _ in self.host.writes if not path.endswith(reads)]
-        self.assertEqual(writes, [])
-
-    def sent_pull(self, sha: str, number: int = 5, author: str = "alice", **fields: Any) -> None:
-        """A PR in up/repo from send/feat/x of the fork, at sha; the user's PR 5 by default."""
-        closed = fields.pop("closed_at", None)
-        fields |= {"head": "send/feat/x", "head_repo": REPO, "sha": sha}
-        self.host.pull("up/repo", number, author, **fields)
-        if closed:
-            self.host.pulls["up/repo"][number]["closed_at"] = closed
 
 
 class ReadyTest(ReadyCase):
@@ -562,69 +433,6 @@ class CloudTest(ReadyCase):
         self.assertEqual(reads, {"Bearer gho_account"})
 
 
-class SendCase(ReadyCase):
-    """feat/x with its item Send; the user's git and gh in a terminal."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.ready()
-        self.host.writes.clear()
-        self.opened: list[str] = []
-
-    def send(
-        self,
-        branch: str = "feat/x",
-        env: Mapping[str, str | None] | None = None,
-        answer: str = "y",
-        terminal: bool = True,
-    ) -> str:
-        """What epc feature send prints, or its refusal, run in this process.
-        env: variables to set, or to drop where None. answer: what the user types.
-        opened gets each page it opens, status its exit status."""
-        given = {**ENV, **self.host.env(), "CLAUDECODE": None, **(env or {})}
-        kept = {name: value for name, value in given.items() if value is not None}
-        out = io.StringIO()
-        with (
-            mock.patch.dict(os.environ, epc_env(kept), clear=True),
-            mock.patch("webbrowser.open", self.opened.append),
-            mock.patch("sys.stdin", mock.Mock(isatty=lambda: terminal)),
-            mock.patch("builtins.input", lambda: answer),
-            contextlib.redirect_stdout(out),
-        ):
-            tracking.SENT.clear()
-            try:
-                self.status = send.send(branch, cwd=self.ws, out=out)
-            except Failure as error:
-                return f"refused: {error}"
-        return out.getvalue()
-
-    def pushed(self, branch: str = "feat/x") -> str:
-        """Origin's commit of the send branch; empty for none."""
-        found = git(
-            "for-each-ref", "--format=%(objectname)", f"refs/heads/send/{branch}", cwd=self.origin
-        )
-        return found
-
-    def assert_unsent(self, *parts: str, env: Mapping[str, str | None] | None = None) -> None:
-        said = self.send(env=env)
-        self.assertTrue(said.startswith("refused: "), said)
-        for part in parts:
-            self.assertIn(part, said)
-        self.assertEqual((self.pushed(), self.opened), ("", []))
-
-    def form(self) -> tuple[str, dict[str, str]]:
-        """(the address of the one page opened, its query)."""
-        (page,) = self.opened
-        address, _, query = page.partition("?")
-        return address, dict(urllib.parse.parse_qsl(query))
-
-    def configured(self, *entries: tuple[str, str]) -> dict[str, str]:
-        found = {"GIT_CONFIG_COUNT": str(len(entries))}
-        for at, (key, value) in enumerate(entries):
-            found |= {f"GIT_CONFIG_KEY_{at}": key, f"GIT_CONFIG_VALUE_{at}": value}
-        return found
-
-
 class SendTest(SendCase):
     def test_a_send_pushes_one_commit_of_the_user_on_upstreams_and_opens_the_form(self) -> None:
         self.advance(self.origin, "fork.txt")
@@ -879,72 +687,6 @@ class SendTest(SendCase):
         self.assertIsNone(self.asked())
         self.assertNotIn("up/repo", json.dumps(self.host.writes))
         self.assertNotIn("up/repo", git("log", "--all", "--format=%B", cwd=self.origin))
-
-
-class ReworkCase(SendCase):
-    """feat/x sent once, its upstream PR 5 open and its item Send gone."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.send()
-        self.first = self.pushed()
-        self.sent_pull(self.first)
-        self.ready()
-        self.opened.clear()
-
-    def again(self, name: str = "more.txt", message: str = "feat: rework") -> str:
-        """Commits rework to the feature, and has its item Send put; returns the commit."""
-        sha = self.work(name)
-        self.hand(message)
-        return sha
-
-    def hand(self, message: str) -> None:
-        """Has the item Send put for the feature's head, under message."""
-        self.pass_gates(self.head())
-        self.write(message)
-        self.ready()
-        self.assertIn(self.head(), self.asked() or "")
-
-    def maintain(self, *command: str, force: bool = False) -> str:
-        """Pushes what git makes of command on the send branch, by a maintainer; returns it.
-        Without a command, a commit of theirs.txt."""
-        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "send"
-        git("clone", "-q", "-b", "send/feat/x", str(self.origin), str(scratch), cwd=self.ws)
-        git("config", "user.name", "Kim", cwd=scratch)
-        git("config", "user.email", "kim@example.invalid", cwd=scratch)
-        git("remote", "add", "upstream", str(self.upstream), cwd=scratch)
-        git("fetch", "-q", "upstream", cwd=scratch)
-        if command:
-            git(*command, cwd=scratch)
-        else:
-            self.commit(scratch, "fix: a maintainer's", name="theirs.txt")
-        git("push", "-q", *["-f"] * force, "origin", "send/feat/x", cwd=scratch)
-        made = git("rev-parse", "HEAD", cwd=scratch)
-        self.sent_pull(made)
-        return made
-
-    def land(self, method: str, base: str = "main", author: str = "alice") -> str:
-        """Merges the upstream PR of author into base by method;
-        returns the commit the host names as the merge's."""
-        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "land"
-        git("clone", "-q", str(self.upstream), str(scratch), cwd=self.ws)
-        git("fetch", "-q", str(self.origin), "send/feat/x", cwd=scratch)
-        git("checkout", "-q", base, cwd=scratch)
-        head = self.pushed()
-        merge = land(git, scratch, head, method, "feat: a feature (#5)")
-        git("push", "-q", "origin", base, f"{head}:refs/pull/5/head", cwd=scratch)
-        closed = "2999-01-01T00:00:00Z"
-        self.sent_pull(
-            head, author=author, merged=True, merge_commit=merge, closed_at=closed, base=base
-        )
-        return merge
-
-    def rewrite(self, *command: str) -> str:
-        """Pushes with force what git makes of command on the send branch; returns it."""
-        return self.maintain(*command, force=True)
-
-    def files(self, commit: str) -> list[str]:
-        return git("ls-tree", "--name-only", commit, cwd=self.origin).split()
 
 
 class ReworkTest(ReworkCase):
@@ -1715,7 +1457,3 @@ class FinishTest(UpstreamCase):
         self.assertIn("`epc feature ready feat/x`", run.stdout)
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
         self.assertNotIn("no PR", self.epc("sync").stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()
