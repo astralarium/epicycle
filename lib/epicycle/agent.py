@@ -95,7 +95,12 @@ class Unlisted(NotInstalled):
 
 
 class Upstream(Unlisted):
-    """The repo is the upstream of a listed one."""
+    """The repo is the upstream of a listed one; step: what to do with a text to write there.
+    read: why a read of it takes no token of the agents' login."""
+
+    def __init__(self, repo: str, step: str) -> None:
+        super().__init__(f"agents do not write to the upstream {repo}; {step}")
+        self.read = style.escaped(f"the agents' login does not read the upstream {repo}")
 
 
 class NoLogin(NotInstalled):
@@ -203,7 +208,7 @@ def no_app(to_user: bool = False) -> str:
 
 def or_setup(fix: str, way: str = "run `epc agent setup` for a new app") -> str:
     """fix, or the user's way through `epc agent setup`, which no cloud session can run."""
-    return fix if environment.REMOTE_SESSION.read() else f"{fix}, or ask the user to {way}"
+    return fix if environment.REMOTE_SESSION.read() else f"{fix}, or {style.ask(way)}"
 
 
 def find_identity(root: Path | None, data: dict[str, Any]) -> App | Account:
@@ -327,8 +332,9 @@ def read_account_user(host: provider.GitHub, login: str) -> AccountUser:
 
 
 def no_login(login: str, to_user: bool = False) -> str:
+    step = style.ask("run `gh auth login` as that account", to_user)
     fix = (
-        f"gh has no login for the agents' account {login}; run `gh auth login` as that account, "
+        f"gh has no login for the agents' account {login}; {step}, "
         "and spell `agent.account` as GitHub spells the login"
     )
     return provider.login_fix(fix, login, to_user)
@@ -366,7 +372,7 @@ def switch_command(host: provider.GitHub, user: str | None) -> str:
 
 def switch_fix(host: provider.GitHub, user: str | None, to_user: bool = False) -> str:
     """The fix where host.token() gives the token of the agents' account, not the user's.
-    to_user: the reader is the user."""
+    to_user: as in style.ask."""
     variable = host.token_variable()
     if variable:
         return f"unset {variable}"
@@ -771,12 +777,15 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
         return Unlisted(
             f"{repo} is not the repo of this folder; run the command in {repo}'s workspace or checkout"
         )
-    person = not environment.agent_session()
     listing = (layout.workspace_repos(root) or {}).values()
     upstreams = (config.entry_url(entry, config.UPSTREAM) for entry in listing)
     if repo.lower() in ((provider.provider(url)[1] or "").lower() for url in upstreams if url):
-        step = "post the text there yourself" if person else "give the user the text to post there"
-        return Upstream(f"agents do not write to the upstream {repo}; {step}")
+        step = (
+            "give the user the text to post there"
+            if environment.agent_session()
+            else "post the text there yourself"
+        )
+        return Upstream(repo, step)
     owner, name = repo.split("/", 1)
     held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
     names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
@@ -789,7 +798,7 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     )
     url = provider.PROVIDERS[0].git_url(repo)
     added = shlex.quote(url if free == name else f"{free}={url}")
-    step = style.ask(f"run `epc repo add {added}`", to_user=person)
+    step = style.ask(f"run `epc repo add {added}`")
     return Unlisted(f"the workspace does not list {repo}; {step}")
 
 
@@ -869,10 +878,13 @@ class Tokens:
         self.user = self.user or self.host.token()
         if self.user is None:
             cause = str(held or (no_app() if self.who is None else ""))
+            joint = ", or "
+            if isinstance(held, Upstream):
+                cause, joint = held.read, "; "
             if not cause or not environment.agent_session():
                 cause = self.host.no_token()
             elif not environment.REMOTE_SESSION.read():
-                cause += f", or ask the user to run `gh auth login` to read {self.host.name}"
+                cause += f"{joint}{style.ask('run `gh auth login`')} to read {self.host.name}"
             raise provider.Refused(cause)
         return self.user
 
@@ -896,7 +908,10 @@ class Tokens:
         user = self.user_token(held)
         if user == own:
             fix = switch_fix(self.host, self.user_login())
-            raise provider.Refused(f"{held}, or, to read {self.host.name}, {fix}")
+            cause, joint = (
+                (held.read, "; ") if isinstance(held, Upstream) else (str(held), ", or, ")
+            )
+            raise provider.Refused(f"{cause}{joint}to read {self.host.name}, {fix}")
         return user
 
     @functools.cached_property
@@ -938,7 +953,8 @@ class Tokens:
     def refused_fix(self) -> str:
         """What the message of a refused token of the agents' login says."""
         if self.account:
-            fix = provider.login_fix("run `gh auth login` as that account", self.account)
+            step = style.ask("run `gh auth login` as that account")
+            fix = provider.login_fix(step, self.account)
             return (
                 f"{self.host.name} refused the token of the agents' account {self.account}; {fix}"
             )

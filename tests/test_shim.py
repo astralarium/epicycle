@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -433,14 +434,42 @@ class ShimTest(AgentCase):
         )
         self.assertEqual((run.returncode, run.stdout), (7, "help\ntwo words\n\n"), run.stderr)
 
-    def test_the_gh_shim_without_epc_on_path_names_the_install_and_runs_no_gh(self) -> None:
+    def test_the_gh_shims_script_answers_git_where_epc_does_not_start(self) -> None:
+        self.host.app(installed=["owner/one"])
         path = self.ws / harness.GH_SHIM
-        (self.scratch / "tools" / "epc").unlink()
-        folders = (path.parent, self.scratch / "tools")
-        env = dict(self.env, PATH=os.pathsep.join(map(str, folders)))
+        tools = self.scratch / "tools"
+        for name in ("git", "openssl"):
+            found = shutil.which(name, path=self.env["PATH"])
+            assert found is not None
+            (tools / name).symlink_to(found)
+        # No folder of the machine's PATH, so that only these stubs can be gh.
+        env = dict(self.env, PATH=os.pathsep.join((str(path.parent), str(tools))))
+        stubs = {name: (tools / name).read_text() for name in ("epc", "gh")}
         mode = path.stat().st_mode
-        for command, out in (("--version", ""), ("auth git-credential get", "quit=1\n")):
-            with self.subTest(command):
+        get, other = "auth git-credential get", "--version"
+        old = "#!/bin/sh\necho 'invalid choice' >&2\nexit 2\n"
+        broken = "#!/nowhere/interpreter\n"
+        silent = "#!/bin/sh\nexit 1\n"
+        killed = "#!/bin/sh\nkill -KILL $$\n"
+        for name, epc, gh, command, status, quits, said in (
+            ("both work", stubs["epc"], stubs["gh"], get, 0, False, ""),
+            ("gh fails without an answer", stubs["epc"], silent, get, 0, False, ""),
+            ("gh is killed", stubs["epc"], killed, get, 1, True, ""),
+            ("no epc", None, stubs["gh"], get, 1, True, "`pipx install epicycle`"),
+            ("no epc", None, stubs["gh"], other, 1, False, "`pipx install epicycle`"),
+            ("epc exits 2", old, stubs["gh"], get, 1, True, "invalid choice"),
+            ("epc exits 2", old, stubs["gh"], other, 2, False, "invalid choice"),
+            ("epc has no interpreter", broken, stubs["gh"], get, 1, True, ""),
+            ("no gh", stubs["epc"], None, get, 1, True, "epc gh shim: "),
+            ("gh cannot start", stubs["epc"], broken, get, 1, True, "epc gh shim: "),
+            ("gh cannot start", stubs["epc"], broken, other, 1, False, "epc gh shim: "),
+        ):
+            for tool, script in (("epc", epc), ("gh", gh)):
+                (tools / tool).unlink(missing_ok=True)
+                if script is not None:
+                    (tools / tool).write_text(script)
+                    (tools / tool).chmod(0o755)
+            with self.subTest(name, command=command):
                 run = subprocess.run(
                     ["gh", *command.split()],
                     cwd=self.ws,
@@ -449,9 +478,26 @@ class ShimTest(AgentCase):
                     text=True,
                     timeout=60,
                 )
-                self.assertEqual((run.returncode, run.stdout), (1, out), run.stderr)
-                self.assertIn("`pipx install epicycle`", run.stderr)
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertEqual("quit=1" in run.stdout.splitlines(), quits, run.stdout)
+                self.assertIn(said, run.stderr)
         self.assertEqual(path.stat().st_mode, mode)
+        # A system error of the shim, here an openssl that does not start.
+        (tools / "openssl").unlink()
+        (tools / "openssl").write_text(broken)
+        (tools / "openssl").chmod(0o755)
+        (tools / "epc").write_text(stubs["epc"])
+        shutil.rmtree(self.cache, True)
+        run = subprocess.run(
+            ["gh", "pr", "view", "1"],
+            cwd=self.ws,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
 
     def test_the_gh_shim_runs_the_next_gh_on_path_with_the_token_of_the_repo_r_names(self) -> None:
         self.host.app(installed=["owner/one", "other/thing"])
@@ -680,6 +726,7 @@ class ShimTest(AgentCase):
                 self.assertNotIn(account, run.stderr)
         with self.subTest("without a login of the account"):
             self.host.gh_users.clear()
+            self.env["EPICYCLE_AGENT"] = "1"
             for command, status, out in (
                 ("pr view 1", 1, []),
                 ("pr comment 1 -b hi -R owner/one", 1, []),
@@ -695,7 +742,7 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual((run.returncode, run.stdout.splitlines()[:1]), (status, out))
                 self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-                self.assertIn("octo-agent; run `gh auth login` as that account", run.stderr)
+                self.assertIn("ask the user to run `gh auth login` as that account", run.stderr)
 
     def test_the_gh_shim_in_a_session_without_the_app_refuses_a_write_in_one_line_naming_epc_agent_setup(
         self,

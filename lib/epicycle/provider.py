@@ -1306,9 +1306,10 @@ class GitHub:
             return Refused(f"{url}: {message}")
         return HostError(f"{url}: {message}", 502, detail)
 
-    def token_fix(self) -> str:
+    def token_fix(self, to_user: bool = False) -> str:
+        """to_user: as in style.ask."""
         ahead = "" if environment.agent_session() else "set GH_TOKEN or "
-        return login_fix(f"{ahead}run `gh auth login`")
+        return login_fix(style.ask(f"{ahead}run `gh auth login`", to_user), to_user=to_user)
 
     def no_token(self) -> str:
         return f"no {self.name} token; {self.token_fix()}"
@@ -1385,7 +1386,7 @@ class GitHub:
         return environment.Secret(
             run.stdout,
             GH_SOURCE,
-            "run `gh auth login`, or correct GITHUB_TOKEN",
+            f"{style.ask('run `gh auth login`')}, or correct GITHUB_TOKEN",
         )
 
     def headers(self, token: environment.Secret | None) -> dict[str, str]:

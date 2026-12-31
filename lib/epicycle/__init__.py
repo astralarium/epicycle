@@ -124,7 +124,8 @@ def report(argv: list[str], error: BaseException) -> bool:
         said = str(error)
     else:
         return False
-    style.error(" ".join(("epc", *argv[:1])), said)
+    command = ["gh shim"] if argv[:1] == ["gh-shim"] else argv[:1]
+    style.error(" ".join(("epc", *command)), said)
     return True
 
 

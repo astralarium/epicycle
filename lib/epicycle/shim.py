@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,7 +20,8 @@ from epicycle import privacy
 from epicycle import provider
 
 GH_LOCAL = {"version", "help", "completion", "config", "alias"}
-# The token the gh shim gives gh for a read where the token fails: one the host refuses.
+# A token that the host refuses: the gh shim gives it to a local command and, where the agents'
+# token fails, to gh auth git-credential.
 NO_TOKEN = "epicycle-no-token"
 # The gh groups whose writes hold text for people, and their options for it or for its file.
 TEXT_GROUPS = ("issue", "pr", "release", "discussion")
@@ -273,19 +275,11 @@ def token_auth(args: list[str], account: bool) -> list[str]:
 
 
 def gh(args: list[str], shim: str | Path) -> int:
-    """run_gh, which returns only where no gh ran."""
-    try:
-        return run_gh(args, shim)
-    finally:
-        if args[:3] == ["auth", "git-credential", "get"]:
-            # git reads this answer: keep it
-            print("quit=1", flush=True)
-
-
-def run_gh(args: list[str], shim: str | Path) -> int:
     """Runs the real gh with the agents' token.
     If there is no token, a command that needs the host stops here,
-    so that gh does not fall back to the user's login."""
+    so that gh does not fall back to the user's login.
+    Returns only for `auth git-credential get`, 0 once gh has exited by itself,
+    and where no gh ran."""
     folder = Path(shim).resolve().parent
     env = environment.copy()
     root, here = folder.parent.parent, local(args)
@@ -338,4 +332,8 @@ def run_gh(args: list[str], shim: str | Path) -> int:
             f"epc gh shim: no gh on PATH besides the shim in {folder}; install gh", file=sys.stderr
         )
         return 127
+    if args[:3] == ["auth", "git-credential", "get"]:
+        # git reads this answer: keep it
+        run = subprocess.run(["gh", *args], executable=found, env=env, check=False)
+        return 0 if run.returncode >= 0 else 1
     os.execve(found, ["gh", *args], env)

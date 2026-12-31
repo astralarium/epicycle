@@ -3457,14 +3457,14 @@ class AppTest(WriteCase):
         run = self.as_account(
             "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name", ok=False
         )
-        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+        self.refused_alone(run, "ask the user to run `gh auth login` as that account")
 
     def test_a_token_of_the_account_the_host_refuses_names_gh_auth_login(self) -> None:
         self.host.account()
         self.host.issue(REPO, 7, "alice")
         self.host.deny(ISSUE, 401, "Bad credentials")
         run = self.as_account("issue", "view", f"{REPO}#7", ok=False)
-        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+        self.refused_alone(run, "ask the user to run `gh auth login` as that account")
 
     def cloud(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
         env: dict[str, Any] = {**self.host.cloud_env("cse_first"), **options}

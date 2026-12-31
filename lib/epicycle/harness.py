@@ -98,11 +98,14 @@ GH_SHIM_TEXT = f"""#!/bin/sh
 # Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
 if ! command -v epc >/dev/null 2>&1; then
   echo {shlex.quote(NO_EPC)} >&2
-  # git reads this answer: keep it
-  [ "$1 $2 $3" != "auth git-credential get" ] || echo quit=1
-  exit 1
+elif [ "$1 $2 $3" != "auth git-credential get" ]; then
+  exec epc gh-shim "$0" "$@"
+elif epc gh-shim "$0" "$@"; then
+  exit 0
 fi
-exec epc gh-shim "$0" "$@"
+# git reads this answer: keep it
+[ "$1 $2 $3" != "auth git-credential get" ] || echo quit=1
+exit 1
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
 # CLAUDE.md, which hold the rules, and the agent settings. An Edit rule covers every edit tool.
