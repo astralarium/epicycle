@@ -38,7 +38,8 @@ Where it names none, it is code that handles credentials, keys or permissions, o
 
 ## The loop
 
-If a line of `epc sync`, `epc next` or the autopilot offers a choice, ask the user.
+If a line of `epc sync`, `epc next` or the autopilot joins commands with "or"
+and no rule here says which to run, ask the user.
 
 Each session:
 

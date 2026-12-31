@@ -1897,6 +1897,12 @@ class UnplacedUpstreamTest(StepsCase):
         (line,) = self.about()
         self.assertIn("cannot read the upstream PR of feat/x", line)
         self.assertNotIn("epc feature start", line)
+        starts = "repo#12.1: can start"
+        self.assertNotIn(starts, "\n".join(self.printed_next()))
+        git("worktree", "add", "-q", str(self.ws / "feat/x/repo"), "feat/x", cwd=self.primary)
+        self.assertNotIn(starts, "\n".join(self.printed_next()))
+        self.host.server.denied.clear()
+        self.assertIn(starts, "\n".join(self.printed_next()))
 
     def test_epc_next_goes_on_past_an_issue_whose_merged_pr_it_cannot_check(self) -> None:
         self.sent(merged=True)

@@ -193,8 +193,8 @@ class SyncTest(WorktreeTestCase):
     def test_a_sync_whose_lock_file_cannot_be_opened_names_it_and_does_its_work(self) -> None:
         self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
         lock = self.ws / ".epicycle" / sync.LOCK
-        lock.touch()
-        lock.chmod(0o444)
+        lock.unlink(missing_ok=True)
+        lock.mkdir()
         self.assertIn(f"cannot open {lock.resolve()}", self.epc("sync", cwd=self.ws).stderr)
 
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(

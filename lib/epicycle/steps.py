@@ -813,26 +813,30 @@ def waits(
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
     judged on what holds now; none while it holds another open PR.
     The orchestrator takes one whose gate refuses, whose named PR closed unmerged
-    or whose waiting line names a number that the repo does not have.
+    or whose waiting line names a number that is not in the repo.
     unpassed: as for judged.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
         pull = session.details(own, feature.opened_pull.number)
-        named = {number: session.item(own, number) for number in items.awaited(issue.body)}
-        missing = [
-            f"{issue.reference} says `{items.WAITS.format(number)[2:]}`, and {own} has no "
-            f"#{number}; correct the line with `epc issue edit {issue.reference}`"
-            for number, found in named.items()
-            if found is None
-        ]
+        closed, missing = [], []
+        for number in items.awaited(issue.body):
+            why = f"{own} has no #{number}"
+            try:
+                found = session.item(own, number)
+            except provider.HostError as error:
+                if error.status != provider.TRANSFERRED:
+                    raise
+                found, why = None, str(error)
+            if found is None:
+                missing.append(
+                    f"{issue.reference} says `{items.WAITS.format(number)[2:]}`, and {why}; "
+                    f"correct the line with `epc issue edit {issue.reference}`"
+                )
+            elif found.state == "closed":
+                closed.append(f"{found.reference} closed unmerged")
         if missing:
             return [Step(MARK, pull.reference, "; ".join(missing), [], True)]
-        closed = [
-            f"{found.reference} closed unmerged"
-            for found in named.values()
-            if found and found.state == "closed"
-        ]
         reasons = closed + judged(ws, reading, feature, pull, unpassed)
         if not reasons and items.holders(session, pull, ws.root):
             return []
@@ -943,7 +947,8 @@ def startable(
     a step for each task whose wait never ends as planned).
     The features are those of each epic, in order, then the open ones outside all of them.
     A task that can start, or never will, is Planned, and its feature is no other orchestrator's,
-    has no ready PR and has no unchecked item on its issue, which is not in ended.
+    has no ready PR, no unread upstream PR and no unchecked item on its issue,
+    which is not in ended.
     An unread wait raises Unread."""
     first, stuck = [], []
     # (repo, issue number) -> what read_wait reads of it, from what is read already
@@ -993,12 +998,12 @@ def startable(
             for pull in epic.claims(session, issue, reading.pulls(session, issue.repo))
         ):
             continue
-        named = False
+        may_start = tracking.read_sent(session, ws, repo, issue)[0]
         for task in planned:
             try:
-                if not tasks.judge_waits(ws, task, issue, read)[1] and not named:
+                if not tasks.judge_waits(ws, task, issue, read)[1] and may_start:
                     first.append((task, words))
-                    named = True
+                    may_start = False
             except tasks.WaitError as error:
                 if error.unread:
                     raise Unread(error.why, error.error, "epc next") from None

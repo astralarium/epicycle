@@ -1636,6 +1636,13 @@ class WaitingTest(WaitingCase):
             for said in (f"{REPO}#15", f"{REPO}#14", "Ready once #999 merges", "issue edit"):
                 self.assertIn(said, line)
             self.assertTrue([other for other in lines if other.startswith("In progress")], lines)
+        with self.subTest("epc next, the issue transferred"):
+            url = f"{self.host.url}/repos/owner/new"
+            moved = {"number": 13, "state": "open", "repository_url": url}
+            with mock.patch.dict(self.host.server.answers, {f"/repos/{REPO}/issues/999": moved}):
+                (named,) = [line for line in self.epc("next").stdout.splitlines() if "#999" in line]
+            for said in (f"{REPO}#15", f"{REPO}#14", "owner/new#13", "issue edit"):
+                self.assertIn(said, named)
         first = self.pilot(seen=False)
         self.assertEqual(first.status, 0, first.err)
         self.assertIn(line, first.next or [])
