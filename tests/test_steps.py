@@ -538,15 +538,16 @@ class StaleBaseTest(StepsCase):
 class RefusedRepoTest(StepsCase):
     def test_epc_next_names_the_fix_only_for_a_lasting_refusal_of_the_repo_itself(self) -> None:
         limit = {"Retry-After": "60"}
+        # path, status, headers, whether the fix is named, whether the rerun is
         cases = (
-            ("/repos/owner/repo", 404, {}, True),
-            ("/repos/owner/repo", 403, {}, True),
-            ("/repos/owner/repo", 403, limit, False),
-            ("/repos/owner/repo", 500, {}, False),
-            ("/repos/owner/repo/pulls", 404, {}, False),
+            ("/repos/owner/repo", 404, {}, True, False),
+            ("/repos/owner/repo", 403, {}, True, False),
+            ("/repos/owner/repo", 403, limit, False, True),
+            ("/repos/owner/repo", 500, {}, False, True),
+            ("/repos/owner/repo/pulls", 404, {}, False, False),
         )
         self.make("feat/x", 12)
-        for path, status, headers, named in cases:
+        for path, status, headers, named, rerun in cases:
             with self.subTest(path=path, status=status, headers=headers):
                 self.host.deny(path, status, headers=headers)
                 with self.assertRaises(Failure) as raised:
@@ -554,7 +555,7 @@ class RefusedRepoTest(StepsCase):
                 self.host.deny(path, None)
                 said = str(raised.exception)
                 self.assertEqual("repos.repo.remotes.origin" in said, named, said)
-                self.assertEqual("run `epc next` again" in said, not named, said)
+                self.assertEqual("run `epc next` again" in said, rerun, said)
 
     def test_epc_next_names_no_repo_where_the_host_refuses_the_apps_token(self) -> None:
         self.host.app(installed=True)

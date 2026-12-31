@@ -89,12 +89,14 @@ class Unread(Failure):
     """The host, an origin or a base went unread; a rerun may succeed.
     cause: what went unread and why.
     error: the host's, None for an origin.
-    rerun: the command to run again; empty where cause says what to do, or nothing does."""
+    rerun: the command to run again; empty where cause says what to do, or nothing does.
+    The message names no rerun where error is lasting."""
 
     def __init__(
         self, cause: str, error: provider.HostError | None = None, rerun: str = ""
     ) -> None:
-        super().__init__(f"{cause}; run `{rerun}` again" if rerun else cause)
+        again = rerun and not (error and error.lasting)
+        super().__init__(f"{cause}; run `{rerun}` again" if again else cause)
         self.cause, self.error, self.rerun = cause, error, rerun
 
 

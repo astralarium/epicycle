@@ -50,6 +50,8 @@ SYNCED = "epc sync: "
 OPENING = re.compile(r"^(?!epc:)([A-Za-z0-9][\w.-]*(?:/[\w.-]+)+(?:#\d+)?)(?=[:\s])")
 # The plan in a row that an unread origin stops and that ends the run.
 LAST_UNREAD = 3
+# The host's seconds after its run at which a failed step is due to run again.
+RETRY_SECONDS = 600
 # The limit of each git read of read_branch_tips, shorter than a fetch's: the autopilot polls.
 READ_SECONDS = 30
 # What read_branch_tips leaves out: the commit of a task branch, the HEAD line of a worktree.
@@ -163,6 +165,8 @@ class Autopilot:
                        and SYNCED with each line of the last sync, the times left out
     lines              the `failed` lines and sync lines of shown, with those this run found
     last_reason        command -> the reason of its last run, for each command still due
+    retry_at           command -> the host's time at which last_reason forgets it,
+                       for each failed command still due
     held_lines         the lines a step printed, held until the plan after it
     held_failure       the last step and its `failed` line, held until the plan after it says
                        whether the step is still due for the same reason; else None
@@ -189,6 +193,7 @@ class Autopilot:
     ) -> None:
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.last_reason, self.held_lines = {}, []
+        self.retry_at: dict[str, str] = {}
         self.shown: set[str] = set()
         self.lines: set[str] = set()
         self.unpassed_branches, self.plan_times = [], []
@@ -270,7 +275,7 @@ class Autopilot:
 
     def plan(self) -> list[steps.Step] | None:
         """The due steps; None where the host or origin went unread, noted once.
-        A refused token or repo, a 403 without a limit, a refusal of the workspace
+        A lasting refusal of the host, a 401, a refusal of the workspace
         or an origin unread LAST_UNREAD times goes out as a line and stops the run."""
         self.branch_tips = self.read_branch_tips()
         self.unpassed_branches, self.plan_times = [], []
@@ -280,7 +285,7 @@ class Autopilot:
         except Failure as error:
             host = error.error if isinstance(error, history.Unread) else None
             if host is not None:
-                ends = host.status in (401, 403)
+                ends = host.lasting or host.status == 401
             else:
                 self.unread_plans += 1
                 ends = self.unread_plans == LAST_UNREAD
@@ -336,6 +341,16 @@ class Autopilot:
             return step
         return None
 
+    def forget(self, found: list[steps.Step]) -> None:
+        """Drops each command that found lacks, and each failed one whose wait is over;
+        plan_times gets the end of each other wait."""
+        now = self.watch.host_time(self.watch.session.now)
+        kept = {step.command() for step in found}
+        kept -= {command for command, at in self.retry_at.items() if at <= now}
+        self.last_reason = {c: reason for c, reason in self.last_reason.items() if c in kept}
+        self.retry_at = {c: at for c, at in self.retry_at.items() if c in kept}
+        self.plan_times += self.retry_at.values()
+
     def run_due_steps(self) -> None:
         """Plans and runs steps until none is due that needs no judgement."""
         polled = False  # Whether the poll ahead of the next clean merge ran.
@@ -344,12 +359,7 @@ class Autopilot:
             if found is None:
                 self.print_held()
                 return
-            commands = {step.command() for step in found}
-            self.last_reason = {
-                command: reason
-                for command, reason in self.last_reason.items()
-                if command in commands
-            }
+            self.forget(found)
             self.print_done(found)
             step = self.runnable(found)
             if step is None:
@@ -367,6 +377,8 @@ class Autopilot:
     def execute(self, step: steps.Step) -> None:
         command = step.command()
         self.last_reason[command] = step.reason
+        self.retry_at.pop(command, None)
+        started = time.monotonic()
         self.step_running, self.early_signal = True, None
         try:
             proc = subprocess.Popen(
@@ -381,6 +393,11 @@ class Autopilot:
             if self.early_signal is not None:
                 proc.send_signal(self.early_signal)
             stdout, stderr = proc.communicate()
+            if proc.returncode:
+                # The watch's last read is from before the step.
+                wait = RETRY_SECONDS + int(time.monotonic() - started)
+                now = self.watch.host_time(self.watch.session.now)
+                self.retry_at[command] = watch.shifted(now, wait)
             self.read(step, stdout, stderr, proc.returncode)
         finally:
             self.process, self.step_running = None, False
