@@ -555,6 +555,22 @@ exec "$real" "$@"
         self.assertRegex(lines[-1], rf"{folder} as it is: process \d+ is adding {folder}/app$")
         self.assert_done(self.ADD, ws, folder)
 
+    def test_a_removal_refuses_a_worktree_whose_setup_still_runs(self) -> None:
+        ws, folder = self.prepared(self.ADD)
+        said = self.dir / "said"
+        remove = shlex.join(
+            ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
+            + [sys.executable, "-B", str(EPC), "worktree", "remove", "feat/x"]
+        )
+        then = f"(cd {ws} && {remove}) >{said} 2>&1; echo $? >>{said}"
+        added = self.stop(self.ADD, ws, then=then, at="setup app")
+        assert added is not None
+        self.assertEqual(added.returncode, 0, added.stderr)
+        *lines, status = said.read_text().splitlines()
+        self.assertEqual(status, "1", lines)
+        self.assertRegex("\n".join(lines), rf"process \d+ is adding {folder}/app")
+        self.assert_done(self.ADD, ws, folder)
+
     def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
         remove = ("worktree", "remove", "app#1.1")
         abort = ("feature", "merge", "--abort", "feat/x")
@@ -2937,6 +2953,16 @@ class WorktreeSubmoduleTest(WorktreeTestCase):
             self.finish(checkout)
             self.assert_removed(checkout)
 
+    def test_a_removal_reports_uncommitted_changes_before_a_submodules_commit(self) -> None:
+        self.prepared()
+        checkout = self.started()
+        self.branch_alone(checkout / "vendor")
+        (checkout / "mine.txt").write_text("mine\n")
+        result = self.epc("worktree", "remove", "app#1.1", cwd=self.ws, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{checkout} has uncommitted changes", result.stderr)
+        self.assertNotIn("worktree remove -f -f", result.stderr)
+
     def test_work_only_a_nested_submodule_holds_keeps_its_task_worktree(self) -> None:
         self.prepared(nested=True)
         with self.subTest("a branch of a clone"):
@@ -4699,8 +4725,7 @@ class AgentCommitTest(HostCase):
         self.app()
         checkout = self.task()
         self.feature_issue(
-            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress "
-            "(`task/feat/x/repo-18.1`)"
+            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress"
         )
         head = git("rev-parse", "feat/x", cwd=self.primary)
         run = self.finish(ok=False)
@@ -4726,8 +4751,7 @@ class AgentCommitTest(HostCase):
         head = git("rev-parse", "feat/x", cwd=self.primary)
         self.app()
         self.feature_issue(
-            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress "
-            "(`task/feat/x/repo-18.1`)"
+            body="- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] `#18.1` First: In progress"
         )
         run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)

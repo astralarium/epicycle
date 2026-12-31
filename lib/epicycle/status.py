@@ -55,8 +55,6 @@ def progress(text: str, upstream: bool = False) -> str | None:
     if not left:
         return "all tasks finished" if upstream else "all tasks finished, in final review"
     said = f"{items.plural(len(left), 'task')} open"
-    if any(line.status.startswith("Review ") for line in left):
-        return f"{said}, in fixes after review"
     if any(line.rank == fields.STARTED and not line.blocked for line in left):
         return f"{said}, in progress"
     blocker = next(filter(None, (line.blocker for line in left)), "")

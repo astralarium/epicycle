@@ -29,6 +29,7 @@ from hoststub import NAME
 from hoststub import land
 from hoststub import orchestrator
 from kit import ENV
+from kit import EPC
 from kit import ROOT
 from kit import epc_env
 from kit import git
@@ -340,13 +341,15 @@ class StartableTaskTest(PilotCase):
         section = "\n\n## `#12.1` T\n\n- **Waits for**: #20.1"
         self.host.edit(REPO, 12, body=body + section, editor=BOT)
 
-        def state(old: str, new: str) -> None:
-            text = self.host.issues[REPO][20]["body"].replace(f"First: {old}", f"First: {new}")
+        def state(old: str, new: str, box: str = " ") -> None:
+            text = self.host.issues[REPO][20]["body"].replace(
+                f"- [ ] `#20.1` First: {old}", f"- [{box}] `#20.1` First: {new}"
+            )
             self.host.edit(REPO, 20, body=text, editor=BOT)
 
         state("Planned", "In progress")
         self.assertEqual(self.starting(), [])
-        run = self.pilot(lambda: state("In progress", "0" * 12))
+        run = self.pilot(lambda: state("In progress", "0" * 12, "x"))
         self.assertEqual((run.status, run.lines), (0, []), run.err)
         self.assertIn("repo#12.1: can start (no epic)", run.next or [])
         self.assertEqual(self.pilot().status, None)
@@ -867,11 +870,19 @@ class ShownTest(PilotCase):
             self.assertEqual((run.status, run.next), (0, None))
             self.assertEqual(self.shown_file().read_text(), before)
         with self.subTest("a closed output"):
-            with (
-                mock.patch.object(steps, "show", side_effect=BrokenPipeError),
-                self.assertRaises(BrokenPipeError),
-            ):
-                self.pilot()
+            read, write = os.pipe()
+            os.close(read)
+            try:
+                subprocess.run(
+                    [sys.executable, "-B", str(EPC), "autopilot"],
+                    cwd=self.ws,
+                    env=epc_env({**ENV, **self.host.env(), **self.pushing()}),
+                    stdout=write,
+                    stderr=subprocess.DEVNULL,
+                    timeout=60,
+                )
+            finally:
+                os.close(write)
             self.assertEqual(self.shown_file().read_text(), before)
         run = self.pilot()
         self.assertEqual((run.status, run.waits), (0, []))

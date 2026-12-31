@@ -681,12 +681,13 @@ class PlanCancelTest(InProcessCase):
         self.assertEqual(self.epic_writes(), [])
         self.assertEqual((self.entry(20)["state"], self.entry(20)["body"]), ("open", owned))
 
-    def test_epc_plan_cancel_13_reason_x_makes_the_backlogs_edits_comments_x_and_closes_it_as_not_planned(
+    def test_epc_plan_cancel_comments_the_reason_and_closes_the_issue_in_its_epic_as_not_planned(
         self,
     ) -> None:
+        body = self.entry(13)["body"]
         run = self.epc("plan", "cancel", "13", "--reason", "x")
-        self.assertEqual(self.subs(), [11, 12])
-        self.assertEqual(self.entry(13)["body"], f"- Base: `main`\n\n{TASKS.format(n=13)}")
+        self.assertEqual(self.subs(), [11, 12, 13])
+        self.assertEqual(self.entry(13)["body"], body)
         self.assertEqual(
             [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/13/comments"]],
             ["x"],
@@ -717,15 +718,6 @@ class PlanCancelTest(InProcessCase):
         run = self.epc("plan", "cancel", "13", "--reason", "x")
         self.assertEqual(run.stdout, f"{REPO}#13 is already closed\n")
         self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
-
-    def test_epc_plan_cancel_that_stops_after_its_first_write_leaves_the_reason(self) -> None:
-        self.host.refuse(f"/repos/{REPO}/issues/33/sub_issue")
-        self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
-        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
-        self.assertEqual(
-            [comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/13/comments"]],
-            ["x"],
-        )
 
     def test_epc_plan_cancel_comments_its_reason_where_only_an_author_outside_the_core_trust_level_wrote_it(
         self,
@@ -953,7 +945,9 @@ class PlanLocalTest(PlanMoveCase):
     def test_epc_plan_cancel_of_a_feature_with_tasks_removes_their_folders_and_branches(
         self,
     ) -> None:
-        self.host.edit(REPO, 13, body="## Tasks\n\n- [ ] `#13.1` One\n- [ ] `#13.2` Two\n")
+        self.host.edit(
+            REPO, 13, body="## Tasks\n\n- [ ] `#13.1` One: Planned\n- [ ] `#13.2` Two: Planned\n"
+        )
         self.started_without_folder("repo#13.2")
         self.epc("task", "start", "repo#13.1")
         self.commit(self.ws / ".tasks" / "feat/y" / "repo-13.1" / "repo", "wip")
@@ -986,7 +980,12 @@ class PlanLocalTest(PlanMoveCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
 
-    def test_epc_plan_cancel_waits_for_the_continue_of_the_features_merge(self) -> None:
+    def held_cancel(
+        self,
+    ) -> tuple[subprocess.Popen[bytes], Path, Path, subprocess.Popen[bytes], Path]:
+        """A cancel of #13 that waits for the continue of the feature's merge, held in its check:
+        (the cancel, its stderr file, the file that releases the check,
+        the continue, its stderr file)."""
         self.commit(self.checkout, "feat: y")
         source = self.ws / ".remotes" / "repo-source"
         self.commit(source, "fix: main")
@@ -1010,24 +1009,56 @@ class PlanLocalTest(PlanMoveCase):
         self.until(lambda: "waiting for" in said.read_text() or cancel.poll() is not None)
         self.assertIsNone(cancel.poll(), said.read_text())
         self.assertTrue(merge.is_dir())
+        return cancel, said, release, proceed, proceed_said
+
+    def test_epc_plan_cancel_waits_for_the_continue_of_the_features_merge(self) -> None:
+        cancel, said, release, proceed, proceed_said = self.held_cancel()
         release.touch()
         self.assertEqual(proceed.wait(timeout=60), 0, proceed_said.read_text())
         self.assertEqual(cancel.wait(timeout=60), 0, said.read_text())
         self.assertFalse((self.ws / "feat/y").exists())
         self.assertEqual(self.entry(13)["state"], "closed")
 
-    def test_epc_plan_cancel_failing_partway_leaves_the_issue_open_and_its_rerun_completes(
+    def test_epc_plan_cancel_refuses_a_pr_opened_while_it_waits_for_the_merge(self) -> None:
+        cancel, said, release, proceed, proceed_said = self.held_cancel()
+        self.host.pull(REPO, 40, "alice", head="feat/y", draft=True, title="feat: y")
+        release.touch()
+        self.assertEqual(proceed.wait(timeout=60), 0, proceed_said.read_text())
+        self.assertEqual(cancel.wait(timeout=60), 1, said.read_text())
+        self.assertIn(f"repos/{REPO}/pulls/40 -f state=closed", said.read_text())
+        self.assertEqual(self.entry(13)["state"], "open")
+        self.assertTrue((self.checkout / ".git").exists())
+
+    def test_a_stopped_cancel_leaves_the_feature_owned_in_its_epic_and_its_rerun_completes(
         self,
     ) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        owned = f"- Epic: #33\n- Base: `main`\n- Owner: `{NAME}`\n\n{TASKS.format(n=13)}"
+        self.host.edit(REPO, 13, body=owned)
         flag = self.ws / "teardown-fails"
         flag.write_text("")
         self.teardown(f'case "$PWD" in */.tasks/*) ;; *) test ! -e {flag} ;; esac')
-        run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        args = ("plan", "cancel", "13", "--reason", "x")
+        run = self.epc(*args, ok=False, env=self.host.app_env())
         self.assertIn("plan cancel 13 --reason x`", run.stderr)
-        self.assertEqual(self.entry(13)["state"], "open")
+        held = (self.entry(13)["state"], self.entry(13)["body"], self.host.status_name(REPO, 13))
+        self.assertEqual(held, ("open", owned, "Todo"))
+        self.assertEqual(self.subs(), [11, 12, 13])
+        orchestrator(self.ws, "22222222")
+        offered = self.epc("next", env=self.host.app_env()).stdout
+        # Another feature's task is offered; none of #13's is.
+        self.assertIn("repo#12.1: can start", offered)
+        self.assertNotIn("repo#13.1", offered)
+        orchestrator(self.ws)
         flag.unlink()
-        self.epc("plan", "cancel", "13", "--reason", "x")
-        self.assertEqual(self.entry(13)["state"], "closed")
+        self.epc(*args, env=self.host.app_env())
+        entry = self.entry(13)
+        self.assertEqual(
+            (entry["state"], entry["state_reason"], entry["body"]),
+            ("closed", "not_planned", owned),
+        )
+        self.assertEqual(self.subs(), [11, 12, 13])
         self.assertFalse((self.ws / "feat/y").exists())
         comments = self.host.answers[f"/repos/{REPO}/issues/13/comments"]
         self.assertEqual([comment["body"] for comment in comments], ["x"])

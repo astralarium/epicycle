@@ -9,6 +9,7 @@ import os
 import subprocess
 import tempfile
 import urllib.parse
+from collections.abc import Generator
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from epicycle import body
 from epicycle import config
 from epicycle import history
 from epicycle import items
+from epicycle import plan
 from epicycle import provider
 from epicycle import review
 from epicycle import send
@@ -1210,6 +1212,25 @@ class LandedTest(ReworkCase):
         said = self.epc(*cancel, ok=False).stderr
         self.assertIn("up/repo#5", said)
         self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/12 -f state=closed`", said)
+        self.assertTrue(self.feature.exists())
+        self.assertEqual(self.host.issues[REPO][12]["state"], "open")
+
+    def test_epc_plan_cancel_refuses_an_upstream_pr_opened_while_it_waits_for_the_merge(
+        self,
+    ) -> None:
+        self.host.pulls["up/repo"][5]["state"] = "closed"
+
+        @contextlib.contextmanager
+        def waited(*args: Any, **kwargs: Any) -> Generator[None]:
+            self.sent_pull(self.first, number=6)
+            yield
+
+        with mock.patch.dict(os.environ, epc_env({**ENV, **self.host.env()}), clear=True):
+            provider.MERGED.clear()
+            tracking.SENT.clear()
+            with mock.patch.object(plan, "finishing_merge", waited):
+                with self.assertRaisesRegex(Failure, "up/repo#6"):
+                    plan.cancel("12", "x", cwd=self.ws, out=io.StringIO())
         self.assertTrue(self.feature.exists())
         self.assertEqual(self.host.issues[REPO][12]["state"], "open")
 

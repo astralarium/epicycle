@@ -183,6 +183,34 @@ class CheckCommandTest(TurnCase):
         result = self.epc_check(cwd=checkout, ok=False)
         self.assertEqual(result.stderr, "epc check: the check `exit 75` failed (exit 1)\n")
 
+    def test_epc_check_whose_reader_goes_away_ends_with_its_checks_status_and_frees_the_turn(
+        self,
+    ) -> None:
+        checkout = self.standalone()
+        for check, status in (("true", 0), ("exit 3", 1)):
+            with self.subTest(check=check):
+                flood = f"yes | head -c 300000 >&2; {check}"
+                (checkout / "epicycle.json").write_text(json.dumps({"check": flood}))
+                process = self.unread(self.epc_argv("check"), checkout, "y")
+                self.assertEqual(process.wait(timeout=TIMEOUT), status)
+                self.free()
+
+    def test_a_check_and_a_checkout_setup_that_read_stdin_find_it_empty(self) -> None:
+        arm, done = self.dir / "arm", self.dir / "setup-done"
+        setup = (
+            f"if [ -e {shlex.quote(str(arm))} ]; then cat >/dev/null; "
+            f"touch {shlex.quote(str(done))}; fi"
+        )
+        checkout = self.task_checkout(check="cat >/dev/null; echo done", checkout={"setup": setup})
+        arm.touch()
+        for argv, cwd in (
+            (self.epc_argv("check"), checkout),
+            (self.epc_argv("feature", "start", "feat/y"), self.ws),
+        ):
+            with self.subTest(argv=argv[3:]):
+                self.assertEqual(self.piped(argv, cwd).wait(timeout=TIMEOUT), 0)
+        self.assertTrue(done.exists())
+
     def test_epc_check_in_a_checkout_holding_no_check_warns_and_exits_0(self) -> None:
         checkout = self.task_checkout()
         self.hold()

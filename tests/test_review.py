@@ -584,15 +584,18 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(12, "#12.2")
         self.assertEqual((len(data["rounds"]), len(self.comments(12))), (2, 1))
 
-    def test_epc_review_record_repo_12_2_writes_round_1_in_one_marked_comment_on_the_feature_issue_and_sets_the_tasks_line_review_1(
+    def test_epc_review_record_of_a_task_writes_round_1_in_one_marked_comment_and_nothing_else(
         self,
     ) -> None:
         checkout = self.task_review()
+        self.host.writes.clear()
         run = self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.assertEqual(
+            [path for path, _ in self.host.writes], [f"/repos/{REPO}/issues/12/comments"]
+        )
         start, head = self.head("feat/x"), self.head("task/feat/x/repo-12.2")
         self.assertEqual(
             run.stdout,
-            "owner/repo#12 task repo#12.2: Review 1\n"
             f"owner/repo#12 task review of repo#12.2, round 1 ({start[:12]}..{head[:12]}): "
             "1 defect, 1 suggestion, its findings `#12.2 R1F<n>`\n" + self.settle("repo#12.2"),
         )
@@ -624,10 +627,6 @@ class ReviewRecordTest(ReviewCase):
             "   Evidence: a test.\n   ```",
             comment["body"],
         )
-        self.assertIn(
-            "- [ ] `#12.2` Second: Review 1",
-            self.body(f"/repos/{REPO}/issues/12"),
-        )
         self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), head)
 
     def test_a_second_record_rewrites_that_comment_with_round_2_its_range_opening_at_round_1s_head(
@@ -647,10 +646,6 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(
             self.spans(data),
             [((self.head("feat/x"), first),), ((first, self.head("task/feat/x/repo-12.2")),)],
-        )
-        self.assertIn(
-            "- [ ] `#12.2` Second: Review 2",
-            self.body(f"/repos/{REPO}/issues/12"),
         )
         self.assertTrue(
             any(
@@ -1717,6 +1712,31 @@ class ReviewRecordTest(ReviewCase):
         self.assertIn("owned by agents[bot]/22222222;", run.stderr)
         self.assertEqual(self.comments(12), [])
 
+    def test_a_round_on_a_task_finished_or_cancelled_after_its_first_read_is_refused(self) -> None:
+        self.task_review()
+        args = ("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        args = (*args, "--commit", self.read("repo#12.2")[0])
+        env = {**ENV, **self.host.env()}
+        for line in (
+            "- [x] `#12.2` Second: 0123456789ab",
+            "- ~~`#12.2` Second~~: Cancelled: dropped",
+        ):
+            with self.subTest(line):
+                self.host.edit(REPO, 12, body=FEATURE)
+                closed = FEATURE.replace("- [ ] `#12.2` Second: Planned", line)
+                run = overtaken(
+                    args,
+                    env,
+                    self.ws,
+                    "item",
+                    f"{REPO}#12",
+                    lambda: self.host.edit(REPO, 12, body=closed),
+                )
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertEqual(self.comments(12), [])
+                # The refusal of a command that reads the closed line at its start.
+                self.assertTrue(run.stderr.endswith(self.epc(*args, ok=False).stderr), run.stderr)
+
 
 class TaskRecordTest(ReviewCase):
     def setUp(self) -> None:
@@ -1817,7 +1837,7 @@ class TaskTakeRecordTest(ReviewCase):
     def taken(self, off_branch: bool) -> str:
         """Returns the task branch's start."""
         self.host.app(installed=True)
-        self.feature_issue(body=TASKS.replace("Planned", "Review 1"), number=12)
+        self.feature_issue(body=TASKS.replace("Planned", "In progress"), number=12)
         self.epc("feature", "start", "feat/x", env=self.host.app_env())
         start = self.head("feat/x")
         reviewed = (

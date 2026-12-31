@@ -40,6 +40,7 @@ Agents that plan, implement or review read it, and look for these sections:
 ## The checks of `epicycle.json`
 
 Under `check`, name up to three shell commands. Each runs from the checkout's root.
+`check.task`, `check.feature` and `checkout.setup` get an empty stdin.
 Without any, `epc` warns and goes on;
 `epc feature check` refuses where GitHub's checks are a feature's full check
 and the repo names no `check.task` or `check.feature`.

@@ -153,8 +153,8 @@ WARNED: set[str] = set()
 Value = TypeVar("Value")
 # `HELD <lib> <payload>`: the steps of a finish, merge or feature check, as a process of the kit.
 HELD = (
-    "import sys; sys.path.insert(0, sys.argv[1]); from epicycle import feature; "
-    "sys.exit(feature.held_main(sys.argv[2]))"
+    "import sys; sys.path.insert(0, sys.argv[1]); import epicycle; epicycle.set_streams(); "
+    "from epicycle import feature; sys.exit(feature.held_main(sys.argv[2]))"
 )
 # The argv that runs HELD under MAP. No shell, which warns of a current directory that went.
 HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)

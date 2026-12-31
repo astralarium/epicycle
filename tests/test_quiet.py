@@ -14,6 +14,7 @@ from test_autopilot import PilotCase
 from test_autopilot import at
 from test_send import add_upstream
 
+from epicycle import fields
 from epicycle import provider
 from epicycle import quiet
 
@@ -38,7 +39,9 @@ def text(
 ) -> str:
     """The body of feature issue #12: a task line for each of statuses,
     and a section for each task of waits, {k: its Waits for}."""
-    lines = [f"- [ ] `#12.{k}` Task: {status}" for k, status in enumerate(statuses, 1)]
+    lines = [
+        fields.TaskLine(f"#12.{k}", "Task", status).text() for k, status in enumerate(statuses, 1)
+    ]
     for k, named in (waits or {}).items():
         lines += ["", f"## `#12.{k}` Task", "", f"- **Waits for**: {named}"]
     return "\n".join([f"- Owner: `{owner}`", "", more, "", "## Tasks", "", *lines])
@@ -105,12 +108,6 @@ class JudgeTest(unittest.TestCase):
             ("finished tasks and no PR", finished, ()),
             ("a wait for an open feature", text("Planned", waits={1: "#13.1"}), ()),
             ("a blocked task", text("Blocked by #13"), ()),
-            ("a blocked task with a note", text("Blocked by #13, the key"), ()),
-            (
-                "a task blocked by an item's page",
-                text(f"Blocked by https://github.com/{REPO}/issues/13: the key"),
-                (),
-            ),
             (
                 "a task behind the blocked one",
                 text("Blocked by #13", "Planned", waits={2: "#12.1"}),

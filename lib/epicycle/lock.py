@@ -76,6 +76,15 @@ class Refusal(Exception):
     """A request that cannot lock."""
 
 
+def say(line: str) -> None:
+    """Writes line to stderr, unbuffered: a failed write changes neither the exit status
+    nor what runs."""
+    if sys.stderr is None:  # closed at the start, so descriptor 2 may be a lock's file
+        return
+    with contextlib.suppress(OSError):
+        os.write(2, f"{line}\n".encode(errors="backslashreplace"))
+
+
 def lock_paths() -> tuple[Path, Path, Path]:
     """(lock folder, lock/check, lock/holder) under the cache folder."""
     folder = layout.cache_folder() / FOLDER
@@ -339,7 +348,7 @@ class Turn:
         try:
             child = subprocess.Popen(command, env=env, close_fds=False)
         except OSError as error:
-            print(f"epc: cannot run {command[0]}: {error.strerror or error}", file=sys.stderr)
+            say(f"epc: cannot run {command[0]}: {error.strerror or error}")
             # A name searched on PATH whose last entry is a file fails with ENOTDIR;
             # execvp skips it.
             missing = (
@@ -388,16 +397,14 @@ def take(command: list[str]) -> int:
             if not try_lock(check_fd, check):
                 gone = pids and not any(map(alive, pids))
                 lister = "lsof" if shutil.which("lsof") else "fuser"
-                print(
+                say(
                     WAITING_GONE.format(
                         holder=lines[0], lister=lister, path=shlex.quote(str(check))
                     )
                     if gone
                     else WAITING.format(holder=lines[0])
                     if lines
-                    else WAITING_ANY,
-                    file=sys.stderr,
-                    flush=True,
+                    else WAITING_ANY
                 )
                 wait(check_fd, check, saved)
         line = f"{place}, since {time.strftime('%Y-%m-%d %H:%M:%S')}, pid {os.getpid()}\n"
@@ -421,7 +428,7 @@ def take(command: list[str]) -> int:
             pass
         return status
     except Refusal as refusal:
-        print(f"epc: {refusal}", file=sys.stderr)
+        say(f"epc: {refusal}")
         return REFUSED
     finally:
         for fd in fds:
@@ -441,5 +448,5 @@ def main(arguments: list[str]) -> int:
     if first is None and command and command[0]:
         return take(command)
     unknown = first is not None and first.startswith("-") and first != "-"
-    print(UNKNOWN.format(option=first) if unknown else TAKES, file=sys.stderr)
+    say(UNKNOWN.format(option=first) if unknown else TAKES)
     return REFUSED

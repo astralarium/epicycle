@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
+import io
 import os
 import pkgutil
+import queue
 import select
 import shlex
 import shutil
@@ -16,6 +19,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from types import FrameType
 from typing import IO
+from typing import BinaryIO
 
 from . import config
 from . import hooks
@@ -159,27 +163,42 @@ class TurnRefused(Failure):
 
 
 class Relay:
-    """Copies the bytes of pipe, a file, to sink as they come.
+    """Copies the bytes of pipe, a file, to sink, a raw file or None to drop them.
+    run reads pipe as it comes and write_out writes to sink, each in a thread of its own,
+    so the writer of pipe never waits for sink's reader.
     The last complete line is held back until more comes or hold seconds pass.
+    end makes write_out return, once it has written what run read until then.
 
     held   the line held back, b"" for none
     last   the last line read
-    shown  whether last went to sink
+    shown  whether last goes to sink
     """
 
-    def __init__(self, pipe: IO[bytes], sink: IO[bytes], hold: float) -> None:
+    def __init__(self, pipe: IO[bytes], sink: BinaryIO | io.RawIOBase | None, hold: float) -> None:
         self.pipe, self.sink, self.hold = pipe, sink, hold
         self.held, self.last, self.shown = b"", b"", False
+        self.unwritten: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        self.ended = False
 
-    def write(self, data: bytes) -> None:
-        self.sink.write(data)
-        self.sink.flush()
+    def put(self, data: bytes) -> None:
+        if not self.ended:
+            self.unwritten.put(data)
+
+    def end(self) -> None:
+        self.ended = True
+        self.unwritten.put(None)
+
+    def write_out(self) -> None:
+        for data in iter(self.unwritten.get, None):
+            with contextlib.suppress(OSError):
+                while data and self.sink is not None:
+                    data = data[self.sink.write(data) :]
 
     def run(self) -> None:
         while True:
             fd = self.pipe.fileno()
             if not select.select([fd], [], [], self.hold if self.held else None)[0]:
-                self.write(self.held)
+                self.put(self.held)
                 self.held, self.shown = b"", True
                 continue
             chunk = os.read(fd, 65536)
@@ -194,7 +213,7 @@ class Relay:
                 cut = data.rfind(b"\n", 0, len(data) - 1) + 1
                 data, self.held = data[:cut], data[cut:]
             self.shown = not self.held.strip()
-            self.write(data)
+            self.put(data)
 
 
 class Passing:
@@ -246,10 +265,13 @@ def run_passing(
     fds: Iterable[int] = (),
 ) -> tuple[int, str, bool]:
     """Runs argv in checkout, handing it fds and the descriptors of a turn this process is in.
+    Its stdin is empty.
     With turn, argv runs in the check turn, through epc lock, epc found on env's PATH.
     Its stderr shows as it comes, a refusal's line held back for the failure.
     Once the process exits, its stderr is read DRAIN seconds more at most,
     so a process the command leaves running holds nothing.
+    Then returns once all that was read is written or its reader has gone;
+    after a signal of ENDING, waits DRAIN seconds more for that at most.
     A signal of ENDING passes on to the process as ENDING maps it:
     a waiting request leaves the queue, a holding one passes the signal to its command.
     Once the process exits, epc exits 128 + the signal's number.
@@ -264,21 +286,28 @@ def run_passing(
             raise TurnRefused(f"epc is missing from PATH; run `{hooks.INSTALL}`")
         argv = [epc, "lock", "--", *argv]
     sys.stdout.flush()
-    sys.stderr.flush()
+    sink = None
+    if sys.stderr is not None:  # None where it was closed at the start
+        sys.stderr.flush()
+        # A buffer's lock held by a daemon thread aborts the interpreter at its exit.
+        sink = getattr(sys.stderr.buffer, "raw", sys.stderr.buffer)
     passing = Passing()
     try:
         process = subprocess.Popen(
             argv,
             cwd=checkout,
             env=env,
+            stdin=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             pass_fds=(*lock.turn_fds(), *fds),
         )
         passing.started(process)
         assert process.stderr is not None
-        relay = Relay(process.stderr, sys.stderr.buffer, HOLD if turn else 0)
+        relay = Relay(process.stderr, sink, HOLD if turn else 0)
         reader = threading.Thread(target=relay.run, daemon=True)
+        writer = threading.Thread(target=relay.write_out, daemon=True)
         reader.start()
+        writer.start()
         status = process.wait()
         reader.join(DRAIN)
         if not reader.is_alive():
@@ -287,7 +316,9 @@ def run_passing(
         passing.restore()
     held = relay.held
     if not (turn and status == lock.REFUSED) and held and not reader.is_alive():
-        relay.write(held)
+        relay.put(held)
+    relay.end()
+    writer.join(DRAIN if passing.taken else None)
     if passing.taken:
         raise SystemExit(128 + passing.taken[0])
     return status, relay.last.decode(errors="replace").strip(), relay.shown
