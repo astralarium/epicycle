@@ -49,6 +49,10 @@ WRITES = 3
 # bin/epc's exit status reads it.
 UNSETTLED: list[str] = []
 TIMEOUT = 30
+# gh can wait for the system's keychain to be unlocked.
+GH_TIMEOUT = 200
+# The source of a token that gh gave.
+GH_SOURCE = "`gh auth token`"
 LOOKUPS = 8
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
@@ -1324,7 +1328,8 @@ class GitHub:
             raise Refused(str(error)) from None
 
     def gh_token(self, login: str | None = None) -> environment.Secret | None:
-        """The token gh holds for github.com, or None; raises ValueError for a malformed one.
+        """The token gh holds for github.com, or None without gh or a login.
+        Raises ValueError for a malformed one, and HostError where gh fails otherwise.
         login: the stored login to read, in place of the active one."""
         user = ["--user", login] if login else []
         try:
@@ -1335,15 +1340,22 @@ class GitHub:
                 errors="replace",
                 env=self.gh_env(stored=bool(login)),
                 stdin=subprocess.DEVNULL,
-                timeout=TIMEOUT,
+                timeout=GH_TIMEOUT,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except FileNotFoundError:
             return None
+        except subprocess.TimeoutExpired:
+            raise HostError(f"{GH_SOURCE} did not answer in {GH_TIMEOUT} s") from None
+        except OSError as error:
+            raise HostError(f"cannot run {GH_SOURCE}: {error.strerror}") from None
+        if run.returncode and "no oauth token found" not in run.stderr:
+            said = run.stderr.strip().splitlines() or [f"status {run.returncode}"]
+            raise HostError(f"{GH_SOURCE} failed: {said[0]}")
         if run.returncode or not run.stdout.strip():
             return None
         return environment.Secret(
             run.stdout,
-            "`gh auth token`",
+            GH_SOURCE,
             "run `gh auth login`, or correct GITHUB_TOKEN",
         )
 
@@ -1646,7 +1658,7 @@ class Session:
         the proxy of a cloud session refuses such a path.
         repo: the repo of a request whose URL names none.
         secret: a secret in url, which an error's text leaves out, as it does the token.
-        A 401 of the app's token renews it, and the request runs once more.
+        A 401 renews a token of gh or of the app, and the request runs once more with another.
         Refuses a next page on another origin."""
         answer, headers, secrets = self.request(url, method, data, repo, token, accept, secret)
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")

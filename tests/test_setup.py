@@ -196,6 +196,8 @@ class LoginTest(SetupTest):
         self.assertIn("cannot read GitHub", out)
         self.assertIn("run `epc setup` again", out)
         del env["GH_TOKEN"]
+        # The stub's gh cannot answer with the host unreachable; the runner's logged-out one serves.
+        env["PATH"] = os.environ["PATH"]
         self.assertIn("`gh auth login`", self.step(self.outside, env))
 
 
