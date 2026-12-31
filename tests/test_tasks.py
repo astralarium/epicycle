@@ -1364,6 +1364,103 @@ class TaskCancelTest(TaskStartCase):
         self.assertTrue((peer / "draft.txt").exists())
         self.assertEqual(self.body(ISSUE), STARTED)
 
+    def cancellable(self) -> list[tuple[tuple[str, ...], Path]]:
+        """(each cancel command, the task worktree it drops first), in repo and lib,
+        with task 12.2 started and a merge into feat/x stopped on a conflict."""
+        self.workspace("repo", "lib")
+        self.feature_issue(body=BODY, number=12)
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
+        self.epc("task", "start", "repo#12.2")
+        self.commit(self.ws / "feat/x" / "repo", "feat: x")
+        source = self.ws / ".remotes" / "repo-source"
+        self.commit(source, "fix: main")
+        git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
+        self.epc("feature", "merge", "feat/x", "--repo", "repo", ok=False)
+        task, merge = self.checkout(), self.ws / ".tasks" / "feat/x" / "merge" / "repo"
+        self.assertTrue(merge.is_dir())
+        self.host.writes.clear()
+        return [
+            (("task", "cancel", "repo#12.2", "--reason", "x"), task),
+            (("plan", "cancel", "repo#12", "--reason", "x"), task),
+            (("feature", "merge", "--abort", "feat/x"), merge),
+        ]
+
+    def state(self) -> object:
+        """What a refused cancel leaves as it was."""
+        return (
+            sorted(str(path) for path in self.ws.glob(".tasks/feat/x/*/*")),
+            sorted(str(path) for path in self.ws.glob("feat/x/*")),
+            [
+                git("for-each-ref", "refs/heads", cwd=self.ws / "main" / repo)
+                for repo in ("repo", "lib")
+            ],
+            self.body(ISSUE),
+            self.host.issues[REPO][12]["state"],
+            list(self.host.writes),
+        )
+
+    def refused_cancel(self, command: tuple[str, ...], *said: str) -> None:
+        before = self.state()
+        run = self.epc(*command, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        for part in said:
+            self.assertIn(part, run.stderr)
+        self.assertEqual(self.state(), before)
+
+    def test_each_cancel_keeps_a_peer_that_holds_a_commit_or_has_a_branch_checked_out(
+        self,
+    ) -> None:
+        commands = self.cancellable()
+        heads = {}
+        for checkout in dict.fromkeys(checkout for _, checkout in commands):
+            peer = checkout.parent / "lib"
+            heads[peer] = self.commit(peer, "wip")
+        for command, checkout in commands:
+            peer = checkout.parent / "lib"
+            with self.subTest(command[:2]):
+                self.refused_cancel(command, str(peer), f"git -C {peer} branch <name>")
+                self.assertEqual(git("rev-parse", "HEAD", cwd=peer), heads[peer])
+        for peer in heads:
+            git("switch", "-q", "-c", f"wip-{peer.parent.name}", cwd=peer)
+        for command, checkout in commands:
+            peer = checkout.parent / "lib"
+            with self.subTest("on a branch", command=command[:2]):
+                self.refused_cancel(command, f"git -C {peer} switch --detach")
+
+    def test_each_cancel_refuses_a_locked_task_worktree_before_a_teardown_runs(self) -> None:
+        commands = self.cancellable()
+        log = self.ws / "teardown.log"
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        for repo in ("repo", "lib"):
+            data["repos"][repo]["checkout"] = {"teardown": f"echo ran >>{log}"}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        for checkout in dict.fromkeys(checkout for _, checkout in commands):
+            git("worktree", "lock", "--reason", "usb", str(checkout), cwd=self.ws / "main" / "repo")
+        for command, checkout in commands:
+            with self.subTest(command[:2]):
+                self.refused_cancel(command, str(checkout), "usb")
+                self.assertFalse(log.exists())
+
+    def test_epc_plan_cancel_beside_another_repos_feature_worktree_leaves_what_stays(
+        self,
+    ) -> None:
+        self.workspace("repo", "lib", "app", "web")
+        self.feature_issue(body=BODY, number=12)
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
+        self.epc("feature", "start", "feat/x", "--repo", "lib", "--title", "The x of lib")
+        folder = self.ws / "feat/x"
+        dirty, ahead, other = folder / "app", folder / "web", folder / "lib"
+        (dirty / "draft.txt").write_text("draft\n")
+        head = self.commit(ahead, "wip")
+        git("worktree", "lock", "--reason", "usb", str(other), cwd=self.ws / "main" / "lib")
+        self.epc("plan", "cancel", "repo#12", "--reason", "x")
+        self.assertFalse((folder / "repo").exists())
+        self.assertEqual((dirty / "draft.txt").read_text(), "draft\n")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=ahead), head)
+        listed = git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "lib")
+        self.assertIn("locked usb", listed)
+        self.assertTrue((other / ".git").exists())
+
     def test_epc_task_cancel_refuses_naming_the_fix_and_removes_nothing(self) -> None:
         self.cancelled()
         self.host.writes.clear()

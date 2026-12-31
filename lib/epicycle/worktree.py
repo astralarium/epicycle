@@ -1028,6 +1028,35 @@ def check_unlocked(ws: layout.Workspace, repo: str, target: Path, found: Listed)
         raise Failure(unlock_step(layout.path(ws, repo), target, admin))
 
 
+def check_removable(
+    ws: layout.Workspace,
+    repo: str,
+    target: Path,
+    found: Listed,
+    branch: str,
+    dirty: str | None,
+    fix: str = "",
+) -> None:
+    """The refusals of the worktree found, at target, that hold for a cancel as for a removal.
+    branch: the one the folder is for; a peer is detached.
+    dirty: the kind, as for uncommitted, of a worktree other than a peer whose uncommitted
+    changes are refused; None where the caller drops them.
+    fix: ends the refusal of another branch."""
+    if found.branch not in (None, branch):
+        raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
+    if found.path != os.path.realpath(target):
+        raise Failure(f"git records the worktree {target} as {found.path}; use that spelling")
+    check_whole(target)
+    if target.is_dir():
+        unfinished(layout.path(ws, repo), target)
+    check_unlocked(ws, repo, target, found)
+    if found.peer and target.is_dir():
+        check_peer(target)
+    elif dirty and target.is_dir() and uncommitted_lines(target):
+        raise uncommitted(target, dirty)
+    check_submodules(ws, repo, target)
+
+
 def commits_outside(
     primary: Path,
     target: Path,
@@ -1069,15 +1098,7 @@ def removal(
     squashed: the commits whose changes are known to stand elsewhere (check_late);
     a task's HEAD or branch at one skips its test.
     ended: the states, merged and closed (unmerged), in which the last PR of a feature
-    lets the commits its head holds go; none asks the host for no PR.
-    Refuses a worktree git records in another case, one holding another branch,
-    uncommitted changes, a lock of the user's,
-    commits only a submodule's repo in it holds, or an unfinished worktree whose run is alive.
-    Refuses a peer holding commits no branch holds.
-    Refuses a feature whose HEAD or branch holds commits outside origin's default branch
-    and its base and past the head of such a PR.
-    Refuses a task whose HEAD sits outside its feature branch:
-    a squash leaves its branch unmerged."""
+    lets the commits its head holds go; none asks the host for no PR."""
     primary = layout.path(ws, repo)
     target = layout.path(ws, repo, feature, task)
     branch = feature if task is None else task_branch(feature, task)
@@ -1094,22 +1115,10 @@ def removal(
         if tip not in squashed:
             check_squashed(primary, repo, feature, task, branch, tip)
         return Removal(repo, primary, target, branch, None, tip)
-    if found.branch is not None and found.branch != branch:
-        raise Failure(f"{target} has {found.branch} checked out in place of {branch}")
-    if found.path != at:
-        raise Failure(f"git records the worktree {target} as {found.path}; use that spelling")
-    check_whole(target)
-    present = target.is_dir()
-    if present:
-        unfinished(primary, target)
-    check_unlocked(ws, repo, target, found)
-    if present and uncommitted_lines(target):
-        raise uncommitted(target, "peer" if found.peer else "feature" if task is None else "task")
+    check_removable(ws, repo, target, found, branch, "feature" if task is None else "task")
     if found.peer:
-        if present:
-            check_peer(target)
-        check_submodules(ws, repo, target)
         return Removal(repo, primary, target, None, found.head, peer=True)
+    present = target.is_dir()
     if task is None and fetch and has_origin(primary):
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)
@@ -1174,7 +1183,6 @@ def removal(
             closed = pull
     if task is not None and tip and tip not in squashed:
         check_squashed(primary, repo, feature, task, branch, tip)
-    check_submodules(ws, repo, target)
     return Removal(repo, primary, target, branch, found.head, tip, closed=closed)
 
 
@@ -1536,99 +1544,6 @@ def remove_all(
     return failed
 
 
-def ending(
-    ws: layout.Workspace, repo: str, feature: str, rerun: str, task: str | None = None
-) -> Ending:
-    """Uncommitted and unfinished work is dropped.
-    Covers each task folder holding a worktree of repo other than a peer, with its peers,
-    and repo's feature worktree, with the feature folder's peers
-    where no other repo's feature worktree stays there.
-    The branches are the task branches of feature and its feature branch.
-    With task, covers only that task's folder and branch.
-    Refuses a worktree of repo, or of one of those task folders other than a peer,
-    holding another branch than its own, a branch another worktree uses,
-    and commits only a submodule's repo in a worktree holds.
-    rerun: the command to run again."""
-    listed = all_worktrees(ws)
-    primaries = {name: layout.path(ws, name) for name in listed}
-    refusals = []
-
-    def held(name: str, task: str | None) -> Removal | None:
-        target = layout.path(ws, name, feature, task)
-        found = next(
-            (entry for entry in listed[name] if entry.path == os.path.realpath(target)), None
-        )
-        if found is None:
-            return None
-        check_whole(target)
-        try:
-            unfinished(primaries[name], target)
-        except Failure as error:
-            refusals.append(str(error))
-        present = target.is_dir()
-        status = uncommitted_lines(target) if present else ()
-        refusals.extend(submodules_alone(ws, name, target)[0])
-        judged = Removal(
-            name, primaries[name], target, None, found.head, None, status, found.peer, force=True
-        )
-        if found.peer:
-            return judged
-        branch = feature if task is None else task_branch(feature, task)
-        if found.branch in (None, branch):
-            return judged._replace(branch=branch, tip=tip_of(primaries[name], branch))
-        # Of a folder that is gone only the record goes: another branch it recorded stays.
-        if present and (name == repo or task is not None):
-            switch = f"`git -C {shlex.quote(str(target))} switch {shlex.quote(branch)}`"
-            who = "" if task is not None else "ask the user to "
-            refusals.append(
-                f"{target} has {found.branch} checked out in place of {branch}; {who}run {switch}, then run `{rerun}`"
-            )
-        return judged
-
-    prefix = os.path.realpath(layout.task_home(ws, feature)) + os.sep
-    tasks = [] if task is None else [task]
-    for entry in listed.get(repo, []) if task is None else []:
-        name = Path(entry.path).parent.name
-        name = folder_task(name) or name
-        if not entry.peer and entry.path.startswith(prefix) and name not in tasks:
-            tasks.append(name)
-    folders: list[tuple[Path, str | None, list[Removal]]] = [
-        (
-            layout.path(ws, repo, feature, held_task).parent,
-            held_task,
-            [found for found in (held(name, held_task) for name in listed) if found],
-        )
-        for held_task in tasks
-    ]
-    if task is None:
-        in_feature = [found for found in (held(name, None) for name in listed) if found]
-        stays = any(
-            not found.peer and found.repo != repo and found.target.is_dir() for found in in_feature
-        )
-        folders.append(
-            (
-                layout.path(ws, repo, feature).parent,
-                None,
-                [found for found in in_feature if found.repo == repo or found.peer and not stays],
-            )
-        )
-    judged = [found for _, _, removals in folders for found in removals]
-    taken = [found.branch for found in judged if found.repo == repo]
-    primary = primaries[repo]
-    names = ended_branches(primary, feature) if task is None else [task_branch(feature, task)]
-    tips = {name: tip_of(primary, name) for name in names if name not in taken}
-    branches = {name: tip for name, tip in tips.items() if tip}
-    used = [in_use(ws, repo, name, rerun) for name in branches] + [
-        in_use(ws, found.repo, found.branch, rerun, found.target)
-        for found in judged
-        if found.branch and found.tip
-    ]
-    refusals += [said for said in used if said]
-    if refusals:
-        raise Failure("; ".join(refusals))
-    return folders, branches
-
-
 def end(
     ws: layout.Workspace,
     repo: str,
@@ -1636,7 +1551,7 @@ def end(
     dropping: Ending,
     rerun: str,
 ) -> list[str]:
-    """Removes what ending judged.
+    """Removes what discarding judged.
     A task folder's peers go first.
     A failing teardown keeps its worktree; a kept peer keeps the other worktrees of its task folder,
     so rerun finds the folder.
@@ -1674,18 +1589,106 @@ def ended_branches(primary: Path, feature: str) -> list[str]:
 def discarding(
     ws: layout.Workspace, repo: str, feature: str, rerun: str, task: str | None = None
 ) -> Ending:
-    """Judges as ending does, and refuses a peer or feature worktree holding uncommitted changes
-    the user holds."""
-    dropping = ending(ws, repo, feature, rerun, task)
-    kept = [
-        str(uncommitted(found.target, "peer" if found.peer else "feature"))
-        for _, held, removals in dropping[0]
-        for found in removals
-        if (found.peer or held is None) and found.status
+    """Judges what a cancel drops, and removes nothing.
+    Covers each task folder holding a worktree of repo other than a peer, with its peers,
+    and repo's feature worktree, with the feature folder's peers
+    where no other repo's feature worktree stays there.
+    The branches are the task branches of feature and its feature branch.
+    With task, covers only that task's folder and branch.
+    The uncommitted changes of a task worktree, and an operation under way there, are dropped;
+    those of a feature worktree are refused.
+    rerun: the command to run again."""
+    listed = all_worktrees(ws)
+    primaries = {name: layout.path(ws, name) for name in listed}
+    refusals = []
+
+    def entry_at(name: str, task: str | None) -> Listed | None:
+        at = os.path.realpath(layout.path(ws, name, feature, task))
+        return next((entry for entry in listed[name] if workspace.same_path(entry.path, at)), None)
+
+    def held(name: str, task: str | None) -> Removal | None:
+        target = layout.path(ws, name, feature, task)
+        found = entry_at(name, task)
+        if found is None:
+            return None
+        present = target.is_dir()
+        branch = feature if task is None else task_branch(feature, task)
+        if found.peer:
+            step = f"`git -C {shlex.quote(str(target))} switch --detach`"
+        else:
+            step = f"`git -C {shlex.quote(str(target))} switch {shlex.quote(branch)}`"
+        who = "ask the user to " if found.peer or task is None else ""
+        fix = f"; {who}run {step}, then run `{rerun}` again"
+        # Of a folder that is gone only the record goes: another branch it recorded stays.
+        expected = branch if present else found.branch or branch
+        dirty = "feature" if task is None else None
+        try:
+            check_removable(ws, name, target, found, expected, dirty, fix)
+        except Failure as error:
+            refusals.append(str(error))
+            return None
+        status = uncommitted_lines(target) if present else ()
+        judged = Removal(
+            name, primaries[name], target, None, found.head, None, status, found.peer, force=True
+        )
+        if found.peer or found.branch not in (None, branch):
+            return judged
+        return judged._replace(branch=branch, tip=tip_of(primaries[name], branch))
+
+    prefix = os.path.realpath(layout.task_home(ws, feature)) + os.sep
+    tasks = [] if task is None else [task]
+    for entry in listed.get(repo, []) if task is None else []:
+        name = Path(entry.path).parent.name
+        name = folder_task(name) or name
+        if not entry.peer and entry.path.startswith(prefix) and name not in tasks:
+            tasks.append(name)
+    folders: list[tuple[Path, str | None, list[Removal]]] = [
+        (
+            layout.path(ws, repo, feature, held_task).parent,
+            held_task,
+            [found for found in (held(name, held_task) for name in listed) if found],
+        )
+        for held_task in tasks
     ]
-    if kept:
-        raise Failure("; ".join(kept))
-    return dropping
+    if task is None:
+        # Another repo's feature worktree stays, and with it the feature folder's peers:
+        # what stays is not judged.
+        found_in = {name: entry_at(name, None) for name in listed}
+        stays = any(
+            entry and not entry.peer and layout.path(ws, name, feature).is_dir()
+            for name, entry in found_in.items()
+            if name != repo
+        )
+        goes = [
+            name
+            for name, entry in found_in.items()
+            if name == repo or entry and entry.peer and not stays
+        ]
+        folders.append(
+            (
+                layout.path(ws, repo, feature).parent,
+                None,
+                [found for found in (held(name, None) for name in goes) if found],
+            )
+        )
+    # A refused worktree is missing from folders, so its branch would read as in use.
+    if refusals:
+        raise Failure("; ".join(refusals))
+    judged = [found for _, _, removals in folders for found in removals]
+    taken = [found.branch for found in judged if found.repo == repo]
+    primary = primaries[repo]
+    names = ended_branches(primary, feature) if task is None else [task_branch(feature, task)]
+    tips = {name: tip_of(primary, name) for name in names if name not in taken}
+    branches = {name: tip for name, tip in tips.items() if tip}
+    used = [in_use(ws, repo, name, rerun) for name in branches] + [
+        in_use(ws, found.repo, found.branch, rerun, found.target)
+        for found in judged
+        if found.branch and found.tip
+    ]
+    said = [one for one in used if one]
+    if said:
+        raise Failure("; ".join(said))
+    return folders, branches
 
 
 def discard(
