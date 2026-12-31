@@ -1114,7 +1114,9 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
         dry = harness.Harness(workspace, dry=True).write()
         found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
         found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
-        found(style.FAILED, *filter(None, [harness.hooks_problem(workspace.root)]))
+        named = any(harness.CLAUDE_SETTINGS in refusal for refusal in dry.refused)
+        settings = Path(workspace.root) / harness.CLAUDE_SETTINGS if named else None
+        found(style.FAILED, *filter(None, [harness.hooks_problem(workspace.root, settings)]))
         found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
     except Failure as error:
         found(style.FAILED, f"the harness: {error}")

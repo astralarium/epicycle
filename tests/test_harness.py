@@ -587,11 +587,9 @@ class HarnessTest(unittest.TestCase):
         for path in written:
             path.unlink()
         (ws / ".epicycle/kit/release").write_text("v0.1.0\n")
-        with (
-            mock.patch.object(harness, "compile_library", side_effect=OSError("full")),
-            self.assertRaises(harness.Failure),
-        ):
-            self.written(ws)
+        with mock.patch.object(harness, "compile_library", side_effect=OSError("full")):
+            (refusal,) = self.written(ws).refused
+        self.assertIn("cannot replace", refusal)
         self.assertEqual([path.read_text() for path in written], held)
 
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
@@ -761,7 +759,7 @@ class HarnessTest(unittest.TestCase):
 
         def relink() -> None:
             link.unlink()
-            link.symlink_to("../../main/kit/agents/reviewer.md")
+            link.symlink_to("../../.epicycle/kit/agents/reviewer.md")
 
         for effort in ("medium", "low"):
             with self.subTest(effort):
@@ -916,11 +914,11 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         link = ws / ".claude/skills/skill-one"
         link.unlink()
-        link.symlink_to("../../main/app/skills/skill-one")
+        link.symlink_to("../../main/app/.claude/skills/skill-one")
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
         self.assertIn(
-            ".claude/skills/skill-one links to ../../main/app/skills/skill-one, "
+            ".claude/skills/skill-one links to ../../main/app/.claude/skills/skill-one, "
             "not to ../../.epicycle/kit/skills/skill-one; run `epc sync`",
             doctor.stderr,
         )
@@ -966,14 +964,91 @@ class HarnessTest(unittest.TestCase):
         shutil.rmtree(ws / ".claude")
         (ws / ".claude").symlink_to("main/app/.claude")
         before = snapshot(main)
-        out = self.write(ws)
+        (refusal,) = self.written(ws).refused
         with self.subTest("nothing written through a link"):
             self.assertEqual(snapshot(main), before)
             self.assertEqual(git("status", "--porcelain", cwd=main), "")
         for rel in (".gitignore", ".claude"):
             with self.subTest(f"{rel} is a link"):
                 self.assertTrue((ws / rel).is_symlink())
-                self.assertIn(f"epc: {rel} is a link", out)
+        self.assertIn(".claude is a link", refusal)
+        self.assertIn(".gitignore is a link", "".join(self.written(ws).notes))
+
+    def test_each_problem_with_the_settings_prints_one_line_and_fails_sync_and_doctor(
+        self,
+    ) -> None:
+        ws = self.workspace()
+        folder, settings = ws / ".claude", ws / harness.CLAUDE_SETTINGS
+        mine, user = ws / "mine", self.dir / "user"
+        written = [ws / harness.GH_SHIM, ws / "AGENTS.md"]
+        env = dict(self.env, CLAUDE_CONFIG_DIR=str(user))
+        mine.mkdir()
+        user.mkdir()
+
+        def folder_linked() -> None:
+            shutil.rmtree(folder)
+            folder.symlink_to(mine)
+
+        def folder_a_file() -> None:
+            shutil.rmtree(folder)
+            folder.write_text("mine\n")
+
+        def settings_linked() -> None:
+            (mine / "linked.json").write_text("{}\n")
+            settings.unlink()
+            settings.symlink_to(mine / "linked.json")
+
+        def broken() -> None:
+            settings.write_text("{\n")
+
+        def both_broken() -> None:
+            broken()
+            (user / "settings.json").write_text("{\n")
+
+        def held() -> object:
+            return folder.is_symlink(), settings.is_symlink(), snapshot(folder)
+
+        for name, make, lines in (
+            (".claude a link", folder_linked, {"sync": 1, "doctor": 1}),
+            (".claude a file", folder_a_file, {"sync": 1, "doctor": 1}),
+            ("settings a link", settings_linked, {"sync": 1, "doctor": 1}),
+            ("settings not JSON", broken, {"sync": 1, "doctor": 1}),
+            ("the user's settings not JSON too", both_broken, {"sync": 1, "doctor": 2}),
+        ):
+            with self.subTest(name):
+                if folder.is_symlink() or folder.is_file():
+                    folder.unlink()
+                else:
+                    shutil.rmtree(folder)
+                self.epc("sync", cwd=ws, env=env)
+                make()
+                before = folder.read_text() if folder.is_file() else held()
+                for path in written:
+                    path.unlink()
+                for command, count in lines.items():
+                    result = run(sys.executable, "-B", EPC, command, cwd=ws, env=env, check=False)
+                    out = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 1, out)
+                    found = re.findall(r"^.*(?:is a link|is a file|not valid JSON).*$", out, re.M)
+                    self.assertEqual(len(found), count, out)
+                    for path in written:
+                        self.assertTrue(path.is_file(), path)
+                self.assertEqual(folder.read_text() if folder.is_file() else held(), before)
+
+    def test_epc_sync_keeps_a_users_link_into_a_repo_and_removes_that_of_a_skill_the_repo_drops(
+        self,
+    ) -> None:
+        ws = self.workspace(files={**OWN_SKILL, "skills/deploy/SKILL.md": "# Deploy\n"})
+        skills = ws / ".claude/skills"
+        (skills / "deploy").symlink_to("../../main/app/skills/deploy")
+        for _ in range(2):
+            self.epc("sync", cwd=ws)
+            self.assertEqual(os.readlink(skills / "deploy"), "../../main/app/skills/deploy")
+        self.link(skills / "own-skill")
+        shutil.rmtree(ws / "main/app/.claude/skills/own-skill")
+        self.epc("sync", cwd=ws)
+        self.assertFalse((skills / "own-skill").is_symlink())
+        self.link(skills / "deploy")
 
     def test_epc_sync_refuses_a_file_of_instructions_by_name_leaves_it_and_does_all_else(
         self,
@@ -1359,7 +1434,15 @@ class InstructionsTest(unittest.TestCase):
         claude = self.root / "CLAUDE.md"
         for name, before, after in (
             ("no file", None, "@AGENTS.md\n"),
-            ("an import", "# Mine\n@./AGENTS.md\n", "# Mine\n@./AGENTS.md\n"),
+            ("the line", "# Mine\n@AGENTS.md\n", "# Mine\n@AGENTS.md\n"),
+            ("another form", "# Mine\n@./AGENTS.md\n", "@AGENTS.md\n\n# Mine\n@./AGENTS.md\n"),
+            ("a fenced line", "```\n@AGENTS.md\n```\n", "@AGENTS.md\n\n```\n@AGENTS.md\n```\n"),
+            (
+                "a commented line",
+                "<!--\n@AGENTS.md\n-->\n",
+                "@AGENTS.md\n\n<!--\n@AGENTS.md\n-->\n",
+            ),
+            ("an indented line", "    @AGENTS.md\n", "@AGENTS.md\n\n    @AGENTS.md\n"),
             ("an open code block", "# Mine\n```\nx", "@AGENTS.md\n\n# Mine\n```\nx"),
             ("CRLF", "# Mine\r\n", "@AGENTS.md\r\n\r\n# Mine\r\n"),
             ("a code span", "`cat @AGENTS.md x`\n", "@AGENTS.md\n\n`cat @AGENTS.md x`\n"),
@@ -1372,71 +1455,29 @@ class InstructionsTest(unittest.TestCase):
                     harness.Harness(layout.Workspace(self.root, {})).claude_md()
                     self.assertEqual(claude.read_bytes().decode(), after)
 
-    def test_a_repos_instructions_are_imported_once_each(self) -> None:
-        own, imports = "# Own\n", "Read this.\n@AGENTS.md\n"
+    def test_the_block_imports_each_file_of_a_repos_instructions_once(self) -> None:
+        primary = self.root / "main" / "app"
+        own, both = "# Own\n", ["CLAUDE.md", "AGENTS.md"]
         for name, files, wanted in (
             ("only CLAUDE.md", {"CLAUDE.md": own}, ["CLAUDE.md"]),
             ("only AGENTS.md", {"AGENTS.md": own}, ["AGENTS.md"]),
-            ("both", {"CLAUDE.md": own, "AGENTS.md": own}, ["CLAUDE.md", "AGENTS.md"]),
-            ("an import", {"CLAUDE.md": imports, "AGENTS.md": own}, ["CLAUDE.md"]),
-            (
-                "an import within a sentence",
-                {"CLAUDE.md": "See @AGENTS.md for the rules.\n", "AGENTS.md": own},
-                ["CLAUDE.md"],
-            ),
-            (
-                "an import in a list item, after a code span",
-                {"CLAUDE.md": "- `rules`: @./AGENTS.md\n", "AGENTS.md": own},
-                ["CLAUDE.md"],
-            ),
-            (
-                "an import in a code block",
-                {"CLAUDE.md": f"```\n{imports}```\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "a mention in a code span",
-                {"CLAUDE.md": "No `cat @AGENTS.md now`.\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import commented out",
-                {"CLAUDE.md": "<!-- @AGENTS.md -->\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import in a comment of several lines",
-                {"CLAUDE.md": "<!-- old:\nSee @AGENTS.md now.\n-->\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import in an indented code block",
-                {"CLAUDE.md": "Example:\n\n    @AGENTS.md\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import in a code block of a list item",
-                {"CLAUDE.md": "- ```sh\n  cat @AGENTS.md\n  ```\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import after a comment",
-                {"CLAUDE.md": "<!-- the\nrules -->\n@AGENTS.md\n", "AGENTS.md": own},
-                ["CLAUDE.md"],
-            ),
+            ("both", {"CLAUDE.md": own, "AGENTS.md": own}, both),
+            ("one imports the other", {"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": own}, both),
             ("CLAUDE.md a link", {"CLAUDE.md": "->AGENTS.md", "AGENTS.md": own}, ["CLAUDE.md"]),
             ("AGENTS.md a link", {"CLAUDE.md": own, "AGENTS.md": "->CLAUDE.md"}, ["CLAUDE.md"]),
             ("neither", {}, ["AGENTS.md"]),
         ):
             with self.subTest(name):
-                primary = Path(tempfile.mkdtemp(dir=TMP))
+                shutil.rmtree(primary, ignore_errors=True)
+                primary.mkdir(parents=True)
                 for rel, text in files.items():
                     if text.startswith("->"):
                         (primary / rel).symlink_to(text[2:])
                     else:
                         (primary / rel).write_text(text)
-                self.assertEqual(harness.guides(primary), [primary / rel for rel in wanted])
-        self.assertEqual(harness.guides(self.root / "gone"), [self.root / "gone/AGENTS.md"])
+                self.sync()
+                imported = re.findall(r"^@main/app/(.*)$", self.agents.read_text(), re.MULTILINE)
+                self.assertEqual(imported, wanted)
 
     def test_the_excludes_match_both_files_at_the_root_of_a_task_worktree_alone(self) -> None:
         root = Path("/work/ws (1) [a]*.{b}?")

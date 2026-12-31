@@ -38,14 +38,10 @@ if TYPE_CHECKING:
 # The rules of every agent, which a workspace's AGENTS.md has in full.
 RULES = "lib/epicycle/rules.md"
 MARKER = "<!-- epicycle:workspace -->"
-# An import, at the start of a line or after a blank. A line that is indented or quoted
-# may be code, so it counts as none: a missed import loads a file twice,
-# a wrong one leaves the agents without its rules.
-IMPORT = re.compile(r"^(?:[^\s>].*[ \t])?@(?:\./)?AGENTS\.md(?!\S)", re.MULTILINE)
-# A code span or an HTML comment, whose import Claude Code does not follow.
-UNREAD = re.compile(r"(`+)[^\n]*?\1|<!--.*?(?:-->|\Z)", re.DOTALL)
 AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
+# An HTML comment, closed or not.
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 # How the kit's guard hook opens in each release.
 GUARD_START = 'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
 # The guard hook: `epc guard`; exit 2 blocks the command. It also holds while `epc` is upgraded.
@@ -195,21 +191,13 @@ def read_lines(path: Path) -> list[str]:
         ) from None
 
 
-def imports_agents_md(lines: list[str]) -> bool:
-    text = "\n".join(lines[index].rstrip("\r\n") for index in body.unfenced(lines))
-    return bool(IMPORT.search(UNREAD.sub("`", text)))
-
-
 def guides(primary: Path) -> list[Path]:
-    """The files of the checkout primary that bring a session the repo's instructions, each once;
-    its AGENTS.md where it has none."""
-    agents, claude = primary / AGENTS_MD, primary / CLAUDE_MD
-    if not claude.is_file():
-        return [agents]
-    lines = claude.read_text(encoding="utf-8", errors="replace").splitlines()
-    if not agents.is_file() or one_file(primary) or imports_agents_md(lines):
-        return [claude]
-    return [claude, agents]
+    """The CLAUDE.md and AGENTS.md of the checkout primary, one where a link makes them one file;
+    its AGENTS.md where it has neither."""
+    found = [path for path in (primary / CLAUDE_MD, primary / AGENTS_MD) if path.is_file()]
+    if len(found) == 2 and one_file(primary):
+        return found[:1]
+    return found or [primary / AGENTS_MD]
 
 
 def task_excludes(root: Path) -> list[str]:
@@ -298,18 +286,21 @@ def with_entries(data: dict[str, Any], root: Path) -> dict[str, Any]:
     return data
 
 
-def hooks_problem(root: Path) -> str | None:
+def hooks_problem(root: Path, refused: Path | None = None) -> str | None:
     """The settings file that turns off every hook in the workspace at root, or that cannot be read,
     with what to do about it; else None.
-    In Claude Code's order, the first file that states HOOKS_OFF or cannot be read decides."""
+    In Claude Code's order, the first file that states HOOKS_OFF or cannot be read decides.
+    That the file refused cannot be read is left to its refusal."""
     user = environment.CLAUDE_CONFIG_DIR.read() or os.path.join(os.path.expanduser("~"), ".claude")
     for path in (root / LOCAL_SETTINGS, root / CLAUDE_SETTINGS, Path(user) / "settings.json"):
         try:
             held = read_json(path, str(path))[1]
-        except Failure as error:
+        except (Failure, OSError) as error:
+            if path == refused:
+                continue
+            if isinstance(error, OSError):
+                error = f"cannot read {path}: {error.strerror or error}"
             return f"{error}; fix the file"
-        except OSError as error:
-            return f"cannot read {path}: {error.strerror or error}; fix the file"
         if HOOKS_OFF in held:
             off = held[HOOKS_OFF] is True
             return f"{path} sets {HOOKS_OFF} to true; delete the key there" if off else None
@@ -468,7 +459,7 @@ class Harness:
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
-    refused  why the gh shim, or AGENTS.md or CLAUDE.md of the root, could not be written
+    refused  why a part could not be written
     """
 
     def __init__(self, workspace: layout.Workspace, dry: bool = False) -> None:
@@ -549,27 +540,34 @@ class Harness:
     def owned(self, link: Path, rel: str, key: str) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
         a link to OWN_AGENTS/<name>,
-        to the entry key/<name> of KIT_COPY or of a folder of main/,
-        or to rel/<name> of such a folder, whether or not the workspace lists its repo."""
+        to the entry key/<name> of KIT_COPY,
+        or to rel/<name> of a folder of main/, whether or not the workspace lists its repo."""
         if not link.is_symlink():
             return False
         parts, name = Path(self.rel(link.parent / os.readlink(link))).parts, link.name
         if parts[:1] == (layout.PRIMARY,):
-            return parts[2:] in ((*rel.split("/"), name), (key, name))
+            return parts[2:] == (*rel.split("/"), name)
         return parts in ((*Path(KIT_COPY).parts, key, name), (*Path(OWN_AGENTS).parts, name))
 
-    def folder(self, rel: str) -> Path | None:
-        """The harness folder rel; None, with a note, where a link or file holds its place."""
-        folder = self.root / rel
+    def taken(self, folder: Path) -> str | None:
+        """What stands in place of folder or of the one above it, below the root."""
         for at in (folder.parent, folder):
-            if at == self.root:
-                continue
-            if at.is_symlink() or (at.exists() and not at.is_dir()):
-                self.note(
-                    f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; epc writes nothing there"
-                )
-                return None
-        return folder
+            if at != self.root and (at.is_symlink() or (at.exists() and not at.is_dir())):
+                return f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}"
+        return None
+
+    def real_folder(self, folder: Path) -> None:
+        if said := self.taken(folder):
+            raise Failure(f"{said}; put a folder in its place")
+
+    def folder(self, rel: str) -> Path | None:
+        """The harness folder rel; None where a link or file holds its place,
+        with a note unless a part has refused the same."""
+        folder = self.root / rel
+        said = self.taken(folder)
+        if said and not any(refusal.startswith(f"{said};") for refusal in self.refused):
+            self.note(f"{said}; epc writes nothing there")
+        return None if said else folder
 
     def kit_names(self, key: str, suffix: str) -> list[str]:
         folder = self.source / key
@@ -756,19 +754,19 @@ class Harness:
         if path.is_symlink():
             raise Failure(f"the workspace's {CLAUDE_MD} is a link; put a file in its place")
         lines = read_lines(self.root / CLAUDE_MD)
-        if not imports_agents_md(lines):
+        line = f"@{AGENTS_MD}"
+        # A line in a fence or a comment imports nothing.
+        read = COMMENT.sub("-", "".join(lines[index] for index in body.unfenced(lines)))
+        if all(other.rstrip() != line for other in read.split("\n")):
             newline = newline_of(lines)
-            lines[:0] = [f"@{AGENTS_MD}{newline}", *([newline] if lines else [])]
+            lines[:0] = [line + newline, *([newline] if lines else [])]
             self.write_file(path, "".join(lines))
 
     def gh_shim(self) -> None:
         """Raises where it cannot write the shim: without it, an agent's gh has the user's login."""
         path = self.root / GH_SHIM
         try:
-            for folder in (path.parent.parent, path.parent):
-                if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-                    kind = "link" if folder.is_symlink() else "file"
-                    raise Failure(f"{self.rel(folder)} is a {kind}; put a folder in its place")
+            self.real_folder(path.parent)
             if path.is_symlink() or path.is_dir():
                 kind = "link" if path.is_symlink() else "folder"
                 raise Failure(f"{GH_SHIM} is a {kind}; delete it")
@@ -778,9 +776,13 @@ class Harness:
 
     def settings(self) -> None:
         path = self.root / CLAUDE_SETTINGS
-        if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is None or not self.writable(path):
-            return
-        text, held = read_json(path, CLAUDE_SETTINGS)
+        self.real_folder(path.parent)
+        if path.is_symlink():
+            raise Failure(f"{CLAUDE_SETTINGS} is a link; put a file in its place")
+        try:
+            text, held = read_json(path, CLAUDE_SETTINGS)
+        except Failure as error:
+            raise Failure(f"{error}; fix the file") from None
         data = with_entries(deepcopy(held), self.root)
         keys = differing_keys(held, data)
         if self.dry and text and keys:
@@ -816,19 +818,19 @@ class Harness:
             )
 
     def write(self) -> Harness:
-        # First, so that a later failure leaves the shim and the guard in place.
-        try:
-            self.gh_shim()
-        except (config.ConfigError, layout.LayoutError) as error:
-            self.refused.append(str(error))
-        self.settings()
-        self.lock_folder()
-        self.kit()
-        self.links()
-        self.ignores()
-        for write_instructions in (self.agents_md, self.claude_md):
+        for part in (
+            # The shim and the guard's hook first: an error that no part expects leaves them.
+            self.gh_shim,
+            self.settings,
+            self.lock_folder,
+            self.kit,
+            self.links,
+            self.ignores,
+            self.agents_md,
+            self.claude_md,
+        ):
             try:
-                write_instructions()
+                part()
             except (config.ConfigError, layout.LayoutError) as error:
                 self.refused.append(str(error))
         return self
@@ -859,7 +861,8 @@ def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported,
-    and one in place of the gh shim, AGENTS.md or CLAUDE.md is refused once all else is written.
+    and one in place of the gh shim, the settings, AGENTS.md or CLAUDE.md is refused
+    once all else is written.
     """
     root = Path(root).resolve()
     with alone_where_possible(root):

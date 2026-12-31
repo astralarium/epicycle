@@ -148,7 +148,8 @@ count as the kit's, and it replaces them.
 The workspace's `AGENTS.md` holds the kit's rules in full.
 `epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:
 the layout, the rules, then an import of each repo's instructions from its primary checkout:
-its `CLAUDE.md`, and its `AGENTS.md` unless that `CLAUDE.md` imports it or the two are one file.
+its `CLAUDE.md` and its `AGENTS.md`, or one of them where a link makes them one file,
+and its `AGENTS.md` where it has neither.
 An import of the conventions note of each repo without `epicycle.json`,
 `<ws>/.notes/conventions/<repo>.md`, which the deliver skill writes, follows them.
 The text above and below the two lines is the user's.
