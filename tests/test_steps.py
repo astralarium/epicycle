@@ -2449,7 +2449,7 @@ class RefusalTest(StepsCase):
             mock.patch.dict(
                 os.environ, {**ENV, **self.host.env(), "PATH": f"{stall}:{os.environ['PATH']}"}
             ),
-            mock.patch.object(kit_git, "ORIGIN_TIMEOUT", 1),
+            mock.patch.dict(kit_git.SECONDS, {"ls-remote": 1}),
         ):
             with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())

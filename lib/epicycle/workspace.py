@@ -586,8 +586,14 @@ def own_settings_line(name: str, checkout: Path, root: Path | None) -> str | Non
         ]
     if not found:
         return None
-    named = " and ".join([", ".join(found[:-1]), found[-1]] if found[1:] else found)
+    moves = []
+    if rest := [entry for entry in found if entry != harness.CLAUDE_SETTINGS]:
+        named = " and ".join([", ".join(rest[:-1]), rest[-1]] if rest[1:] else rest)
+        moves.append(f"{named} to {root}")
+    if harness.CLAUDE_SETTINGS in found:
+        # The workspace's settings.json is epc's.
+        moves.append(f"{harness.CLAUDE_SETTINGS} to {root}/{harness.LOCAL_SETTINGS}")
     return (
-        f"move what the workspace needs from {name}'s {named} to {root}: "
+        f"move what the workspace needs from {name}'s {', and '.join(moves)}: "
         f"sessions in the workspace do not load {'them' if found[1:] else 'it'}"
     )

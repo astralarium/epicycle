@@ -52,6 +52,8 @@ The folder becomes a workspace.
 Its `epicycle.json` names you, as `"user": "<your GitHub login>"`, with the login that `gh` has:
 `epc` assigns you what needs you and requests your review.
 Commit messages and pull request titles follow each repo's own style.
+The workspace's `.claude/settings.json` is `epc`'s:
+put your own settings in `.claude/settings.local.json`.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.

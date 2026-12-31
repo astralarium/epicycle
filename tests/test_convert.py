@@ -282,7 +282,7 @@ class ConvertTest(unittest.TestCase):
             path.write_text("{}\n")
         out = self.convert("--dry-run", cwd=app).stdout
         (line,) = [t for t in out.splitlines() if "what the workspace needs" in t]
-        for value in ("app's", ".mcp.json", ".claude/settings.json"):
+        for value in ("app's", ".mcp.json", ".claude/settings.json", "settings.local.json"):
             self.assertIn(value, line)
         self.assertNotIn("skills", line)
 

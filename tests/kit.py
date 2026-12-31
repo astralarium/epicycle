@@ -414,7 +414,7 @@ def on_terminal(
     merged: bool = False,
 ) -> tuple[int, str, str]:
     """Returns (exit status, what the terminal shows, stderr).
-    answer is typed at each question, one ending "[y/N] " or "): ";
+    answer is typed at each question, one ending "[y/N] ", "): " or "': ";
     a sequence answers one question each, in order.
     merged puts stderr on the terminal too, and returns none."""
     main, terminal = pty.openpty()
@@ -444,7 +444,7 @@ def on_terminal(
             if not chunk:
                 break
             shown += chunk
-            if typed and shown.endswith((b"[y/N] ", b"): ")):
+            if typed and shown.endswith((b"[y/N] ", b"): ", b"': ")):
                 os.write(main, typed.pop(0).encode())
     finally:
         os.close(main)
