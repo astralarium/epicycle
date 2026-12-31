@@ -1299,7 +1299,7 @@ class FeaturePullTest(HostCase):
             body="## Tasks\n\n- [ ] `#12.1` First: Planned",
         )
 
-    def test_the_first_finish_opens_a_draft_titled_by_its_issue_naming_its_epic(
+    def test_the_first_finish_opens_a_draft_titled_by_its_issue_its_body_closing_it(
         self,
     ) -> None:
         self.workspace("repo")
@@ -1307,15 +1307,9 @@ class FeaturePullTest(HostCase):
         self.finish_task(number=12)
         pull = self.made()
         self.assertTrue(pull["draft"])
-        self.assertEqual(
-            (pull["title"], pull["body"]),
-            (
-                "a feature",
-                "- Closes #12\n- Epic: #33",
-            ),
-        )
+        self.assertEqual((pull["title"], pull["body"]), ("a feature", "- Closes #12"))
 
-    def test_epc_task_finish_opens_the_repos_draft_pr_its_closes_line_naming_the_repos_own_issue_and_its_epic_of_another_repo(
+    def test_epc_task_finish_opens_the_repos_draft_pr_its_closes_line_naming_the_repos_own_issue(
         self,
     ) -> None:
         self.workspace("repo", "lib")
@@ -1327,7 +1321,7 @@ class FeaturePullTest(HostCase):
         self.task("1", "lib", number=4)
         self.epc("task", "finish", "lib#4.1", "feat/x", "-m", "feat: add the first")
         pull = self.made(LIB)
-        self.assertEqual(pull["body"], f"- Closes #4\n- Epic: {REPO}#33")
+        self.assertEqual(pull["body"], "- Closes #4")
         self.assertTrue(pull["draft"])
         self.assertEqual(self.pulls(), {})
         self.assertEqual(

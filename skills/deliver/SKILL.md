@@ -198,7 +198,7 @@ One fix review of the feature then covers every fix that needs one.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, mark the PR's title where its style marks a breaking change,
    and write its description as what the feature delivers and what users must edit;
-   keep the Closes and Epic lines.
+   keep the Closes line.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once, while GitHub's checks still run.

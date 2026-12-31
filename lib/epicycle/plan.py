@@ -28,7 +28,6 @@ from epicycle.feature import deep_name
 from epicycle.feature import finishing_merge
 from epicycle.git import task_branch
 from epicycle.membership import key
-from epicycle.tracking import short
 from epicycle.tracking import title_branch
 
 if TYPE_CHECKING:
@@ -327,9 +326,9 @@ def rebased(text: str, posted: dict[str, int]) -> str:
     return "\n".join(lines)
 
 
-def issue_text(plan: Plan, epic_ref: str | None, numbers: dict[tuple[str, str], int]) -> str:
+def issue_text(plan: Plan, numbers: dict[tuple[str, str], int]) -> str:
     """Returns the body to post: each earlier plan's number fills `<branch>` task <k>
-    outside fenced blocks and a Base naming its branch in the same repo; the Epic line is added.
+    outside fenced blocks and a Base naming its branch in the same repo.
     numbers: (owner/repo, branch) -> issue number."""
     text = plan.body
     free = set(body.unfenced(text.split("\n")))
@@ -344,7 +343,7 @@ def issue_text(plan: Plan, epic_ref: str | None, numbers: dict[tuple[str, str], 
 
     # Collapsed once filled in: a summary line holds its code spans as <code>.
     filled_in = with_blocks(fields.SIBLING.sub(task_id, text))
-    return with_epic(rebased(filled_in, same_repo(numbers, plan.repo)), epic_ref)
+    return rebased(filled_in, same_repo(numbers, plan.repo))
 
 
 def outside_spans(line: str, edit: Callable[[str], str]) -> str:
@@ -387,19 +386,6 @@ def filled(text: str, number: int) -> str:
             outside_spans(part, lambda held: TASK_ID.sub(f"{number}.", held)) for part in parts[::2]
         ]
         lines[index] = "".join(parts)
-    return "\n".join(lines)
-
-
-def with_epic(text: str, ref: str | None) -> str:
-    """Replaces or adds the Epic line ahead of the first heading; ref None drops the line."""
-    lines = text.split("\n")
-    index = next((i for i in body.preamble(lines) if fields.EPIC.fullmatch(lines[i])), None)
-    if ref is None:
-        return text if index is None else "\n".join(lines[:index] + lines[index + 1 :])
-    line = fields.epic_line(ref)
-    if index is None:
-        return "\n".join([line, *lines])
-    lines[index] = line
     return "\n".join(lines)
 
 
@@ -574,10 +560,13 @@ def posted_before(
     place: tuple[str, int] | None,
     branches: dict[tuple[str, str], int],
 ) -> bool:
-    """Whether an earlier run posted plan as issue: it may lack its place, and has no other."""
+    """Whether an earlier run posted plan as issue: it may lack its place, and has no other,
+    such as the backlog where place is an epic."""
     if issue.title != plan.title or (issue.parent and not is_at(issue, place)):
         return False
-    expected = issue_text(plan, place and short(*place, plan.repo), branches)
+    if place and issue.status == BACKLOG:
+        return False
+    expected = issue_text(plan, branches)
     return (
         filled(issue.body.replace("\r\n", "\n"), issue.number).rstrip()
         == filled(expected, issue.number).rstrip()
@@ -625,7 +614,7 @@ def post(
             issue = found.earlier.get((plan.repo, plan.branch))
             if issue is None:
                 failing = f"posting {plan.path}"
-                text = issue_text(plan, place and short(*place, plan.repo), branches)
+                text = issue_text(plan, branches)
                 issue = session.create_issue(plan.repo, plan.title, text, ISSUE_TYPE)
             posted.append(issue)
             branches[(plan.repo, plan.branch)] = issue.number
@@ -1020,17 +1009,6 @@ def with_base(text: str, base: str) -> str:
     return text.replace("\n", newline)
 
 
-def moved_body(text: str, epic_ref: str | None, base: str | None) -> str:
-    """epic_ref None, a move to the backlog, drops the Epic line and the Owner line."""
-    if epic_ref is None:
-        text = tracking.without_owner(text)
-    lines, newline = body.lines_of(text)
-    text = with_epic("\n".join(lines), epic_ref)
-    if base is not None:
-        text = with_base(text, base)
-    return text.replace("\n", newline)
-
-
 def write_place(
     session: provider.Session, issue: provider.Details, place: tuple[str, int], found: Moving
 ) -> None:
@@ -1054,8 +1032,6 @@ def write_move(
     out: TextIO,
 ) -> None:
     """A rerun finishes a failed write.
-    Into an epic the Epic line follows the sub-issue write,
-    so a refused one leaves the feature in its old epic.
     A status that goes unwritten stops a move that changes the Base:
     the rerun would read the new Base as one that stayed, and keep the old status.
     A failure names its step and the rerun;
@@ -1067,8 +1043,10 @@ def write_move(
 
     try:
         if place is None:
-            step = "its Epic and Base lines"
-            write_body(lambda text: moved_body(text, None, found.base))
+            step = "its Owner and Base lines"
+            default = found.base
+            assert default is not None  # the backlog takes the default branch
+            write_body(lambda text: with_base(tracking.without_owner(text), default))
             put_status(session, issue, found.status, rerun, out)
             step = "its sub-issue"
             if issue.parent:
@@ -1088,8 +1066,6 @@ def write_move(
                 write_body(lambda text: with_base(text, base))
             step = "its sub-issue"
             write_place(session, issue, place, found)
-            step = "its Epic line"
-            write_body(lambda text: moved_body(text, short(*place, issue.repo), None))
     except tracking.Owned:
         raise
     except (provider.HostError, items.Failure) as error:

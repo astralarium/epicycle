@@ -1444,7 +1444,7 @@ def open_pull(
     Returns None where a PR of the repo belongs to issue,
     for an open PR of branch by an author outside the core trust level, which it names,
     and in a repo with an upstream (upstream_of), where it names epc feature ready.
-    The body: `- Closes #<n>`, then the Epic line of a feature in an epic."""
+    The body: `- Closes #<n>`."""
     if upstream_of(ws, repo):
         print(
             f"{issue.reference}: {branch} goes upstream without a PR here; "
@@ -1469,11 +1469,7 @@ def open_pull(
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = issue.title[named.end() :].strip()
-    text = fields.closes_line(issue.number)
-    held = epic_of(session, issue)
-    if held:
-        text += "\n" + fields.epic_line(short(held.repo, held.number, issue.repo))
-    pull = session.create_pull(own, branch, base, title, text)
+    pull = session.create_pull(own, branch, base, title, fields.closes_line(issue.number))
     print(
         f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}"
     )

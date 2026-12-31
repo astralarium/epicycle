@@ -127,6 +127,8 @@ class ItemsTest(HostCase):
                 "Bob's comment.",
             ],
         )
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.assertIn(f"epic: {REPO}#33", self.view("issue", f"{REPO}#7").splitlines())
 
     def test_epc_pr_view_prints_a_collaborators_comment_labelled_team(self) -> None:
         self.host.association(REPO, "tess", "COLLABORATOR")

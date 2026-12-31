@@ -95,8 +95,7 @@ and the full one closes after its last feature.
    to the next epic with `gh issue edit <n> --parent <next epic>`:
    they would keep the full epic open.
 4. Leave the open features where they are.
-   Move one with `epc plan move` only if it belongs in the order of the next epic,
-   and correct the Epic line of its open PR with `epc pr edit`.
+   Move one with `epc plan move` only if it belongs in the order of the next epic.
 
 ## Plan review
 

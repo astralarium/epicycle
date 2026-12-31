@@ -179,6 +179,8 @@ def render(
         f"author: {labelled(details.author, opener)}",
         f"assignees: {', '.join(details.assignees) or 'none'}",
     ]
+    if details.parent:
+        lines.append(f"epic: {details.parent[0]}#{details.parent[1]}")
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
     outside = {}

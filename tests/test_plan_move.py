@@ -34,9 +34,9 @@ class PlanMoveCase(HostCase):
             self.feature(
                 number,
                 branch,
-                f"- Epic: #33\n- Base: {bases[number]}\n\n{TASKS.format(n=number)}",
+                f"- Base: {bases[number]}\n\n{TASKS.format(n=number)}",
             )
-        self.feature(14, "feat/z", f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=14)}")
+        self.feature(14, "feat/z", f"- Base: `main`\n\n{TASKS.format(n=14)}")
         self.feature(20, "feat/b", f"- Base: `feat/elsewhere`\n\n{TASKS.format(n=20)}", "Backlog")
         self.host.sub_issues(REPO, 33, (REPO, 11), (REPO, 12), (REPO, 13))
         self.host.sub_issues(REPO, 34, (REPO, 14))
@@ -103,9 +103,7 @@ class PlanMoveTest(InProcessCase):
     ) -> None:
         run = self.epc("plan", "move", "20", "--epic", "33")
         self.assertEqual(self.subs(), [11, 12, 13, 20])
-        self.assertEqual(
-            self.entry(20)["body"], f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=20)}"
-        )
+        self.assertEqual(self.entry(20)["body"], f"- Base: `main`\n\n{TASKS.format(n=20)}")
         self.assertEqual(self.host.status_name(REPO, 20), "Todo")
         self.assertTrue(run.stdout.endswith(f"{REPO}#20 moved to {REPO}#33\n"), run.stdout)
 
@@ -116,9 +114,7 @@ class PlanMoveTest(InProcessCase):
     def test_epc_plan_move_12_epic_34_moves_a_sub_issue_of_33_into_34(self) -> None:
         self.epc("plan", "move", "12", "--epic", "34")
         self.assertEqual((self.subs(), self.subs(34)), ([11, 13], [14, 12]))
-        self.assertEqual(
-            self.entry(12)["body"], f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=12)}"
-        )
+        self.assertEqual(self.entry(12)["body"], f"- Base: `main`\n\n{TASKS.format(n=12)}")
 
     def test_epc_plan_move_refuses_the_epic_that_a_task_of_the_feature_waits_for(self) -> None:
         body = self.entry(13)["body"]
@@ -146,9 +142,7 @@ class PlanMoveTest(InProcessCase):
         self.host.sub_issues(REPO, 34, (REPO, 14), (REPO, 12))
         self.epc("plan", "move", "12", "--epic", "33")
         self.assertEqual((self.subs(33), self.subs(34)), ([11, 13, 12], [14]))
-        self.assertEqual(
-            self.entry(12)["body"], f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=12)}"
-        )
+        self.assertEqual(self.entry(12)["body"], f"- Base: `main`\n\n{TASKS.format(n=12)}")
 
     def test_a_reorder_rerun_after_its_sub_issue_write_failed_keeps_the_base(self) -> None:
         path = f"/repos/{REPO}/issues/33/sub_issues/priority"
@@ -174,12 +168,14 @@ class PlanMoveTest(InProcessCase):
         self.assertIn("ahead of its Base", line)
         self.assertEqual(self.host.writes[writes:], [])
 
-    def test_epc_plan_move_12_backlog_drops_its_sub_issue_and_epic_line_and_sets_backlog(
+    def test_epc_plan_move_12_backlog_drops_its_sub_issue_sets_backlog_and_keeps_an_epic_line(
         self,
     ) -> None:
+        older = f"- Epic: #33\n- Base: #11\n\n{TASKS.format(n=12)}"
+        self.host.edit(REPO, 12, body=older)
         run = self.epc("plan", "move", "12", "--backlog")
         self.assertEqual(self.subs(), [11, 13])
-        self.assertEqual(self.entry(12)["body"], f"- Base: `main`\n\n{TASKS.format(n=12)}")
+        self.assertEqual(self.entry(12)["body"], older.replace("#11", "`main`"))
         self.assertEqual(self.host.status_name(REPO, 12), "Backlog")
         self.assertTrue(run.stdout.endswith(f"{REPO}#12 moved to the backlog\n"), run.stdout)
 
@@ -217,7 +213,7 @@ class PlanMoveTest(InProcessCase):
     def test_epc_plan_move_refuses_a_feature_another_open_features_base_names_by_its_branch(
         self,
     ) -> None:
-        self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/x`\n\n{TASKS.format(n=13)}")
+        self.host.edit(REPO, 13, body=f"- Base: `feat/x`\n\n{TASKS.format(n=13)}")
         line = self.refused("plan", "move", "12", "--backlog")
         self.assertIn(f"{REPO}#13", line)
         self.assertIn(f"{REPO}#12", line)
@@ -255,16 +251,14 @@ class PlanMoveTest(InProcessCase):
         self.assertIn("`epc plan move 12 --epic 34`", line)
         self.assertEqual(self.epic_writes(), [])
         self.epc("plan", "move", "12", "--epic", "34")
-        self.assertEqual(
-            self.entry(12)["body"], f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=12)}"
-        )
+        self.assertEqual(self.entry(12)["body"], f"- Base: `main`\n\n{TASKS.format(n=12)}")
         self.epc("plan", "move", "11", "--epic", "34")
         self.assertEqual((self.subs(), self.subs(34)), ([13], [14, 12, 11]))
 
     def test_epc_plan_move_of_a_feature_into_the_epic_of_the_feature_whose_base_names_it_refuses_an_order_after_it_naming_the_move_that_keeps_it_ahead(
         self,
     ) -> None:
-        body = f"- Epic: #33\n- Base: `feat/b`\n\n{TASKS.format(n=13)}"
+        body = f"- Base: `feat/b`\n\n{TASKS.format(n=13)}"
         self.host.edit(REPO, 13, body=body)
         line = self.refused("plan", "move", "20", "--epic", "33")
         self.assertIn(f"{REPO}#20", line)
@@ -279,7 +273,7 @@ class PlanMoveTest(InProcessCase):
     def test_epc_plan_move_and_epc_plan_cancel_of_a_feature_two_features_base_lines_name_list_each_in_sub_issue_order(
         self,
     ) -> None:
-        self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/w`\n\n{TASKS.format(n=13)}")
+        self.host.edit(REPO, 13, body=f"- Base: `feat/w`\n\n{TASKS.format(n=13)}")
         line = self.refused("plan", "move", "11", "--epic", "33")
         self.assertIn(f"{REPO}#11", line)
         self.assertIn(f"{REPO}#12, {REPO}#13", line)
@@ -336,7 +330,7 @@ class PlanMoveTest(InProcessCase):
         self,
     ) -> None:
         for dependent, lines, args, subs in (
-            (14, "- Epic: #34\n- Base: #13", ("--before", "11"), [13, 11, 12]),
+            (14, "- Base: #13", ("--before", "11"), [13, 11, 12]),
             (20, "- Base: `feat/y`", (), [11, 12, 13]),
         ):
             with self.subTest(dependent=dependent):
@@ -351,7 +345,7 @@ class PlanMoveTest(InProcessCase):
     def test_epc_plan_move_placing_a_feature_after_a_dependent_that_sits_ahead_of_the_features_own_base_refuses_naming_the_dependents_move_to_last_and_that_move_succeeds(
         self,
     ) -> None:
-        self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: #12\n\n{TASKS.format(n=13)}")
+        self.host.edit(REPO, 13, body=f"- Base: #12\n\n{TASKS.format(n=13)}")
         self.host.sub_issues(REPO, 33, (REPO, 13), (REPO, 11), (REPO, 12))
         line = self.refused("plan", "move", "12", "--epic", "33")
         self.assertIn(f"{REPO}#12", line)
@@ -385,9 +379,7 @@ class PlanMoveTest(InProcessCase):
             (self.subs(), self.host.status_name(REPO, 20)),
             ([11, 12, 13, 20], "Todo"),
         )
-        self.assertEqual(
-            self.entry(20)["body"], f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=20)}"
-        )
+        self.assertEqual(self.entry(20)["body"], f"- Base: `main`\n\n{TASKS.format(n=20)}")
 
     def test_epc_plan_move_of_a_started_feature_to_another_epic_sets_todo_where_its_base_changes_and_keeps_its_status_where_it_stays(
         self,
@@ -400,9 +392,7 @@ class PlanMoveTest(InProcessCase):
         self.host.refuse(path)
         run = self.epc("plan", "move", "13", "--epic", "34", ok=False)
         self.assertIn(f"epc plan move: {REPO}#13: its sub-issue failed: 500 ", run.stderr)
-        self.assertEqual(
-            self.entry(13)["body"], f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=13)}"
-        )
+        self.assertEqual(self.entry(13)["body"], f"- Base: `main`\n\n{TASKS.format(n=13)}")
         self.assertEqual((self.subs(), self.subs(34)), ([11, 13], [14, 12]))
         self.host.refuse(path, None)
         self.epc("plan", "move", "13", "--epic", "34")
@@ -454,7 +444,6 @@ class PlanMoveTest(InProcessCase):
                     self.host.fail_write(nth)
                     self.epc(*command, ok=None)
                     if path == f"/repos/{REPO}/issues/34/sub_issues":
-                        self.assertIn("- Epic: #33\n", self.entry(number)["body"])
                         self.assertEqual(self.subs(), [11, 12, 13])
                     self.epc(*command)
                     self.assertEqual(state(number), unbroken)
@@ -523,7 +512,7 @@ class PlanMoveTest(InProcessCase):
             (
                 ("--epic", "33"),
                 [11, 12, 13, 20],
-                f"- Epic: #33\n- Base: `main`\n- Owner: `{own}`\n\n{tasks}",
+                f"- Base: `main`\n- Owner: `{own}`\n\n{tasks}",
             ),
             (("--backlog",), [11, 12, 13], f"- Base: `main`\n\n{tasks}"),
         ):
@@ -706,8 +695,7 @@ class PlanCancelTest(InProcessCase):
         self.feature(
             13,
             "feat/y",
-            f"- Epic: #33\n\n## Needs attention\n\n- [ ] **check.** Try it.\n\n"
-            f"{TASKS.format(n=13)}",
+            f"## Needs attention\n\n- [ ] **check.** Try it.\n\n{TASKS.format(n=13)}",
             "01 Kit",
         )
         self.host.pull(
@@ -763,7 +751,7 @@ class PlanLocalTest(PlanMoveCase):
         self.epc("plan", "move", "13", "--epic", "34")
         self.assertEqual((self.subs(), self.subs(34)), ([11, 12], [14, 13]))
         self.assertEqual(self.host.status_name(REPO, 13), "In review")
-        self.assertIn("- Epic: #34\n- Base: `main`\n", self.entry(13)["body"])
+        self.assertIn("- Base: `main`\n", self.entry(13)["body"])
         self.assertTrue((self.checkout / ".git").exists())
 
     def test_epc_feature_start_refuses_a_section_that_waits_for_the_epic_naming_its_file(
@@ -792,7 +780,7 @@ class PlanLocalTest(PlanMoveCase):
     def test_epc_plan_move_of_a_feature_with_a_local_worktree_and_a_dependent_refuses_the_dependent_first(
         self,
     ) -> None:
-        self.host.edit(REPO, 12, body=f"- Epic: #33\n- Base: `feat/y`\n\n{TASKS.format(n=12)}")
+        self.host.edit(REPO, 12, body=f"- Base: `feat/y`\n\n{TASKS.format(n=12)}")
         for args in (("--backlog",), ("--epic", "34")):
             with self.subTest(args=args):
                 where = " ".join(args)
@@ -963,7 +951,7 @@ class PlanLocalTest(PlanMoveCase):
     ) -> None:
         self.host.app(installed=True)
         orchestrator(self.ws)
-        owned = f"- Epic: #33\n- Base: `main`\n- Owner: `{NAME}`\n\n{TASKS.format(n=13)}"
+        owned = f"- Base: `main`\n- Owner: `{NAME}`\n\n{TASKS.format(n=13)}"
         self.host.edit(REPO, 13, body=owned)
         flag = self.ws / "teardown-fails"
         flag.write_text("")

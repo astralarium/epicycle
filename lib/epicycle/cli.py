@@ -317,7 +317,7 @@ without that, it goes to the repo that a bare issue number would name.
 epc replaces the N of each #N.<k> with the new issue's number.
 In a later file, a Base that names this file's branch in the same repo becomes that issue,
 and `<branch>` task <k> becomes the id of that task.
-epc adds Needs attention, the task lines and, in an epic, the Epic line.
+epc adds Needs attention and the task lines.
 If a post fails, run the command again to finish it."""
 PLAN_MOVE = """Move a feature to an epic (--epic, before the --before sub-issue, else last)
 or to the backlog (--backlog).
@@ -325,7 +325,7 @@ In an epic it gets status Todo and the repo's default branch as Base;
 within its own epic it keeps its Base.
 Where the Base does not change, a status of In progress or In review stays.
 In the backlog it gets status Backlog and the default branch as Base,
-leaves its epic and loses its Epic line and Owner line."""
+leaves its epic and loses its Owner line."""
 PLAN_CANCEL = """Cancel a feature: comment the reason on its issue, remove the feature's local worktrees
 and branch with their commits, then close the issue as not planned.
 The issue keeps its epic.
