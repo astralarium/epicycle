@@ -2490,6 +2490,13 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
     unless the host's checks are its full check; refuses where no other repo is left.
     Returns the exit status."""
     ws = load(cwd)
+    of_item = feature.isdigit() or "#" in feature or "://" in feature
+    if of_item and not any(
+        has_ref(layout.path(ws, repo), f"refs/heads/{feature}")
+        for repo in ws.repos
+        if (layout.path(ws, repo) / ".git").is_dir()
+    ):
+        raise Failure("give the feature's branch")
     if repos:
         chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
     else:

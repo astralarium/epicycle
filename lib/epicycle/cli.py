@@ -451,23 +451,45 @@ class Parser(argparse.ArgumentParser):
     summary: str = ""
 
     def error(self, message: str) -> NoReturn:
-        style.error(self.prog, f"{message}; run `{self.prog} -h` for its usage")
+        self.refuse(f"{message}; run `{self.prog} -h` for its usage")
+
+    def refuse(self, message: str) -> NoReturn:
+        """Prints message as the one line of a usage error, and exits 2.
+        Unlike style.error, it does not print doctor's as a finding of `epc doctor`."""
+        style.emit(f"{self.prog}: {style.escaped(message)}", style.FAILED, sys.stderr)
         self.exit(2)
+
+    def _check_value(self, action: argparse.Action, value: object) -> None:
+        """Refuses an unknown command in a shorter line than argparse, which lists every command."""
+        if not isinstance(action, argparse._SubParsersAction) or value in (action.choices or ()):
+            return super()._check_value(action, value)
+        of, listing = "", self.prog
+        if self.prog != "epc":
+            of, listing = f" of `{self.prog}`", f"{self.prog} -h"
+        self.refuse(f"`{value}` is not a command{of}; run `{listing}` for the list")
 
     def parse_known_args(
         self, args: Optional[Iterable[str]] = None, namespace: object = None
     ) -> tuple[Any, list[str]]:
-        """Intermixed: an option may come between a command's positionals.
+        """Refuses left-over words here, so that the line names the command they were given to.
+        Intermixed: an option may come between a command's positionals.
         A `--` keeps argparse's own parse, which ends the options there."""
+        # parse_known_intermixed_args calls back into this method on some Pythons.
+        if getattr(self, "_parsing", False):
+            return super().parse_known_args(args, namespace)
         args = None if args is None else list(args)
         words = sys.argv[1:] if args is None else args
-        if self._subparsers is not None or getattr(self, "_intermixed", False) or "--" in words:
-            return super().parse_known_args(args, namespace)
-        self._intermixed = True
+        self._parsing = True
         try:
-            return self.parse_known_intermixed_args(args, namespace)
+            if self._subparsers is not None or "--" in words:
+                parsed, left = super().parse_known_args(args, namespace)
+            else:
+                parsed, left = self.parse_known_intermixed_args(args, namespace)
         finally:
-            self._intermixed = False
+            self._parsing = False
+        if left:
+            self.error(f"unrecognized arguments: {' '.join(left)}")
+        return parsed, left
 
 
 class Root(Parser):
@@ -539,7 +561,7 @@ def add_parser(
     **options: Any,
 ) -> Command:
     """options pass to argparse's parser."""
-    options = {"formatter_class": Formatter, **options}
+    options = {"formatter_class": Formatter, "allow_abbrev": False, **options}
     parser = parent.add_parser(
         name,
         help=nonblank(summary, f"the summary of {name}"),
@@ -655,7 +677,7 @@ def served_ahead(args: argparse.Namespace) -> int:
 
 
 def parser() -> Root:
-    root = Root(prog="epc")
+    root = Root(prog="epc", allow_abbrev=False)
     top = root.add_subparsers(
         dest="command", required=True, metavar="<command>", parser_class=Parser
     )
@@ -739,7 +761,6 @@ def parser() -> Root:
         DOCTOR,
         run=run_doctor,
         writes="fix",
-        allow_abbrev=False,
     )
     command.argument(
         "--fix",
@@ -1385,7 +1406,7 @@ def main(argv: list[str]) -> int:
     """Runs the command argv names, or without one lists the commands."""
     root = parser()
     if argv and " " in argv[0]:
-        root.error(f"{argv[0]!r} is one argument; run `epc {argv[0]}` without quotes")
+        root.refuse(f"{argv[0]!r} is one argument; run `epc {argv[0]}` without quotes")
     if not argv:
         print(rows(root))
         return 0
