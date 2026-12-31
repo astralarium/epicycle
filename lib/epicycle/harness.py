@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from copy import deepcopy
+from functools import partial
 from pathlib import Path
 
 from . import body
@@ -26,14 +26,12 @@ from . import lock
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Collection
     from collections.abc import Container
     from collections.abc import Generator
     from collections.abc import Iterator
     from contextlib import AbstractContextManager
     from typing import Any
-    from typing import TypeVar
-
-    T = TypeVar("T")
 
 # The rules of every agent, which a workspace's AGENTS.md has in full.
 RULES = "lib/epicycle/rules.md"
@@ -140,6 +138,21 @@ ASK = (
     "Bash(epc convert:*)",
     "Bash(epc repo add:*)",
 )
+# The entries of permissions that an earlier epc wrote and this one does not.
+FORMER_ASK = tuple(
+    f"{tool}({path})"
+    for tool in ("Edit", "Write")
+    for path in (
+        "/.epicycle/**",
+        "/epicycle.json",
+        "/**/epicycle.json",
+        f"/{CLAUDE_SETTINGS}",
+        f"/{LOCAL_SETTINGS}",
+        "/.claude/shims/gh",
+        "/.codex/hooks.json",
+    )
+)
+FORMER_DENY = ("Bash(git commit --no-verify:*)", "Bash(git commit -n:*)")
 # Link folder -> (kit folder, suffix of an entry).
 LINKS = {
     ".claude/skills": ("skills", ""),
@@ -211,13 +224,6 @@ def guides(primary: Path) -> list[Path]:
     return found or [primary / AGENTS_MD]
 
 
-def task_excludes(root: Path) -> list[str]:
-    """The globs of the instructions in all task worktrees:
-    the workspace imports those of the primary checkouts."""
-    escaped = re.sub(r"([*?\[\]{}()])", r"\\\1", root.as_posix())
-    return [f"{escaped}/{layout.TASKS}/*/*/*/*/{name}" for name in (CLAUDE_MD, AGENTS_MD)]
-
-
 # (event, matcher, fields) of each hook of the kit; the guard reads Bash payloads alone.
 # onFailure: a guard that fails or runs longer than timeout, in seconds, blocks the command.
 HOOKS = (
@@ -228,73 +234,132 @@ HOOKS = (
 )
 
 
-def kits_hook(event: str, hook: object) -> bool:
-    """Whether hook, an entry of the event, is one that a release of the kit wrote."""
-    if not isinstance(hook, dict) or hook.get("type") != "command":
-        return False
-    start = GUARD_START if event == "PreToolUse" else "epc agent "
-    return str(hook.get("command")).startswith(start)
-
-
+# Each command that an epc wrote as the guard's hook without a time limit.
+FORMER_GUARDS = (
+    GUARD,
+    "epc guard",
+    '"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
+    f'{GUARD_START}install it: pipx install epicycle" >&2; exit 2; }}; exec epc guard',
+    rf'{GUARD_START}run \`pipx install epicycle\`" >&2; exit 2; }}; exec epc guard',
+)
+# The globs of the instructions in all task worktrees:
+# the workspace imports those of the primary checkouts.
+EXCLUDES = tuple(f"**/{layout.TASKS}/*/*/*/*/{name}" for name in (CLAUDE_MD, AGENTS_MD))
 # Claude Code's setting that keeps its own lines out of commits and PRs.
 NO_ATTRIBUTION = {"commit": "", "pr": "", "sessionUrl": False}
 
 
-def member(data: dict[str, Any], key: str, kind: type[T], rel: str, default: T) -> T:
-    """data[key], set to default where missing; a value of another kind is refused."""
-    value = data.setdefault(key, default)
-    if not isinstance(value, kind):
-        raise Failure(f"{rel}: {key} must be a JSON {'object' if kind is dict else 'array'}")
-    return value
+def hook_settings() -> dict[str, list[object]]:
+    """The hooks of Claude's settings, by event."""
+    events: dict[str, list[object]] = {}
+    for event, matcher, fields in HOOKS:
+        entry = {"matcher": matcher} if matcher else {}
+        events.setdefault(event, []).append({**entry, "hooks": [{"type": "command", **fields}]})
+    return events
 
 
-def with_hooks(data: dict[str, Any]) -> dict[str, Any]:
-    """data, Claude's settings object, with each hook of the kit once, beside the user's hooks,
-    and no other hook that a release of the kit wrote."""
-    events = member(data, "hooks", dict, CLAUDE_SETTINGS, {})
-    for event in dict.fromkeys(event for event, _, _ in HOOKS):
-        entries = member(events, event, list, f"{CLAUDE_SETTINGS}: hooks", [])
-        missing = [
-            (matcher, {"type": "command", **fields}) for of, matcher, fields in HOOKS if of == event
-        ]
-        for entry in list(entries):
-            held = entry.get("hooks") if isinstance(entry, dict) else None
-            for hook in list(held) if isinstance(held, list) else []:
-                if not kits_hook(event, hook):
-                    continue
-                if (entry.get("matcher"), hook) in missing:
-                    missing.remove((entry.get("matcher"), hook))
-                    continue
-                entry["hooks"] = [other for other in entry["hooks"] if other is not hook]
-                if not entry["hooks"]:
-                    entries.remove(entry)
-        for matcher, hook in missing:
-            entries.append({**({"matcher": matcher} if matcher else {}), "hooks": [hook]})
-    return data
+def wanted_settings() -> dict[str, Any]:
+    """The whole of a workspace's .claude/settings.json."""
+    return {
+        "hooks": hook_settings(),
+        "permissions": {"ask": list(ASK)},
+        "sandbox": {"filesystem": {"allowWrite": [str(lock_folder())]}},
+        "claudeMdExcludes": list(EXCLUDES),
+    }
 
 
 def user_settings() -> int:
     """Prints the text of ~/.claude/settings.json for a cloud session,
     which starts before its workspace is there and so runs no hook of the workspace's settings."""
-    print(json_text(with_hooks({"attribution": NO_ATTRIBUTION}), None), end="")
+    print(json_text({"attribution": NO_ATTRIBUTION, "hooks": hook_settings()}, None), end="")
     return 0
 
 
-def with_entries(data: dict[str, Any], root: Path) -> dict[str, Any]:
-    """data, Claude's settings object, with every entry of the kit for the workspace at root;
-    the user's entries stay."""
-    with_hooks(data)
-    permissions = member(data, "permissions", dict, CLAUDE_SETTINGS, {})
-    sandbox = member(data, "sandbox", dict, CLAUDE_SETTINGS, {})
-    filesystem = member(sandbox, "filesystem", dict, f"{CLAUDE_SETTINGS}: sandbox", {})
-    for holder, key, place, entries in (
-        (permissions, "ask", ": permissions", ASK),
-        (data, "claudeMdExcludes", "", task_excludes(root)),
-        (filesystem, "allowWrite", ": sandbox.filesystem", [str(lock_folder())]),
+def kits_hook(event: str, matcher: object, hook: object) -> bool:
+    """Whether an epc wrote hook, of the event under matcher, exactly so."""
+    now = [(e, m, {"type": "command", **fields}) for e, m, fields in HOOKS]
+    former = [("PreToolUse", "Bash", {"type": "command", "command": c}) for c in FORMER_GUARDS]
+    return (event, matcher, hook) in now + former
+
+
+def shown(entry: object) -> str:
+    """entry of a settings file, on one line."""
+    if isinstance(entry, str) and entry.isprintable():
+        return entry
+    return json.dumps(entry, ensure_ascii=False)
+
+
+def others_hooks(event: str, entry: object) -> list[str]:
+    """What of entry, of the hooks of the event, no epc wrote."""
+    if not (
+        isinstance(entry, dict)
+        and entry.keys() <= {"matcher", "hooks"}
+        and isinstance(held := entry.get("hooks"), list)
     ):
-        held = member(holder, key, list, f"{CLAUDE_SETTINGS}{place}", [])
-        held += [entry for entry in entries if entry not in held]
-    return data
+        return [shown(entry)]
+    found = []
+    for hook in held:
+        if kits_hook(event, entry.get("matcher"), hook):
+            continue
+        command = hook.get("command") if isinstance(hook, dict) else None
+        ours = (ENV_HOOK, COMPACT_HOOK, COMPACTING_HOOK, *FORMER_GUARDS)
+        # A command of epc's own tells nothing of what was changed.
+        if isinstance(command, str) and command not in ours:
+            found.append(shown(command))
+        else:
+            found.append(shown({**entry, "hooks": [hook]}))
+    return found
+
+
+def epcs_exclude(glob: object, repos: Collection[str]) -> bool:
+    """Whether an epc wrote glob into claudeMdExcludes of a workspace of repos, wherever it was."""
+    if glob in EXCLUDES:
+        return True
+    ends = [rf"{re.escape(layout.TASKS)}/\*/\*/\*/[^/]+/({CLAUDE_MD}|{AGENTS_MD})"]
+    ends += [f"{layout.PRIMARY}/{re.escape(repo)}/{CLAUDE_MD}" for repo in repos]
+    return (
+        isinstance(glob, str)
+        and os.path.isabs(glob)
+        and re.search(rf"/({'|'.join(ends)})\Z", glob) is not None
+    )
+
+
+def epcs_entries(repos: Collection[str]) -> dict[str, Any]:
+    """What an epc wrote into the settings of a workspace of repos: the keys of each object,
+    and for each list a function that names what of an entry no epc wrote."""
+
+    def among(test: Callable[[object], object]) -> Callable[[object], list[str]]:
+        return lambda entry: [] if test(entry) else [shown(entry)]
+
+    def lock_path(entry: object) -> bool:
+        return isinstance(entry, str) and os.path.isabs(entry) and Path(entry).name == "lock"
+
+    events = dict.fromkeys(event for event, _, _ in HOOKS)
+    return {
+        "hooks": {event: partial(others_hooks, event) for event in events},
+        "permissions": {
+            "ask": among(lambda entry: entry in (*ASK, *FORMER_ASK)),
+            "deny": among(lambda entry: entry in FORMER_DENY),
+        },
+        "sandbox": {"filesystem": {"allowWrite": among(lock_path)}},
+        "claudeMdExcludes": among(lambda entry: epcs_exclude(entry, repos)),
+    }
+
+
+def others(
+    value: object, epcs: dict[str, Any] | Callable[[object], list[str]] | None, key: str = ""
+) -> list[str]:
+    """Each entry or dotted key of value, at key of the settings, that no epc wrote,
+    where epcs is what epcs_entries gives for that key."""
+    if isinstance(epcs, dict) and isinstance(value, dict):
+        return [
+            found
+            for name, inner in value.items()
+            for found in others(inner, epcs.get(name), f"{key}.{name}" if key else name)
+        ]
+    if isinstance(value, list) and epcs is not None and not isinstance(epcs, dict):
+        return [found for entry in value for found in epcs(entry)]
+    return [key]
 
 
 def settings_faults(root: Path) -> tuple[str | None, dict[Path, str]]:
@@ -351,14 +416,14 @@ def unhooked_line(root: Path) -> str | None:
 
 
 def differing_keys(held: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
-    """The dotted name of each key of wanted that held lacks or has with another value."""
+    """The dotted name of each key that held and wanted do not both have with one value."""
     found = []
-    for key, value in wanted.items():
+    for key in {**wanted, **held}:
+        value, inner = wanted.get(key), held.get(key)
         if isinstance(value, dict):
-            inner = held.get(key)
             below = differing_keys(inner if isinstance(inner, dict) else {}, value)
             found += [f"{key}.{name}" for name in below]
-        elif key not in held or held[key] != value:
+        elif key not in held or key not in wanted or inner != value:
             found.append(key)
     return found
 
@@ -815,9 +880,19 @@ class Harness:
             raise Failure(f"{CLAUDE_SETTINGS} is a link; put a file in its place")
         try:
             text, held = read_json(path)
+            # Of a key that is there twice, a write would keep one value alone.
+            json.loads(text or "{}", object_pairs_hook=layout.unique_keys)
         except Failure as error:
             raise Failure(f"{error}; fix the file") from None
-        data = with_entries(deepcopy(held), self.root)
+        except ValueError as error:
+            raise Failure(f"{path} is not valid JSON: {error}; fix the file") from None
+        if found := others(held, epcs_entries(self.workspace.repos)):
+            raise Failure(
+                f"{CLAUDE_SETTINGS} has entries that are not epc's: "
+                f"{', '.join(f'`{entry}`' for entry in found)}; "
+                f"move them to {LOCAL_SETTINGS} or delete them, then run `epc sync` again"
+            )
+        data = wanted_settings()
         keys = differing_keys(held, data)
         if self.dry and text and keys:
             self.stale.append(
@@ -825,6 +900,14 @@ class Harness:
             )
         elif keys:
             self.write_file(path, json_text(data, text))
+            if not self.dry:
+                allowed = held.get("sandbox", {}).get("filesystem", {}).get("allowWrite", [])
+                for entry in dict.fromkeys(allowed):
+                    if entry not in data["sandbox"]["filesystem"]["allowWrite"]:
+                        self.note(
+                            f"removed {entry} from sandbox.filesystem.allowWrite "
+                            f"in {CLAUDE_SETTINGS}"
+                        )
 
     def lock_folder(self) -> None:
         folder = lock_folder()
@@ -897,7 +980,7 @@ def alone_where_possible(root: str | Path) -> Generator[None]:
 
 def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
-    The user's own entries stay.
+    The user's own entries stay, except in Claude's settings, which are epc's.
     Nothing is written through a link; a link in a file's place is reported,
     and one in place of the gh shim, the settings, AGENTS.md or CLAUDE.md is refused
     once all else is written.

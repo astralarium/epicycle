@@ -130,8 +130,12 @@ class RepoAddTest(RepoAddCase):
         app = self.remote("app", files=(".claude/settings.json", skill))
         lib = self.remote("lib", files=(".mcp.json",))
         for args, cwd, named in (
-            (("clone", app, "--dir", "ws"), self.outside, "app's .claude/settings.json to "),
-            (("repo", "add", lib), self.ws, "lib's .mcp.json to "),
+            (
+                ("clone", app, "--dir", "ws"),
+                self.outside,
+                f"app's .claude/settings.json to {self.ws}/.claude/settings.local.json:",
+            ),
+            (("repo", "add", lib), self.ws, f"lib's .mcp.json to {self.ws}:"),
             (("repo", "add", self.remote("web", files=(skill,))), self.ws, None),
         ):
             with self.subTest(args):
@@ -139,7 +143,7 @@ class RepoAddTest(RepoAddCase):
                 lines = [line for line in out.splitlines() if "the workspace needs" in line]
                 self.assertEqual(len(lines), int(named is not None), out)
                 if named:
-                    self.assertIn(f"{named}{self.ws}", lines[0])
+                    self.assertIn(named, lines[0])
 
     def test_epc_repo_add_clones_the_new_repo_beside_the_first_and_a_rerun_changes_nothing(
         self,

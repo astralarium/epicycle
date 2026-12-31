@@ -160,9 +160,10 @@ class DoctorTest(KitTest):
         ws = path.parent.parent
         (ws / ".claude" / "skills" / "skill-one").unlink()
         settings = ws / harness.CLAUDE_SETTINGS
-        settings.write_text(
-            settings.read_text().replace(json.dumps(harness.GUARD), '"epc guard --verbose"')
-        )
+        # The guard's hook as an earlier epc wrote it.
+        data = json.loads(settings.read_text())
+        data["hooks"]["PreToolUse"][0]["hooks"] = [{"type": "command", "command": "epc guard"}]
+        settings.write_text(json.dumps(data))
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn(
             "epc doctor: failed: the harness's .claude/skills/skill-one is missing", result.stderr
@@ -336,20 +337,6 @@ class DoctorTest(KitTest):
         self.harness(path)
         result = self.epc(path.parent.parent, "doctor")
         self.assertEqual(result.stderr, "")
-
-    def test_epc_doctor_names_nothing_for_workspace_agent_settings_holding_the_guard_hook_beside_a_hook_whose_command_is_epc_guard(
-        self,
-    ) -> None:
-        ws = self.consumer().parent.parent
-        settings = ws / harness.CLAUDE_SETTINGS
-        data = json.loads(settings.read_text())
-        data["hooks"]["PreToolUse"].append(
-            {"matcher": "Bash", "hooks": [{"type": "command", "command": "epc guard"}]}
-        )
-        settings.write_text(json.dumps(data, indent=2) + "\n")
-        result = self.epc(ws, "doctor")
-        self.assertEqual(result.stderr, "")
-        self.assertNotIn("settings.json", result.stdout)
 
     def test_epc_doctor_passes_in_a_several_repo_workspace_holding_a_repo_without_epicycle_json_whose_own_core_hookspath_is_set(
         self,
