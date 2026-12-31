@@ -44,7 +44,7 @@ from .git import is_ancestor
 from .git import merge_tree
 from .git import task_branch
 from .git import uncommitted_lines
-from .plan import short
+from .tracking import short
 from .watch import shifted
 
 if TYPE_CHECKING:

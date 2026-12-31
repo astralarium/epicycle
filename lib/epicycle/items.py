@@ -179,6 +179,8 @@ def render(
         f"author: {labelled(details.author, opener)}",
         f"assignees: {', '.join(details.assignees) or 'none'}",
     ]
+    if details.parent:
+        lines.append(f"epic: {details.parent[0]}#{details.parent[1]}")
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
     outside = {}
@@ -441,6 +443,7 @@ def write_decision(
     name: str,
     text: str,
     out: TextIO,
+    correction: bool = False,
 ) -> None:
     from epicycle import epic
 
@@ -449,6 +452,7 @@ def write_decision(
         holder.repo,
         holder.number,
         Edit(holder.reference, body.put_decision, name, text, feature),
+        correction=correction,
     )
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
@@ -621,7 +625,7 @@ def decide(
     try:
         session = provider.session_of(host, cwd)
         holder = opened(session, "issue", repo, number, other)
-        write_decision(session, holder, name, text, out)
+        write_decision(session, holder, name, text, out, correction=True)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
@@ -677,7 +681,7 @@ def edit(
             retitle(session, details, old, new, cwd)
         else:
             edit = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
-            session.edit_body(repo, number, edit)
+            session.edit_body(repo, number, edit, correction=kind == "issue")
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)

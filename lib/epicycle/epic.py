@@ -8,17 +8,30 @@ from typing import TYPE_CHECKING
 
 from epicycle import config
 from epicycle import items
-from epicycle import layout
 from epicycle import provider
 from epicycle.membership import belongs
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-# A code span names a branch where it holds a `/` and layout.folder gives it a folder.
-FEATURE_TITLE = re.compile(
-    rf"`((?!(?i:{layout.PRIMARY})/)(?!\.\.?/)[^`/]+(?:/(?!\.\.?[/`])[^`/]+)+)`:"
+# The <type> of a feature's branch `<type>/<slug>`, which tells it from a lasting branch.
+BRANCH_TYPES = (
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "test",
+    "docs",
+    "build",
+    "ci",
+    "chore",
+    "style",
+    "revert",
 )
+TYPES = f"one of {', '.join(BRANCH_TYPES)}"
+# A branch type, then parts that layout.folder gives a folder.
+# The type tells a branch from most paths, and not from one such as `docs/setup.md`.
+FEATURE_TITLE = re.compile(rf"`((?:{'|'.join(BRANCH_TYPES)})(?:/(?!\.\.?[/`])[^`/]+)+)`:")
 # Host statuses of an item that the repo does not have: missing, or transferred away.
 GONE = (provider.TRANSFERRED, 404, 410)
 

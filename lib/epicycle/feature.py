@@ -31,6 +31,7 @@ from typing import TypeVar
 from . import agent
 from . import config
 from . import environment
+from . import epic
 from . import items
 from . import launcher
 from . import layout
@@ -161,13 +162,12 @@ HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
 
 
 def check_feature_name(branch: str) -> None:
-    """Refuses a name outside `<type>/<rest>`, <type> one of tracking.BRANCH_TYPES.
+    """Refuses a name outside `<type>/<rest>`, <type> one of epic.BRANCH_TYPES.
     check_branch refuses an empty rest."""
     kind, slash, _ = branch.partition("/")
-    if kind not in tracking.BRANCH_TYPES or not slash:
+    if kind not in epic.BRANCH_TYPES or not slash:
         raise Failure(
-            f"{branch} is not a feature name; name it <type>/<slug>, with <type> one of "
-            f"{', '.join(tracking.BRANCH_TYPES)}"
+            f"{branch} is not a feature name; name it <type>/<slug>, with <type> {epic.TYPES}"
         )
 
 

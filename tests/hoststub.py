@@ -582,7 +582,7 @@ class HostStub:
 
     def create_issue(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/issues: a new issue of the token's login,
-        numbered after the repo's items, of the type data names.
+        numbered after the repo's items, of the type data names and in status Backlog.
         422 for a type the repo's enabled issue types lack."""
         kind = data.get("type")
         if kind is not None and kind not in self.types.get(repo, ()):
@@ -598,7 +598,9 @@ class HostStub:
             title=data.get("title", ""),
             body=data.get("body", ""),
         )
-        self.issues[repo][number]["type"] = {"name": kind} if kind else None
+        self.issues[repo][number].update(
+            type={"name": kind} if kind else None, status={"name": "Backlog"}
+        )
         return 201, self.issues[repo][number]
 
     def issue_types(self, repo: str, *names: str, enabled: bool = True) -> None:
