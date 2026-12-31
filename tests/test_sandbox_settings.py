@@ -10,13 +10,13 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from cases import KitTest
 from kit import KIT_BIN
 from kit import release_epc
 from kit import run
+from kit import snapshot
 from kit import tmp
 from kit import write_harness
-from test_clone import snapshot
-from test_epicycle import KitTest
 
 from epicycle import harness
 

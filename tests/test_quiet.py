@@ -7,12 +7,12 @@ from dataclasses import replace
 from typing import Any
 from unittest import mock
 
+from cases import PilotCase
+from cases import add_upstream
 from hoststub import NAME
+from kit import T0
+from kit import at
 from kit import git
-from test_autopilot import T0
-from test_autopilot import PilotCase
-from test_autopilot import at
-from test_send import add_upstream
 
 from epicycle import fields
 from epicycle import provider

@@ -8,10 +8,10 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
+from cases import HostCase
 from hoststub import FOOTER
+from kit import REPO
 from kit import git
-from test_tracking import REPO
-from test_tracking import HostCase
 
 PLAN = """`feat/x`: a feature
 

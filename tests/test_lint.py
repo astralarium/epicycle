@@ -208,6 +208,28 @@ class TypeTest(unittest.TestCase):
         file = self.project.write("b.py", '# type: ignore\nx: int = "a"\n')
         self.fails_naming(self.project.lint(str(line), str(file)), "a.py:1:", "b.py:2:")
 
+    def test_the_lint_fails_naming_a_test_module_that_imports_another_or_not_kit(self) -> None:
+        kit = self.project.write("tests/kit.py", "NAME = 1\n")
+        body = self.project.write("tests/test_body.py", "import kit  # noqa: F401\n\nNAME = 1\n")
+        used = self.project.write(
+            "tests/test_used.py",
+            "import kit  # noqa: F401\nfrom test_body import NAME\n\nprint(NAME)\n",
+        )
+        whole = self.project.write(
+            "tests/test_whole.py",
+            "import test_body\nfrom kit import NAME\n\nprint(test_body.NAME, NAME)\n",
+        )
+        bare = self.project.write("tests/test_bare.py", "NAME = 1\n")
+        result = self.project.lint(*map(str, (kit, body, used, whole, bare)))
+        self.fails_naming(
+            result,
+            "test_used.py:2: imports test_body",
+            "test_whole.py:1: imports test_body",
+            "test_bare.py:1: does not import kit",
+        )
+        self.assertNotIn("test_body.py", result.stdout)
+        self.passes(self.project.lint(str(kit), str(body)))
+
     def test_the_lint_fails_naming_a_read_through_os_environ_os_getenv_and_a_name_from_os(
         self,
     ) -> None:

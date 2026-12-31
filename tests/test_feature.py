@@ -15,16 +15,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import test_worktree
+from cases import HostCase
+from cases import MergedCase
+from cases import WorktreeTestCase
 from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import HostStub
-from hoststub import land
 from kit import git
 from kit import run
-from test_tracking import HostCase
-from test_worktree import WorktreeTestCase
-from test_worktree import unannounced
+from kit import tmp
+from kit import unannounced
 
 from epicycle import config
 from epicycle import feature
@@ -39,17 +39,9 @@ from epicycle import worktree
 from epicycle.git import Failure
 
 
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
-
-
 class FinishingTest(unittest.TestCase):
     def test_a_file_system_without_locks_is_named_by_the_folder_on_it(self) -> None:
-        folder = Path(tempfile.mkdtemp(dir=test_worktree.TMP))
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
         refused = lock.Refusal("cannot lock")
         with (
             mock.patch.object(feature.layout, "path", return_value=folder),
@@ -2264,175 +2256,6 @@ class MergeTest(WorktreeTestCase):
         )
         self.assertEqual(self.head("HEAD", feature), moved)
         self.assertTrue(checkout.is_dir())
-
-
-class MergedCase(WorktreeTestCase):
-    """A base that merged a parent: the merged PRs of a host stub, origin a bare repo."""
-
-    LINES = "one\ntwo\nthree\nfour\nfive\n"
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.workspace("app")
-        self.main = self.ws / "main" / "app"
-        self.bare = self.dir / "app.git"
-        self.other = self.scratch()
-        self.write(self.other, "lines.txt", self.LINES)
-        git("push", "-q", "origin", "main", cwd=self.other)
-        git("pull", "-q", "origin", "main", cwd=self.main)
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
-        self.host = HostStub().__enter__()
-        self.addCleanup(self.host.__exit__)
-        self.host.repo("example/app")
-        self.env = dict(self.env, **self.host.env())
-
-    def write(self, checkout: Path, name: str, text: str) -> str:
-        (checkout / name).write_text(text)
-        git("add", "-A", cwd=checkout)
-        git("commit", "-qm", f"feat: write {name}", cwd=checkout)
-        return self.head("HEAD", checkout)
-
-    def line(self, checkout: Path, old: str, new: str) -> str:
-        text = (checkout / "lines.txt").read_text()
-        return self.write(checkout, "lines.txt", text.replace(f"{old}\n", f"{new}\n"))
-
-    def branch(self, name: str, start: str = "main") -> Path:
-        """A clone holding the new branch name from origin's start, pushed."""
-        clone = self.scratch()
-        git("checkout", "-q", "-b", name, f"origin/{start}", cwd=clone)
-        git("push", "-q", "origin", name, cwd=clone)
-        return clone
-
-    def pushed(self, clone: Path) -> None:
-        git("push", "-q", "origin", "HEAD", cwd=clone)
-
-    def taken(self, name: str) -> Path:
-        """The feature worktree of the branch name, origin's where it holds one."""
-        on_origin = git("branch", "--list", name, cwd=self.bare)
-        return self.started(name, verb="take" if on_origin else "start")
-
-    def started(self, name: str, *args: str, verb: str = "start") -> Path:
-        """The feature worktree of a branch without a feature issue: a start's issue is dropped
-        from the host."""
-        held = set(self.host.issues.get("example/app", {}))
-        self.epc("feature", verb, name, "--title", "a feature", *args, cwd=self.ws)
-        for number in set(self.host.issues.get("example/app", {})) - held:
-            del self.host.issues["example/app"][number]
-            del self.host.answers[f"/repos/example/app/issues/{number}"]
-        return self.ws / name / "app"
-
-    def land(
-        self,
-        number: int,
-        clone: Path,
-        method: str = "squash",
-        fork: bool = False,
-        base: str = "main",
-    ) -> str:
-        """Merges the head of clone into base as PR number, by method (hoststub.land)."""
-        head, name = self.head("HEAD", clone), git("branch", "--show-current", cwd=clone)
-        git("push", "-q", "origin", f"HEAD:refs/pull/{number}/head", cwd=clone)
-        lander = self.scratch()
-        git("checkout", "-q", base, cwd=lander)
-        git("fetch", "-q", "origin", f"refs/pull/{number}/head", cwd=lander)
-        landed = land(git, lander, head, method, f"feat: land (#{number})")
-        git("push", "-q", "origin", base, cwd=lander)
-        self.merged_pull(number, name, head, landed, "bob/app" if fork else None, base)
-        return landed
-
-    def merged_pull(
-        self,
-        number: int,
-        name: str,
-        head: str,
-        commit: str,
-        head_repo: str | None = None,
-        base: str = "main",
-    ) -> None:
-        self.host.pull(
-            "example/app",
-            number,
-            "alice",
-            base=base,
-            head=name,
-            head_repo=head_repo,
-            merged=True,
-            sha=head,
-            merge_commit=commit,
-        )
-        self.host.stamp("example/app", number, "2999-01-01T00:00:00Z")
-
-    def on_main(self, old: str, new: str) -> str:
-        clone = self.scratch()
-        self.line(clone, old, new)
-        self.pushed(clone)
-        return self.head("HEAD", clone)
-
-    def merge(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
-        result = self.epc("feature", "merge", *args, cwd=self.ws, check=False)
-        self.assertNotIn("Traceback", result.stderr)
-        self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
-        self.assertEqual(git("for-each-ref", "refs/epicycle", "refs/replace", cwd=self.main), "")
-        return result
-
-    def lines(self, checkout: Path) -> list[str]:
-        return (checkout / "lines.txt").read_text().split()
-
-    def changed(self, checkout: Path) -> list[str]:
-        """The files the feature's PR shows."""
-        git("fetch", "-q", "origin", cwd=checkout)
-        return git("diff", "--name-only", "origin/main...HEAD", cwd=checkout).split()
-
-    def stacked(self) -> tuple[Path, Path]:
-        """Returns (the parent's clone, the child's worktree): the parent changes line one,
-        the child holds that change and its own file."""
-        parent = self.branch("feat/parent")
-        self.line(parent, "one", "parent")
-        self.pushed(parent)
-        child = self.branch("feat/x", "feat/parent")
-        self.write(child, "child.txt", "child\n")
-        self.pushed(child)
-        return parent, self.taken("feat/x")
-
-    def lacked(self, number: int, name: str, base: str = "main") -> list[str]:
-        """The commits that `epc pr ready` finds the open PR number of name to lack."""
-        git("fetch", "-q", "--prune", "origin", cwd=self.main)
-        head = self.head(f"origin/{name}", self.main)
-        self.host.pull("example/app", number, "alice", base=base, head=name, sha=head, draft=True)
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            provider.MERGED.clear()
-            ws = config.load_workspace(self.ws)
-            pull = self.host_session().pull("example/app", number)
-            return history.lacked_grafts(ws, "app", pull)
-
-    def revert(self, commit: str, name: str = "main") -> Path:
-        """Reverts commit of main on the branch name, new but for main. Returns the clone."""
-        clone = self.scratch() if name == "main" else self.branch(name)
-        merge = git("rev-list", "--no-walk", "--merges", commit, cwd=clone)
-        git("revert", "--no-edit", *(("-m", "1") if merge else ()), commit, cwd=clone)
-        self.pushed(clone)
-        return clone
-
-    def push_file(self, name: str) -> None:
-        clone = self.scratch()
-        self.write(clone, name, f"{name}\n")
-        self.pushed(clone)
-
-    def host_session(self) -> provider.Session:
-        host = tracking.served(config.load_workspace(self.ws), "app")[0]
-        assert host is not None
-        return provider.session_of(host)
-
-    def one_task_issue(self, branch: str) -> None:
-        self.host.issue(
-            "example/app",
-            12,
-            "alice",
-            title=f"`{branch}`: a feature",
-            body="## Tasks\n\n- [ ] `#12.1` One: Planned",
-        )
 
 
 class MergedTest(MergedCase):

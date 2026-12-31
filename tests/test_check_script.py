@@ -196,7 +196,7 @@ class CheckScriptTest(unittest.TestCase):
             "tests/fixtures/file",
             "tests/hoststub.py",
             "tests/test_commit_message.py",
-            "tests/test_epicycle.py",
+            "tests/kit.py",
             "tests/test_one.py",
             "tests/test_release.py",
             "tests/test_two.py",
@@ -218,7 +218,7 @@ class CheckScriptTest(unittest.TestCase):
             ((".github/release.py",), ["test_release"]),
             ((".github/workflows/release.yml",), ["test_release"]),
             (("README.md", "lib/epicycle/untested.py"), None),
-            (("tests/test_one.py", "tests/test_epicycle.py"), []),
+            (("tests/test_one.py", "tests/kit.py"), []),
             (("tests/fixtures/file",), []),
             (("tests/hoststub.py",), []),
         ):

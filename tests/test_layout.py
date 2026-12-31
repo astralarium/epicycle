@@ -12,96 +12,24 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
-from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler
 from http.server import HTTPServer
 from pathlib import Path
-from typing import Any
 from unittest import mock
 
 from kit import ENV
+from kit import FIXTURE
 from kit import ROOT
+from kit import build
 from kit import git
+from kit import off_layout_worktrees
+from kit import workspace_config
+from kit import write_workspace
 
 from epicycle import config
 from epicycle import git as kit_git
 from epicycle import layout
 from epicycle import provider
-
-FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json").read_text())
-
-
-def workspace_config(repos: list[str]) -> dict[str, Any]:
-    return dict(FIXTURE, repos={name: FIXTURE["repos"][name] for name in repos})
-
-
-def write_workspace(root: Path, data: Mapping[str, object]) -> layout.Workspace:
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
-    return config.load_workspace(root)
-
-
-def build(root: Path, repos: list[str]) -> layout.Workspace:
-    ws = write_workspace(root, workspace_config(repos))
-    for repo in repos:
-        primary = layout.path(ws, repo)
-        primary.mkdir(parents=True)
-        git("init", "-q", "-b", "main", cwd=primary)
-        if repo == "app":
-            (primary / "epicycle.json").write_text(json.dumps({"check": "make app-check"}))
-        (primary / "src").mkdir()
-        (primary / "src" / "readme").write_text(f"{repo}\n")
-        git("add", "-A", cwd=primary)
-        git("commit", "-q", "-m", "chore: start", cwd=primary)
-        feature, task = (
-            layout.path(ws, repo, "feat/data"),
-            layout.path(ws, repo, "feat/data", "1.1"),
-        )
-        if repo == "lib":
-            for peer in (feature, task):
-                git(
-                    "worktree",
-                    "add",
-                    "-q",
-                    "--detach",
-                    "--lock",
-                    "--reason",
-                    layout.PEER_LOCK,
-                    str(peer),
-                    "main",
-                    cwd=primary,
-                )
-        else:
-            git("worktree", "add", "-q", "-b", "feat/data", str(feature), cwd=primary)
-            git(
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "task/feat/data/1.1",
-                str(task),
-                "feat/data",
-                cwd=primary,
-            )
-    return ws
-
-
-def off_layout_worktrees(folder: Path) -> dict[str, tuple[Path, Path]]:
-    """Returns {shape: (workspace root, linked worktree of app off the layout's places)}."""
-    out = {}
-    for shape, repos, rel, branch in (
-        ("inside the primary", ["app"], "main/app/.wt/in", "feat/in"),
-        ("off-layout, one repo", ["app"], "odd/place", "feat/odd"),
-        ("under a dot folder", ["app"], ".wts/dot", "fix/dot"),
-        ("off-layout, two repos", ["app", "lib"], "fix-b", "fix/b"),
-        ("below main/", ["app"], "main/app/wt/app", "feat/wt"),
-        ("below main/ in another case", ["app"], "Main/x/app", "feat/up"),
-    ):
-        ws = build(folder / shape.replace(" ", "-").replace(",", ""), repos)
-        worktree = ws.root / rel
-        git("worktree", "add", "-q", "-b", branch, str(worktree), cwd=layout.path(ws, "app"))
-        out[shape] = (ws.root, worktree)
-    return out
 
 
 def located(directory: Path) -> layout.Place:

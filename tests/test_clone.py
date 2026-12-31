@@ -19,18 +19,17 @@ from unittest import mock
 from hoststub import HostStub
 from kit import ENV
 from kit import EPC as CHECKOUT_EPC
+from kit import SETUP
 from kit import git
 from kit import git_reporting
 from kit import release_epc
 from kit import run
+from kit import snapshot
 
 from epicycle import config
 from epicycle import hooks
 from epicycle.git import Failure
 from epicycle.git import git as kit_git
-
-SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
-
 
 # setUpModule's folder, and release_epc's epc.
 TMP: Path
@@ -45,19 +44,6 @@ def setUpModule() -> None:
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
-
-
-def snapshot(folder: str | Path) -> dict[str, tuple[str | bytes | None, int, int]]:
-    """{relative path: (link target or bytes, mode, mtime)}
-    of every file and folder under folder."""
-    out = {}
-    for item in sorted(Path(folder).rglob("*")):
-        stat = item.lstat()
-        content = (
-            os.readlink(item) if item.is_symlink() else None if item.is_dir() else item.read_bytes()
-        )
-        out[item.relative_to(folder).as_posix()] = (content, stat.st_mode, stat.st_mtime_ns)
-    return out
 
 
 class GitProblemTest(unittest.TestCase):

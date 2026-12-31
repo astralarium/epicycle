@@ -15,7 +15,7 @@
 # test_release for .github/release.py or .github/workflows/release.yml,
 # and test_commit_message for .github/commit_message.py.
 # Without EPICYCLE_CHECK_BASE, or for a change to bin/ or to a file of tests/ that is
-# test_epicycle.py or no test module, it runs them all.
+# no test module, it runs them all.
 #
 # Usage: ./check [-h | --full | --task | --changed [<base>]]
 #
@@ -114,7 +114,7 @@ if [ -n "$task" ] && [ -n "${EPICYCLE_CHECK_BASE-}" ]; then
   while IFS= read -r -d '' path; do
     module=
     case "$path" in
-      bin/* | tests/test_epicycle.py) whole=1 ;;
+      bin/*) whole=1 ;;
       tests/test_*.py) module="${path#tests/}" ;;
       tests/*) whole=1 ;;
       lib/epicycle/*.py) module="test_${path#lib/epicycle/}" ;;

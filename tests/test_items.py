@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from cases import ReviewCase
 from hoststub import FOOTER
 from hoststub import NAME
 from hoststub import HostStub
@@ -28,11 +29,10 @@ from hoststub import Json
 from hoststub import Reply
 from hoststub import orchestrator
 from kit import ENV
+from kit import FINDINGS
 from kit import ROOT
 from kit import epc_env
 from kit import git
-from test_review import FINDINGS
-from test_review import ReviewCase
 
 from epicycle import body
 from epicycle import cli

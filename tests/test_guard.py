@@ -24,8 +24,8 @@ from kit import ROOT
 from kit import git
 from kit import git_reporting
 from kit import guard_input
+from kit import off_layout_worktrees
 from kit import run
-from test_layout import off_layout_worktrees
 
 from epicycle import guard
 from epicycle import harness

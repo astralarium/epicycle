@@ -11,32 +11,33 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from collections.abc import Callable
-from collections.abc import Generator
 from collections.abc import Mapping
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from typing import cast
 from unittest import mock
 
+from cases import TRACKING_ISSUE as ISSUE
+from cases import HostCase
 from hoststub import NAME
-from hoststub import HostStub
 from hoststub import Json
 from hoststub import Reply
 from hoststub import orchestrator
 from kit import ENV
+from kit import LIB
+from kit import REPO
 from kit import ROOT
 from kit import epc_branch
 from kit import epc_env
 from kit import git
+from kit import overtaken
+from kit import overwritten
 
 from epicycle import config
 from epicycle import fields
 from epicycle import layout
-from epicycle import lock
 from epicycle import membership
 from epicycle import plan
 from epicycle import privacy
@@ -46,61 +47,11 @@ from epicycle import worktree
 from epicycle.body import lines_of
 from epicycle.git import Failure
 
-REPO, LIB = "owner/repo", "owner/lib"
-ISSUE = f"/repos/{REPO}/issues/18"
 CLOSE_18 = f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=closed`"
 # Another workspace of the agents' app.
 OTHER = "agents[bot]/22222222"
 OPENS = "`epc feature start feat/x --title <title>`"
 COMMIT = re.compile(r"[0-9a-f]{12}")
-
-
-def overtaken(
-    args: Sequence[str],
-    env: Mapping[str, str],
-    cwd: Path,
-    kind: str,
-    name: str,
-    act: Callable[[], object],
-    epc: Path = ROOT / "bin" / "epc",
-) -> subprocess.CompletedProcess[str]:
-    """`epc <args>`, started while this process holds name of kind.
-    act runs once the command says that it waits for name, ahead of the release."""
-    env = epc_env(env)
-    with mock.patch.dict(os.environ, env, clear=True), lock.alone(kind, name):
-        process = subprocess.Popen(
-            [sys.executable, "-B", str(epc), *args],
-            cwd=cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        assert process.stderr is not None
-        said = process.stderr.readline()
-        act()
-    out, err = process.communicate(timeout=120)
-    assert name in said and "waiting" in said, (said, out, err)
-    return subprocess.CompletedProcess(args, process.returncode, out, err)
-
-
-def overwritten(host: HostStub, repo: str, number: int) -> None:
-    """Puts another writer's change under the next body edit, and a newer edit over it."""
-    path = f"/repos/{repo}/issues/{number}"
-
-    def change(editor: str, text: str) -> None:
-        held = host.answers[path]["body"]
-        host.edit(repo, number, editor=editor, body=f"{held}\n{text}")
-
-    def followed(data: Json) -> Reply:
-        host.patch(path, data)
-        if "body" in data:
-            del host.server.patches[path]
-            change("third[bot]", "- newer")
-        return 200, host.answers[path]
-
-    host.server.patches[path] = followed
-    host.between(path, lambda: change("other[bot]", "- peer"))
 
 
 def task(k: int) -> layout.Task:
@@ -256,220 +207,6 @@ class FinishCommandTest(unittest.TestCase):
             tracking.finish_command("repo#1.1", "<b>", tracking.MESSAGE),
             "epc task finish repo#1.1 '<b>' -m <message>",
         )
-
-
-class HostCase(unittest.TestCase):
-    def setUp(self) -> None:
-        self.host = HostStub().__enter__()
-        self.addCleanup(self.host.__exit__)
-        self.ws = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
-        for repo in (REPO, LIB):
-            self.host.repo(repo)
-            self.host.permission(repo, "alice", "write")
-
-    def workspace(self, *names: str) -> None:
-        (self.ws / "epicycle.json").write_text(
-            json.dumps(
-                {
-                    "repos": {
-                        name: {
-                            "remotes": {"origin": f"https://github.com/owner/{name}.git"},
-                            "check": "true",
-                        }
-                        for name in names
-                    },
-                    "user": "alice",
-                }
-            )
-        )
-        for name in names:
-            remote, source = (
-                self.ws / ".remotes" / f"{name}.git",
-                self.ws / ".remotes" / f"{name}-source",
-            )
-            git("init", "-q", "--bare", "-b", "main", str(remote), cwd=self.ws)
-            git("init", "-q", "-b", "main", str(source), cwd=self.ws)
-            git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=source)
-            git("push", "-q", str(remote), "main", cwd=source)
-            git("clone", "-q", str(remote), str(self.ws / "main" / name), cwd=self.ws)
-
-    def epc(
-        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        run = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
-            cwd=self.ws,
-            env=epc_env({**ENV, **self.host.env(), **(env or {})}),
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if ok:
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        return run
-
-    def feature_issue(
-        self,
-        body: str = "## Tasks\n\n- [ ] `#18.1` First: Planned",
-        number: int = 18,
-        branch: str = "feat/x",
-        repo: str = REPO,
-        author: str = "alice",
-    ) -> None:
-        self.host.issue(repo, number, author, title=f"`{branch}`: a feature", body=body)
-
-    def start_unissued(self, branch: str, *args: str) -> None:
-        """Starts branch, then drops from the host each feature issue the start opened:
-        a branch without one."""
-        held = {repo: set(issues) for repo, issues in self.host.issues.items()}
-        writes = len(self.host.writes)
-        self.epc("feature", "start", branch, "--title", "a feature", *args)
-        for repo, issues in self.host.issues.items():
-            for number in set(issues) - held.get(repo, set()):
-                del issues[number], self.host.answers[f"/repos/{repo}/issues/{number}"]
-        del self.host.writes[writes:]
-
-    def branch_at(self, branch: str, sha: str) -> None:
-        """The host still holds branch, at sha."""
-        path = f"/repos/{REPO}/branches/{branch.replace('/', '%2F')}"
-        self.host.answers[path] = {"commit": {"sha": sha}}
-
-    def ended(self, number: int, time: str) -> None:
-        self.host.pulls[REPO][number]["closed_at"] = time
-
-    def body(self, path: str = ISSUE) -> str:
-        return self.host.answers[path]["body"]
-
-    def commit(self, checkout: Path, message: str, name: str = "work.txt") -> str:
-        (checkout / name).write_text(f"{message}\n")
-        git("add", "-A", cwd=checkout)
-        git("commit", "-q", "-m", message, cwd=checkout)
-        return git("rev-parse", "HEAD", cwd=checkout)
-
-    def task(
-        self,
-        k: int | str = "1",
-        repo: str = "repo",
-        branch: str = "feat/x",
-        *args: str,
-        number: int = 18,
-    ) -> Path:
-        task = f"{repo}#{number}.{k}"
-        if not (self.ws / branch / repo).exists():
-            self.epc("feature", "start", branch, "--repo", repo)
-        self.epc("task", "start", task, branch, *args)
-        checkout = self.ws / ".tasks" / branch / task.replace("#", "-") / repo
-        self.commit(checkout, f"wip {task}", name=f"{task}.txt")
-        return checkout
-
-    def second_workspace(self) -> Path:
-        """Makes self.ws a workspace holding the origin of repo in the folder kit;
-        returns the first workspace."""
-        first, self.ws = self.ws, Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
-        kit = {"remotes": {"origin": f"https://github.com/{REPO}.git"}, "check": "true"}
-        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {"kit": kit}}))
-        remote = first / ".remotes" / "repo.git"
-        git("clone", "-q", str(remote), str(self.ws / "main" / "kit"), cwd=self.ws)
-        return first
-
-    def task_commit(self, repo: str = "repo") -> str:
-        return git("rev-parse", "refs/heads/feat/x", cwd=self.ws / "main" / repo)[:12]
-
-    def unchecked(
-        self,
-        task: str,
-        commit: str,
-        branch: str = "feat/x",
-        issue: str = f"{REPO}#18",
-        missing: str = "",
-    ) -> str:
-        missing = f", and {branch} of {missing} has no PR" if missing else ""
-        return (
-            f"{issue}: task {task} is on {branch} as {commit} but its line does not name a commit{missing}; run "
-            f"`epc task finish {task} {branch}`\n"
-        )
-
-    def based(self, base_line: str, base_task: str = "#18.9") -> str:
-        self.workspace("repo")
-        self.feature_issue(number=17)
-        self.feature_issue(
-            body=f"- {base_line}\n\n## Tasks\n\n- [ ] `#18.2` Second: Planned", branch="feat/y"
-        )
-        self.epc("feature", "start", "feat/x")
-        work = f"feat: base work\n\nTask: {base_task}"
-        self.commit(self.ws / "feat/x" / "repo", work, name="base.txt")
-        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
-        self.epc("feature", "start", "feat/y", "--base", "feat/x")
-        return self.commit(self.ws / "feat/y" / "repo", "feat: second\n\nTask: #18.2")[:12]
-
-    def drop_feature(self, branch: str) -> None:
-        primary = self.ws / "main" / "repo"
-        git("worktree", "remove", str(self.ws / branch / "repo"), cwd=primary)
-        git("branch", "-q", "-D", branch, cwd=primary)
-
-    def stacked_pulls(self, base_state: str = "merged") -> None:
-        """PR 42 into feat/x, whose PR 40 goes into feat/w, which PR 41 merged."""
-        self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
-        self.feature_issue(number=17)
-        self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
-        merged = base_state == "merged"
-        self.host.pull(REPO, 40, "alice", base="feat/w", head="feat/x", merged=merged)
-        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y")
-
-    def chain_hosted(
-        self,
-        w_state: str = "closed",
-        w_pull: Mapping[str, Any] | tuple[()] = (),
-        draft_w: bool = False,
-        v_author: str = "alice",
-        v_pull: Mapping[str, Any] | tuple[()] = (),
-    ) -> None:
-        """Issue 18 on the base feat/w, whose PR merged into feat/v, whose PR merged into main."""
-        self.host.issue(REPO, 16, "alice", title="`feat/v`: an old fix", state="closed")
-        self.host.issue(
-            REPO, 17, "alice", title="`feat/w`: a base", body="- Base: #16", state=w_state
-        )
-        v_fields: dict[str, Any] = {"body": "- Closes #16", **dict(v_pull)}
-        self.host.pull(
-            REPO,
-            20,
-            v_author,
-            head="feat/v",
-            merged=True,
-            **v_fields,
-        )
-        w_fields: dict[str, Any] = {"base": "feat/v", "body": "- Closes #17", **dict(w_pull)}
-        self.host.pull(
-            REPO,
-            21,
-            "alice",
-            head="feat/w",
-            merged=True,
-            **w_fields,
-        )
-        if draft_w:
-            self.host.pull(REPO, 22, "alice", head="feat/w", body="- Closes #17", draft=True)
-        self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] `#18.1` First: Planned")
-
-    @contextlib.contextmanager
-    def issues(self, env: Mapping[str, str] | None = None) -> Generator[tracking.Issues]:
-        """The repo's issues read in this process, as `epc` run in the workspace reads them."""
-        cwd = os.getcwd()
-        with mock.patch.dict(os.environ, {**ENV, **self.host.env(), **(env or {})}, clear=True):
-            os.chdir(self.ws)
-            try:
-                host, _ = provider.provider(f"https://github.com/{REPO}.git")
-                assert host is not None
-                yield tracking.Issues(provider.session_of(host), [REPO])
-            finally:
-                os.chdir(cwd)
-
-    def printed(self, check: Callable[[tracking.Issues], list[str]]) -> str:
-        with self.issues() as issues, contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(check(issues), [])
-        return out.getvalue()
 
 
 class TrackingTest(HostCase):

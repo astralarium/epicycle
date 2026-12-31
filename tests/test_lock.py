@@ -29,9 +29,9 @@ from unittest import mock
 
 from kit import ENV
 from kit import ROOT
+from kit import bootstrap_workspace as workspace
+from kit import checkout
 from kit import git
-from test_bootstrap import checkout
-from test_bootstrap import workspace
 
 from epicycle import layout
 from epicycle import lock

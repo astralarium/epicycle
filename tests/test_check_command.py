@@ -9,21 +9,12 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-import test_check_turns
+from cases import TurnCase
 from kit import KIT_BIN
+from kit import TIMEOUT
+from kit import WAITING
 from kit import git
-from test_check_turns import TIMEOUT
-from test_check_turns import WAITING
-from test_check_turns import TurnCase
-from test_check_turns import records
-
-
-def setUpModule() -> None:
-    test_check_turns.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_check_turns.tearDownModule()
+from kit import records
 
 
 class CheckCommandTest(TurnCase):

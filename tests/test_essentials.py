@@ -6,8 +6,8 @@ import re
 import subprocess
 import sys
 
+from cases import KitTest
 from kit import EPC
-from test_epicycle import KitTest
 
 
 class EssentialsTest(KitTest):

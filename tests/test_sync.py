@@ -12,29 +12,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import test_worktree
+from cases import KitTest
+from cases import WorktreeTestCase
 from hoststub import HOOKLESS
+from kit import SETUP
 from kit import commit
 from kit import git
+from kit import overtaken
 from kit import release_epc
 from kit import run
 from kit import tmp
 from kit import tree
-from test_clone import SETUP
-from test_epicycle import KitTest
-from test_tracking import overtaken
-from test_worktree import WorktreeTestCase
 
 from epicycle import hooks
 from epicycle import sync
-
-
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
 
 
 class SyncTest(WorktreeTestCase):

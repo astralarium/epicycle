@@ -16,9 +16,9 @@ from hoststub import HostStub
 from kit import ENV
 from kit import ROOT
 from kit import epc_env
-from test_epic import main_here
-from test_tracking import overtaken
-from test_tracking import overwritten
+from kit import main_here
+from kit import overtaken
+from kit import overwritten
 
 from epicycle import body
 from epicycle import fields

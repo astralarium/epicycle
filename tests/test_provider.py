@@ -8,45 +8,18 @@ import re
 import unittest
 import urllib.parse
 from collections.abc import Mapping
-from collections.abc import Sequence
 from typing import Any
 from unittest import mock
 
 import hoststub
 import kit  # noqa: F401
-from hoststub import HostStub
+from cases import SessionCase
+from kit import PROVIDER_REPO as REPO
+from kit import holds
 
 from epicycle import environment
 from epicycle import epic
 from epicycle import provider
-
-TOKEN = environment.Secret("token", "the test")
-
-REPO = "owner/consumer"
-
-
-def holds(lines: Sequence[str], *values: str) -> None:
-    """Asserts lines is one line, holding each value."""
-    assert len(lines) == 1, lines
-    missing = [value for value in values if value not in lines[0]]
-    assert not missing, f"{missing} not in {lines[0]}"
-
-
-class SessionCase(unittest.TestCase):
-    """A Session of the host stub, without a workspace."""
-
-    def setUp(self) -> None:
-        self.host = HostStub().__enter__()
-        self.addCleanup(self.host.__exit__)
-        self.host.repo(REPO)
-        patched = mock.patch.dict(os.environ, self.host.env())
-        patched.start()
-        self.addCleanup(patched.stop)
-
-    @property
-    def session(self) -> provider.Session:
-        """A Session that has read nothing."""
-        return provider.Session(provider.GitHub(), TOKEN)
 
 
 class OriginTest(unittest.TestCase):

@@ -17,15 +17,15 @@ from typing import Any
 from unittest import mock
 
 import hoststub
+from cases import DoctorCase
+from cases import SessionCase
 from hoststub import Json
 from kit import ENV
+from kit import PROVIDER_REPO as REPO
 from kit import git
+from kit import on_terminal
 from kit import release_epc
 from kit import tmp
-from test_doctor import DoctorCase
-from test_doctor import on_terminal
-from test_provider import REPO
-from test_provider import SessionCase
 
 from epicycle import agent
 from epicycle import config

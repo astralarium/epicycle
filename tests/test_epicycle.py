@@ -1,91 +1,21 @@
-"""bin/epc doctor on a repo's config, and the workspaces that other tests build on."""
+"""bin/epc doctor on a repo's config, the config's checks and a fixture repo's hooks."""
 
 from __future__ import annotations
 
-import json
 import os
-import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from cases import KitTest
 from kit import ENV
 from kit import KIT_BIN
-from kit import commit
 from kit import git
-from kit import release_epc
 from kit import restricted_path
 from kit import run
-from kit import tmp
-from kit import workspace
-from kit import write_harness
 
 from epicycle import config as kit_config
 from epicycle import launcher
-
-TEMPLATE: Path | None = None
-
-
-def template() -> Path:
-    """The folder holding ws/ and cache/ that a test copies,
-    built at the first call under tmp(), and again once that is gone.
-    Its workspace root holds no harness: a harness names the lock folder of its cache.
-    """
-    global TEMPLATE
-    if TEMPLATE is None or not TEMPLATE.is_dir():
-        builder = KitTest()
-        builder.dir = tmp() / "template"
-        builder.dir.mkdir()
-        builder.env = dict(ENV, EPICYCLE_CACHE=str(builder.dir / "cache"))
-        ws = builder.consumer().parent.parent
-        for item in ws.iterdir():
-            if item.name in ("epicycle.json", "main", ".epicycle"):
-                continue
-            if item.is_dir() and not item.is_symlink():
-                shutil.rmtree(item)
-            else:
-                item.unlink()
-        TEMPLATE = builder.dir
-    return TEMPLATE
-
-
-class KitTest(unittest.TestCase):
-    # The release whose epc runs the tests' commands.
-    release = "v0.9.0"
-
-    def setUp(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(dir=tmp()))
-        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"))
-
-    def epc(
-        self, cwd: str | Path, *args: object, ok: bool | None = True
-    ) -> subprocess.CompletedProcess[str]:
-        command = release_epc(tmp(), self.release)
-        result = run(command, *args, cwd=cwd, env=self.env, check=False)
-        if ok is not None:
-            self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
-        return result
-
-    def consumer(self) -> Path:
-        """The primary checkout of a workspace of one repo, with its harness."""
-        path = workspace(self.dir / "ws", "consumer")
-        config = {"check": {"commit": "true", "task": "true"}}
-        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-        commit(path, "chore: start")
-        self.harness(path)
-        return path
-
-    def harness(self, path: Path) -> str:
-        """Writes the harness of the workspace of the primary checkout path from the release's kit;
-        returns the output."""
-        return write_harness(path.parent.parent, release_epc(tmp(), self.release), self.env)
-
-    def edit_config(self, path: Path, **fields: object) -> None:
-        config = json.loads((path / "epicycle.json").read_text())
-        config.update(fields)
-        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
 class EpicycleTest(KitTest):

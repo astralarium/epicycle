@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import datetime
 import errno
 import fcntl
@@ -19,24 +18,26 @@ import time
 import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
 from urllib.parse import unquote
 
+from cases import BEFORE
+from cases import PilotCase
+from cases import add_upstream
 from hoststub import NAME
 from hoststub import land
-from hoststub import orchestrator
 from kit import ENV
 from kit import EPC
+from kit import INSTALLED
+from kit import REPO
 from kit import ROOT
+from kit import T0
+from kit import at
 from kit import epc_env
 from kit import git
 from kit import release_epc
-from test_bootstrap import INSTALLED
-from test_send import add_upstream
-from test_steps import StepsCase
 
 from epicycle import autopilot
 from epicycle import config
@@ -51,199 +52,7 @@ from epicycle.config import ConfigError
 from epicycle.git import Failure
 from epicycle.git import has_ref
 
-REPO = "owner/repo"
 BOT = "agents[bot]"
-T0 = "2026-03-01T12:00:00Z"
-BEFORE = "2026-01-01T00:00:00Z"
-DUE = steps.due
-
-
-def at(minutes: float, start: str = T0) -> str:
-    return (
-        datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
-        + datetime.timedelta(minutes=minutes)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-class Quiet(Exception):
-    """The autopilot kept waiting through every poll the test allowed; holds its stdout so far."""
-
-
-class Run:
-    """What one autopilot run left: its status (None while it still waited), stdout's lines
-    ahead of those of `epc next`, those (None where the run printed none), stderr and the object."""
-
-    def __init__(
-        self,
-        status: int | None,
-        out: str,
-        err: str,
-        pilot: autopilot.Autopilot | None,
-        waits: list[float],
-        last: str | None,
-    ) -> None:
-        self.waits = waits
-        self.next = None if last is None else last.splitlines()
-        self.status, self.lines, self.err, self.pilot = status, out.splitlines(), err, pilot
-
-    def ran(self) -> list[str]:
-        return [line.split("`")[1] for line in self.lines if line.startswith("ran `")]
-
-    def failed(self) -> list[str]:
-        return [line for line in self.lines if line.startswith("failed `")]
-
-
-class PilotCase(StepsCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.host.now = BEFORE
-        self.host.app(installed=True)
-        orchestrator(self.ws)
-        self.host.git_remote(REPO, self.origin())
-
-    def pushing(self) -> dict[str, str]:
-        """The environment with which the app's pushes reach origin through the host stub."""
-        return {
-            **self.host.app_env(),
-            "EPICYCLE_GITHUB_GIT": self.host.git_url,
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": f"http.{self.host.url}/.proxy",
-            "GIT_CONFIG_VALUE_0": "",
-            "NO_PROXY": "127.0.0.1,localhost",
-            "no_proxy": "127.0.0.1,localhost",
-        }
-
-    def next_env(self) -> dict[str, str]:
-        return self.pushing()
-
-    def epc(
-        self, *args: str, ok: bool | None = True, env: Mapping[str, str] | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        return super().epc(*args, ok=ok, env={**self.pushing(), **(env or {})})
-
-    def make(
-        self,
-        branch: str,
-        number: int,
-        pull: int | None = None,
-        draft: bool = True,
-        repo: str = "repo",
-        name: str | None = None,
-        owner: str | None = NAME,
-    ) -> tuple[Path, str]:
-        return super().make(branch, number, pull, draft, repo, name, owner)
-
-    def pilot(
-        self,
-        *moves: Callable[[], object],
-        polls: int = 2,
-        since: str | None = None,
-        start: str = T0,
-        cwd: str | Path | None = None,
-        epc: list[str] | None = None,
-        patched: Sequence[object] = (),
-        keep: list[autopilot.Autopilot] | None = None,
-        seen: bool = True,
-    ) -> Run:
-        """Runs the autopilot in the workspace, calling moves[i] during its i-th wait,
-        then polls more waits.
-        seen: whether a first run counts the steps due at its start as shown.
-        since: the time the last run kept; start: the host's time as the run begins."""
-        out, err, waits = io.StringIO(), io.StringIO(), []
-        self.host.now = start
-        if since:
-            self.since_file().write_text(since)
-
-        def sleep(seconds: float) -> None:
-            if len(waits) >= len(moves) + polls:
-                raise Quiet(out.getvalue())
-            self.host.now = at(len(waits) + 0.5, start)
-            if len(waits) < len(moves):
-                moves[len(waits)]()
-            waits.append(seconds)
-            self.host.now = at(len(waits), start)
-
-        made = keep if keep is not None else []
-        ahead: list[str] = []
-        print_next = steps.show
-
-        def ending(*args: Any) -> list[steps.Step]:
-            ahead.append(out.getvalue())
-            return print_next(*args)
-
-        held = os.getcwd()
-        os.chdir(cwd or self.ws)
-        try:
-            with (
-                mock.patch.dict(os.environ, epc_env({**ENV, **self.host.env(), **self.pushing()})),
-                mock.patch("time.sleep", lambda seconds: None),
-                mock.patch.object(steps, "show", ending),
-            ):
-                if seen and not self.shown_file().exists():
-                    self.see()
-                try:
-                    status = autopilot.main(
-                        str(cwd or self.ws),
-                        out=out,
-                        err=err,
-                        sleep=sleep,
-                        epc=epc,
-                        built=made.append,
-                    )
-                except Quiet as quiet:
-                    status, printed = None, quiet.args[0]
-                else:
-                    printed = out.getvalue()
-        finally:
-            os.chdir(held)
-        own = ahead[0] if ahead else printed
-        last = printed[len(own) :] if ahead else None
-        return Run(status, own, err.getvalue(), made[0] if made else None, waits, last)
-
-    def see(self) -> None:
-        """Keeps the steps due now as those the last output showed."""
-        with contextlib.suppress(Failure):
-            found = DUE(config.load_workspace(self.ws))
-            left = {autopilot.key_of(step) for step in found if step.for_orchestrator}
-            self.shown_file().write_text("".join(f"{key}\n" for key in left))
-
-    def shown_file(self) -> Path:
-        return self.ws / ".epicycle" / "autopilot.shown"
-
-    def since_file(self) -> Path:
-        return self.ws / ".epicycle" / "autopilot.since"
-
-    def kept(self) -> str:
-        """The time the autopilot's file holds, "" without the file."""
-        try:
-            return self.since_file().read_text().strip()
-        except FileNotFoundError:
-            return ""
-
-    def said(self, run: Run) -> list[str]:
-        """The run's own lines beside those of the steps it ran."""
-        return [line for line in run.lines if not line.startswith("ran `")]
-
-    def contains(self, branch: str, sha: str, repo: str = "repo") -> bool:
-        run = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", sha, f"refs/heads/{branch}"],
-            cwd=self.ws / "main" / repo,
-            env=ENV,
-        )
-        return run.returncode == 0
-
-    def await_file(self, path: Path) -> None:
-        deadline = time.monotonic() + 30
-        while not path.exists():
-            self.assertLess(time.monotonic(), deadline, f"{path} is missing")
-            time.sleep(0.05)
-
-    def stub_epc(self, body: str, name: str = "stub-epc") -> list[str]:
-        """The step prefix of a script running body in place of epc."""
-        script = self.ws / name
-        script.write_text(f"#!/bin/sh\n{body}\n")
-        script.chmod(0o755)
-        return [str(script)]
 
 
 class RunTest(PilotCase):
@@ -1057,7 +866,7 @@ class LinesTest(PilotCase):
         step = steps.Step(steps.SYNC, "repo", "due", ["worktree", "remove", "nothing"])
         with (
             mock.patch.object(launcher, "KIT", kit),
-            mock.patch(f"{__name__}.epc_env", upgraded),
+            mock.patch("cases.epc_env", upgraded),
             mock.patch("epicycle.steps.due", return_value=[step]),
         ):
             run = self.pilot()

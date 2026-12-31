@@ -8,11 +8,11 @@ import shutil
 import unittest
 from unittest import mock
 
+from cases import StepsCase
+from hoststub import NAME
+from hoststub import orchestrator
 from kit import ENV
 from kit import epc_env
-from test_steps import NAME
-from test_steps import StepsCase
-from test_steps import orchestrator
 
 from epicycle import autopilot
 from epicycle import config

@@ -24,13 +24,16 @@ from unittest import mock
 
 from hoststub import HostStub
 from kit import ENV
+from kit import SETUP
+from kit import Snapshot
+from kit import Unstamped
+from kit import follow
 from kit import git
+from kit import overtaken
 from kit import release_epc
 from kit import run
-from test_clone import SETUP
-from test_clone import snapshot
-from test_tracking import overtaken
-from test_worktree import follow
+from kit import snapshot
+from kit import unstamped
 
 from epicycle import convert
 from epicycle import git as kit_git
@@ -50,10 +53,6 @@ HARNESS = [
     "AGENTS.md",
     "CLAUDE.md",
 ]
-
-# What snapshot returns, and the same with a mtime left out.
-Snapshot = dict[str, tuple[str | bytes | None, int, int]]
-Unstamped = dict[str, tuple[str | bytes | None, int, int | None]]
 
 
 # setUpModule's folder, and release_epc's epc.
@@ -82,11 +81,6 @@ def without(tree: Snapshot, *prefixes: str) -> Snapshot:
         for path, entry in tree.items()
         if not any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)
     }
-
-
-def unstamped(tree: Snapshot, folder: str) -> Unstamped:
-    content, mode, _ = tree[folder]
-    return dict(tree, **{folder: (content, mode, None)})
 
 
 def unstamped_folders(tree: Snapshot) -> Unstamped:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import os
 import re
@@ -20,6 +19,11 @@ from typing import TYPE_CHECKING
 from typing import Any
 from unittest import mock
 
+from cases import CHECKED
+from cases import StepsCase
+from cases import add_upstream
+from cases import starts
+from cases import step_lines
 from hoststub import NAME
 from hoststub import land
 from hoststub import orchestrator
@@ -27,8 +31,6 @@ from kit import ENV
 from kit import ROOT
 from kit import epc_env
 from kit import git
-from test_send import add_upstream
-from test_tracking import HostCase
 
 from epicycle import autopilot
 from epicycle import cli
@@ -47,175 +49,6 @@ from epicycle.git import stale_base
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-CHECKED = "epc-checked"
-
-
-def starts(line: str) -> bool:
-    """Whether line names a task that can start."""
-    return ": can start (" in line
-
-
-def step_lines(lines: list[str]) -> list[str]:
-    """The lines of `epc next` ahead of the work in progress and the one on the autopilot,
-    those of tasks that can start and the one on issues that are not planned aside."""
-    ends = (steps.IN_PROGRESS, steps.NO_AUTOPILOT)
-    ahead = lines[: next((at for at, line in enumerate(lines) if line in ends), len(lines))]
-    return [line for line in ahead if not starts(line) and " not planned: " not in line]
-
-
-class StepsCase(HostCase):
-    repos = ("repo",)
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.workspace(*self.repos)
-        self.primary = self.ws / "main" / "repo"
-        self.count = 0
-
-    def origin(self, repo: str = "repo") -> Path:
-        return self.ws / ".remotes" / f"{repo}.git"
-
-    def make(
-        self,
-        branch: str,
-        number: int,
-        pull: int | None = None,
-        draft: bool = True,
-        repo: str = "repo",
-        name: str | None = None,
-        owner: str | None = None,
-    ) -> tuple[Path, str]:
-        """A feature worktree of branch with one pushed commit, its issue and, where pull is given,
-        its PR.
-        Returns (the feature worktree, the head commit)."""
-        own = f"owner/{repo}"
-        self.host.feature(own, number, branch, owner=owner)
-        self.epc("feature", "start", branch, "--repo", repo, "--peers", "none")
-        checkout = self.ws / branch / repo
-        self.commit(checkout, f"feat: {branch}", name=name or branch.replace("/", "-") + ".txt")
-        git("push", "-q", "-u", "origin", branch, cwd=checkout)
-        sha = git("rev-parse", "HEAD", cwd=checkout)
-        if pull is not None:
-            self.pr(branch, number, pull, draft, sha, repo, owner)
-        return checkout, sha
-
-    def pr(
-        self,
-        branch: str,
-        number: int,
-        pull: int,
-        draft: bool,
-        sha: str,
-        repo: str = "repo",
-        owner: str | None = None,
-    ) -> None:
-        """The PR of branch; a ready one passes the gates of epc pr ready."""
-        own = f"owner/{repo}"
-        self.host.feature(own, number, branch, pull=pull, draft=draft, sha=sha, owner=owner)
-        if not draft:
-            git("config", f"branch.{branch}.{CHECKED}", sha, cwd=self.ws / "main" / repo)
-            self.host.review_record(own, number, sha)
-
-    def start_task(self, number: int, branch: str) -> None:
-        """Starts task <number>.1, Planned again where the feature's ready PR has it finished.
-        A ready PR of branch is a draft during the start."""
-        text = self.host.issues["owner/repo"][number]["body"]
-        line = f"`#{number}.1` First: "
-        planned = text.replace(f"- [x] {line}{'0' * 12}", f"- [ ] {line}Planned")
-        if planned != text:
-            self.host.edit("owner/repo", number, body=planned)
-        pulls = self.host.pulls.get("owner/repo", {}).values()
-        ready = [pull for pull in pulls if pull["head"]["ref"] == branch and not pull["draft"]]
-        for pull in ready:
-            pull["draft"] = True
-        self.epc("task", "start", f"repo#{number}.1", branch)
-        for pull in ready:
-            pull["draft"] = False
-
-    def advance(
-        self,
-        branch: str = "main",
-        name: str | None = None,
-        fetch: bool = True,
-        forward: bool = True,
-        repo: str = "repo",
-    ) -> str:
-        """Pushes a commit to origin's branch and returns it; the primary fetches it,
-        and for main forwards to it."""
-        self.count += 1
-        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
-        git("clone", "-q", str(self.origin(repo)), str(scratch), cwd=self.ws)
-        git("checkout", "-q", branch, cwd=scratch)
-        (scratch / (name or f"moved-{self.count}.txt")).write_text(f"moved {self.count}\n")
-        git("add", "-A", cwd=scratch)
-        git("commit", "-q", "-m", "chore: move", cwd=scratch)
-        git("push", "-q", "origin", branch, cwd=scratch)
-        sha = git("rev-parse", "HEAD", cwd=scratch)
-        primary = self.ws / "main" / repo
-        if fetch:
-            git("fetch", "-q", "origin", cwd=primary)
-            if forward and branch == "main":
-                git("merge", "-q", "--ff-only", "origin/main", cwd=primary)
-        return sha
-
-    def next_env(self) -> dict[str, str]:
-        """What `next` adds to the host stub's environment."""
-        return {}
-
-    def next(self) -> list[str]:
-        """The lines of the steps `epc next` prints, run in this process."""
-        return step_lines(self.printed_next())
-
-    def printed_next(self) -> list[str]:
-        out = io.StringIO()
-        env = epc_env({**ENV, **self.host.env(), **self.next_env()})
-        held = os.getcwd()
-        os.chdir(self.ws)
-        try:
-            with mock.patch.dict(os.environ, env, clear=True):
-                steps.main(self.ws, out=out)
-        finally:
-            os.chdir(held)
-        return out.getvalue().splitlines()
-
-    def starting(self) -> list[str]:
-        """The lines of the tasks that `epc next` says can start."""
-        return [line for line in self.printed_next() if starts(line)]
-
-    def commands(self, lines: list[str] | None = None) -> list[str]:
-        """The command of each step's line, as step_lines keeps them."""
-        commands = []
-        for line in self.next() if lines is None else step_lines(lines):
-            found = re.search(r"run `(.*)`$", line)
-            assert found is not None, line
-            commands.append(found.group(1))
-        return commands
-
-    def merges(self) -> list[str]:
-        return [command for command in self.commands() if command.startswith("epc feature")]
-
-    def epic(self, *subs: tuple[str, int], repo: str = "repo") -> None:
-        self.host.epic(f"owner/{repo}", 33, *((f"owner/{name}", number) for name, number in subs))
-
-    def default_head(self) -> str:
-        """The head the host holds for main, with no checks yet."""
-        sha = git("rev-parse", "origin/main", cwd=self.primary)
-        self.host.commit("owner/repo", sha, "2026-01-01T00:00:00Z")
-        status = f"/repos/owner/repo/commits/{sha}/status"
-        self.host.answers["/repos/owner/repo/commits/main/status"] = self.host.answers[status]
-        return sha
-
-    def merged_origin(self, branch: str = "feat/x", squash: bool = False) -> None:
-        """Merges branch into origin's main without the primary fetching it."""
-        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "clone"
-        git("clone", "-q", str(self.origin()), str(scratch), cwd=self.ws)
-        if squash:
-            git("merge", "-q", "--squash", f"origin/{branch}", cwd=scratch)
-            git("commit", "-q", "-m", "feat: squashed (#13)", cwd=scratch)
-        else:
-            git("merge", "-q", "--no-ff", "-m", "Merge", f"origin/{branch}", cwd=scratch)
-        git("push", "-q", "origin", "main", cwd=scratch)
 
 
 class SyncStepTest(StepsCase):

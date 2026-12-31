@@ -23,13 +23,13 @@ from unittest import mock
 from hoststub import HostStub
 from hoststub import Json
 from kit import ENV
+from kit import SETUP
 from kit import git
+from kit import overtaken
 from kit import release_epc
 from kit import run
-from test_clone import SETUP
-from test_clone import snapshot
-from test_convert import unstamped
-from test_tracking import overtaken
+from kit import snapshot
+from kit import unstamped
 
 from epicycle import agent
 from epicycle import clone

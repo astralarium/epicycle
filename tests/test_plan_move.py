@@ -11,15 +11,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from cases import HostCase
 from hoststub import NAME
 from hoststub import orchestrator
 from kit import ENV
+from kit import REPO
 from kit import ROOT
 from kit import epc_env
 from kit import git
-from test_epic import main_here
-from test_tracking import REPO
-from test_tracking import HostCase
+from kit import main_here
 
 TASKS = "## Tasks\n\n- [ ] `#{n}.1` First: Planned\n"
 

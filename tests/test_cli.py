@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import test_worktree
+from cases import WorktreeTestCase
 from kit import ENV
 from kit import ROOT
 
@@ -26,14 +26,6 @@ from epicycle import style
 from epicycle import watch
 
 EPC = ROOT / "bin" / "epc"
-
-
-def setUpModule() -> None:
-    test_worktree.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_worktree.tearDownModule()
 
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
@@ -90,7 +82,7 @@ class PythonFloorTest(unittest.TestCase):
                 self.assertIn("3.9.6", run.stderr)
 
 
-class GoneReaderTest(test_worktree.WorktreeTestCase):
+class GoneReaderTest(WorktreeTestCase):
     def test_epc_feature_start_makes_each_worktree_after_its_reader_has_gone(self) -> None:
         ws = self.workspace("r1", "r2", "r3")
         argv = [sys.executable, "-B", str(EPC), "feature", "start", "feat/z"]

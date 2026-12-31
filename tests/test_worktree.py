@@ -18,11 +18,13 @@ import time
 import unittest
 import urllib.parse
 from collections.abc import Generator
-from collections.abc import Iterable
 from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
+from cases import HostCase
+from cases import WorktreeTestCase
+from cases import worktree_template as template
 from hoststub import HOOKLESS
 from hoststub import ID
 from hoststub import NAME
@@ -30,18 +32,18 @@ from hoststub import HostStub
 from hoststub import orchestrator
 from kit import ENV
 from kit import EPC
+from kit import LIB
+from kit import REPO
+from kit import SETUP
+from kit import agent_cache
 from kit import contents
-from kit import copy_tree
 from kit import epc_branch
 from kit import git
 from kit import git_reporting
 from kit import run
-from test_agent import agent_cache
-from test_clone import SETUP
-from test_clone import snapshot
-from test_tracking import LIB
-from test_tracking import REPO
-from test_tracking import HostCase
+from kit import snapshot
+from kit import tmp
+from kit import unannounced
 
 from epicycle import agent
 from epicycle import environment
@@ -56,297 +58,7 @@ from epicycle import worktree
 from epicycle.git import Failure
 from epicycle.git import run_git
 
-# Runs KIT_TEST_TEARDOWN, a shell command a test sets, after logging the teardown.
-TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"; eval "${KIT_TEST_TEARDOWN:-}"'
-# Runs KIT_TEST_STOP, a shell command a test sets, then logs the setup.
-STOPPED_SETUP = f'eval "${{KIT_TEST_STOP:-}}"; {SETUP}'
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
-
-
-# setUpModule's folder.
-TMP: Path
-# For each set of repo names built: the folder each workspace of those repos copies,
-# and the files under that folder that name the folder.
-TEMPLATES: dict[tuple[str, ...], tuple[Path, list[Path]]]
-
-
-def setUpModule() -> None:
-    global TMP, TEMPLATES
-    TEMPLATES = {}
-    TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
-
-
-def tearDownModule() -> None:
-    shutil.rmtree(TMP)
-
-
-def template(names: tuple[str, ...]) -> tuple[Path, list[Path]]:
-    """TEMPLATES' entry for names, built at the first call:
-    a test folder holding the sources, the remotes, the workspace, the cache and the setup log.
-    copy_tree leaves its bytecode out.
-    """
-    if names not in TEMPLATES:
-        builder = WorktreeTestCase()
-        builder.setUp()
-        builder.build(*names)
-        path = os.fsencode(builder.dir)
-        naming = [
-            item.relative_to(builder.dir)
-            for item, content in contents(builder.dir)
-            if path in content and item.suffix != ".pyc"
-        ]
-        TEMPLATES[names] = builder.dir, naming
-    return TEMPLATES[names]
-
-
-def follow(
-    epc: Iterable[object],
-    text: str,
-    cwd: Path,
-    env: Mapping[str, str],
-    until: str = "",
-    **values: str,
-) -> None:
-    """Runs each command text prints as a shell in cwd does, up to the one that holds until,
-    with values for the placeholders and epc the words that run `epc`."""
-    shell = f'epc() {{ {shlex.join(map(str, epc))} "$@"; }}'
-    commands = re.findall("`([^`]+)`", text)
-    assert commands, text
-    for command in commands:
-        for name, value in values.items():
-            command = command.replace(f"<{name}>", shlex.quote(value))
-        run("sh", "-c", f"{shell}; {command}", cwd=cwd, env=env)
-        if until and until in command:
-            return
-
-
-def unannounced(stderr: str) -> list[str]:
-    """The lines of stderr but those naming a checkout command."""
-    return [line for line in stderr.splitlines() if not line.startswith("epc: running checkout.")]
-
-
-class WorktreeTestCase(unittest.TestCase):
-    def setUp(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.log = self.dir / "setup.log"
-        self.env = dict(
-            ENV,
-            EPICYCLE_CACHE=str(self.dir / "cache"),
-            KIT_TEST_LOG=str(self.log),
-        )
-        self.set_up_env = dict(self.env)
-        self.outside = self.dir / "outside"
-        self.outside.mkdir()
-        self.ws = self.outside / "ws"
-
-    def remote(
-        self,
-        name: str,
-        own_config: bool = True,
-        setup: str = STOPPED_SETUP,
-        teardown: str = TEARDOWN,
-        prune: str | None = None,
-    ) -> Path:
-        source = self.dir / f"{name}-source"
-        run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
-        if own_config:
-            checkout = {"setup": setup, "teardown": teardown, **({"prune": prune} if prune else {})}
-            (source / "epicycle.json").write_text(
-                json.dumps(
-                    {
-                        "check": "true",
-                        "checkout": checkout,
-                    }
-                )
-            )
-        (source / "README.md").write_text(f"# {name}\n")
-        (source / ".gitignore").write_text("*.log\n")
-        git("add", "-A", cwd=source)
-        git("commit", "-qm", "chore: start", cwd=source)
-        remote = self.dir / f"{name}.git"
-        run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
-        return remote
-
-    def admin_of(self, target: Path) -> Path:
-        """The record folder the .git file of the worktree at target names."""
-        named = (target / ".git").read_text().removeprefix("gitdir: ").strip()
-        return (target / named).resolve()
-
-    def epc(
-        self, *args: object, cwd: str | Path, check: bool = True
-    ) -> subprocess.CompletedProcess[str]:
-        result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=self.env, check=False)
-        if check:
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return result
-
-    def follow(self, line: str, until: str = "", cwd: Path | None = None) -> None:
-        """follow, by default from outside the workspace."""
-        epc = (sys.executable, "-B", EPC)
-        follow(epc, line, cwd or self.outside, self.env, until, type="feat", slug="x")
-
-    def workspace(self, *names: str) -> Path:
-        """A copy of the template for names.
-        A test that has changed its environment builds its own workspace,
-        as the build reads that environment.
-        """
-        if self.env != self.set_up_env:
-            return self.build(*names)
-        folder, naming = template(names)
-        copy_tree(folder, self.dir)
-        for path in naming:
-            item = self.dir / path
-            item.write_bytes(item.read_bytes().replace(os.fsencode(folder), os.fsencode(self.dir)))
-        return self.ws
-
-    def build(self, *names: str) -> Path:
-        self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
-        for name in names[1:]:
-            self.epc("repo", "add", self.remote(name), cwd=self.ws)
-        return self.ws
-
-    def refused(
-        self, *args: object, cwd: str | Path, action: str = "start", command: str | None = None
-    ) -> str:
-        """command: the group of action; by default `worktree` for a removal, else `feature`."""
-        command = command or ("worktree" if action == "remove" else "feature")
-        result = self.epc(command, action, *args, cwd=cwd, check=False)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertNotIn("Traceback", result.stderr)
-        return result.stderr
-
-    def head(self, ref: str, cwd: str | Path) -> str:
-        return git("rev-parse", ref, cwd=cwd)
-
-    def branch_config(self, key: str, cwd: str | Path) -> str:
-        return run("git", "config", "--get", key, cwd=cwd, env=self.env, check=False).stdout.strip()
-
-    def push_commit(self, name: str, branch: str = "main", path: str = "more.txt") -> str:
-        scratch = self.dir / f"{name}-scratch"
-        run("git", "clone", "-q", self.dir / f"{name}.git", scratch, cwd=self.dir)
-        git("checkout", "-q", "-B", branch, cwd=scratch)
-        (scratch / path).write_text("more\n")
-        git("add", "-A", cwd=scratch)
-        git("commit", "-qm", "feat: more", cwd=scratch)
-        git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=scratch)
-        return self.head("HEAD", scratch)
-
-    def take_pushed(self, ws: Path, branch: str) -> None:
-        """Takes branch of app, made on origin first: the way to a name of two slashes."""
-        git("branch", branch, "main", cwd=self.dir / "app.git")
-        self.epc("feature", "take", branch, cwd=ws)
-
-    def commit(self, checkout: Path, name: str = "work.txt") -> None:
-        (checkout / name).write_text(f"{name}\n")
-        git("add", "-A", cwd=checkout)
-        git(*HOOKLESS, "commit", "-qm", f"feat: add {name}", cwd=checkout)
-
-    def feature(self, branch: str = "feat/x", *args: str) -> tuple[Path, Path]:
-        ws = self.ws if self.ws.exists() else self.workspace("app")
-        self.epc("feature", "start", branch, *args, cwd=ws)
-        self.log.unlink()
-        return ws, ws / branch / "app"
-
-    def task(self, task: str = "app#1.1") -> tuple[Path, Path, Path]:
-        ws, feature = self.feature()
-        self.epc("task", "start", task, "feat/x", cwd=ws)
-        self.log.unlink()
-        checkout = ws / ".tasks" / "feat/x" / task.replace("#", "-") / "app"
-        self.commit(checkout)
-        return ws, feature, checkout
-
-    def plain_task(self, **entry: object) -> tuple[Path, Path, Path]:
-        self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"].update(entry)
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
-        self.epc("feature", "start", "feat/x", cwd=self.ws)
-        self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
-        checkout = self.ws / ".tasks" / "feat/x" / "plain-1.1" / "plain"
-        self.commit(checkout)
-        return self.ws, self.ws / "feat/x" / "plain", checkout
-
-    def branches(self, ws: Path) -> list[str]:
-        return git("branch", "--format=%(refname:short)", cwd=ws / "main" / "app").splitlines()
-
-    def publish(self, checkout: Path, branch: str = "feat/x") -> None:
-        git(*HOOKLESS, "push", "-q", "origin", branch, cwd=checkout)
-
-    def scratch(self, name: str = "app") -> Path:
-        clone = Path(tempfile.mkdtemp(dir=self.dir)) / name
-        run("git", "clone", "-q", self.dir / f"{name}.git", clone, cwd=self.dir)
-        return clone
-
-    def advance(self, name: str = "app", branch: str = "feat/x", path: str = "moved.txt") -> str:
-        clone = self.scratch(name)
-        git("checkout", "-q", branch, cwd=clone)
-        self.commit(clone, path)
-        git("push", "-q", "origin", branch, cwd=clone)
-        return self.head("HEAD", clone)
-
-    def mover(self, times: int, name: str = "app", branch: str = "feat/x") -> str:
-        clone = self.scratch(name)
-        script, count = clone.parent / "move", clone.parent / "count"
-        script.write_text(f"""#!/bin/sh
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
-n=$(cat "{count}" 2>/dev/null || echo 0)
-[ "$n" -ge {times} ] && exit 0
-echo $((n + 1)) >"{count}"
-cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branch} && echo "$n" >"moved-$n.txt" &&
-  git add -A && git commit -qm "feat: move $n" && git push -q origin {branch}
-""")
-        script.chmod(0o755)
-        return str(script)
-
-    def checking(self, checkout: Path, check: object) -> None:
-        data = json.loads((checkout / "epicycle.json").read_text())
-        (checkout / "epicycle.json").write_text(json.dumps(dict(data, check=check)))
-        git(*HOOKLESS, "commit", "-qam", "feat: set the check", cwd=checkout)
-
-    def private_terms(self, ws: Path, *terms: str) -> None:
-        (ws / ".epicycle").mkdir(exist_ok=True)
-        (ws / ".epicycle" / "private-terms").write_text("".join(f"{term}\n" for term in terms))
-
-    def rewritten(self, feature: Path) -> None:
-        """The user's rewrite of feature's head commit, which adds acme.txt."""
-        git("rm", "-q", "acme.txt", cwd=feature)
-        (feature / "ok.txt").write_text("ok\n")
-        git("add", "ok.txt", cwd=feature)
-        git(
-            "commit",
-            "-q",
-            "--amend",
-            "-m",
-            "feat: add ok",
-            cwd=feature,
-        )
-
-    def waiting_writer(self, ws: Path) -> None:
-        """Makes app a GitHub repo in an agent session without the app, whose pushes wait."""
-        data = json.loads((ws / "epicycle.json").read_text())
-        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
-        (ws / "epicycle.json").write_text(json.dumps(data))
-        host = HostStub().__enter__()
-        self.addCleanup(host.__exit__)
-        host.repo("example/app")
-        host.permission("example/app", "alice", "write")
-        host.issue(
-            "example/app",
-            1,
-            "alice",
-            title="`feat/x`: a feature",
-            body="## Tasks\n\n- [ ] `#1.1` First: In progress",
-        )
-        host.stored = "token"
-        folder = Path(tempfile.mkdtemp(dir=self.dir))
-        host.cli(folder)
-        path = f"{folder}{os.pathsep}{self.env['PATH']}"
-        self.env = dict(self.env, **host.env(), PATH=path, EPICYCLE_AGENT="1")
-
-    def deny_pushes(self, remote: Path) -> None:
-        hook = remote / "hooks" / "pre-receive"
-        hook.write_text("#!/bin/sh\necho 'the remote refuses every push' >&2\nexit 1\n")
-        hook.chmod(0o755)
 
 
 class WorktreeTemplateTest(WorktreeTestCase):
@@ -753,7 +465,7 @@ class UnfinishedTest(unittest.TestCase):
     def test_unfinished_takes_a_stopped_runs_worktree_and_refuses_a_live_or_half_made_one(
         self,
     ) -> None:
-        folder = Path(tempfile.mkdtemp(dir=TMP))
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
         target, admin = folder / "app", folder / "admin"
         target.mkdir()
         admin.mkdir()
@@ -786,7 +498,7 @@ class UnlockStepTest(unittest.TestCase):
     def test_a_locked_worktrees_refusal_holds_its_path_its_reason_and_the_unlock_command(
         self,
     ) -> None:
-        folder = Path(tempfile.mkdtemp(dir=TMP))
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
         target, admin = folder / "app", folder / "admin"
         admin.mkdir()
         unlock = f"`git -C {folder} worktree unlock {target}`"
@@ -2233,7 +1945,7 @@ class PeerTest(WorktreeTestCase):
 
 class RunGitTest(unittest.TestCase):
     def test_git_has_its_limits_on_a_transfer_and_an_agents_git_asks_for_no_password(self) -> None:
-        folder = Path(tempfile.mkdtemp(dir=TMP))
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
         stub = folder / "git"
         stub.write_text('#!/bin/sh\necho "prompt=$GIT_TERMINAL_PROMPT $*"\n')
         stub.chmod(0o755)
@@ -4921,7 +4633,7 @@ class NameRulesTest(unittest.TestCase):
 
 class TaskNameTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.ws = Path(tempfile.mkdtemp(dir=TMP))
+        self.ws = Path(tempfile.mkdtemp(dir=tmp()))
         origins = {"lib": "git@github.com:owner/tool.git", "app": "/srv/app.git"}
         repos = {name: {"remotes": {"origin": origin}} for name, origin in origins.items()}
         for name in repos:

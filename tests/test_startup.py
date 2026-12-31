@@ -15,7 +15,7 @@ from pathlib import Path
 
 from kit import ENV
 from kit import EPC
-from test_bootstrap import workspace
+from kit import bootstrap_workspace as workspace
 
 NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
 WORKSPACE_COMMANDS = tuple(

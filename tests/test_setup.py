@@ -16,20 +16,20 @@ from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
-import test_epicycle
+from cases import KitTest
+from cases import template
 from hoststub import HostStub
 from kit import ENV
+from kit import INSTALLED
 from kit import ROOT
 from kit import commit
 from kit import copy_tree
+from kit import follow
 from kit import git
 from kit import release_epc
 from kit import run
+from kit import snapshot
 from kit import tmp
-from test_bootstrap import INSTALLED
-from test_clone import snapshot
-from test_epicycle import KitTest
-from test_worktree import follow
 
 from epicycle import agent
 from epicycle import config
@@ -313,7 +313,7 @@ class WorkspaceTest(SetupTest):
     def setUp(self) -> None:
         super().setUp()
         for folder in ("ws", "cache"):
-            copy_tree(test_epicycle.template() / folder, self.dir / folder)
+            copy_tree(template() / folder, self.dir / folder)
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
         self.host.settings("alice/consumer")

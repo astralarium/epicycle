@@ -12,13 +12,13 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
+from cases import TaskStartCase
+from kit import COMMIT
+from kit import DOWN
+from kit import ISSUE
+from kit import LIB
+from kit import REPO
 from kit import git
-from test_tasks import COMMIT
-from test_tasks import DOWN
-from test_tasks import ISSUE
-from test_tasks import TaskStartCase
-from test_tracking import LIB
-from test_tracking import REPO
 
 from epicycle import fields
 from epicycle import layout

@@ -24,10 +24,10 @@ from kit import git
 from kit import guard_input
 from kit import release_epc
 from kit import run
+from kit import snapshot
 from kit import tree
 from kit import workspace
 from kit import write_harness
-from test_clone import snapshot
 
 from epicycle import config
 from epicycle import harness
