@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
 import re
 import shlex
 import shutil
@@ -12,15 +14,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
+from typing import Any
+from unittest import mock
 
 from hoststub import ID
 from hoststub import NAME
 from hoststub import orchestrator
+from test_epic import main_here
 from test_review import FINDINGS
 from test_tracking import ENV
 from test_tracking import REPO
 from test_tracking import ROOT
 from test_tracking import HostCase
+from test_tracking import epc_env
 from test_tracking import git
 from test_tracking import overtaken
 
@@ -30,6 +36,8 @@ from epicycle import fields  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import tasks  # noqa: E402
+from epicycle import workspace  # noqa: E402
+from epicycle import worktree  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1426,6 +1434,27 @@ class TaskCancelTest(TaskStartCase):
             peer = checkout.parent / "lib"
             with self.subTest("on a branch", command=command[:2]):
                 self.refused_cancel(command, f"git -C {peer} switch --detach")
+        branches = {
+            commands[0][1].parent / "lib": "task/feat/x/repo-12.2",
+            commands[2][1].parent / "lib": "task/feat/x/merge",
+            self.ws / "feat/x" / "lib": "feat/x",
+        }
+        for peer, branch in branches.items():
+            git("switch", "-q", "-c", branch, cwd=peer)
+        for command, checkout in commands:
+            peer = checkout.parent / "lib"
+            with self.subTest("on the folder's branch", command=command[:2]):
+                self.refused_cancel(command, f"git -C {peer} switch --detach")
+        with self.subTest("the peer in the feature folder"):
+            feature_peer = self.ws / "feat/x" / "lib"
+            self.refused_cancel(commands[1][0], f"git -C {feature_peer} switch --detach")
+        task_peer = commands[0][1].parent / "lib"
+        git("worktree", "unlock", str(task_peer), cwd=self.ws / "main" / "lib")
+        (task_peer / "draft.txt").write_text("draft\n")
+        for command, _ in commands[:2]:
+            with self.subTest("unlocked, with an uncommitted file", command=command[:2]):
+                self.refused_cancel(command, f"git -C {task_peer} switch --detach")
+                self.assertTrue((task_peer / "draft.txt").exists())
 
     def test_each_cancel_refuses_a_locked_task_worktree_before_a_teardown_runs(self) -> None:
         commands = self.cancellable()
@@ -1440,6 +1469,120 @@ class TaskCancelTest(TaskStartCase):
             with self.subTest(command[:2]):
                 self.refused_cancel(command, str(checkout), "usb")
                 self.assertFalse(log.exists())
+
+    def cancel_here(self, command: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+        """The cancel run in this process, where a patch reaches it."""
+        return main_here(command, epc_env({**ENV, **self.host.env()}), self.ws)
+
+    def test_each_cancel_keeps_an_unlocked_peers_changes(self) -> None:
+        commands = self.cancellable()
+        for peer in dict.fromkeys(checkout.parent / "lib" for _, checkout in commands):
+            git("worktree", "unlock", str(peer), cwd=self.ws / "main" / "lib")
+        for command, checkout in commands:
+            peer = checkout.parent / "lib"
+            (peer / "draft.txt").write_text("draft\n")
+            with self.subTest(command[:2]):
+                self.refused_cancel(command, f"the peer {peer} ", "draft.txt")
+                self.assertTrue((peer / "draft.txt").exists())
+            (peer / "draft.txt").unlink()
+
+    def test_each_cancel_keeps_a_file_written_to_a_peer_or_the_feature_worktree_after_its_judgement(
+        self,
+    ) -> None:
+        check_submodules, shown = worktree.check_submodules, worktree.shown
+        # (the command, the worktree written, the judgement of it that the removal follows)
+        rows = (
+            (0, ".tasks/feat/x/repo-12.2/lib", 1),
+            (1, ".tasks/feat/x/repo-12.2/lib", 2),
+            (1, "feat/x/repo", 2),
+            (1, "feat/x/lib", 2),
+            (2, ".tasks/feat/x/merge/lib", 1),
+        )
+        for (row, path, last), name in itertools.product(rows, ("check_submodules", "shown")):
+            self.ws = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
+            self.addCleanup(shutil.rmtree, self.ws, ignore_errors=True)
+            command = self.cancellable()[row][0]
+            for repo in ("repo", "lib"):
+                git("config", "status.showUntrackedFiles", "no", cwd=self.ws / "main" / repo)
+            target, judged = self.ws / path, []
+            draft = target / "draft.txt"
+
+            def judging(ws: layout.Workspace, repo: str, at: Path) -> None:
+                check_submodules(ws, repo, at)
+                if at == target:
+                    judged.append(at)
+                    if len(judged) == last:
+                        draft.write_text("draft\n")
+
+            def removing(*args: str, **options: Any) -> None:
+                if "remove" in args and args[-1] == str(target):
+                    draft.write_text("draft\n")
+                shown(*args, **options)
+
+            patch = judging if name == "check_submodules" else removing
+            with self.subTest(command=command[:2], target=path, written_at=name):
+                with mock.patch.object(worktree, name, patch):
+                    run = self.cancel_here(command)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(str(target), run.stderr)
+                self.assertIn(f"run `epc {' '.join(command[:2])}", run.stderr)
+                self.assertNotIn("--force", run.stderr)
+                self.assertTrue(draft.exists())
+                self.assertEqual(worktree.is_peer(target), target.name == "lib")
+                again = self.cancel_here(command)
+                self.assertEqual(again.returncode, 1, again.stdout + again.stderr)
+                self.assertTrue(draft.exists())
+
+    def test_epc_feature_merge_abort_drops_the_merge_worktrees_of_two_repos(self) -> None:
+        self.workspace("repo", "lib")
+        self.feature_issue(body=BODY, number=12)
+        for repo, extra in (("repo", ("--peers", "none")), ("lib", ("--title", "x of lib"))):
+            self.epc("feature", "start", "feat/x", "--repo", repo, *extra)
+            self.commit(self.ws / "feat/x" / repo, "feat: x")
+            source = self.ws / ".remotes" / f"{repo}-source"
+            self.commit(source, "fix: main")
+            git("push", "-q", str(self.ws / ".remotes" / f"{repo}.git"), "main", cwd=source)
+            self.epc("feature", "merge", "feat/x", "--repo", repo, ok=False)
+        merge = self.ws / ".tasks" / "feat/x" / "merge"
+        self.assertEqual(sorted(path.name for path in merge.iterdir()), ["lib", "repo"])
+        self.epc("feature", "merge", "--abort", "feat/x")
+        self.assertFalse(merge.exists())
+
+    def test_epc_task_cancel_drops_its_own_changes_and_a_locked_clean_peer(self) -> None:
+        (command, checkout), *_ = self.cancellable()
+        (checkout / "draft.txt").write_text("draft\n")
+        self.epc(*command)
+        self.assertFalse(checkout.parent.exists())
+
+    def test_epc_plan_cancel_keeps_a_peer_that_another_run_takes_during_the_teardown(self) -> None:
+        self.workspace("repo", "lib")
+        self.feature_issue(body=BODY, number=12)
+        self.epc("feature", "start", "feat/x", "--repo", "repo")
+        peer = self.ws / "feat/x" / "lib"
+        teardown = workspace.teardown
+
+        def during(act: Callable[[], object]) -> subprocess.CompletedProcess[str]:
+            def patched(ws: layout.Workspace, repo: str, root: Path) -> None:
+                teardown(ws, repo, root)
+                if root == peer:
+                    act()
+
+            with mock.patch.object(workspace, "teardown", patched):
+                return self.cancel_here(("plan", "cancel", "repo#12", "--reason", "x"))
+
+        with self.subTest("a live run still adds it"):
+            adding = f"{layout.UNFINISHED} {os.getppid()}"
+            run = during(lambda: worktree.relock(peer, adding))
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn(str(os.getppid()), run.stderr)
+            self.assertTrue((peer / ".git").exists())
+        worktree.relock(peer, layout.PEER_LOCK)
+        with self.subTest("epc feature start puts it on a branch"):
+            start = ("feature", "start", "feat/x", "--repo", "lib", "--title", "The x of lib")
+            run = during(lambda: self.epc(*start))
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn(f"{peer} changed", run.stderr)
+            self.assertEqual(git("branch", "--show-current", cwd=peer), "feat/x")
 
     def test_epc_plan_cancel_beside_another_repos_feature_worktree_leaves_what_stays(
         self,

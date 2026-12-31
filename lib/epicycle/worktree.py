@@ -815,13 +815,14 @@ class Listed:
     locked  whether git holds it locked
     peer    whether the lock holds a peer's reason
     kit     whether the lock is epc's: a peer's or an unfinished worktree's
+    reason  the lock's reason
     """
 
     def __init__(self, entry: dict[str, str]) -> None:
         self.path = os.path.realpath(entry["worktree"])
         self.branch = entry["branch"].removeprefix("refs/heads/") if "branch" in entry else None
         self.head, self.locked = entry.get("HEAD"), "locked" in entry
-        reason = entry.get("locked", "")
+        self.reason = reason = entry.get("locked", "")
         self.peer = layout.peer_lock(reason, self.branch is None)
         self.kit = self.peer or reason.startswith(layout.UNFINISHED)
 
@@ -889,9 +890,9 @@ class Removal(NamedTuple):
     branch   the branch it goes with; None for a peer
     head     the worktree's HEAD commit; None where only branch is left
     tip      the commit of branch; None where the repo lacks it
-    status   its uncommitted changes, as uncommitted_lines gives them
+    status   its uncommitted changes that go with it, as uncommitted_lines gives them
     peer     whether it is a peer
-    force    whether its uncommitted changes go with it
+    force    whether git removes it with --force for those changes
     closed   the PR of branch closed unmerged, whose unmerged commits go with it; None
     """
 
@@ -1041,7 +1042,10 @@ def check_removable(
     branch: the one the folder is for; a peer is detached.
     dirty: the kind, as for uncommitted, of a worktree other than a peer whose uncommitted
     changes are refused; None where the caller drops them.
-    fix: ends the refusal of another branch."""
+    fix: ends the refusal of another branch, or of a peer's."""
+    if found.peer and found.branch and target.is_dir():
+        step = f"; ask the user to run `git -C {shlex.quote(str(target))} switch --detach`"
+        raise Failure(f"the peer {target} has {found.branch} checked out{fix or step}")
     if found.branch not in (None, branch):
         raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
     if found.path != os.path.realpath(target):
@@ -1466,20 +1470,27 @@ def delete_branch(
         shown("config", "--local", "--remove-section", section, cwd=primary, echo=echo)
 
 
-def drop(ws: layout.Workspace, removal: Removal, rerun: str, echo: bool = False) -> None:
+def drop(
+    ws: layout.Workspace, removal: Removal, rerun: str, echo: bool = False, cancel: bool = False
+) -> None:
     """Refuses a worktree whose HEAD, branch, uncommitted changes or submodules' commits
-    are no longer those judged.
-    echo prints each git command."""
+    are no longer those judged, or that a live run is adding.
+    echo prints each git command. cancel: rerun also deletes a branch that stays."""
     primary, target, branch = removal.primary, removal.target, removal.branch
     at = os.path.realpath(target)
     entry = next((entry for entry in worktrees(primary) if entry.path == at), None)
     head = entry.head if entry else removal.head
+    if target.is_dir():
+        unfinished(primary, target)
     tip = tip_of(primary, branch) if branch else None
     status = uncommitted_lines(target) if target.is_dir() else removal.status
     alone, forced = submodules_alone(ws, removal.repo, target)
     changed = [f"its HEAD is now at {head[:12]}"] if head and head != removal.head else []
     if tip and tip != removal.tip:
         changed.append(f"{branch} is now at {tip[:12]}")
+    # A folder that is gone loses only git's record: the branch it names stays.
+    if target.is_dir() and entry and entry.branch not in (None, removal.branch):
+        changed.append(f"it has {entry.branch} checked out")
     changed += alone
     if status != removal.status:
         paths = dict.fromkeys(line[3:] for line in sorted({*status} ^ {*removal.status}))
@@ -1498,23 +1509,37 @@ def drop(ws: layout.Workspace, removal: Removal, rerun: str, echo: bool = False)
         shown("worktree", "unlock", str(target), cwd=primary, echo=echo)
     force = ["--force"] if removal.force or forced else []
     if entry or os.path.lexists(target):
+        # A user's config may hide untracked files, which git would then delete.
+        remove = ("-c", "status.showUntrackedFiles=all", "worktree", "remove", *force)
         try:
-            shown("worktree", "remove", *force, str(target), cwd=primary, echo=echo)
-        except Failure:
+            shown(*remove, str(target), cwd=primary, echo=echo)
+        except Failure as error:
             # Another command may have removed it meanwhile.
-            if os.path.lexists(target) or any(entry.path == at for entry in worktrees(primary)):
-                raise
+            left = next((one for one in worktrees(primary) if one.path == at), None)
+            if left or os.path.lexists(target):
+                if entry and entry.kit and left and not left.locked:
+                    lock_again = ("worktree", "lock", "--reason", entry.reason, str(target))
+                    shown(*lock_again, cwd=primary, echo=echo)
+                said = str(error).partition(": ")[2].removeprefix("fatal: ")
+                raise Failure(
+                    f"{target} stays{f' with {branch}' if tip else ''}: git cannot remove it: "
+                    f"{said.removesuffix(', use --force to delete it')}; run `{rerun}` again"
+                ) from None
     if branch and removal.tip:
         by_hand = f"git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}"
-        again = rerun if removal.force else by_hand
+        again = rerun if cancel else by_hand
         delete_branch(ws, removal.repo, branch, removal.tip, again, echo)
 
 
 def remove_all(
-    ws: layout.Workspace, removals: Iterable[Removal], rerun: str, echo: bool = False
+    ws: layout.Workspace,
+    removals: Iterable[Removal],
+    rerun: str,
+    echo: bool = False,
+    cancel: bool = False,
 ) -> list[str]:
     """A failing teardown keeps its worktree; rerun removes it.
-    echo prints each git command.
+    echo prints each git command. cancel: as for drop.
     Returns the failures."""
     failed = []
     for plan in removals:
@@ -1530,7 +1555,7 @@ def remove_all(
             failed.append(f"{error}; the worktree stays: fix the failure, then run `{rerun}` again")
             continue
         try:
-            drop(ws, plan, rerun, echo)
+            drop(ws, plan, rerun, echo, cancel)
         except Failure as error:
             failed.append(str(error))
             continue
@@ -1560,12 +1585,12 @@ def end(
     folders, branches = dropping
     for folder, held, removals in folders:
         if held is None:
-            failed += remove_all(ws, removals, rerun)
+            failed += remove_all(ws, removals, rerun, cancel=True)
         else:
-            kept = remove_all(ws, [removal for removal in removals if removal.peer], rerun)
-            failed += kept or remove_all(
-                ws, [removal for removal in removals if not removal.peer], rerun
-            )
+            peers = [removal for removal in removals if removal.peer]
+            rest = [removal for removal in removals if not removal.peer]
+            kept = remove_all(ws, peers, rerun, cancel=True)
+            failed += kept or remove_all(ws, rest, rerun, cancel=True)
         for name in ws.repos:
             workspace.drop_folder(folder / name)  # empty where git was killed early
         remove_empty(folder, ws.root)
@@ -1595,6 +1620,8 @@ def discarding(
     where no other repo's feature worktree stays there.
     The branches are the task branches of feature and its feature branch.
     With task, covers only that task's folder and branch.
+    In a task folder, another repo's worktree is a peer, locked or not;
+    a merge folder may also hold the merge's worktree of another repo.
     The uncommitted changes of a task worktree, and an operation under way there, are dropped;
     those of a feature worktree are refused.
     rerun: the command to run again."""
@@ -1613,6 +1640,8 @@ def discarding(
             return None
         present = target.is_dir()
         branch = feature if task is None else task_branch(feature, task)
+        merging = task == MERGE_TASK and found.branch == branch
+        found.peer = found.peer or bool(task) and name != repo and not merging
         if found.peer:
             step = f"`git -C {shlex.quote(str(target))} switch --detach`"
         else:
@@ -1627,9 +1656,11 @@ def discarding(
         except Failure as error:
             refusals.append(str(error))
             return None
-        status = uncommitted_lines(target) if present else ()
+        own = task is not None and not found.peer
+        # A second reading of any other worktree would take in what was written since its refusals.
+        status = uncommitted_lines(target) if own and present else ()
         judged = Removal(
-            name, primaries[name], target, None, found.head, None, status, found.peer, force=True
+            name, primaries[name], target, None, found.head, None, status, found.peer, force=own
         )
         if found.peer or found.branch not in (None, branch):
             return judged
