@@ -38,14 +38,10 @@ if TYPE_CHECKING:
 # The rules of every agent, which a workspace's AGENTS.md has in full.
 RULES = "lib/epicycle/rules.md"
 MARKER = "<!-- epicycle:workspace -->"
-# An import, at the start of a line or after a blank. A line that is indented or quoted
-# may be code, so it counts as none: a missed import loads a file twice,
-# a wrong one leaves the agents without its rules.
-IMPORT = re.compile(r"^(?:[^\s>].*[ \t])?@(?:\./)?AGENTS\.md(?!\S)", re.MULTILINE)
-# A code span or an HTML comment, whose import Claude Code does not follow.
-UNREAD = re.compile(r"(`+)[^\n]*?\1|<!--.*?(?:-->|\Z)", re.DOTALL)
 AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
+# An HTML comment, closed or not.
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 # How the kit's guard hook opens in each release.
 GUARD_START = 'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
 # The guard hook: `epc guard`; exit 2 blocks the command. It also holds while `epc` is upgraded.
@@ -63,6 +59,13 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 # Claude Code's switch for every hook.
 HOOKS_OFF = "disableAllHooks"
+# The way to the hooks in a cloud session.
+SETUP_SCRIPT = (
+    "ask the user to put `epc agent settings > ~/.claude/settings.json` "
+    "in the environment's setup script and to start a new session"
+)
+# What a cloud session without the hooks is told.
+NO_HOOKS = f"the kit's hooks do not run in this session; {SETUP_SCRIPT}"
 # The SessionStart hook: gives a Claude session the exports of `epc agent env`.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 # The SessionStart hook of the matcher compact: its output joins the compacted session's context.
@@ -153,6 +156,14 @@ class Failure(config.ConfigError):
     """The message is the user-facing reason; the command exits 1."""
 
 
+class Refused(Failure):
+    """The parts of the harness that were not written, once all else is; refused: why, each."""
+
+    def __init__(self, refused: list[str]) -> None:
+        super().__init__("; ".join(refused))
+        self.refused = refused
+
+
 def conventions_note(workspace: layout.Workspace, repo: str) -> Path:
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
@@ -183,27 +194,21 @@ def read_lines(path: Path) -> list[str]:
             return file.readlines()
     except FileNotFoundError:
         return []
+    except OSError as error:
+        raise Failure(f"cannot read {path}: {error.strerror or error}") from None
     except UnicodeDecodeError as error:
         raise Failure(
             f"{path.name} is not valid UTF-8 ({error.reason} at byte {error.start})"
         ) from None
 
 
-def imports_agents_md(lines: list[str]) -> bool:
-    text = "\n".join(lines[index].rstrip("\r\n") for index in body.unfenced(lines))
-    return bool(IMPORT.search(UNREAD.sub("`", text)))
-
-
 def guides(primary: Path) -> list[Path]:
-    """The files of the checkout primary that bring a session the repo's instructions, each once;
-    its AGENTS.md where it has none."""
-    agents, claude = primary / AGENTS_MD, primary / CLAUDE_MD
-    if not claude.is_file():
-        return [agents]
-    lines = claude.read_text(encoding="utf-8", errors="replace").splitlines()
-    if not agents.is_file() or one_file(primary) or imports_agents_md(lines):
-        return [claude]
-    return [claude, agents]
+    """The CLAUDE.md and AGENTS.md of the checkout primary, one where a link makes them one file;
+    its AGENTS.md where it has neither."""
+    found = [path for path in (primary / CLAUDE_MD, primary / AGENTS_MD) if path.is_file()]
+    if len(found) == 2 and one_file(primary):
+        return found[:1]
+    return found or [primary / AGENTS_MD]
 
 
 def task_excludes(root: Path) -> list[str]:
@@ -292,16 +297,57 @@ def with_entries(data: dict[str, Any], root: Path) -> dict[str, Any]:
     return data
 
 
-def hooks_problem(root: Path) -> str | None:
-    """The settings file that turns off every hook in the workspace at root, if one does.
-    Claude Code takes HOOKS_OFF from the first of these files that states it."""
+def settings_faults(root: Path) -> tuple[str | None, dict[Path, str]]:
+    """(the line on the file that turns off every hook in the workspace at root, else None;
+    {each settings file that cannot be read: its line}).
+    Claude Code skips a file it cannot read; of the others,
+    the first in its order that states HOOKS_OFF decides."""
     user = environment.CLAUDE_CONFIG_DIR.read() or os.path.join(os.path.expanduser("~"), ".claude")
-    for path in (root / LOCAL_SETTINGS, Path(user) / "settings.json", root / CLAUDE_SETTINGS):
-        held = read_json(path, str(path))[1]
+    stated: list[tuple[Path, object]] = []
+    unread = {}
+    for path in (root / LOCAL_SETTINGS, root / CLAUDE_SETTINGS, Path(user) / "settings.json"):
+        try:
+            held = read_json(path)[1]
+        except Failure as error:
+            # The harness refuses a link in place of the workspace's settings, whatever it holds.
+            if path != root / CLAUDE_SETTINGS or not os.path.islink(path):
+                unread[path] = f"{error}; fix the file"
+            continue
         if HOOKS_OFF in held:
-            off = held[HOOKS_OFF] is True
-            return f"{path} sets {HOOKS_OFF} to true; delete the key there" if off else None
-    return None
+            stated.append((path, held[HOOKS_OFF]))
+    off = None
+    if stated and stated[0][1] is True:
+        off = f"{stated[0][0]} sets {HOOKS_OFF} to true; delete the key there"
+    return off, unread
+
+
+def unhooked() -> bool:
+    """Whether an agent runs this in a session whose start hook did not run."""
+    # The start hook sets EPICYCLE_AGENT.
+    return environment.session_harness() is not None and not environment.AGENT.read().strip()
+
+
+def unhooked_line(root: Path) -> str | None:
+    """What to tell an agent's session whose start hook did not run; None in any other session."""
+    if not unhooked():
+        return None
+    started = "this session's start hook did not run:"
+    cloud = environment.REMOTE_SESSION.read()
+    way_on = SETUP_SCRIPT if cloud else f"ask the user to open a new session in {root}"
+    off, unread = settings_faults(root)
+    # The kit's hooks are in the workspace's settings; another broken file stops none of them.
+    shared = root / CLAUDE_SETTINGS
+    if cause := off or (f"{shared} cannot be read; fix the file" if shared in unread else None):
+        return f"{started} {cause}, then {way_on}"
+    unseen = "neither managed settings nor `--settings` turns the hooks off"
+    if cloud:
+        return f"{NO_HOOKS}; if the hooks still do not run, ask them to check that {unseen}"
+    return (
+        f"{started} {way_on}; "
+        "if that session shows this line too, ask them to check that `epc` is on the "
+        "`PATH` of the program that starts it, that it loads the project's settings "
+        f"and that {unseen}"
+    )
 
 
 def differing_keys(held: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
@@ -326,19 +372,19 @@ def json_text(data: object, before: str | None) -> str:
     return json.dumps(data, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
 
 
-def read_json(path: Path, rel: str) -> tuple[str, dict[str, Any]]:
+def read_json(path: Path) -> tuple[str, dict[str, Any]]:
     """(text, JSON object) of the file at path; ("", {}) if it is missing."""
-    if not path.exists():
-        return "", {}
     try:
         text = path.read_text(encoding="utf-8")
         data = json.loads(text)
+    except (FileNotFoundError, NotADirectoryError):
+        return "", {}
     except OSError as error:
-        raise Failure(f"cannot read {rel}: {error.strerror or error}")
+        raise Failure(f"cannot read {path}: {error.strerror or error}")
     except ValueError as error:
-        raise Failure(f"{rel} is not valid JSON: {error}")
+        raise Failure(f"{path} is not valid JSON: {error}")
     if not isinstance(data, dict):
-        raise Failure(f"{rel} must be a JSON object")
+        raise Failure(f"{path} must be a JSON object")
     return text, data
 
 
@@ -405,20 +451,26 @@ def replace(folder: Path, write: Callable[[Path], None], placed: Callable[[], bo
     """Has write make folder, or a link, anew at a path beside it, then renames that into place.
     What was there goes, of a link the link alone,
     unless placed says that another process has put what is wanted there meanwhile."""
-    with beside(folder) as aside:
-        made = aside / "made"
-        write(made)
-        for last in (False, True):
-            try:
-                os.rename(made, folder)
-                break
-            except OSError:
-                if placed():
+    try:
+        with beside(folder) as aside:
+            made = aside / "made"
+            write(made)
+            for last in (False, True):
+                try:
+                    os.rename(made, folder)
                     break
-                if last:
-                    raise
-            with contextlib.suppress(FileNotFoundError):
-                os.rename(folder, aside / "former")
+                except OSError:
+                    if placed():
+                        break
+                    if last:
+                        raise
+                with contextlib.suppress(FileNotFoundError):
+                    os.rename(folder, aside / "former")
+    except OSError as error:
+        # Not the temporary folder, which is gone.
+        if PLACING in str(error.filename2 or error.filename):
+            error.filename, error.filename2 = str(folder), None
+        raise
 
 
 def with_effort(text: str, effort: str) -> str:
@@ -437,7 +489,7 @@ class Harness:
     changed  the paths written or removed, relative to root
     stale    each piece missing or differing, with how
     notes    each entry left out, with why
-    refused  why the gh shim, or AGENTS.md or CLAUDE.md of the root, could not be written
+    refused  why a part could not be written
     """
 
     def __init__(self, workspace: layout.Workspace, dry: bool = False) -> None:
@@ -512,32 +564,45 @@ class Harness:
             if same:
                 path.chmod(0o755)
             else:
-                layout.write_whole(path, text, 0o755 if executable else None)
+                try:
+                    layout.write_whole(path, text, 0o755 if executable else None)
+                except OSError as error:
+                    # Not the temporary file that write_whole names.
+                    error.filename, error.filename2 = str(path), None
+                    raise
         self.changed.append(self.rel(path))
 
     def owned(self, link: Path, rel: str, key: str) -> bool:
         """Whether link, an entry of the harness folder rel, is one the harness writes:
         a link to OWN_AGENTS/<name>,
-        to the entry key/<name> of KIT_COPY or of a folder of main/,
-        or to rel/<name> of such a folder, whether or not the workspace lists its repo."""
+        to the entry key/<name> of KIT_COPY,
+        or to rel/<name> of a folder of main/, whether or not the workspace lists its repo."""
         if not link.is_symlink():
             return False
         parts, name = Path(self.rel(link.parent / os.readlink(link))).parts, link.name
         if parts[:1] == (layout.PRIMARY,):
-            return parts[2:] in ((*rel.split("/"), name), (key, name))
+            return parts[2:] == (*rel.split("/"), name)
         return parts in ((*Path(KIT_COPY).parts, key, name), (*Path(OWN_AGENTS).parts, name))
 
-    def folder(self, rel: str) -> Path | None:
-        """The harness folder rel; None, with a note, where a link or file holds its place."""
-        folder = self.root / rel
+    def taken(self, folder: Path) -> str | None:
+        """What stands in place of folder or of the one above it, below the root."""
         for at in (folder.parent, folder):
-            if at == self.root:
-                continue
-            if at.is_symlink() or (at.exists() and not at.is_dir()):
-                self.note(
-                    f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; epc writes nothing there"
-                )
-                return None
+            if at != self.root and (at.is_symlink() or (at.exists() and not at.is_dir())):
+                return f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}"
+        return None
+
+    def real_folder(self, folder: Path) -> None:
+        if said := self.taken(folder):
+            raise Failure(f"{said}; put a folder in its place")
+
+    def folder(self, rel: str) -> Path | None:
+        """The harness folder rel; None where a link or file holds its place or one above it."""
+        folder = self.root / rel
+        if said := self.taken(folder):
+            # The settings part refuses what stands in place of .claude.
+            if not self.taken(folder.parent):
+                self.note(f"{said}; epc writes nothing there")
+            return None
         return folder
 
     def kit_names(self, key: str, suffix: str) -> list[str]:
@@ -725,31 +790,33 @@ class Harness:
         if path.is_symlink():
             raise Failure(f"the workspace's {CLAUDE_MD} is a link; put a file in its place")
         lines = read_lines(self.root / CLAUDE_MD)
-        if not imports_agents_md(lines):
+        line = f"@{AGENTS_MD}"
+        # A line in a fence or a comment imports nothing.
+        read = COMMENT.sub("-", "".join(lines[index] for index in body.unfenced(lines)))
+        if all(other.rstrip() != line for other in read.split("\n")):
             newline = newline_of(lines)
-            lines[:0] = [f"@{AGENTS_MD}{newline}", *([newline] if lines else [])]
+            lines[:0] = [line + newline, *([newline] if lines else [])]
             self.write_file(path, "".join(lines))
 
     def gh_shim(self) -> None:
         """Raises where it cannot write the shim: without it, an agent's gh has the user's login."""
         path = self.root / GH_SHIM
-        try:
-            for folder in (path.parent.parent, path.parent):
-                if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-                    kind = "link" if folder.is_symlink() else "file"
-                    raise Failure(f"{self.rel(folder)} is a {kind}; put a folder in its place")
-            if path.is_symlink() or path.is_dir():
-                kind = "link" if path.is_symlink() else "folder"
-                raise Failure(f"{GH_SHIM} is a {kind}; delete it")
-            self.write_file(path, GH_SHIM_TEXT, executable=True)
-        except OSError as error:
-            raise Failure(f"cannot write {GH_SHIM}: {error.strerror or error}") from None
+        self.real_folder(path.parent)
+        if path.is_symlink() or path.is_dir():
+            kind = "link" if path.is_symlink() else "folder"
+            raise Failure(f"{GH_SHIM} is a {kind}; delete it")
+        self.write_file(path, GH_SHIM_TEXT, executable=True)
 
     def settings(self) -> None:
         path = self.root / CLAUDE_SETTINGS
-        if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is None or not self.writable(path):
-            return
-        text, held = read_json(path, CLAUDE_SETTINGS)
+        self.real_folder(path.parent)
+        # Unlike is_symlink, raises nothing where the folder cannot be read: the read names that.
+        if os.path.islink(path):
+            raise Failure(f"{CLAUDE_SETTINGS} is a link; put a file in its place")
+        try:
+            text, held = read_json(path)
+        except Failure as error:
+            raise Failure(f"{error}; fix the file") from None
         data = with_entries(deepcopy(held), self.root)
         keys = differing_keys(held, data)
         if self.dry and text and keys:
@@ -785,21 +852,25 @@ class Harness:
             )
 
     def write(self) -> Harness:
-        # First, so that a later failure leaves the shim and the guard in place.
-        try:
-            self.gh_shim()
-        except (config.ConfigError, layout.LayoutError) as error:
-            self.refused.append(str(error))
-        self.settings()
-        self.lock_folder()
-        self.kit()
-        self.links()
-        self.ignores()
-        for write_instructions in (self.agents_md, self.claude_md):
+        for part in (
+            # The shim and the guard's hook first: an error that no part expects leaves them.
+            self.gh_shim,
+            self.settings,
+            self.lock_folder,
+            self.kit,
+            self.links,
+            self.ignores,
+            self.agents_md,
+            self.claude_md,
+        ):
             try:
-                write_instructions()
+                part()
             except (config.ConfigError, layout.LayoutError) as error:
                 self.refused.append(str(error))
+            except OSError as error:
+                # A rename or a link names the path it makes second.
+                path = error.filename2 or error.filename
+                self.refused.append(f"{path}: {error.strerror or error}")
         return self
 
 
@@ -828,7 +899,8 @@ def write(root: str | Path) -> Harness:
     """Writes the harness of the workspace at root, by the config it holds once its turn comes.
     The user's own entries stay.
     Nothing is written through a link; a link in a file's place is reported,
-    and one in place of the gh shim, AGENTS.md or CLAUDE.md is refused once all else is written.
+    and one in place of the gh shim, the settings, AGENTS.md or CLAUDE.md is refused
+    once all else is written.
     """
     root = Path(root).resolve()
     with alone_where_possible(root):
@@ -840,5 +912,5 @@ def write(root: str | Path) -> Harness:
     if shown:
         print(f"epc: wrote the harness at {done.root}: {', '.join(sorted(shown))}")
     if done.refused:
-        raise Failure("; ".join(done.refused))
+        raise Refused(done.refused)
     return done

@@ -67,22 +67,23 @@ class SyncTest(WorktreeTestCase):
             if line.startswith("worktree ")
         ]
 
-    def test_epc_sync_in_a_cloud_session_whose_start_hook_did_not_run_names_the_setup_scripts_line(
-        self,
-    ) -> None:
+    def test_epc_sync_in_an_agents_session_whose_start_hook_did_not_run_says_so(self) -> None:
         ws = self.workspace("app")
-        env = {k: v for k, v in self.env.items() if k != "EPICYCLE_AGENT"}
-        cloud = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first", "CLAUDECODE": "1"}
-        for session, count in (
-            (cloud, 1),
-            ({**cloud, "EPICYCLE_AGENT": "1"}, 0),
-            ({**cloud, "CLAUDE_CODE_REMOTE_SESSION_ID": ""}, 0),
+        env = dict(self.env, CLAUDE_CONFIG_DIR=str(self.dir / "claude"))
+        agent = {**env, "EPICYCLE_AGENT": "", "CLAUDE_CODE_CHILD_SESSION": "1"}
+        cloud = {**agent, "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first"}
+        fix = "`epc agent settings > ~/.claude/settings.json`"
+        for session, said, setup_script in (
+            (agent, True, False),
+            (cloud, True, True),
+            ({**cloud, "EPICYCLE_AGENT": "1"}, False, False),
+            ({**agent, "CLAUDE_CODE_CHILD_SESSION": ""}, False, False),
         ):
-            with self.subTest(session=session):
-                self.env = {**env, **session}
-                lines = self.sync(cwd=ws).stdout.splitlines()
-                fix = "`epc agent settings > ~/.claude/settings.json`"
-                self.assertEqual(len([line for line in lines if fix in line]), count, lines)
+            with self.subTest(said=said, setup_script=setup_script):
+                self.env = session
+                out = self.sync(cwd=ws).stdout
+                self.assertEqual("`--settings`" in out, said, out)
+                self.assertEqual(fix in out, setup_script, out)
 
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(
         self,
