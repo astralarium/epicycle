@@ -326,10 +326,9 @@ within its own epic it keeps its Base.
 Where the Base does not change, a status of In progress or In review stays.
 In the backlog it gets status Backlog and the default branch as Base,
 leaves its epic and loses its Epic line and Owner line."""
-PLAN_CANCEL = """Cancel a feature: comment the reason on its issue and close the issue as not planned.
-epc first moves the issue to the backlog (status Backlog, the default branch as Base,
-no epic, no Epic line or Owner line), then removes the feature's local worktrees and branch,
-with their commits.
+PLAN_CANCEL = """Cancel a feature: comment the reason on its issue, remove the feature's local worktrees
+and branch with their commits, then close the issue as not planned.
+The issue keeps its epic.
 If another open issue names the same branch, epc keeps the branch and its worktrees,
 and closes only this issue."""
 AGENT_SETUP = """Create the agents' GitHub app on the user's account, in the browser:
