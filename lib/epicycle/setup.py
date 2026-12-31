@@ -16,8 +16,8 @@ from . import provider
 from . import style
 from . import sync
 from .git import Failure as GitFailure
+from .git import default_branch
 from .git import has_ref
-from .git import origin_default
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.
@@ -237,7 +237,7 @@ def workspace(root: Path, session: provider.Session) -> None:
         if not (primary / ".git").exists():
             continue
         several = name if len(held.repos) > 1 else None
-        default = origin_default(primary)
+        default = default_branch("origin", cwd=primary)
         if move := work_branch_line(primary, primary, several, default, to_user=True):
             step(USER, f"{name}: {move}", again=False)
     findings = doctor.doctor(root)[0]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shlex
 import shutil
@@ -17,10 +18,12 @@ from . import config
 from . import harness
 from . import layout
 from . import worktree
+from .git import SECONDS
 from .git import Failure
 from .git import git
 from .git import ls_remote
 from .git import read_git
+from .git import run_git
 from .workspace import CONFIG
 from .workspace import Named
 from .workspace import Spec
@@ -348,8 +351,10 @@ def fetch_remote(primary: str | Path, remote: str) -> None:
         cwd=primary,
         limited=False,  # the first fetch of a new remote takes as long as its history needs
     )
-    # A remote with no HEAD of its own leaves none here.
-    read_git("remote", "set-head", remote, "--auto", cwd=primary)
+    # A remote with no HEAD of its own, or one that does not answer, leaves none here.
+    with contextlib.suppress(Failure):
+        args = ("remote", "set-head", remote, "--auto")
+        run_git(args, primary, limited=SECONDS["ls-remote"])
     if remote == config.UPSTREAM:
         keep_sends(primary)
 

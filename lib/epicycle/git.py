@@ -22,7 +22,8 @@ OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The seconds before each further run of a git command that met another process's lock.
 LOCK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
 # The limit of each git command named here, in seconds of wall-clock time.
-SECONDS = {"fetch": 300, "ls-remote": 300}
+# git resumes no fetch that is ended, so a fetch has as long as a push.
+SECONDS = {"fetch": 1800, "ls-remote": 300, "push": 1800}
 # Ends a transfer over HTTP that moves under a byte a second for a minute;
 # a command that asks no remote ignores them.
 LIMITS = ("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60")
@@ -71,6 +72,18 @@ def met_lock(args: Sequence[str], cwd: str | Path, env: dict[str, str], said: st
     )
 
 
+def prepared(
+    args: Sequence[str], env: dict[str, str] | None = None
+) -> tuple[list[str], dict[str, str]]:
+    """(git's command line, its environment) for args, with what every git of epc's gets.
+    env: variables added to the environment."""
+    env = english({**config.project_env(), **(env or {})})
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    if environment.agent_session():
+        env["GIT_TERMINAL_PROMPT"] = "0"
+    return ["git", *LIMITS, *SETTINGS, *args], env
+
+
 def run_git(
     args: Sequence[str],
     cwd: str | Path,
@@ -80,20 +93,27 @@ def run_git(
 ) -> subprocess.CompletedProcess[str]:
     """Runs git, again after each of LOCK_WAITS while it fails as met_lock says.
     env: variables added to git's environment; errors: as for open.
-    limited: True ends a command of SECONDS past its limit, a number any command past that many
-    seconds, False none; an ended command raises Failure.
+    limited: True ends a command of SECONDS past its limit, unless it is one of URL_READS;
+    a number ends any command past that many seconds, False none.
+    An ended command raises Failure.
     A fetch of all of origin or upstream moves that remote's HEAD with the remote's.
     A run that fails otherwise after a lock may only refuse what the run before it half did,
     so its stderr starts with that run's.
     The URLs of its stderr, and one git was asked for, come without their user part.
-    An interrupt waits for git, which clears a half-made worktree before it ends.
+    An interrupt ends a command with a limit, and waits for any other,
+    since git clears a half-made worktree before it ends.
     ls-remote fails where it would ask for a password, unless env says otherwise;
     in an agent's session every command does."""
     follow: tuple[str, ...] = ()
     if args[0] == "fetch" and args[-1] in ("origin", config.UPSTREAM):
         follow = ("-c", f"remote.{args[-1]}.followRemoteHEAD=always")
-    command, met = ["git", *LIMITS, *SETTINGS, *follow, *args], ""
-    started, seconds = command, SECONDS.get(args[0]) if limited is True else limited or None
+    quiet = {"GIT_TERMINAL_PROMPT": "0"} if args[0] == "ls-remote" else {}
+    command, env = prepared((*follow, *args), {**quiet, **(env or {})})
+    url_read, met = tuple(args[:2]) in URL_READS, ""
+    seconds = limited or None
+    if limited is True:
+        seconds = None if url_read else SECONDS.get(args[0])
+    started = command
     if seconds:
         # turn imports this module.
         from .turn import MAP
@@ -101,11 +121,6 @@ def run_git(
 
         # MAP ends every process below git too, so none keeps the pipes open.
         started = [PYTHON, "-I", "-c", MAP, *command]
-    quiet = {"GIT_TERMINAL_PROMPT": "0"} if args[0] == "ls-remote" else {}
-    env = english({**config.project_env(), **quiet, **(env or {})})
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    if environment.agent_session():
-        env["GIT_TERMINAL_PROMPT"] = "0"
     for wait in (*LOCK_WAITS, None):
         run = subprocess.Popen(
             started,
@@ -119,18 +134,22 @@ def run_git(
         )
         try:
             out, err = run.communicate(timeout=seconds)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as stopped:
+            if not seconds:
+                run.communicate()
+                raise
             run.terminate()
             run.wait()
             # A process that left git's tree may hold the pipes: do not read them to their end.
             for pipe in (run.stdout, run.stderr):
                 if pipe:
                     pipe.close()
-            why = f"no answer in {seconds} seconds"
-            raise Failure(layout.bare_text(f"git {' '.join(args)}: {why}")) from None
-        except KeyboardInterrupt:
-            run.communicate()
-            raise
+            if isinstance(stopped, KeyboardInterrupt):
+                raise
+            why = f"git {' '.join(args)}: not done after {seconds} seconds"
+            if args[0] == "fetch":
+                why += f"; run `{shlex.join(['git', '-C', str(cwd), *args])}`"
+            raise Failure(layout.bare_text(why)) from None
         locked = run.returncode != 0 and met_lock(args, cwd, env, err)
         if not locked or wait is None:
             break
@@ -138,7 +157,7 @@ def run_git(
         time.sleep(wait)
     if err and not locked:
         err = met + err
-    if tuple(args[:2]) in URL_READS:
+    if url_read:
         out = layout.bare_url(out)
     return subprocess.CompletedProcess(command, run.returncode, out, layout.bare_text(err))
 
@@ -165,16 +184,15 @@ def shown(
     cwd: str | Path,
     echo: bool,
     env: dict[str, str] | None = None,
-    limited: bool | float = True,
 ) -> str:
     """echo: prints the command first, as one to run anywhere.
-    env, limited: as for run_git.
+    env: as for run_git.
     A failing git raises Failure with its stderr, else its stdout, where git names a conflict."""
     command = shlex.join(["git", "-C", str(cwd), *args])
     if echo:
         print(command)
         sys.stdout.flush()
-    run = run_git(args, cwd, env, errors="replace", limited=limited)
+    run = run_git(args, cwd, env, errors="replace")
     if run.returncode != 0:
         raise Failure(f"{command}: {one_line(run.stderr) or one_line(run.stdout)}")
     return run.stdout.strip()
@@ -308,14 +326,18 @@ def default_branch(
     cwd: str | Path,
     required: bool = False,
     env: dict[str, str] | None = None,
+    ask: bool = True,
 ) -> str | None:
     """The remote's default branch: refs/remotes/<remote>/HEAD, else the remote's own HEAD,
     asked at url; None when neither names one, or where the remote cannot be read.
+    ask=False reads refs/remotes/<remote>/HEAD alone.
     required: a remote that cannot be read raises Failure instead. env: as for run_git."""
     prefix = f"refs/remotes/{remote}/"
     local = read_git("symbolic-ref", "--quiet", f"{prefix}HEAD", cwd=cwd)
     if local and local.startswith(prefix):
         return local[len(prefix) :]
+    if not ask:
+        return None
     try:
         return symref_target(ls_remote(cwd, "--symref", url or remote, "HEAD", env=env))
     except Failure:
@@ -339,17 +361,6 @@ def default_base(primary: str | Path, repo: str) -> tuple[str, str]:
 
 def ls_remote(primary: str | Path, *args: str, env: dict[str, str] | None = None) -> str:
     return git("ls-remote", *args, cwd=primary, env=env)
-
-
-def origin_default(primary: Path, ask: bool = True) -> str | None:
-    """origin's default branch as the hooks read it: origin/HEAD, else, with ask, origin's HEAD."""
-    head = read_git("symbolic-ref", "-q", "refs/remotes/origin/HEAD", cwd=primary)
-    if head or not ask:
-        return head.removeprefix("refs/remotes/origin/") if head else None
-    try:
-        return symref_target(ls_remote(primary, "--symref", "origin", "HEAD"))
-    except Failure:
-        return None
 
 
 def merge_tree(

@@ -142,8 +142,6 @@ FINISHING_FDS: list[int] = []
 TOKEN_USER = "x-access-token"
 # The age at which a push's token folder has lost its process.
 PUSH_FOLDER_SECONDS = 3600
-# The limit of push_commit; the pre-push hook and Git LFS run within it.
-PUSH_SECONDS = 1800
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -728,7 +726,6 @@ def run_held(
                 "steps": steps.__name__,
                 "args": args,
                 "seconds": SECONDS,
-                "push_seconds": PUSH_SECONDS,
             }
         )
         lib = str(Path(__file__).resolve().parent.parent)
@@ -762,13 +759,12 @@ def await_children(signum: int, frame: FrameType | None) -> None:
 
 def held_main(payload: str) -> int:
     """Runs the steps that payload names, writing their Report."""
-    global PUSH_SECONDS
     for signum in ENDING:
         if signal.getsignal(signum) is not signal.SIG_IGN:
             signal.signal(signum, await_children)
     data = json.loads(payload)
-    SECONDS.update(data["seconds"])
-    PUSH_SECONDS = data["push_seconds"]
+    # An epc from before the key may have written the payload.
+    SECONDS.update(data.get("seconds", {}))
     # A directory that went during the wait stays unentered: the steps refuse ahead of a use of cwd.
     with contextlib.suppress(FileNotFoundError):
         os.chdir(data["cwd"])
@@ -1142,13 +1138,7 @@ def push_commit(
     ref = f"{commit}:refs/heads/{feature}"
     try:
         with writer.push_env(cwd) if writer.url is not None else contextlib.nullcontext() as env:
-            shown(
-                *("push", "-q", writer.url or "origin", ref),
-                cwd=cwd,
-                echo=True,
-                env=env,
-                limited=PUSH_SECONDS,
-            )
+            shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
         if writer.url is not None:
             shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
     except Unpushed as error:

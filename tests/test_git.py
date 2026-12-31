@@ -17,9 +17,9 @@ from kit import ENV
 from kit import git
 from kit import tmp
 
-from epicycle import clone
 from epicycle import git as kit_git
 from epicycle import sync
+from epicycle import worktree
 
 # A name that is not UTF-8, as git's index holds it.
 NAME = os.fsdecode(b"caf\xe9.txt")
@@ -90,6 +90,13 @@ class SettingsTest(GitCase):
     def locks(self) -> object:
         return kit_git.git("-c", "alias.locks=!echo $GIT_OPTIONAL_LOCKS", "locks", cwd=self.clone)
 
+    def raw_status(self) -> object:
+        index = self.clone / ".git" / "index"
+        before = index.read_bytes()
+        os.utime(self.clone / "README.md", (0, 0))
+        worktree.raw("status", "--porcelain", cwd=self.clone)
+        return index.read_bytes() == before
+
     def test_a_read_works_whatever_the_users_settings_and_the_repos_state(self) -> None:
         cases: tuple[tuple[str, Callable[[], object], object], ...] = (
             ("a renamed default branch", self.renamed, ("trunk", "refs/remotes/origin/trunk")),
@@ -98,6 +105,7 @@ class SettingsTest(GitCase):
             ("signatures shown", self.signatures, "false"),
             ("a submodule whose remote is gone", self.lost_submodule, 0),
             ("optional locks", self.locks, "0"),
+            ("the index after a status of raw", self.raw_status, True),
         )
         for case, read, expected in cases:
             with self.subTest(case):
@@ -114,21 +122,57 @@ class LimitTest(GitCase):
         os.environ.update(GIT_SSH_COMMAND=shlex.quote(str(ssh)), GIT_SSH_VARIANT="ssh")
         git("remote", "set-url", "origin", "git.example.invalid:app.git", cwd=self.clone)
 
-    def test_a_fetch_past_its_limit_ends_with_its_transport_and_names_the_remote(self) -> None:
+    def hanging(self) -> tuple[str, Path]:
+        """(a script for transport that records itself and its parent and hangs, the record)."""
         pids = self.dir / "pids"
-        self.transport(f'echo "$$ $PPID" >{shlex.quote(str(pids))}\nsleep 60')
-        start = time.monotonic()
-        with mock.patch.dict(kit_git.SECONDS, {"fetch": 3}):
-            with self.assertRaises(kit_git.Failure) as raised:
-                kit_git.git("fetch", "origin", cwd=self.clone)
-        self.assertLess(time.monotonic() - start, 30)
-        self.assertIn("git fetch origin", str(raised.exception))
-        self.assertIn("3 seconds", str(raised.exception))
+        return f'echo "$$ $PPID" >{shlex.quote(str(pids))}\nexec sleep 60', pids
+
+    def ended(self, pids: Path) -> None:
         for pid in map(int, pids.read_text().split()):
             with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
                 for _ in range(100):
                     os.kill(pid, 0)
                     time.sleep(0.05)
+
+    def test_a_fetch_past_its_limit_ends_with_its_transport_and_names_the_command(self) -> None:
+        script, pids = self.hanging()
+        self.transport(script)
+        start = time.monotonic()
+        with mock.patch.dict(kit_git.SECONDS, {"fetch": 3}):
+            with self.assertRaises(kit_git.Failure) as raised:
+                kit_git.git("fetch", "origin", cwd=self.clone)
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertIn("3 seconds", str(raised.exception))
+        self.assertIn(
+            f"`git -C {shlex.quote(str(self.clone))} fetch origin`", str(raised.exception)
+        )
+        self.ended(pids)
+
+    def test_a_fetch_runs_past_the_limit_of_ls_remote(self) -> None:
+        self.transport(f"sleep 2\nexec git upload-pack {shlex.quote(str(self.origin))}")
+        with mock.patch.dict(kit_git.SECONDS, {"ls-remote": 1}):
+            kit_git.git("fetch", "origin", cwd=self.clone)
+
+    def test_an_interrupt_ends_a_command_with_a_limit_and_its_transport(self) -> None:
+        script, pids = self.hanging()
+        # The interrupt reaches this process alone, with the transport running.
+        interrupt = f"(sleep 2; kill -INT {os.getpid()}) >/dev/null 2>&1 &"
+        self.transport(f"{interrupt}\n{script}")
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        start = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            kit_git.ls_remote(self.clone, "origin")
+        self.assertLess(time.monotonic() - start, 30)
+        self.ended(pids)
+
+    def test_a_command_that_asks_no_remote_has_no_limit(self) -> None:
+        with mock.patch.dict(kit_git.SECONDS, {"fetch": 0.001, "ls-remote": 0.001}):
+            url = kit_git.git("ls-remote", "--get-url", "origin", cwd=self.clone)
+            git("branch", "spare", cwd=self.clone)
+            with mock.patch.object(worktree.layout, "path", return_value=self.clone):
+                held = worktree.in_use(mock.Mock(), "app", "spare", "again")
+        self.assertEqual((url, held), (str(self.origin), None))
 
     def test_a_limit_holds_where_a_process_that_left_git_holds_its_pipes(self) -> None:
         held = self.dir / "held"
@@ -140,23 +184,25 @@ class LimitTest(GitCase):
         self.assertLess(time.monotonic() - start, 15)
         os.kill(int(held.read_text()), signal.SIGKILL)
 
-    def test_epc_syncs_first_fetch_of_a_remote_it_adds_runs_past_the_limit(self) -> None:
-        origin, slow = shlex.quote(str(self.origin)), shlex.quote(str(self.dir / "slow"))
+    def test_epc_syncs_first_fetch_of_a_remote_it_adds_has_no_limit_and_its_set_head_has_one(
+        self,
+    ) -> None:
+        origin, first = shlex.quote(str(self.origin)), shlex.quote(str(self.dir / "first"))
+        script, pids = self.hanging()
+        # The first connection outlasts the limit of a fetch, and the second, set-head's, hangs.
         self.transport(
-            f"test -e {slow} || {{ touch {slow}; sleep 2; }}\nexec git upload-pack {origin}"
+            f"test -e {first} || {{ touch {first}; sleep 2; exec git upload-pack {origin}; }}\n"
+            f"{script}"
         )
-        listed = {"origin": str(self.origin), "upstream": "git.example.invalid:app.git"}
+        listed = {"origin": str(self.origin), "fork": "git.example.invalid:app.git"}
         ws = mock.Mock(repos={"app": {"remotes": listed}})
         git("remote", "set-url", "origin", self.origin, cwd=self.clone)
-        with mock.patch.dict(kit_git.SECONDS, {"fetch": 1}):
+        start = time.monotonic()
+        with mock.patch.dict(kit_git.SECONDS, {"fetch": 1, "ls-remote": 3}):
             self.assertEqual(sync.match_remotes(ws, "app", self.clone), [])
-        git("rev-parse", "--verify", "refs/remotes/upstream/main", cwd=self.clone)
-
-    def test_the_first_fetch_of_a_remote_runs_past_the_limit(self) -> None:
-        origin = shlex.quote(str(self.origin))
-        self.transport(f"sleep 2\nexec git upload-pack {origin}")
-        with mock.patch.dict(kit_git.SECONDS, {"fetch": 1}):
-            clone.fetch_remote(self.clone, "origin")
+        self.assertLess(time.monotonic() - start, 30)
+        git("rev-parse", "--verify", "refs/remotes/fork/main", cwd=self.clone)
+        self.ended(pids)
 
 
 class UnreadableNameTest(WorktreeTestCase):

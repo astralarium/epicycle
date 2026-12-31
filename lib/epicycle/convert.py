@@ -26,10 +26,10 @@ from . import worktree
 from .config import START_KEY
 from .git import Failure
 from .git import branch_config
+from .git import default_branch
 from .git import git
 from .git import is_bare
 from .git import one_line
-from .git import origin_default
 from .git import read_git
 from .workspace import CONFIG
 from .workspace import Spec
@@ -1204,7 +1204,7 @@ class Plan:
             Refusal(problem, NAMES_FIX)
             for problem in ([] if shared else config.workspace_problems({"repos": repos}))
         ]
-        self.defaults = {move.name: origin_default(move.source) for move in moves}
+        self.defaults = {move.name: default_branch("origin", cwd=move.source) for move in moves}
         self.linked = self.list_worktrees(root) if root is not None else {}
         self.worktrees = self.lines_on_worktrees(root) if root is not None else []
         self.refusals += submodule_refusals(self.moves, rerun)

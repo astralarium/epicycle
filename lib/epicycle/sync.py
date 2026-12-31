@@ -33,10 +33,10 @@ from . import worktree
 from .clone import fetch_remote
 from .git import Failure
 from .git import default_base
+from .git import default_branch
 from .git import git
 from .git import has_origin
 from .git import has_ref
-from .git import origin_default
 from .git import task_branch
 
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
@@ -539,7 +539,9 @@ def update_own_code(
         if primary.resolve() != launcher.KIT:
             continue
         failed, fetched = update_primary(ws, repo, primary, sessions)
-        upstream = work.forwarding(primary, origin_default(primary))[0] if fetched else None
+        upstream = (
+            work.forwarding(primary, default_branch("origin", cwd=primary))[0] if fetched else None
+        )
         if upstream:
             head = git("rev-parse", "HEAD", cwd=primary)
             fast_forward(primary, upstream)
@@ -578,7 +580,7 @@ def sync(cwd: str | Path | None = None) -> int:
         failed += found
         if ran:
             fetched.append(repo)
-    defaults = {repo: origin_default(primary) for repo, primary in primaries.items()}
+    defaults = {repo: default_branch("origin", cwd=primary) for repo, primary in primaries.items()}
     todo = work.work(ws, fetching=False, defaults=defaults)
     for repo in fetched:
         failed += forward_primary(primaries[repo], repo, todo)

@@ -4178,15 +4178,15 @@ class AgentCommitTest(HostCase):
         self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
         self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
-        self,
-    ) -> None:
+    def stop_during_push(self, find: str) -> None:
+        """A finish whose push sends SIGTERM to the process that the shell lines of find
+        leave in pid, ignores it, and looks for the token's folder while it runs on."""
         self.app()
         self.task()
         scratch, held = self.scratch_folder(), self.ws / ".scratch" / "held.log"
         folder = self.script(
             "git",
-            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\nkill -TERM "$PPID"\n'
+            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\n{find}\n[ $pid -gt 1 ] && kill -TERM $pid\n'
             'for _ in 1 2 3 4 5 6 7 8 9 10; do\nsleep 0.3\nls "$TMPDIR" | grep -q epicycle-push || break\n'
             f'done\nls "$TMPDIR" >"{held}.after"\nexit 1\n;;\nesac\nexec {shutil.which("git")} "$@"\n',
         ).parent
@@ -4195,6 +4195,21 @@ class AgentCommitTest(HostCase):
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("epicycle-push.", held.read_text())
         self.assertNotIn("epicycle-push.", Path(f"{held}.after").read_text())
+
+    def test_stopping_the_steps_alone_during_a_push_removes_the_tokens_file_while_it_runs(
+        self,
+    ) -> None:
+        # The push's parent is the process of its limit, and that one's the process of the steps.
+        self.stop_during_push("pid=$(ps -o ppid= -p $PPID)")
+
+    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
+        self,
+    ) -> None:
+        # epc task finish is the ancestor that is a child of this test's process.
+        self.stop_during_push(
+            f"pid=$PPID\nwhile [ $pid -gt 1 ] && [ $(ps -o ppid= -p $pid) != {os.getpid()} ]; do\n"
+            "pid=$(ps -o ppid= -p $pid)\ndone"
+        )
 
     def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(
         self,

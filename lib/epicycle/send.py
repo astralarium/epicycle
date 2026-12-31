@@ -474,7 +474,7 @@ def send(
                 print("sent nothing", file=out)
                 return 1
             refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
-            git("push", "-q", "--atomic", "origin", *refs, cwd=primary)
+            git("push", "-q", "--atomic", "origin", *refs, cwd=primary, limited=False)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None

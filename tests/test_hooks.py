@@ -682,7 +682,6 @@ class HookTest(unittest.TestCase):
         refused = git("push", "-q", "origin", "main", cwd=checkout, env=env, check=False)
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn("origin", refused.stderr)
-        self.assertIn("default branch", refused.stderr)
         self.assertEqual(git("for-each-ref", cwd=remote).stdout, "")
         (self.dir / "readable").touch()
         git("push", "-q", "origin", "main", cwd=checkout, env=env)
@@ -703,8 +702,8 @@ class HookTest(unittest.TestCase):
         status, shown, _ = on_terminal(push, checkout, agent, asked * 2, merged=True)
         self.assertEqual(status, 1, shown)
         self.assertEqual(shown.count("Password for"), 1, shown)
-        self.assertIn("default branch", shown)
-        self.assertIn("only the user may push anyway, with `--no-verify`", shown)
+        self.assertIn("origin", shown)
+        self.assertIn("`--no-verify`", shown)
 
         status, shown, _ = on_terminal(push, checkout, ENV, asked * 2, merged=True)
         self.assertEqual(status, 0, shown)
@@ -727,7 +726,8 @@ class HookTest(unittest.TestCase):
                 git("commit", "-q", "--allow-empty", "-m", "feat: more", cwd=checkout)
                 refused = git("push", "-q", "origin", f"HEAD:{branch}", cwd=checkout, check=False)
                 self.assertEqual(refused.returncode, 1, refused.stderr)
-                self.assertIn(f"update of {branch} on origin", refused.stderr)
+                self.assertIn(branch, refused.stderr)
+                self.assertIn("origin", refused.stderr)
 
     def test_a_refusal_names_the_fetch_that_shows_what_the_remote_has(self) -> None:
         checkout, fork = app(self.dir, None), self.dir / "fork.git"

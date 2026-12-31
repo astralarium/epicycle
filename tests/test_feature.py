@@ -32,6 +32,7 @@ from kit import unannounced
 
 from epicycle import config
 from epicycle import feature
+from epicycle import git as kit_git
 from epicycle import history
 from epicycle import items
 from epicycle import layout
@@ -59,13 +60,31 @@ class FinishingTest(unittest.TestCase):
         self.assertNotIn("EPICYCLE_CACHE", str(caught.exception))
 
 
-# epc with the fetch limit and feature.PUSH_SECONDS that its first two arguments give.
+# epc with the fetch and push limits that its first two arguments give.
 LIMITED = """import sys
 sys.path.insert(0, sys.argv[1])
 import epicycle
-from epicycle import feature, git
-git.SECONDS["fetch"], feature.PUSH_SECONDS = int(sys.argv[2]), int(sys.argv[3])
+from epicycle import git
+git.SECONDS["fetch"], git.SECONDS["push"] = int(sys.argv[2]), int(sys.argv[3])
 sys.exit(epicycle.main(sys.argv[4:]))"""
+
+
+class HeldTest(unittest.TestCase):
+    def test_the_steps_of_a_finish_that_waited_while_the_kit_moved_on_run(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
+        report = folder / "report.json"
+        payload = {"cwd": os.getcwd(), "report": str(report), "steps": "check_steps", "args": {}}
+
+        def check_steps(ws: object, report: object) -> str:
+            return "done"
+
+        with (
+            mock.patch.object(feature, "ENDING", ()),
+            mock.patch.object(feature, "load"),
+            mock.patch.object(feature, "check_steps", check_steps),
+        ):
+            self.assertEqual(feature.held_main(json.dumps(payload)), 0)
+        self.assertEqual(json.loads(report.read_text())["value"], "done")
 
 
 class TaskFinishWorktreeTest(WorktreeTestCase):
@@ -1420,8 +1439,10 @@ class LimitedFinishTest(WorktreeTestCase):
         git("config", "remote.origin.uploadpack", self.dir / "upload-pack", cwd=primary)
         result = self.limited(ws, fetch=3)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("no answer in 3 seconds", result.stderr)
-        self.assertIn("run `epc task finish app#1.1 feat/x -m <message>` again", result.stderr)
+        self.assertIn("3 seconds", result.stderr)
+        self.assertIn(f"`git -C {shlex.quote(str(primary))} fetch ", result.stderr)
+        self.assertIn(" origin`", result.stderr)
+        self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
         self.refused_as_before(ws, feature, checkout, head)
         self.ended(pids)
         git("config", "--unset", "remote.origin.uploadpack", cwd=primary)
@@ -1441,8 +1462,9 @@ class LimitedFinishTest(WorktreeTestCase):
         pids = self.hanging(hook)
         result = self.limited(ws, push=10)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("no answer in 10 seconds", result.stderr)
-        self.assertIn("run `epc task finish app#1.1 feat/x -m <message>` again", result.stderr)
+        self.assertIn("10 seconds", result.stderr)
+        self.assertIn("push -q origin ", result.stderr)
+        self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
         self.refused_as_before(ws, feature, checkout, head)
         self.ended(pids)
         hook.unlink()
@@ -1474,17 +1496,17 @@ class LimitedFinishTest(WorktreeTestCase):
         pids = self.hanging(hook)
         result = self.limited(ws, push=5)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("no answer in 5 seconds", result.stderr)
+        self.assertIn("5 seconds", result.stderr)
         self.ended(pids)
         self.assertEqual(self.head("feat/x", bare), head)
 
 
 class SendPushTest(SendCase):
-    def test_a_push_outside_a_finish_and_a_merge_has_no_limit(self) -> None:
+    def test_a_push_of_epc_send_has_no_limit(self) -> None:
         hook = self.origin / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\nsleep 3\n")
         hook.chmod(0o755)
-        with mock.patch.object(feature, "PUSH_SECONDS", 1):
+        with mock.patch.dict(kit_git.SECONDS, {"push": 1}):
             said = self.send()
         self.assertEqual(self.status, 0, said)
 

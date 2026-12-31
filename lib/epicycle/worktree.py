@@ -40,7 +40,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import one_line
-from .git import origin_default
+from .git import prepared
 from .git import read_git
 from .git import run_git
 from .git import shown
@@ -338,7 +338,7 @@ def existing(ws: layout.Workspace, repo: str, branch: str, target: Path) -> Plan
         steps = None
         if workspace.same_path(held, primary):
             several = repo if len(ws.repos) > 1 else None
-            default = origin_default(primary)
+            default = default_branch("origin", cwd=primary)
             steps = workspace.work_branch_line(primary, primary, several, default)
         raise Failure(steps or f"{branch} of {repo} is checked out in {held}")
     return plan
@@ -1425,7 +1425,7 @@ def in_use(
     primary, ref = layout.path(ws, repo), f"refs/heads/{branch}"
     options = ("-q", "--dry-run", "--no-write-fetch-head", "--no-tags", "--no-auto-gc")
     args = ("fetch", *options, ".", f"{ref}:{ref}")
-    run = run_git(args, primary, {"GIT_ALLOW_PROTOCOL": "file"})
+    run = run_git(args, primary, {"GIT_ALLOW_PROTOCOL": "file"}, limited=False)
     held = re.search(r"checked out at '(.*)'", run.stderr)
     if run.returncode == 0 or not held and tip_of(primary, branch) is None:
         return None
@@ -2062,7 +2062,8 @@ def task_start(primary: Path, feature: str, branch: str) -> str:
 
 def raw(*args: str, cwd: str | Path) -> bytes:
     """git's stdout, the bytes git wrote; a failing git raises Failure with its stderr."""
-    run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=config.project_env())
+    command, env = prepared(args)
+    run = subprocess.run(command, cwd=cwd, capture_output=True, env=env)
     if run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {one_line(run.stderr.decode(errors='replace'))}")
     return run.stdout
