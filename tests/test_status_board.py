@@ -9,11 +9,9 @@ from unittest import mock
 from hoststub import Handler
 from hoststub import HostStub
 from kit import ROOT
+from kit import TOKEN
 
-from epicycle import environment
 from epicycle import provider
-
-TOKEN = environment.Secret("token", "the test")
 
 
 class StatusBoardTest(unittest.TestCase):

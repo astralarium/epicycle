@@ -10,6 +10,7 @@ from unittest import mock
 from cases import PilotCase
 from cases import add_upstream
 from hoststub import NAME
+from kit import REPO
 from kit import T0
 from kit import at
 from kit import git
@@ -18,7 +19,6 @@ from epicycle import fields
 from epicycle import provider
 from epicycle import quiet
 
-REPO = "owner/repo"
 OTHER, THIRD = "agents[bot]/22222222", "agents[bot]/33333333"
 DAY = 24 * 60
 OLD = at(-3 * DAY)

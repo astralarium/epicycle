@@ -500,6 +500,10 @@ A test's processes get `kit.ENV` of `tests/kit.py`, which adds to the runner's e
 an address where no host listens, empty config folders and `tests/bin` first on `PATH`:
 its `epc` runs the working tree's `bin/epc`.
 `tests/kit.py` loads only under the runner.
+A test module imports no other.
+What two of them use goes in `tests/kit.py`;
+a case class, and what builds one, in `tests/cases.py`.
+A change to either runs the whole suite at a finish.
 
 `./check --full` runs from a build venv, set up once outside the checkout:
 

@@ -12,8 +12,10 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from cases import OTHER
 from hoststub import HostStub
 from kit import ENV
+from kit import REPO
 from kit import ROOT
 from kit import epc_env
 from kit import main_here
@@ -26,8 +28,6 @@ from epicycle import items
 from epicycle import plan
 from epicycle import tracking
 
-REPO = "owner/repo"
-OTHER = "owner/other"
 EPIC = f"{REPO}#33"
 BASE = "- Base: `main`"
 

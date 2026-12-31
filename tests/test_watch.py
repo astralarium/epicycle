@@ -23,34 +23,27 @@ from hoststub import NAME
 from hoststub import HostStub
 from hoststub import orchestrator
 from kit import ENV
+from kit import LIB
+from kit import REPO
 from kit import ROOT
+from kit import T0
+from kit import TOKEN
+from kit import at
 from kit import epc_env
 from kit import git
 
 from epicycle import agent
 from epicycle import config
-from epicycle import environment
 from epicycle import provider
 from epicycle import sync
 from epicycle import watch
 
-TOKEN = environment.Secret("token", "the test")
-
-REPO, LIB = "owner/repo", "owner/lib"
 # A body whose Needs attention leaves the user nothing to do.
 SETTLED = "## Needs attention\n\n- [x] A question, answered.\n"
 BOT = "agents[bot]"
 OTHER_BOT = "peer[bot]"
 # Two more workspaces of the agents' app, beside NAME's.
 SECOND, THIRD = f"{BOT}/22222222", f"{BOT}/33333333"
-T0 = "2026-03-01T12:00:00Z"
-
-
-def at(minutes: float, start: str = T0) -> str:
-    return (
-        datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
-        + datetime.timedelta(minutes=minutes)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def epoch(stamp: str) -> float:

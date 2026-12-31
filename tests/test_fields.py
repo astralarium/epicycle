@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import unittest
 
-import kit  # noqa: F401
+from kit import COMMIT
 
 from epicycle import fields
-
-COMMIT = "0123456789ab"
 
 
 def read(line: str) -> tuple[str, str, str, int]:

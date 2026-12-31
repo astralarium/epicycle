@@ -220,13 +220,16 @@ class TypeTest(unittest.TestCase):
             "import test_body\nfrom kit import NAME\n\nprint(test_body.NAME, NAME)\n",
         )
         bare = self.project.write("tests/test_bare.py", "NAME = 1\n")
-        result = self.project.lint(*map(str, (kit, body, used, whole, bare)))
+        cases = self.project.write("tests/cases.py", "from test_body import NAME\n\nprint(NAME)\n")
+        result = self.project.lint(*map(str, (kit, body, used, whole, bare, cases)))
         self.fails_naming(
             result,
             "test_used.py:2: imports test_body",
             "test_whole.py:1: imports test_body",
             "test_bare.py:1: does not import kit",
+            "cases.py:1: imports test_body",
         )
+        self.assertNotIn("cases.py:1: does not", result.stdout)
         self.assertNotIn("test_body.py", result.stdout)
         self.passes(self.project.lint(str(kit), str(body)))
 

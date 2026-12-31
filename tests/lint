@@ -9,7 +9,7 @@ Usage: tests/lint [--fix] [<path>...]
   ruff and ty read Python, mdformat Markdown, ShellCheck shell scripts and actionlint
   the workflows of `.github/workflows`.
   A given path under tests/fixtures is skipped.
-  A `tests/test_*.py` imports `kit` and no `test_*` module.
+  A Python file of `tests/` imports no `test_*` module, and a `tests/test_*.py` imports `kit`.
   Given paths, each tool but ty reads only those of its kind.
   ty reads every tracked Python source and each given Python path.
   --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
@@ -239,9 +239,9 @@ def check(python: list[str], markdown: list[str], typed: list[str]) -> list[str]
 
 
 def test_imports(files: list[str]) -> list[str]:
-    """The failure lines for the imports of the test modules among files."""
+    """The failure lines for the imports of the files of `tests/` among files."""
     lines = []
-    for name in filter(is_test_module, files):
+    for name in (f for f in files if Path(f).parts[-2:-1] == ("tests",)):
         try:
             tree = ast.parse(Path(name).read_bytes())
         except SyntaxError:  # ruff names it
@@ -258,9 +258,12 @@ def test_imports(files: list[str]) -> list[str]:
             for module in imported:
                 for part in module.split("."):
                     if part.startswith("test_"):
-                        advice = "take the name from kit or cases"
+                        advice = (
+                            "move the name to tests/kit.py, or a case to tests/cases.py, "
+                            "and import it from there"
+                        )
                         lines.append(f"{name}:{node.lineno}: imports {part}; {advice}")
-        if not any(
+        if is_test_module(name) and not any(
             (isinstance(node, ast.ImportFrom) and node.module == "kit")
             or (isinstance(node, ast.Import) and any(a.name == "kit" for a in node.names))
             for node in tree.body

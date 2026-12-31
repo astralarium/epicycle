@@ -17,6 +17,7 @@ from unittest import mock
 
 from cases import WorktreeTestCase
 from kit import ENV
+from kit import EPC
 from kit import ROOT
 
 from epicycle import agent
@@ -24,8 +25,6 @@ from epicycle import cli
 from epicycle import provider
 from epicycle import style
 from epicycle import watch
-
-EPC = ROOT / "bin" / "epc"
 
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
@@ -40,6 +39,7 @@ def epc(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-B", str(EPC), *args],
         cwd=ROOT,
+        env=ENV,
         capture_output=True,
         text=True,
         timeout=60,
@@ -71,6 +71,7 @@ class PythonFloorTest(unittest.TestCase):
                 run = subprocess.run(
                     [sys.executable, "-B", "-c", stubbed, str(EPC), *args],
                     cwd=ROOT,
+                    env=ENV,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -123,6 +124,7 @@ class OutputTest(unittest.TestCase):
         run = subprocess.run(
             [sys.executable, "-B", str(EPC), "-h"],
             cwd=ROOT,
+            env=ENV,
             stdout=write,
             stderr=subprocess.PIPE,
             timeout=60,
@@ -309,6 +311,7 @@ class RepoFolderTest(unittest.TestCase):
         run = subprocess.run(
             [sys.executable, "-B", str(EPC), "issue", "view", "app#7"],
             cwd=self.ws,
+            env=ENV,
             capture_output=True,
             text=True,
             timeout=60,

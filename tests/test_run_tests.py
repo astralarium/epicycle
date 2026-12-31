@@ -21,6 +21,7 @@ from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
+import kit
 from kit import ROOT
 
 from epicycle import lock
@@ -397,7 +398,7 @@ class RunTestsTest(unittest.TestCase):
         result = subprocess.run(
             [str(ROOT / "tests" / "bin" / "epc"), "lock", "--", *command],
             cwd=self.dir,
-            env=env,
+            env={**kit.ENV, **env},
             capture_output=True,
             text=True,
             timeout=60,

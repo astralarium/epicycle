@@ -21,15 +21,17 @@ from epicycle import lock
 class LoadTest(unittest.TestCase):
     def test_a_module_started_without_the_runner_ends_with_one_line_that_names_it(self) -> None:
         env = {name: value for name, value in os.environ.items() if name != "KIT_TEST_RUN"}
-        run = subprocess.run(
-            [sys.executable, "-B", "-m", "unittest", "test_body"],
-            cwd=ROOT / "tests",
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
-        self.assertIn("tests/run-tests", run.stderr)
+        for cwd, module in ((ROOT / "tests", "test_body"), (ROOT, "tests.test_body")):
+            with self.subTest(module):
+                run = subprocess.run(
+                    [sys.executable, "-B", "-m", "unittest", module],
+                    cwd=cwd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+                self.assertIn("tests/run-tests", run.stderr)
 
 
 class EnvTest(unittest.TestCase):

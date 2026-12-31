@@ -12,6 +12,7 @@ from cases import StepsCase
 from hoststub import NAME
 from hoststub import orchestrator
 from kit import ENV
+from kit import REPO
 from kit import epc_env
 
 from epicycle import autopilot
@@ -19,7 +20,6 @@ from epicycle import config
 from epicycle import status
 from epicycle import steps
 
-REPO = "owner/repo"
 COMMIT = "0" * 12
 STOPPED = "Autopilot: not running here"
 

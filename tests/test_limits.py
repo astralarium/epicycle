@@ -17,6 +17,8 @@ from typing import Any
 from unittest import mock
 
 import hoststub
+from cases import AGENT
+from cases import ORG
 from cases import DoctorCase
 from cases import SessionCase
 from hoststub import Json
@@ -34,8 +36,6 @@ from epicycle import hooks
 from epicycle import provider
 from epicycle import style
 
-ORG = "owner"
-AGENT = "octo-agent"
 WEB = f"https://github.com/{REPO}"
 RULES, ACCESS = f"{WEB}/settings/rules", f"{WEB}/settings/access"
 APP_PAGE = "https://github.com/settings/apps/agents/permissions"

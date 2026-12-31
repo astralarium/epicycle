@@ -30,22 +30,20 @@ from hoststub import Reply
 from hoststub import orchestrator
 from kit import ENV
 from kit import FINDINGS
+from kit import REPO
 from kit import ROOT
+from kit import TOKEN
 from kit import epc_env
 from kit import git
 
 from epicycle import body
 from epicycle import cli
-from epicycle import environment
 from epicycle import items
 from epicycle import privacy
 from epicycle import provider
 from epicycle import review
 from epicycle import tracking
 
-TOKEN = environment.Secret("token", "the test")
-
-REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 CLEAN = "Defects: 0, suggestions: 0\n"
 # The host's own failures of a GraphQL query: a server error, and errors without a type.

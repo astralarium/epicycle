@@ -24,11 +24,13 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from cases import AGENT
 from cases import AgentCase
 from cases import decoded
 from cases import keys
 from hoststub import Handler
 from kit import MINT
+from kit import REPO
 from kit import ROOT
 from kit import agent_cache
 from kit import guard_input
@@ -43,8 +45,6 @@ from epicycle import provider
 from epicycle import style
 from epicycle import tracking
 
-REPO = "owner/repo"
-AGENT = "octo-agent"
 CONVERSION = "/app-manifests/code1/conversions"
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nstub\n-----END RSA PRIVATE KEY-----\n"
 KIT_URL = "https://github.com/astralarium/epicycle"
