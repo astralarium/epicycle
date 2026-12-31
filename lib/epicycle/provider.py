@@ -2284,7 +2284,7 @@ class Session:
                     error.sent is not None and error.sent < 500
                 )
                 # A repair can read as the other writer's own edit: the history shows none as made.
-                since = data.get("updated_at") if count == 1 else None
+                since = data.get("updated_at") or "" if count == 1 else ""
                 made = not answered and self.made(repo, number, since, before, written, footed)
                 if not made:
                     # A repair that went unwritten leaves the write below it.
@@ -2315,15 +2315,15 @@ class Session:
         self,
         repo: str,
         number: int,
-        since: str | None,
+        since: str,
         before: str,
         written: str,
         footed: bool,
     ) -> bool | None:
         """Whether the host made the write of written over before, which it answered with an error:
-        True where the body read back has it, or an edit after since, the time of before's read;
+        True where the body read back has it, or an edit above that of before;
         else None where another's write may hide it.
-        Without since, the body read back alone tells."""
+        since: the item's last update ahead of the write; where empty, the body alone tells."""
         held = self.read_back(self.host.item_url(repo, number))
         wanted = normalised(written)
         # Where the write only drops a footer, the text reads the same before and after.
@@ -2337,13 +2337,12 @@ class Session:
             return False
         except HostError:
             edits = []
-        # An older edit can read the same; so can the footed one of the second data was read at.
-        if since and any(
-            normalised(edit.body) == wanted
-            and (edit.time > since if footed else edit.time >= since)
-            for edit in edits
-        ):
-            return True
+        for edit in edits:
+            # The edit of before and those below it are older than the write, and can read the same.
+            if edit.time <= since and normalised(edit.body) == normalised(before):
+                break
+            if normalised(edit.body) == wanted:
+                return True
         unchanged = held is not None and normalised(self.host.text(held)) == normalised(before)
         return False if unchanged else None
 

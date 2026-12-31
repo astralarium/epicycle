@@ -392,6 +392,16 @@ class BodyWriteTest(SessionCase):
             ticked_back()
             self.host.after_read(self.PATH, lambda: self.host.edit(REPO, 7, body=self.PEER))
 
+        def undone_in_a_second() -> None:
+            self.host.now = "2026-01-02T00:00:00Z"
+            self.host.issue(REPO, 7, "alice", body="Text.")
+            self.host.edit(REPO, 7, body="Other.")
+            self.host.now = "2026-01-02T00:05:00Z"
+
+        def undone_under_a_peer() -> None:
+            undone_in_a_second()
+            self.host.after_read(self.PATH, lambda: self.host.edit(REPO, 7, body=self.PEER))
+
         def footed() -> None:
             self.opened()
             self.host.edit(REPO, 7, body=f"Text.{FOOTER}")
@@ -403,11 +413,14 @@ class BodyWriteTest(SessionCase):
             ("unreadable", unreadable, self.add, "Text."),
             ("an old edit", ticked_back, untick, "Other."),
             ("an old edit under a peer's", ticked_back_under_a_peer, untick, self.PEER),
+            ("an old edit of the last second", undone_in_a_second, untick, "Other."),
+            ("such an edit under a peer's", undone_under_a_peer, untick, self.PEER),
             ("a footer drop", footed, lambda: self.session.drop_footer(REPO, 7), f"Text.{FOOTER}"),
         ):
             with self.subTest(name):
                 self.host.deny(self.PATH, None)
                 self.host.refuse("/graphql", None)
+                self.host.now = None
                 arrange()
                 with self.assertRaises(provider.HostError) as caught:
                     write()
@@ -433,13 +446,19 @@ class BodyWriteTest(SessionCase):
             ),
         ):
             with self.subTest(name):
+                self.host.now = None
                 self.opened(body)
+                self.host.now = "2026-01-02T00:00:00Z"
                 self.peer(peer)
 
                 def first_alone(data: dict[str, Any]) -> tuple[int, object]:
-                    self.host.refuse(self.PATH, 502)
+                    self.host.server.patches[self.PATH] = under_a_third
                     self.host.patch(self.PATH, data)
                     return 200, self.host.answers[self.PATH]
+
+                def under_a_third(_: dict[str, Any]) -> tuple[int, object]:
+                    self.host.edit(REPO, 7, editor="third", body="Third.")
+                    return 502, {"message": "Server Error"}
 
                 self.host.server.patches[self.PATH] = first_alone
                 with (
@@ -448,7 +467,7 @@ class BodyWriteTest(SessionCase):
                 ):
                     write()
                 self.assertEqual(caught.exception.status, 502)
-                self.assertEqual(unsettled, [f"{REPO}#7"])
+                self.assertEqual((self.body(), unsettled), ("Third.", [f"{REPO}#7"]))
 
     def test_a_write_made_and_answered_502_under_another_writers_edit_counts_as_made(
         self,
@@ -458,6 +477,8 @@ class BodyWriteTest(SessionCase):
             ("after it", "Text.", self.add, None, lambda made: made + "\n\nPeer.",
              "Text.\n\nOurs.\n\nPeer.", False),
             ("put back after it", "Text.", self.add, None, lambda made: "Text.", "Text.", False),
+            ("before it, put back after it", "Text.", self.add, self.PEER, lambda made: "Text.",
+             "Text.", True),
             ("before and after it", "Text.", self.add, self.PEER, lambda made: later, later, True),
             (
                 "after a footer drop",
@@ -470,8 +491,9 @@ class BodyWriteTest(SessionCase):
             ),
         ):  # fmt: skip
             with self.subTest(name):
-                # A footer drop counts only in a later second than the read.
-                self.host.now = None if FOOTER in body else "2026-01-02T00:00:00Z"
+                # In the second of the read, these two cannot be told from an older edit.
+                apart = FOOTER in body or left == "Text."
+                self.host.now = None if apart else "2026-01-02T00:00:00Z"
                 self.opened(body)
                 self.host.now = "2026-01-02T00:00:00Z"
                 if before:
