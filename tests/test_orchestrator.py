@@ -16,24 +16,21 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-from hoststub import ID  # noqa: E402
-from hoststub import NAME  # noqa: E402
-from hoststub import orchestrator as claimed  # noqa: E402
-from test_epicycle import EPC  # noqa: E402
-from test_epicycle import run  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import REPO  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
-from test_tracking import overtaken  # noqa: E402
+from hoststub import ID
+from hoststub import NAME
+from hoststub import orchestrator as claimed
+from kit import EPC
+from kit import ROOT
+from kit import run
+from test_tracking import ENV
+from test_tracking import REPO
+from test_tracking import HostCase
+from test_tracking import epc_env
+from test_tracking import git
+from test_tracking import overtaken
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import items  # noqa: E402
-from epicycle import orchestrator  # noqa: E402
+from epicycle import items
+from epicycle import orchestrator
 
 BOT = "agents[bot]"
 # Claims in the workspace argv[2]; says so and waits for a line before it links its ID.
@@ -575,7 +572,3 @@ class SetupTest(HostCase):
         self.assertTrue((self.ws / ".epicycle").is_dir())
         self.epc("feature", "start", "feat/x", env=env)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{8}\n", id_file(self.ws).read_text()))
-
-
-if __name__ == "__main__":
-    unittest.main()

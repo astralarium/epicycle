@@ -37,7 +37,8 @@ JOB_SIZE = 8
 JOB_SECONDS = 600
 # What `python -m unittest` runs, in a process that ends itself at the limit:
 # a job whose runner was killed ends too.
-JOB = """import faulthandler, unittest
+JOB = """import faulthandler, sys, unittest
+sys.path.insert(0, {lib!r})
 faulthandler.dump_traceback_later({seconds}, exit=True)
 unittest.main(module=None)"""
 STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
@@ -76,7 +77,7 @@ class Job:
             sys.executable,
             "-B",
             "-c",
-            JOB.format(seconds=self.limit),
+            JOB.format(lib=str(HERE.parent / "lib"), seconds=self.limit),
             *(["--durations", "0"] if self.profile else []),
             *self.names,
         ]
@@ -199,6 +200,7 @@ def compile_bytecode(env: dict[str, str], modules: list[str]) -> None:
     into the PYTHONPYCACHEPREFIX of env.
     A failing compile leaves its module without bytecode."""
     env = {k: v for k, v in env.items() if k != "PYTHONDONTWRITEBYTECODE"}
+    env["PYTHONPATH"] = str(HERE.parent / "lib")
     for command in (
         ["compileall", "-q", str(HERE.parent / "lib")],
         ["unittest", "-k", "loads each test module and runs none", *modules],
@@ -330,6 +332,8 @@ def main(args: list[str]) -> int:
             signal.signal(signum, interrupt)
     root = tempfile.mkdtemp(prefix="epc-tests.")
     began = time.monotonic()
+    # tests/kit.py loads only where it is set.
+    os.environ["KIT_TEST_RUN"] = root
     try:
         modules = discover(args)
         if not modules:

@@ -25,33 +25,30 @@ from typing import Any
 from unittest import mock
 from urllib.parse import unquote
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import NAME  # noqa: E402
-from hoststub import land  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_bootstrap import INSTALLED  # noqa: E402
-from test_epicycle import release_epc  # noqa: E402
-from test_send import add_upstream  # noqa: E402
-from test_steps import StepsCase  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from hoststub import NAME
+from hoststub import land
+from hoststub import orchestrator
+from kit import ROOT
+from kit import release_epc
+from test_bootstrap import INSTALLED
+from test_send import add_upstream
+from test_steps import StepsCase
+from test_tracking import ENV
+from test_tracking import epc_env
+from test_tracking import git
 
-from epicycle import autopilot  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import steps  # noqa: E402
-from epicycle import watch  # noqa: E402
-from epicycle.config import ConfigError  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-from epicycle.git import has_ref  # noqa: E402
+from epicycle import autopilot
+from epicycle import config
+from epicycle import items
+from epicycle import launcher
+from epicycle import layout
+from epicycle import provider
+from epicycle import review
+from epicycle import steps
+from epicycle import watch
+from epicycle.config import ConfigError
+from epicycle.git import Failure
+from epicycle.git import has_ref
 
 REPO = "owner/repo"
 BOT = "agents[bot]"
@@ -2571,7 +2568,3 @@ class MergedParentTest(WaitingCase):
                 head = git("rev-parse", "HEAD", cwd=checkout)
                 refused = self.epc("pr", "ready", "15", ok=False)
                 self.assertIn(f"{head[:12]} (a merge of main ", refused.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

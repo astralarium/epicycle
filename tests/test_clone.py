@@ -17,19 +17,17 @@ from typing import Any
 from unittest import mock
 
 from hoststub import HostStub
-from test_epicycle import ENV
-from test_epicycle import EPC as CHECKOUT_EPC
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import git_reporting
-from test_epicycle import release_epc
-from test_epicycle import run
+from kit import ENV
+from kit import EPC as CHECKOUT_EPC
+from kit import git
+from kit import git_reporting
+from kit import release_epc
+from kit import run
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import hooks  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-from epicycle.git import git as kit_git  # noqa: E402
+from epicycle import config
+from epicycle import hooks
+from epicycle.git import Failure
+from epicycle.git import git as kit_git
 
 SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
 
@@ -607,7 +605,3 @@ class ForkCloneTest(CloneCase):
         ):
             self.assertIn(str(value), refused)
         self.assertEqual((ws / "epicycle.json").read_text(), before)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -20,33 +20,30 @@ from typing import TYPE_CHECKING
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import NAME  # noqa: E402
-from hoststub import land  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_send import add_upstream  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from hoststub import NAME
+from hoststub import land
+from hoststub import orchestrator
+from kit import ROOT
+from test_send import add_upstream
+from test_tracking import ENV
+from test_tracking import HostCase
+from test_tracking import epc_env
+from test_tracking import git
 
-from epicycle import autopilot  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import fields  # noqa: E402
-from epicycle import git as kit_git  # noqa: E402
-from epicycle import history  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import steps  # noqa: E402
-from epicycle import sync  # noqa: E402
-from epicycle import tracking  # noqa: E402
-from epicycle import work  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-from epicycle.git import stale_base  # noqa: E402
+from epicycle import autopilot
+from epicycle import cli
+from epicycle import config
+from epicycle import fields
+from epicycle import git as kit_git
+from epicycle import history
+from epicycle import provider
+from epicycle import review
+from epicycle import steps
+from epicycle import sync
+from epicycle import tracking
+from epicycle import work
+from epicycle.git import Failure
+from epicycle.git import stale_base
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -2714,7 +2711,3 @@ class TwoReposTest(StepsCase):
         git("worktree", "add", "-q", "-b", "feat/z", str(misplaced), cwd=self.ws / "main" / "lib")
         self.advance(fetch=False)
         self.assertEqual(self.commands(), ["epc sync"])
-
-
-if __name__ == "__main__":
-    unittest.main()

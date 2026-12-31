@@ -17,8 +17,8 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
-from test_epicycle import ROOT
-from test_epicycle import git
+from kit import ROOT
+from kit import git
 
 LINT = ROOT / "tests" / "lint"
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
@@ -428,7 +428,7 @@ class ToolVersionTest(unittest.TestCase):
         self.assertIn("KIT_LINT", result.stdout)
 
     def test_with_kit_lint_skip_the_lints_tests_that_run_a_tool_skip_naming_kit_lint(self) -> None:
-        env = dict(os.environ, KIT_LINT="skip")
+        env = dict(os.environ, KIT_LINT="skip", PYTHONPATH=str(ROOT / "lib"))
         result = subprocess.run(
             [
                 sys.executable,
@@ -448,7 +448,3 @@ class ToolVersionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped 'KIT_LINT=skip'", result.stderr)
         self.assertNotIn("... ok", result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

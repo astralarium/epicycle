@@ -17,12 +17,13 @@ from typing import Any
 from unittest import mock
 
 import hoststub
-import test_epicycle
 from hoststub import Json
+from kit import ENV
+from kit import git
+from kit import release_epc
+from kit import tmp
 from test_doctor import DoctorCase
 from test_doctor import on_terminal
-from test_epicycle import git
-from test_epicycle import release_epc
 from test_provider import REPO
 from test_provider import SessionCase
 
@@ -50,14 +51,6 @@ FIX = "`epc doctor --fix`"
 ADMINS = provider.GitHub.ADMIN_ROLE
 
 
-def setUpModule() -> None:
-    test_epicycle.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_epicycle.tearDownModule()
-
-
 def add_workflow(primary: Path, init: bool = False) -> None:
     """Commits a workflow that checks PRs in primary, a new repo where init."""
     (primary / ".github" / "workflows").mkdir(parents=True)
@@ -82,7 +75,7 @@ class LimitsCase(SessionCase):
         (self.root / "epicycle.json").write_text(json.dumps({"repos": {"consumer": entry}}))
         (self.root / "tools").mkdir()
         env = {
-            **test_epicycle.ENV,
+            **ENV,
             **self.host.env(),
             "PATH": self.host.cli(self.root / "tools"),
         }
@@ -1027,7 +1020,7 @@ class RequiredChecksFixTest(FixCase):
         super().setUp()
         add_workflow(self.kit.parent, init=True)
         # For the read of the workflows.
-        os.environ["PATH"] += os.pathsep + test_epicycle.ENV["PATH"]
+        os.environ["PATH"] += os.pathsep + ENV["PATH"]
         self.host.answers[f"/repos/{REPO}/branches/main"] = {
             "protection": {"required_status_checks": {"contexts": []}}
         }
@@ -1273,7 +1266,7 @@ class DoctorFixTest(DoctorCase):
         self.organization()
         self.host.settings(REPO, limits=None, actions_approve=True)
         self.command = [
-            str(release_epc(test_epicycle.TMP, self.release)),
+            str(release_epc(tmp(), self.release)),
             "doctor",
             "--fix",
         ]
@@ -1506,7 +1499,3 @@ class RemarksTest(LimitsCase):
         with self.subTest("a malformed answer"):
             self.host.answers[environments] = {"environments": [{"id": 1}]}
             self.assertEqual(doctor.remarks(workspace, "consumer", {}), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

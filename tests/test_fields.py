@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from epicycle import fields  # noqa: E402
+import kit  # noqa: F401
+
+from epicycle import fields
 
 COMMIT = "0123456789ab"
 
@@ -188,7 +187,3 @@ class HeaderLineTest(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertIsNone(found(line))
-
-
-if __name__ == "__main__":
-    unittest.main()

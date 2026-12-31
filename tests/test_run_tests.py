@@ -21,11 +21,12 @@ from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
-ROOT = Path(__file__).resolve().parent.parent
+from kit import ROOT
+
+from epicycle import lock
+
 RUNNER = ROOT / "tests" / "run-tests"
 FIXTURES = ROOT / "tests" / "fixtures" / "run-tests"
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import lock  # noqa: E402
 
 ENV = {
     k: v
@@ -521,7 +522,3 @@ class RunTestsTest(unittest.TestCase):
         result = self.run_tests("passing")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(list(self.tmp.iterdir()), [])
-
-
-if __name__ == "__main__":
-    unittest.main()

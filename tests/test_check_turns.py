@@ -21,14 +21,14 @@ from typing import Any
 import test_worktree
 from hoststub import HOOKLESS
 from hoststub import HostStub
-from test_epicycle import KIT_BIN
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import run
-from test_hooks import restricted_path
+from kit import EPC
+from kit import KIT_BIN
+from kit import ROOT
+from kit import git
+from kit import restricted_path
+from kit import run
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import turn  # noqa: E402
+from epicycle import turn
 
 # `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked,
 # the marker.
@@ -312,7 +312,7 @@ class TurnCase(test_worktree.WorktreeTestCase):
         )
 
     def epc_argv(self, *args: object) -> list[object]:
-        return [sys.executable, "-B", test_worktree.EPC, *args]
+        return [sys.executable, "-B", EPC, *args]
 
     def finish(
         self,
@@ -1816,7 +1816,3 @@ class LoadedTest(unittest.TestCase):
         for name, wait in waits.items():
             with self.subTest(name):
                 self.assertEqual(self.loaded(wait), self.kit())
-
-
-if __name__ == "__main__":
-    unittest.main()

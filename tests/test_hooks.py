@@ -22,14 +22,13 @@ from typing import Optional
 from unittest import mock
 
 from hoststub import HOOKLESS
+from kit import GITCONFIG
+from kit import ROOT
+from kit import restricted_path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config as kit_config  # noqa: E402
-from epicycle import hooks as kit_hooks  # noqa: E402
-from epicycle import workspace  # noqa: E402
-
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
+from epicycle import config as kit_config
+from epicycle import hooks as kit_hooks
+from epicycle import workspace
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -479,15 +478,6 @@ class ConfigTest(unittest.TestCase):
             self.refusal(gates="true"),
         )
         kit_config.Config(config(checkout={"setup": "true"}))
-
-
-def restricted_path(directory: Path) -> str:
-    directory.mkdir()
-    for tool in ("git", "python3", "bash", "sh", "cat", "tr", "dirname", "sleep"):
-        found = sys.executable if tool == "python3" else shutil.which(tool, path=ENV.get("PATH"))
-        (directory / tool).write_text(f'#!/bin/sh\nexec "{found}" "$@"\n')
-        (directory / tool).chmod(0o755)
-    return str(directory)
 
 
 class HookTest(unittest.TestCase):
@@ -984,7 +974,3 @@ class EntryTest(unittest.TestCase):
         git(*HOOKLESS, *COMMIT, cwd=self.checkout, env=env)
         git("config", "--file", self.personal, "hook.epc-pre-commit.enabled", "false", cwd=self.dir)
         git(*COMMIT, cwd=self.checkout, env=env)
-
-
-if __name__ == "__main__":
-    unittest.main()

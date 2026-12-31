@@ -5,18 +5,16 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import kit  # noqa: F401
 from test_hooks import ENV
 from test_hooks import git
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle.check import check_env  # noqa: E402
+from epicycle.check import check_env
 
 
 class CheckBaseTest(unittest.TestCase):
@@ -98,7 +96,3 @@ class CheckBaseTest(unittest.TestCase):
         git("update-ref", "-d", "refs/remotes/origin/main", cwd=self.primary)
         git("config", "--unset", "branch.feat/x.epicycleBase", cwd=self.primary)
         self.assertIsNone(self.base(self.feature))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -23,30 +23,28 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-BIN = ROOT / "tests" / "bin"
-sys.path.insert(0, str(HERE))
-from hoststub import NAME  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import Json  # noqa: E402
-from hoststub import Reply  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_epicycle import epc_branch  # noqa: E402
+from hoststub import NAME
+from hoststub import HostStub
+from hoststub import Json
+from hoststub import Reply
+from hoststub import orchestrator
+from kit import GITCONFIG
+from kit import ROOT
+from kit import epc_branch
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import fields  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import lock  # noqa: E402
-from epicycle import membership  # noqa: E402
-from epicycle import plan  # noqa: E402
-from epicycle import privacy  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tracking  # noqa: E402
-from epicycle import worktree  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
+from epicycle import config
+from epicycle import fields
+from epicycle import layout
+from epicycle import lock
+from epicycle import membership
+from epicycle import plan
+from epicycle import privacy
+from epicycle import provider
+from epicycle import tracking
+from epicycle import worktree
+from epicycle.git import Failure
+
+BIN = ROOT / "tests" / "bin"
 
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
@@ -3872,7 +3870,3 @@ class WorkFolderTest(HostCase):
         self.assertIn(str(stuck), run.stderr)
         self.assertIn("run `epc sync` again", run.stderr)
         self.assertFalse(gone.exists())
-
-
-if __name__ == "__main__":
-    unittest.main()

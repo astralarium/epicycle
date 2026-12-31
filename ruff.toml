@@ -31,7 +31,7 @@ max-doc-length = 100
 [lint.isort]
 force-single-line = true
 known-first-party = ["epicycle"]
-known-local-folder = ["test_*", "hoststub"]
+known-local-folder = ["test_*", "hoststub", "kit"]
 section-order = [
     "future",
     "standard-library",

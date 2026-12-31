@@ -20,19 +20,19 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import copy_tree
-from test_epicycle import git
-from test_epicycle import guard_input
-from test_epicycle import release_epc
-from test_epicycle import run
-from test_epicycle import tree
-from test_epicycle import write_package
+from kit import ENV
+from kit import ROOT
+from kit import copy_tree
+from kit import git
+from kit import guard_input
+from kit import release_epc
+from kit import run
+from kit import tree
+from kit import write_package
 
-import epicycle  # noqa: E402
-from epicycle import harness  # noqa: E402
-from epicycle import launcher  # noqa: E402
+import epicycle
+from epicycle import harness
+from epicycle import launcher
 
 # python3's arguments that run the installed epc command from this checkout, ahead of epc's own.
 # PYTHONPATH names lib/.
@@ -700,7 +700,3 @@ class PackageTest(unittest.TestCase):
         )
         self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
         self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
-
-
-if __name__ == "__main__":
-    unittest.main()

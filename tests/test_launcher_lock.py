@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import release_epc
+from kit import ENV
+from kit import ROOT
+from kit import git
+from kit import release_epc
 
 from epicycle import hooks
 from epicycle import lock
@@ -450,7 +450,3 @@ class LauncherLockTest(unittest.TestCase):
             timeout=TIMEOUT,
         )
         self.assertEqual((result.returncode, result.stdout), (0, "ran\n"), result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

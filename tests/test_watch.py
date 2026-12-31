@@ -18,24 +18,21 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import ID  # noqa: E402
-from hoststub import NAME  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from hoststub import ID
+from hoststub import NAME
+from hoststub import HostStub
+from hoststub import orchestrator
+from kit import ROOT
+from test_tracking import ENV
+from test_tracking import epc_env
+from test_tracking import git
 
-from epicycle import agent  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import environment  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import sync  # noqa: E402
-from epicycle import watch  # noqa: E402
+from epicycle import agent
+from epicycle import config
+from epicycle import environment
+from epicycle import provider
+from epicycle import sync
+from epicycle import watch
 
 TOKEN = environment.Secret("token", "the test")
 
@@ -3185,7 +3182,3 @@ class UpstreamTest(WatchCase):
         (line,) = self.changes(opened)
         self.assertTrue(line.startswith("up/repo#9 "), line)
         self.assertIn("opened by bob", line)
-
-
-if __name__ == "__main__":
-    unittest.main()

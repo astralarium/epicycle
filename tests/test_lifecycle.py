@@ -4,18 +4,15 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 import tempfile
-import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tests"))
-from hoststub import FOOTER  # noqa: E402
-from test_tracking import REPO  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import git  # noqa: E402
+import kit  # noqa: F401
+from hoststub import FOOTER
+from test_tracking import REPO
+from test_tracking import HostCase
+from test_tracking import git
 
 PLAN = """`feat/x`: a feature
 
@@ -175,7 +172,3 @@ class LifecycleTest(HostCase):
             if method != "GET" and path != "/stub/gh"
         }
         self.assertEqual(written, {"Bearer gho_account"})
-
-
-if __name__ == "__main__":
-    unittest.main()

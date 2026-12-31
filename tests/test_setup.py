@@ -10,7 +10,6 @@ import re
 import shlex
 import shutil
 import sys
-import unittest
 from collections.abc import Callable
 from collections.abc import Generator
 from collections.abc import Mapping
@@ -19,23 +18,26 @@ from unittest import mock
 
 import test_epicycle
 from hoststub import HostStub
+from kit import ENV
+from kit import ROOT
+from kit import commit
+from kit import copy_tree
+from kit import git
+from kit import release_epc
+from kit import run
+from kit import tmp
 from test_bootstrap import INSTALLED
 from test_clone import snapshot
-from test_epicycle import ENV
 from test_epicycle import KitTest
-from test_epicycle import commit
-from test_epicycle import git
-from test_epicycle import release_epc
-from test_epicycle import run
 from test_worktree import follow
 
-from epicycle import agent  # noqa: E402
-from epicycle import config  # noqa: E402  (test_epicycle puts lib on sys.path)
-from epicycle import doctor  # noqa: E402
-from epicycle import hooks  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import setup  # noqa: E402
+from epicycle import agent
+from epicycle import config
+from epicycle import doctor
+from epicycle import hooks
+from epicycle import launcher
+from epicycle import provider
+from epicycle import setup
 
 FEATURE = setup.FEATURE
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
@@ -47,12 +49,7 @@ EPC: Path
 
 def setUpModule() -> None:
     global EPC
-    test_epicycle.setUpModule()
-    EPC = release_epc(test_epicycle.TMP, "v0.9.0")
-
-
-def tearDownModule() -> None:
-    test_epicycle.tearDownModule()
+    EPC = release_epc(tmp(), "v0.9.0")
 
 
 @contextlib.contextmanager
@@ -296,7 +293,7 @@ class FolderTest(SetupTest):
 
     def test_the_commands_epc_names_lead_from_a_clone_to_a_workspace(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")
-        env = dict(self.env, PYTHONPATH=str(test_epicycle.ROOT / "lib"))
+        env = dict(self.env, PYTHONPATH=str(ROOT / "lib"))
         command, ran = "epc setup", []
         while not (clone / "epicycle.json").exists() or (clone / ".git").exists():
             self.assertNotIn(command, ran)
@@ -316,7 +313,7 @@ class WorkspaceTest(SetupTest):
     def setUp(self) -> None:
         super().setUp()
         for folder in ("ws", "cache"):
-            test_epicycle.copy_tree(test_epicycle.template() / folder, self.dir / folder)
+            copy_tree(test_epicycle.template() / folder, self.dir / folder)
         self.ws = self.dir / "ws"
         self.host.repo("alice/consumer")
         self.host.settings("alice/consumer")
@@ -923,7 +920,3 @@ class AdoptionTest(SetupTest):
         main = self.ws / "main" / "app"
         self.assertEqual(git("branch", "--list", FEATURE, cwd=main), "")
         self.is_set_up(self.setup_steps())
-
-
-if __name__ == "__main__":
-    unittest.main()

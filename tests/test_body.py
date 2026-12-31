@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from epicycle import body  # noqa: E402
+import kit  # noqa: F401
+
+from epicycle import body
 
 
 class BodyTest(unittest.TestCase):
@@ -183,11 +182,11 @@ class DecisionTest(unittest.TestCase):
     def test_a_new_decision_goes_after_the_last_one_of_grouped_decisions_and_the_rest_stays(
         self,
     ) -> None:
-        kit = "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n</details>\n"
+        tools = "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n</details>\n"
         hosting = "<details><summary><b>Hosting</b></summary>\n\n- **b.** B\n"
         self.assertEqual(
-            body.put_decision(f"{DECISIONS}{kit}{hosting}</details>\n", "c", "C"),
-            f"{DECISIONS}{kit}{hosting}- **c.** C\n\n</details>\n",
+            body.put_decision(f"{DECISIONS}{tools}{hosting}</details>\n", "c", "C"),
+            f"{DECISIONS}{tools}{hosting}- **c.** C\n\n</details>\n",
         )
 
     def test_a_decision_replacing_one_with_a_table_by_text_drops_the_blank_line_before_the_next_decision(
@@ -222,7 +221,3 @@ class DecisionTest(unittest.TestCase):
             body.put_decision("## Decisions\r\n\r\n- **a.** A\r\n", "a", "B"),
             "## Decisions\r\n\r\n- **a.** B\r\n",
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

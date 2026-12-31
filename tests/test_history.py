@@ -5,25 +5,20 @@ from __future__ import annotations
 import itertools
 import os
 import subprocess
-import sys
 import time
-import unittest
 from pathlib import Path
 from unittest import mock
 
 import test_feature
 import test_send
 import test_worktree
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import run
+from hoststub import METHODS
+from kit import git
+from kit import run
 
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import METHODS  # noqa: E402
-
-from epicycle import config  # noqa: E402
-from epicycle import history  # noqa: E402
-from epicycle import provider  # noqa: E402
+from epicycle import config
+from epicycle import history
+from epicycle import provider
 
 
 def setUpModule() -> None:
@@ -192,7 +187,3 @@ class SendsTest(test_send.ReworkCase):
         sides = (self.primary, other, self.first, "upstream/main")
         self.assertEqual(history.sends(*sides), [])
         self.assertEqual(history.unmerged_sends(*sides), [self.first])
-
-
-if __name__ == "__main__":
-    unittest.main()

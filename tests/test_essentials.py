@@ -5,19 +5,9 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-import unittest
 
-import test_epicycle
-from test_epicycle import EPC
+from kit import EPC
 from test_epicycle import KitTest
-
-
-def setUpModule() -> None:
-    test_epicycle.setUpModule()
-
-
-def tearDownModule() -> None:
-    test_epicycle.tearDownModule()
 
 
 class EssentialsTest(KitTest):
@@ -66,7 +56,3 @@ class EssentialsTest(KitTest):
         self.assertEqual((run.returncode, run.stdout), (2, ""))
         self.assertIn("invalid choice: 'bogus'", run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

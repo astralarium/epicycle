@@ -5,22 +5,20 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 import unittest
 import urllib.parse
 from collections.abc import Mapping
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import hoststub
+import kit  # noqa: F401
 from hoststub import HostStub
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from epicycle import environment  # noqa: E402
-from epicycle import epic  # noqa: E402
-from epicycle import provider  # noqa: E402
+from epicycle import environment
+from epicycle import epic
+from epicycle import provider
 
 TOKEN = environment.Secret("token", "the test")
 
@@ -427,7 +425,3 @@ class RequiresCheckTest(SessionCase):
                 self.host.answers[rules] = listed
                 self.host.answers[branch] = {"protection": {checks: {"contexts": contexts}}}
                 self.assertIs(self.session.requires_check(REPO, "main"), required)
-
-
-if __name__ == "__main__":
-    unittest.main()

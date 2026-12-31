@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import io
 import os
-import sys
 import unittest
 from unittest import mock
 
-from test_epicycle import ROOT
+import kit  # noqa: F401
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import doctor  # noqa: E402
-from epicycle import style  # noqa: E402
-from epicycle import watch  # noqa: E402
+from epicycle import doctor
+from epicycle import style
+from epicycle import watch
 
 
 class Stream(io.TextIOWrapper):
@@ -170,7 +168,3 @@ class StyleTest(unittest.TestCase):
     def test_a_closed_stream_raises_nothing(self) -> None:
         with mock.patch("sys.stdout", None), mock.patch("sys.stderr", None):
             self.assertEqual(doctor.report([style.Finding(style.FAILED, "broken")], "v1.0.0"), 1)
-
-
-if __name__ == "__main__":
-    unittest.main()

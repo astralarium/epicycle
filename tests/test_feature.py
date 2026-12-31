@@ -9,7 +9,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -17,30 +16,27 @@ from pathlib import Path
 from unittest import mock
 
 import test_worktree
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import run
+from hoststub import HOOKLESS
+from hoststub import METHODS
+from hoststub import HostStub
+from hoststub import land
+from kit import git
+from kit import run
 from test_tracking import HostCase
 from test_worktree import WorktreeTestCase
 from test_worktree import unannounced
 
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import HOOKLESS  # noqa: E402
-from hoststub import METHODS  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import land  # noqa: E402
-
-from epicycle import config  # noqa: E402
-from epicycle import feature  # noqa: E402
-from epicycle import history  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import lock  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import tracking  # noqa: E402
-from epicycle import worktree  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
+from epicycle import config
+from epicycle import feature
+from epicycle import history
+from epicycle import items
+from epicycle import layout
+from epicycle import lock
+from epicycle import provider
+from epicycle import review
+from epicycle import tracking
+from epicycle import worktree
+from epicycle.git import Failure
 
 
 def setUpModule() -> None:
@@ -3307,7 +3303,3 @@ class RepoFolderItemTest(HostCase):
         self.assertIn("owner/app#7 names an issue of app", refused.stderr)
         self.assertIn("leave `--repo` out, or name an issue of web", refused.stderr)
         self.assertFalse((self.ws / "feat/x").exists())
-
-
-if __name__ == "__main__":
-    unittest.main()

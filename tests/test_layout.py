@@ -20,15 +20,15 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json").read_text())
+from kit import GITCONFIG
+from kit import ROOT
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import git as kit_git  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import provider  # noqa: E402
+from epicycle import config
+from epicycle import git as kit_git
+from epicycle import layout
+from epicycle import provider
+
+FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json").read_text())
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -993,7 +993,3 @@ class RemoteUrlTest(unittest.TestCase):
                 self.assertIn(f"http://{host}/kit.git", said)
                 self.assertIn(f"'http://{host}'", said)
                 self.assertNotIn("alice", said)
-
-
-if __name__ == "__main__":
-    unittest.main()

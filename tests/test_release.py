@@ -10,10 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import run
+from kit import ENV
+from kit import ROOT
+from kit import git
+from kit import run
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -328,7 +328,3 @@ class ReleaseWorkflowTest(unittest.TestCase):
         build = self.jobs["build"]
         self.assertRegex(build, r"(?m)^          MAJOR: \$\{\{ inputs\.major \}\}$")
         self.assertRegex(build, r"args\+=\(--major\)")
-
-
-if __name__ == "__main__":
-    unittest.main()

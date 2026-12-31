@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import cli  # noqa: E402
+from kit import ROOT
+
+from epicycle import cli
 
 SPAN = re.compile(r"`epc ([^`]+)`")
 # A fenced block of Markdown, and in it a line that opens with `epc `, up to a comment.
@@ -80,7 +79,3 @@ class CommandNamesTest(unittest.TestCase):
         found = [word for span in markdown_spans(text) for word in unknown(span, parser)]
         self.assertEqual(found, ["nope"])
         self.assertEqual(len(markdown_spans(text)), 2)
-
-
-if __name__ == "__main__":
-    unittest.main()

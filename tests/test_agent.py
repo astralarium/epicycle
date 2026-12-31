@@ -27,24 +27,21 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import Handler  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from test_epicycle import guard_input  # noqa: E402
-from test_epicycle import isolated_env  # noqa: E402
+from hoststub import Handler
+from hoststub import HostStub
+from kit import ROOT
+from kit import guard_input
+from kit import isolated_env
 
-from epicycle import agent  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import guard  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import lock  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import style  # noqa: E402
-from epicycle import tracking  # noqa: E402
+from epicycle import agent
+from epicycle import cli
+from epicycle import config
+from epicycle import guard
+from epicycle import layout
+from epicycle import lock
+from epicycle import provider
+from epicycle import style
+from epicycle import tracking
 
 REPO = "owner/repo"
 AGENT = "octo-agent"
@@ -2037,7 +2034,3 @@ class AppPermissionsTest(unittest.TestCase):
                 line = finding.text
                 self.assertIn(f" agents {words}; ", line)
                 self.assertTrue(line.endswith(" PAGE"), line)
-
-
-if __name__ == "__main__":
-    unittest.main()

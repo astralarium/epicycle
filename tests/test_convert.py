@@ -23,26 +23,24 @@ from typing import NoReturn
 from unittest import mock
 
 from hoststub import HostStub
+from kit import ENV
+from kit import git
+from kit import release_epc
+from kit import run
 from test_clone import SETUP
 from test_clone import snapshot
-from test_epicycle import ENV
-from test_epicycle import ROOT
-from test_epicycle import git
-from test_epicycle import release_epc
-from test_epicycle import run
 from test_tracking import overtaken
 from test_worktree import follow
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import convert  # noqa: E402
-from epicycle import git as kit_git  # noqa: E402
-from epicycle import hooks  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import work  # noqa: E402
-from epicycle.convert import Plan  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-from epicycle.workspace import spec  # noqa: E402
+from epicycle import convert
+from epicycle import git as kit_git
+from epicycle import hooks
+from epicycle import launcher
+from epicycle import provider
+from epicycle import work
+from epicycle.convert import Plan
+from epicycle.git import Failure
+from epicycle.workspace import spec
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
 HARNESS = [
@@ -2125,7 +2123,3 @@ class ConvertTest(unittest.TestCase):
             with self.subTest(cwd=str(cwd.relative_to(app))):
                 self.convert(cwd=cwd)
                 self.assertEqual(snapshot(self.outside), before)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -5,24 +5,20 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "lib"))
-from test_steps import NAME  # noqa: E402
-from test_steps import StepsCase  # noqa: E402
-from test_steps import orchestrator  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
+import kit  # noqa: F401
+from test_steps import NAME
+from test_steps import StepsCase
+from test_steps import orchestrator
+from test_tracking import ENV
+from test_tracking import epc_env
 
-from epicycle import autopilot  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import status  # noqa: E402
-from epicycle import steps  # noqa: E402
+from epicycle import autopilot
+from epicycle import config
+from epicycle import status
+from epicycle import steps
 
 REPO = "owner/repo"
 COMMIT = "0" * 12
@@ -322,7 +318,3 @@ class TwoRepoStatusTest(StatusCase):
         lines = self.overview()
         self.assertIn("repo#18", lines[1])
         self.assertEqual(lines[-1], "GitHub does not find lib, so it is not shown.")
-
-
-if __name__ == "__main__":
-    unittest.main()

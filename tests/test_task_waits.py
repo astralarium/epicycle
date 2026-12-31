@@ -12,6 +12,7 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
+import kit  # noqa: F401
 from test_tasks import COMMIT
 from test_tasks import DOWN
 from test_tasks import ISSUE
@@ -20,10 +21,10 @@ from test_tracking import LIB
 from test_tracking import REPO
 from test_tracking import git
 
-from epicycle import fields  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tasks  # noqa: E402
+from epicycle import fields
+from epicycle import layout
+from epicycle import provider
+from epicycle import tasks
 
 THIRD = "## `#12.3` Third\n\nThe third.\n"
 THIRD_TASK = layout.Task("repo#12.3")
@@ -524,7 +525,3 @@ class TaskViewWaitsTest(TaskWaitsCase):
                 "repo#12.9 (owner/repo#12 has no line for repo#12.9)",
             ],
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

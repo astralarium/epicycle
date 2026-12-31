@@ -3,20 +3,15 @@
 from __future__ import annotations
 
 import re
-import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-from hoststub import Handler  # noqa: E402
-from hoststub import HostStub  # noqa: E402
+from hoststub import Handler
+from hoststub import HostStub
+from kit import ROOT
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import environment  # noqa: E402
-from epicycle import provider  # noqa: E402
+from epicycle import environment
+from epicycle import provider
 
 TOKEN = environment.Secret("token", "the test")
 
@@ -152,7 +147,3 @@ class StatusBoardTest(unittest.TestCase):
             with self.assertRaises(provider.HostError) as raised:
                 provider.Session(provider.GitHub(), TOKEN).get(f"{host.url}/user")
         self.assertEqual((raised.exception.status, raised.exception.detail), (403, ""))
-
-
-if __name__ == "__main__":
-    unittest.main()

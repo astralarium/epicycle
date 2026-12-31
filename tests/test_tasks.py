@@ -7,29 +7,27 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import kit  # noqa: F401
 from hoststub import ID
 from hoststub import NAME
 from hoststub import orchestrator
 from test_review import FINDINGS
 from test_tracking import ENV
 from test_tracking import REPO
-from test_tracking import ROOT
 from test_tracking import HostCase
 from test_tracking import git
 from test_tracking import overtaken
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import body  # noqa: E402
-from epicycle import fields  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tasks  # noqa: E402
+from epicycle import body
+from epicycle import fields
+from epicycle import layout
+from epicycle import provider
+from epicycle import tasks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1771,7 +1769,3 @@ class TaskViewTest(TaskStartCase):
             said="owner/repo#12 lists no task repo#12.5; its tasks: repo#12.1, repo#12.2; run "
             "`epc task add 12 --title <title>`",
         )
-
-
-if __name__ == "__main__":
-    unittest.main()

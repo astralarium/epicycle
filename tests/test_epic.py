@@ -6,7 +6,6 @@ import contextlib
 import io
 import os
 import subprocess
-import sys
 import unittest
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -14,16 +13,13 @@ from pathlib import Path
 from typing import cast
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
+import kit  # noqa: F401
 
-from epicycle import agent  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import epic  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tracking  # noqa: E402
+from epicycle import agent
+from epicycle import cli
+from epicycle import epic
+from epicycle import provider
+from epicycle import tracking
 
 
 def main_here(
@@ -105,7 +101,3 @@ class TitleTest(unittest.TestCase):
         ):
             with self.subTest(title=title):
                 self.assertEqual(tracking.title_branch(title), branch)
-
-
-if __name__ == "__main__":
-    unittest.main()

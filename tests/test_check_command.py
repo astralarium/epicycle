@@ -6,17 +6,16 @@ import json
 import shlex
 import shutil
 import subprocess
-import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
 import test_check_turns
+from kit import KIT_BIN
+from kit import git
 from test_check_turns import TIMEOUT
 from test_check_turns import WAITING
 from test_check_turns import TurnCase
 from test_check_turns import records
-from test_epicycle import KIT_BIN
-from test_epicycle import git
 
 
 def setUpModule() -> None:
@@ -223,7 +222,3 @@ class CheckCommandTest(TurnCase):
             shutil.copytree(stray, copy)
             self.assertIn("`git worktree repair`", self.epc_check(cwd=copy, ok=False).stderr)
             self.assertEqual(self.lines(), ran)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-CHECK = Path(__file__).resolve().parent.parent / "check"
+from kit import ROOT
+
+CHECK = ROOT / "check"
 
 
 class CheckScriptTest(unittest.TestCase):
@@ -253,7 +255,3 @@ class CheckScriptTest(unittest.TestCase):
                 result, _ = self.run_check(*args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((self.root / "run-tests.package").read_text(), value)
-
-
-if __name__ == "__main__":
-    unittest.main()

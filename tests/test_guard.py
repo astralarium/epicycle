@@ -11,7 +11,6 @@ import resource
 import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -21,16 +20,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from test_epicycle import git_reporting
-from test_epicycle import guard_input
+from kit import GITCONFIG
+from kit import ROOT
+from kit import git_reporting
+from kit import guard_input
 from test_layout import off_layout_worktrees
 
-ROOT = Path(__file__).resolve().parent.parent
-FIXTURES = ROOT / "tests" / "fixtures"
-GITCONFIG = FIXTURES / "gitconfig"
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import guard  # noqa: E402
-from epicycle import harness  # noqa: E402
+from epicycle import guard
+from epicycle import harness
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -2046,7 +2043,3 @@ class FailureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("the guard failed", result.stderr)
         self.assertIn("RuntimeError: rules broke", result.stderr)
-
-
-if __name__ == "__main__":
-    unittest.main()

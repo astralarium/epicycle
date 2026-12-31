@@ -7,38 +7,33 @@ import io
 import json
 import os
 import subprocess
-import sys
 import tempfile
-import unittest
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "lib"))
-from hoststub import METHODS  # noqa: E402
-from hoststub import land  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import GITCONFIG  # noqa: E402
-from test_tracking import REPO  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from hoststub import METHODS
+from hoststub import land
+from hoststub import orchestrator
+from kit import GITCONFIG
+from test_tracking import ENV
+from test_tracking import REPO
+from test_tracking import HostCase
+from test_tracking import epc_env
+from test_tracking import git
 
-from epicycle import body  # noqa: E402
-from epicycle import config  # noqa: E402
-from epicycle import history  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import send  # noqa: E402
-from epicycle import tracking  # noqa: E402
-from epicycle import worktree  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
+from epicycle import body
+from epicycle import config
+from epicycle import history
+from epicycle import items
+from epicycle import provider
+from epicycle import review
+from epicycle import send
+from epicycle import tracking
+from epicycle import worktree
+from epicycle.git import Failure
 
 
 def add_upstream(case: HostCase) -> Path:
@@ -1694,7 +1689,3 @@ class FinishTest(UpstreamCase):
         self.assertIn("`epc feature ready feat/x`", run.stdout)
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
         self.assertNotIn("no PR", self.epc("sync").stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -6,17 +6,14 @@ import atexit
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
+from kit import GITCONFIG
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import privacy  # noqa: E402
+from epicycle import privacy
 
 # The cache folder ENV names, empty at first: git takes its turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -250,7 +247,3 @@ class ScanTest(unittest.TestCase):
         self.git("worktree", "add", "-q", str(outside))
         (outside / "docs").mkdir()
         self.assertEqual(privacy.holding(outside / "docs"), self.list.parents[1])
-
-
-if __name__ == "__main__":
-    unittest.main()

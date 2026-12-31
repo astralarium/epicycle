@@ -21,31 +21,28 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import FOOTER  # noqa: E402
-from hoststub import NAME  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import Json  # noqa: E402
-from hoststub import Reply  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_review import FINDINGS  # noqa: E402
-from test_review import ReviewCase  # noqa: E402
-from test_tracking import ENV  # noqa: E402
-from test_tracking import epc_env  # noqa: E402
-from test_tracking import git  # noqa: E402
+from hoststub import FOOTER
+from hoststub import NAME
+from hoststub import HostStub
+from hoststub import Json
+from hoststub import Reply
+from hoststub import orchestrator
+from kit import GITCONFIG
+from kit import ROOT
+from test_review import FINDINGS
+from test_review import ReviewCase
+from test_tracking import ENV
+from test_tracking import epc_env
+from test_tracking import git
 
-from epicycle import body  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import environment  # noqa: E402
-from epicycle import items  # noqa: E402
-from epicycle import privacy  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle import tracking  # noqa: E402
+from epicycle import body
+from epicycle import cli
+from epicycle import environment
+from epicycle import items
+from epicycle import privacy
+from epicycle import provider
+from epicycle import review
+from epicycle import tracking
 
 TOKEN = environment.Secret("token", "the test")
 
@@ -4109,7 +4106,3 @@ class NeedsBodyTest(unittest.TestCase):
         self.assertIs(body.pending(f"{NEEDS}```\n- [ ] A\n```"), False)
         self.assertEqual(body.boxes(f"{NEEDS}```\n- [x] A\n```"), (set(), set()))
         self.assertTrue(body.pending(f"{NEEDS}- [ ] A"))
-
-
-if __name__ == "__main__":
-    unittest.main()

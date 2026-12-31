@@ -9,7 +9,6 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -19,6 +18,7 @@ from typing import Any
 from typing import cast
 from unittest import mock
 
+import kit  # noqa: F401
 from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import NAME
@@ -27,19 +27,17 @@ from hoststub import orchestrator
 from test_tracking import ENV
 from test_tracking import LIB
 from test_tracking import REPO
-from test_tracking import ROOT
 from test_tracking import HostCase
 from test_tracking import git
 from test_tracking import overtaken
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config  # noqa: E402
-from epicycle import launcher  # noqa: E402
-from epicycle import privacy  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import review  # noqa: E402
-from epicycle.git import has_commit  # noqa: E402
-from epicycle.git import merge_tree  # noqa: E402
+from epicycle import config
+from epicycle import launcher
+from epicycle import privacy
+from epicycle import provider
+from epicycle import review
+from epicycle.git import has_commit
+from epicycle.git import merge_tree
 
 TASKS = "## Tasks\n\n- [ ] `#12.2` Second: Planned"
 FEATURE = f"{TASKS}\n\n## Decisions\n\n- **Feature rule.** The feature decides.\n"

@@ -15,14 +15,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+from kit import ROOT
+
+from epicycle import agent
+from epicycle import cli
+from epicycle import provider
+from epicycle import style
+from epicycle import watch
+
 EPC = ROOT / "bin" / "epc"
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import agent  # noqa: E402
-from epicycle import cli  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import style  # noqa: E402
-from epicycle import watch  # noqa: E402
 
 
 def every_parser(parser: cli.Parser) -> list[cli.Parser]:
@@ -266,7 +267,3 @@ class RepoFolderTest(unittest.TestCase):
 class SinceTimeTest(unittest.TestCase):
     def test_a_time_with_an_offset_reads_as_utc(self) -> None:
         self.assertEqual(cli.since_time("2026-01-01T12:00:00+02:00"), "2026-01-01T10:00:00Z")
-
-
-if __name__ == "__main__":
-    unittest.main()

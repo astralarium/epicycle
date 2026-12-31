@@ -6,7 +6,6 @@ import importlib.util
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import types
 import unittest
@@ -16,14 +15,14 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from kit import ROOT
+
+from epicycle import layout
+from epicycle import lock
+
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
 BIN = str(ROOT / "tests" / "bin")
 EPC = str(ROOT / "bin" / "epc")
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import layout  # noqa: E402
-from epicycle import lock  # noqa: E402
 
 MODULE_LEVEL = (
     "test_epicycle",
@@ -163,7 +162,3 @@ class EnvironmentsTest(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertEqual(envs[0]["XDG_CACHE_HOME"], cache)
                 self.assertNotIn("EPICYCLE_CACHE", envs[0])
-
-
-if __name__ == "__main__":
-    unittest.main()

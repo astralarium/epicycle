@@ -23,43 +23,40 @@ from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
+from hoststub import HOOKLESS
+from hoststub import ID
+from hoststub import NAME
+from hoststub import HostStub
+from hoststub import orchestrator
+from kit import ENV
+from kit import EPC
+from kit import contents
+from kit import copy_tree
+from kit import epc_branch
+from kit import git
+from kit import git_reporting
+from kit import run
+from test_agent import agent_cache
 from test_clone import SETUP
 from test_clone import snapshot
-from test_epicycle import ENV
-from test_epicycle import EPC
-from test_epicycle import ROOT
-from test_epicycle import contents
-from test_epicycle import copy_tree
-from test_epicycle import epc_branch
-from test_epicycle import git
-from test_epicycle import git_reporting
-from test_epicycle import run
+from test_tracking import ENV as HOST_ENV
+from test_tracking import LIB
+from test_tracking import REPO
+from test_tracking import HostCase
+from test_tracking import git as host_git
 
-sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import HOOKLESS  # noqa: E402
-from hoststub import ID  # noqa: E402
-from hoststub import NAME  # noqa: E402
-from hoststub import HostStub  # noqa: E402
-from hoststub import orchestrator  # noqa: E402
-from test_agent import agent_cache  # noqa: E402
-from test_tracking import ENV as HOST_ENV  # noqa: E402
-from test_tracking import LIB  # noqa: E402
-from test_tracking import REPO  # noqa: E402
-from test_tracking import HostCase  # noqa: E402
-from test_tracking import git as host_git  # noqa: E402
-
-from epicycle import agent  # noqa: E402
-from epicycle import environment  # noqa: E402
-from epicycle import feature  # noqa: E402
-from epicycle import hooks  # noqa: E402
-from epicycle import layout  # noqa: E402
-from epicycle import listing  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import tracking  # noqa: E402
-from epicycle import workspace  # noqa: E402
-from epicycle import worktree  # noqa: E402
-from epicycle.git import Failure  # noqa: E402
-from epicycle.git import run_git  # noqa: E402
+from epicycle import agent
+from epicycle import environment
+from epicycle import feature
+from epicycle import hooks
+from epicycle import layout
+from epicycle import listing
+from epicycle import provider
+from epicycle import tracking
+from epicycle import workspace
+from epicycle import worktree
+from epicycle.git import Failure
+from epicycle.git import run_git
 
 # Runs KIT_TEST_TEARDOWN, a shell command a test sets, after logging the teardown.
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"; eval "${KIT_TEST_TEARDOWN:-}"'
@@ -5052,7 +5049,3 @@ class PushRuleTest(unittest.TestCase):
                     ).stdout.strip()
                     with mock.patch.dict(os.environ, HOST_ENV, clear=True):
                         self.assertEqual(feature.pushed_to(folder, self.URL, env)[0], wanted)
-
-
-if __name__ == "__main__":
-    unittest.main()
