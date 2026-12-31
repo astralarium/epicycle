@@ -161,19 +161,32 @@ class TurnRefused(Failure):
 class Relay:
     """Copies the bytes of pipe, a file, to sink as they come.
     The last complete line is held back until more comes or hold seconds pass.
+    Once a write to sink fails, the bytes are only read, so that pipe's writer never blocks,
+    and sink's descriptor is the null device for the rest of the process.
 
     held   the line held back, b"" for none
     last   the last line read
     shown  whether last went to sink
+    gone   whether a write to sink failed
     """
 
     def __init__(self, pipe: IO[bytes], sink: IO[bytes], hold: float) -> None:
         self.pipe, self.sink, self.hold = pipe, sink, hold
         self.held, self.last, self.shown = b"", b"", False
+        self.gone = False
 
     def write(self, data: bytes) -> None:
-        self.sink.write(data)
-        self.sink.flush()
+        if self.gone:
+            return
+        try:
+            self.sink.write(data)
+            self.sink.flush()
+        except OSError:
+            self.gone = True
+            # What sink still buffers, and the process's later lines, then go nowhere quietly.
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, self.sink.fileno())
+            os.close(null)
 
     def run(self) -> None:
         while True:
@@ -246,6 +259,7 @@ def run_passing(
     fds: Iterable[int] = (),
 ) -> tuple[int, str, bool]:
     """Runs argv in checkout, handing it fds and the descriptors of a turn this process is in.
+    Its stdin is empty.
     With turn, argv runs in the check turn, through epc lock, epc found on env's PATH.
     Its stderr shows as it comes, a refusal's line held back for the failure.
     Once the process exits, its stderr is read DRAIN seconds more at most,
@@ -271,6 +285,7 @@ def run_passing(
             argv,
             cwd=checkout,
             env=env,
+            stdin=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             pass_fds=(*lock.turn_fds(), *fds),
         )

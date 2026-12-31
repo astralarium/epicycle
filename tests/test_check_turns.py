@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shlex
 import shutil
 import signal
@@ -292,6 +293,45 @@ class TurnCase(test_worktree.WorktreeTestCase):
         )
         self.until(started.exists, "the held turn")
         return release
+
+    def piped(self, argv: Sequence[object], cwd: Path) -> subprocess.Popen[bytes]:
+        """argv with stdin and stderr pipes, in a process group of its own,
+        which is killed where argv still runs at the test's end."""
+        process = subprocess.Popen(
+            [str(a) for a in argv],
+            cwd=cwd,
+            env=self.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+
+        def stop() -> None:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            for pipe in (process.stdin, process.stderr):
+                assert pipe is not None
+                pipe.close()
+
+        self.addCleanup(stop)
+        return process
+
+    def unread(self, argv: Sequence[object], cwd: Path, first: str) -> subprocess.Popen[bytes]:
+        """argv as piped runs it, its stderr closed by the reader once first shows there."""
+        process = self.piped(argv, cwd)
+        assert process.stderr is not None
+        stderr, seen = process.stderr, bytearray()
+
+        def shows() -> bool:
+            if select.select([stderr], [], [], 0)[0]:
+                seen.extend(os.read(stderr.fileno(), 4096))
+            return first.encode() in seen
+
+        self.until(shows, f"{first!r} on stderr")
+        stderr.close()
+        return process
 
     def waits(self, argv: Sequence[object], cwd: Path | None) -> tuple[int, str, str]:
         """(its exit status, its stdout, its stderr)."""
@@ -1573,6 +1613,16 @@ class CheckTurnTest(TurnCase):
             timeout=TIMEOUT,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.in_turn()
+
+    def test_epc_check_waiting_for_the_turn_still_runs_its_check_once_its_reader_has_gone(
+        self,
+    ) -> None:
+        checkout = self.standalone({"check": f"yes | head -c 300000 >&2; {self.probe()}"})
+        release = self.hold()
+        process = self.unread(self.epc_argv("check"), checkout, WAITING)
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 0)
         self.in_turn()
 
     def test_a_checks_own_exit_status_75_makes_epc_check_exit_1(self) -> None:

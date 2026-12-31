@@ -125,7 +125,14 @@ def run_command(commands: config.Config, root: str | Path, key: str) -> None:
         said = style.escaped(command)
         print(f"epc: running checkout.{key} of {root}: {said}", file=sys.stderr, flush=True)
         # epc's stdout holds its own lines alone, which the autopilot reads.
-        run = subprocess.run(command, shell=True, cwd=root, env=config.project_env(), stdout=2)
+        run = subprocess.run(
+            command,
+            shell=True,
+            cwd=root,
+            env=config.project_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=2,
+        )
         if run.returncode != 0:
             raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {said}")
 
