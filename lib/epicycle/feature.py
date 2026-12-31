@@ -167,8 +167,7 @@ def check_feature_name(branch: str) -> None:
     kind, slash, _ = branch.partition("/")
     if kind not in epic.BRANCH_TYPES or not slash:
         raise Failure(
-            f"{branch} is not a feature name; name it <type>/<slug>, with <type> one of "
-            f"{', '.join(epic.BRANCH_TYPES)}"
+            f"{branch} is not a feature name; name it <type>/<slug>, with <type> {epic.TYPES}"
         )
 
 

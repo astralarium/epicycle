@@ -378,6 +378,17 @@ class PlanAddTest(unittest.TestCase):
     def backlog(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
         return self.epc("plan", "add", "--backlog", *args, ok=ok)
 
+    def opens_as_todo(self, refused: bool = False) -> None:
+        """The host gives #34 status Todo as it opens it."""
+        create = self.host.server.posts[f"/repos/{REPO}/issues"]
+
+        def opening(data: dict[str, Any]) -> tuple[int, object]:
+            answer = create(data)
+            self.host.set_status(REPO, 34, "Todo", refused=refused)
+            return answer
+
+        self.host.server.posts[f"/repos/{REPO}/issues"] = opening
+
     def test_epc_plan_add_refuses_an_empty_before_in_one_line_posting_nothing(self) -> None:
         self.spawned = True
         self.file("a.md", "`feat/a`: one", rest=section())
@@ -389,6 +400,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_backlog_posts_with_no_sub_issue_status_backlog(
         self,
     ) -> None:
+        self.opens_as_todo()
         out = self.backlog(self.file("a.md", "`feat/a`: one")).stdout
         self.assertEqual(self.entry(34)["body"], one_task())
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
@@ -398,7 +410,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_backlog_names_a_status_left_unwritten_and_its_rerun_exiting_0(
         self,
     ) -> None:
-        self.host.server.status_refused.add(f"/repos/{REPO}/issues/34")
+        self.opens_as_todo(refused=True)
         out = self.backlog(self.file("a.md", "`feat/a`: one", rest=section())).stdout
         self.assertIn(f"{REPO}#34: cannot set its status to Backlog: 422 ", out)
         self.assertIn("; run `epc plan add --backlog a.md` again\n", out)
@@ -406,6 +418,7 @@ class PlanAddTest(unittest.TestCase):
     def test_epc_plan_add_backlog_rerun_completes_a_file_posted_before(
         self,
     ) -> None:
+        self.opens_as_todo()
         self.host.refuse(f"/repos/{REPO}/issues/34")
         args = (self.file("a.md", "`feat/a`: one", rest=section()),)
         run = self.backlog(*args, ok=False)
@@ -415,15 +428,6 @@ class PlanAddTest(unittest.TestCase):
         self.backlog(*args)
         self.assertEqual(len(self.issue_posts()), 1)
         self.assertEqual(self.entry(34)["body"], one_task())
-        self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
-
-    def test_epc_plan_add_epic_refuses_the_file_of_a_feature_in_the_backlog(self) -> None:
-        name = self.file("a.md", "`feat/a`: one", rest=section())
-        self.backlog(name)
-        run = self.post(name, ok=False)
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn(f"feat/a has the open feature issue {REPO}#34", run.stderr)
-        self.assertEqual(self.subs(), [12, 13])
         self.assertEqual(self.host.status_name(REPO, 34), "Backlog")
 
     def test_epc_plan_add_refuses_a_file_whose_title_holds_no_branch_posting_nothing(self) -> None:

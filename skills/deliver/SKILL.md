@@ -262,6 +262,7 @@ With the agents' login, a feature's Owner line names the orchestrator that owns 
 - If `epc next` names a quiet feature, tell the user, and take it over at their word.
 - Any orchestrator adds a feature or a Decision to an epic, changes its order,
   and removes a Decision once its work has merged and no later work needs it.
+- Any orchestrator corrects the text of a closed feature issue.
 - Act on a request that a person writes on an epic if it names your feature;
   else ask the user who takes it.
 

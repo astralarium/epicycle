@@ -28,7 +28,9 @@ BRANCH_TYPES = (
     "style",
     "revert",
 )
-# The type, which tells a branch from a path, then parts that layout.folder gives a folder.
+TYPES = f"one of {', '.join(BRANCH_TYPES)}"
+# A branch type, then parts that layout.folder gives a folder.
+# The type tells a branch from most paths, and not from one such as `docs/setup.md`.
 FEATURE_TITLE = re.compile(rf"`((?:{'|'.join(BRANCH_TYPES)})(?:/(?!\.\.?[/`])[^`/]+)+)`:")
 # Host statuses of an item that the repo does not have: missing, or transferred away.
 GONE = (provider.TRANSFERRED, 404, 410)

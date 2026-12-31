@@ -385,7 +385,10 @@ def edit(
     title = title_of(title) if title is not None else None
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
-    section = section_text(path, re.escape(task.name)) if path is not None else None
+    section = None
+    if path is not None:
+        own = re.escape(tracking.served(ws, task.repo)[1])
+        section = section_text(path, rf"(?i:{own})?{re.escape(task.name)}")
     again = "epc task edit " + shlex.join(
         [
             task,

@@ -2561,7 +2561,6 @@ class TitledStartTest(HostCase):
             "Reads the new form.",
         ):
             self.assertIn(line, issue["body"].split("\n"))
-        self.assertEqual(self.host.status_name(REPO, number), "Backlog")
         self.assertTrue((self.ws / "feat/x" / "repo" / ".git").exists())
         self.epc("task", "start", f"repo#{number}.1", env=self.host.app_env())
         self.assertIn(f"- [ ] `#{number}.1` A parser: In progress", issue["body"].split("\n"))

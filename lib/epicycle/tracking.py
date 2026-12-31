@@ -532,8 +532,8 @@ def unnamed(issue: provider.Details) -> str:
     if issue.subs:
         return f"{issue.reference} is an epic; name one of its features"
     return (
-        f"the title of {issue.reference} does not name a branch; run `{retitle_command(issue)}`, "
-        f"the type one of {', '.join(epic.BRANCH_TYPES)}"
+        f"{issue.reference} is not a feature issue; name one, or if it is meant as a feature, "
+        f"run `{retitle_command(issue)}`, the type {epic.TYPES}"
     )
 
 

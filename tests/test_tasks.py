@@ -222,6 +222,7 @@ class TaskAddTest(TaskCase):
         self.host.writes.clear()
         for text, args in (
             ("## #12.2 Other\n\nNew.\n", ("edit", "repo#12.1")),
+            ("## owner/lib#12.2 Second\n\nNew.\n", ("edit", "repo#12.2")),
             ("## #12.2 Second\n", ("edit", "repo#12.2")),
             ("## #12.2 Second\n\nNew.\n", ("add", "12", "--title", "Fix z")),
         ):
@@ -244,6 +245,7 @@ class TaskAddTest(TaskCase):
             ("16", unnamed),
             ("owner/repo#16", unnamed),
             ("14", "`gh api -X PATCH repos/owner/repo/issues/14 -f state=open`"),
+            ("15", "owner/repo#15 is not a feature issue"),
             (
                 "15",
                 "`gh api -X PATCH repos/owner/repo/issues/15 -f title='`<type>/<slug>`: <summary>'`",
@@ -289,6 +291,9 @@ class TaskEditTest(TaskCase):
         self.assertIn("repo#12.1", line)
         self.assertIn(COMMIT, line)
         self.assertIn("`epc task add owner/repo#12 --title <title>`", line)
+        path = self.section("own.md", "## owner/repo#12.2 Second\n\nNew.\n")
+        self.epc("task", "edit", "repo#12.2", "--file", path)
+        self.assertIn(block("`#12.2` Second", "New."), self.body(ISSUE))
 
 
 class TaskBlockTest(TaskCase):

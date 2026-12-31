@@ -199,7 +199,7 @@ def read_file(path: str | Path) -> Plan:
     if branch is None:
         raise items.Failure(
             f"{path}: its title does not name a branch; start it with `<type>/<slug>`: <summary>, "
-            f"the type one of {', '.join(epic.BRANCH_TYPES)}"
+            f"the type {epic.TYPES}"
         )
     if any(char.isspace() for char in branch):
         raise items.Failure(f"{path}: its branch {branch} has a space; name it <type>/<slug>")
@@ -560,11 +560,8 @@ def posted_before(
     place: tuple[str, int] | None,
     branches: dict[tuple[str, str], int],
 ) -> bool:
-    """Whether an earlier run posted plan as issue: it may lack its place, and has no other,
-    such as the backlog where place is an epic."""
+    """Whether an earlier run posted plan as issue: it may lack its place, and has no other."""
     if issue.title != plan.title or (issue.parent and not is_at(issue, place)):
-        return False
-    if place and issue.status == BACKLOG:
         return False
     expected = issue_text(plan, branches)
     return (
