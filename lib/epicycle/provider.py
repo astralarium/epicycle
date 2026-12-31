@@ -415,7 +415,7 @@ def refusal_reason(detail: str, secrets: Sequence[str] = ()) -> str:
 class HostError(Exception):
     """An error's text is one line, with what the host wrote escaped.
     status: the HTTP status, None without one; 429 where limited.
-    sent: the status that the host sent.
+    sent: the status that the host sent, ahead of the failure of gh where a renewal failed.
     detail: the answer's body.
     headers: the answer's headers.
     limited: a 429, or a 403 whose headers or body name a rate limit.
@@ -1204,7 +1204,10 @@ class GitHub:
         return f"{self.item_url(repo, number)}/sub_issue"
 
     def comments_url(self, repo: str, number: int) -> str:
-        return f"{self.api(repo)}/issues/{number}/comments?per_page=100"
+        return f"{self.new_comment_url(repo, number)}?per_page=100"
+
+    def new_comment_url(self, repo: str, number: int) -> str:
+        return f"{self.api(repo)}/issues/{number}/comments"
 
     def comment_url(self, repo: str, comment: int) -> str:
         return f"{self.api(repo)}/issues/comments/{comment}"
@@ -2278,23 +2281,17 @@ class Session:
                 self.get(url, "PATCH", {"body": written})
             except HostError as error:
                 answered = isinstance(error, Refused) or (
-                    error.status is not None and error.status < 500
+                    error.sent is not None and error.sent < 500
                 )
-                held = None if answered else self.read_back(url)
-                # Where the write only drops a footer, the text reads the same before and after.
-                if held is None or normalised(written) != normalised(
-                    held.get("body") or "" if footed else self.host.text(held)
-                ):
-                    changed = not answered and (
-                        held is None or normalised(self.host.text(held)) != normalised(before)
-                    )
-                    if changed:
-                        lost = self.other_body(repo, number, before, written, True) is not None
-                    else:
-                        # A repair that went unwritten leaves the write below it.
-                        lost = count > 1
-                    if lost:
+                # A repair can read as the other writer's own edit: the history shows none as made.
+                since = data.get("updated_at") if count == 1 else None
+                made = not answered and self.made(repo, number, since, before, written, footed)
+                if not made:
+                    # A repair that went unwritten leaves the write below it.
+                    if count > 1:
                         overwrote(item.reference)
+                    elif made is None:
+                        unverified(item.reference, error)
                     raise
             other = self.other_body(repo, number, before, written)
             if other is None:
@@ -2313,6 +2310,42 @@ class Session:
                 break
             before, written = written, repaired
         return True
+
+    def made(
+        self,
+        repo: str,
+        number: int,
+        since: str | None,
+        before: str,
+        written: str,
+        footed: bool,
+    ) -> bool | None:
+        """Whether the host made the write of written over before, which it answered with an error:
+        True where the body read back has it, or an edit after since, the time of before's read;
+        else None where another's write may hide it.
+        Without since, the body read back alone tells."""
+        held = self.read_back(self.host.item_url(repo, number))
+        wanted = normalised(written)
+        # Where the write only drops a footer, the text reads the same before and after.
+        if held is not None and wanted == normalised(
+            held.get("body") or "" if footed else self.host.text(held)
+        ):
+            return True
+        try:
+            edits = self.history(repo, number, written) if since else []
+        except NoGraphQL:
+            return False
+        except HostError:
+            edits = []
+        # An older edit can read the same; so can the footed one of the second data was read at.
+        if since and any(
+            normalised(edit.body) == wanted
+            and (edit.time > since if footed else edit.time >= since)
+            for edit in edits
+        ):
+            return True
+        unchanged = held is not None and normalised(self.host.text(held)) == normalised(before)
+        return False if unchanged else None
 
     def read_back(self, url: str) -> dict[str, Any] | None:
         """The item's entry, read anew; None where it goes unread."""
@@ -2336,32 +2369,35 @@ class Session:
             )
             UNSETTLED.append(reference)
 
-    def other_body(
-        self, repo: str, number: int, before: str, written: str, failed: bool = False
-    ) -> str | None:
+    def history(self, repo: str, number: int, written: str) -> list[Edit]:
+        """The item's body edits, newest first, far enough to hold written and the edit below it.
+        A history lacking the write is read once more, a second later."""
+        for wait in (0, 1):
+            time.sleep(wait)
+            # The long page only where the short one lacks this edit with another below.
+            for size in (5, 100):
+                query = self.host.body_history(repo, number, size=size)
+                _, edits, after = self.host.history_page(self.graphql(repo, query))
+                held = [normalised(edit.body) == normalised(written) for edit in edits]
+                if after is None or True in held and False in held[held.index(True) :]:
+                    break
+            if True in held:
+                break
+        return edits
+
+    def other_body(self, repo: str, number: int, before: str, written: str) -> str | None:
         """The body another writer wrote ahead of the write of written over before;
         None where the edit history holds none, goes unread, or holds a newer edit.
         Where a proxy refuses GraphQL, no write is checked, and nothing says so.
-        A history lacking the write is read once more, a second later.
-        A newer edit marks the run, and so does a write left unchecked
-        where the host refuses nothing or the write failed."""
+        A newer edit marks the run,
+        and so does a write left unchecked where the host refuses nothing."""
         reference = f"{repo}#{number}"
         try:
-            for wait in (0, 1):
-                time.sleep(wait)
-                # The long page only where the short one lacks this edit with another below.
-                for size in (5, 100):
-                    query = self.host.body_history(repo, number, size=size)
-                    _, edits, after = self.host.history_page(self.graphql(repo, query))
-                    held = [normalised(edit.body) == normalised(written) for edit in edits]
-                    if after is None or True in held and False in held[held.index(True) :]:
-                        break
-                if True in held:
-                    break
+            edits = self.history(repo, number, written)
         except NoGraphQL:
             return None
         except HostError as error:
-            if not failed and (isinstance(error, Refused) or self.host.refused(error)):
+            if isinstance(error, Refused) or self.host.refused(error):
                 print(
                     f"epc: {reference}: cannot check whether this command's edit overwrote another writer's: "
                     f"{error}",
@@ -2370,6 +2406,7 @@ class Session:
             else:
                 unverified(reference, error)
             return None
+        held = [normalised(edit.body) == normalised(written) for edit in edits]
         if True not in held:
             unverified(reference, "the first page of the edit history does not have this edit")
             return None
@@ -2486,7 +2523,7 @@ class Session:
         return self.host.details(repo, data, None)
 
     def comment(self, repo: str, number: int, text: str) -> None:
-        self.get(self.host.comments_url(repo, number), "POST", {"body": text})
+        self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})
 
     def review_thread(self, repo: str, number: int, comment: int) -> int | None:
         """The id of the first comment of the thread of review comment `comment` of the PR;

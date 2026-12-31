@@ -33,6 +33,7 @@ from epicycle import style
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Generator
     from collections.abc import Iterable
     from typing import Any
@@ -132,7 +133,8 @@ class AccountUser:
     number: int  # the account's user ID
 
 
-# (the API's URL, the lowercased login) -> what account_user gives for it, read once a run.
+# (the API's URL, the lowercased login) -> what account_user gives for it,
+# kept until the host refuses its token.
 ACCOUNT_USERS: dict[tuple[str, str], AccountUser] = {}
 ACCOUNT_TURN = threading.Lock()
 # (the API's URL, GH_TOKEN's token) -> its user, which no run sees change.
@@ -787,14 +789,18 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
 
 
 def listed_token(
-    who: App | Account, repo: str, cwd: str | Path, refused: environment.Secret | None = None
+    who: App | Account,
+    repo: str,
+    cwd: str | Path,
+    refused: environment.Secret | None = None,
+    read: Callable[[str], AccountUser] = account_user,
 ) -> Grant:
     """The Grant of a repo the workspace holding cwd lists: the account's token,
     or the app's from the cache or new, never the token refused, which the host refused.
     Raises Unlisted for another repo, as an account's token opens each repo the account reaches."""
     asked = owned(repo, cwd)
     if isinstance(who, Account):
-        return Grant(account_user(who.login).token, None, frozenset(asked))
+        return Grant(read(who.login).token, None, frozenset(asked))
     held = cached(who, repo, asked, refused)
     if held is None:
         held = mint(who, repo, asked, cwd)
@@ -821,7 +827,7 @@ class Tokens:
     Without an identity each request takes the user's token,
     and in an agent session each write is refused.
     root: the workspace of cwd; None outside one.
-    refusals: a token, or JWT for the app's -> its 401 or rate limit,
+    refusals: a token, or JWT for the app's -> its 401, rate limit or failed renewal,
     which fails each further request of the token; None, as at first, records none."""
 
     def __init__(self, host: provider.GitHub, cwd: str | Path | None = None) -> None:
@@ -835,6 +841,8 @@ class Tokens:
         self.failures: dict[str, provider.HostError] = {}
         # The user's token; (the bot's login, the owner's login) of GET /app.
         self.user, self.names = None, None
+        # Whether the account has no token here.
+        self.no_login = False
         # Whom agents write as; None where no source names an identity.
         self.who: App | Account | None = None
         self.refusals: dict[environment.Secret | str | None, provider.HostError] | None = None
@@ -850,7 +858,7 @@ class Tokens:
             raise host_error(error) from None
 
     def user_token(self, held: NotInstalled | None = None) -> environment.Secret:
-        """The user's token, read once; refuses without one or for a malformed one.
+        """The user's token, kept until refused; refuses without one or for a malformed one.
         In an agent session the refusal names the app's setup, or held,
         why a repo takes no token of the agents' login, ahead of gh's login."""
         self.user = self.user or self.host.token()
@@ -899,11 +907,21 @@ class Tokens:
         """The account's token; raises NoLogin without one."""
         assert self.account is not None
         try:
-            return account_user(self.account).token
+            return self.read_account(self.account).token
         except NoLogin:
             raise
         except Failure as error:
             raise host_error(error) from None
+
+    def read_account(self, login: str) -> AccountUser:
+        """account_user, which asks gh for a missing login once for these Tokens."""
+        if self.no_login:
+            raise NoLogin(no_login(login))
+        try:
+            return account_user(login)
+        except NoLogin:
+            self.no_login = True
+            raise
 
     @staticmethod
     def refused(message: str) -> provider.Refused:
@@ -977,7 +995,7 @@ class Tokens:
                     self.who, repo, owned(repo, self.cwd), refused
                 ):
                     self.check(JWT)
-                held = listed_token(self.who, repo, self.cwd, refused)
+                held = listed_token(self.who, repo, self.cwd, refused, self.read_account)
             except NotInstalled as error:
                 held = self.held[repo.lower()] = error
             except Failure as error:
@@ -1027,6 +1045,8 @@ class Tokens:
                     if self.account and renew_account_user(self.host, self.account, refused):
                         kept = True
             except provider.HostError as error:
+                # The host did answer. No status: a later run of gh can succeed.
+                error.sent = 401
                 self.failures[provider.GH_SOURCE] = error
                 if self.refusals is not None:
                     self.refusals[refused] = error

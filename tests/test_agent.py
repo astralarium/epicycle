@@ -893,10 +893,73 @@ class AccountTest(AgentCase):
                     self.assertIn("keyring locked", cause(session, path))
                 self.assertEqual(calls() - before, 1)
 
+    def test_a_write_refused_while_gh_fails_marks_no_run_and_can_be_tried_again(self) -> None:
+        ws = self.account_workspace()
+        self.host.repo("owner/one")
+        self.host.issue("owner/one", 7, "alice", body="Text.")
+        path = "/repos/owner/one/issues/7"
+        token, broken, log = (self.scratch / name for name in ("token", "broken", "log"))
+        env = self.fake_gh(
+            f"echo >>{log}\n"
+            f"if [ -e {broken} ]; then echo 'keyring locked' >&2; exit 1; fi\n"
+            f"cat {token}"
+        )
+        self.host.stored = "gho_first"
+        self.host.account(token="gho_first")
+        token.write_text("gho_first")
+        agent.ACCOUNT_USERS.clear()
+        host = provider.PROVIDERS[0]
+        calls = []
+
+        def expire() -> None:
+            self.host.revoked = {"gho_first"}
+            broken.touch()
+            calls.append(len(log.read_text().splitlines()))
+
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(provider, "UNSETTLED", []) as unsettled,
+        ):
+            session = provider.Session(host, tokens=agent.Tokens(host, ws))
+            self.host.after_read(path, expire)
+            with self.assertRaises(provider.HostError) as caught:
+                session.edit_body("owner/one", 7, lambda held: f"{held} Ours.", claim=True)
+        self.assertEqual((caught.exception.sent, unsettled), (401, []))
+        self.assertFalse(host.refused(caught.exception))
+        self.assertIn("keyring locked", str(caught.exception))
+        self.assertNotIn("gho_", str(caught.exception))
+        self.assertEqual(len(log.read_text().splitlines()) - calls[0], 1)
+        self.assertEqual(self.host.answers[path]["body"], "Text.")
+
+    def test_an_account_without_a_login_is_asked_of_gh_once_by_each_tokens(self) -> None:
+        ws = self.account_workspace()
+        self.host.repo("owner/one")
+        self.host.repo("owner/other")
+        log = self.scratch / "log"
+        env = self.fake_gh(
+            f'echo >>{log}\ncase "$*" in *--user*) echo "no oauth token found" >&2; exit 1;; '
+            "*) echo gho_stored;; esac"
+        )
+        agent.ACCOUNT_USERS.clear()
+        host = provider.PROVIDERS[0]
+
+        def asked(reads: int) -> int:
+            log.write_text("")
+            session = provider.Session(host, tokens=agent.Tokens(host, ws))
+            for _ in range(reads):
+                for repo in ("owner/one", "owner/other"):
+                    session.get(f"{host.base()}/repos/{repo}")
+            return len(log.read_text().splitlines())
+
+        with mock.patch.dict(os.environ, {**env, "GH_TOKEN": ""}):
+            once = asked(1)
+            self.assertEqual((asked(20), asked(20)), (once, once))
+        self.assertLessEqual(once, 2)
+
     def test_a_gh_that_fails_gives_its_cause_and_asks_for_no_first_login(self) -> None:
         ws = self.workspace("one")
         for name, script, limit, cause in (
-            ("outlasts the limit", "exec sleep 30", 0.5, "did not answer in 0.5 s"),
+            ("outlasts the limit", "exec sleep 30", 0.5, "0.5 s"),
             (
                 "has an expired login",
                 "echo gho_printed; echo 'the login has expired' >&2; echo more >&2; exit 1",
@@ -932,7 +995,7 @@ class AccountTest(AgentCase):
                     with self.assertRaises(agent.Failure) as caught:
                         agent.account_user(self.ACCOUNT)
                     self.assertNotIsInstance(caught.exception, agent.NoLogin)
-                    self.assertIn("did not answer", str(caught.exception))
+                    self.assertIn("0.5 s", str(caught.exception))
                     self.assertTrue(agent.holds_login(provider.PROVIDERS[0], self.ACCOUNT))
 
     def test_the_user_of_gh_token_is_read_once_a_run_while_gh_is_asked_again(self) -> None:
@@ -962,7 +1025,6 @@ class AccountTest(AgentCase):
         with mock.patch.dict(os.environ, env):
             [finding] = agent.doctor(ws, [("one", "owner/one")])
         self.assertIn("keyring locked", finding.text)
-        self.assertIn("active login", finding.text)
         self.assertNotIn(self.ACCOUNT, finding.text)
         self.assertNotIn(account, finding.text)
 

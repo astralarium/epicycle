@@ -3487,10 +3487,10 @@ class BodyCheckTest(HostCase):
             self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 422))
 
         for name, between, patches, lost, said in (
-            ("over a change", peer, answered, False, ""),
-            ("alone", lambda: None, answered, False, ""),
-            ("its repair refused", refused, None, True, ""),
-            ("its history refused", peer, answered, False, f"{REPO}#18: cannot check"),
+            ("over a change", peer, answered, False, ()),
+            ("alone", lambda: None, answered, False, ()),
+            ("its repair refused", refused, None, True, ()),
+            ("its history refused", peer, answered, False, ("403", "/graphql")),
         ):
             with self.subTest(name):
                 self.setUp()
@@ -3504,7 +3504,8 @@ class BodyCheckTest(HostCase):
                 run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
                 self.assertEqual(run.returncode, int(lost), run.stdout + run.stderr)
                 self.assertEqual(f"edit history of {REPO}#18" in run.stderr, lost, run.stderr)
-                self.assertIn(said, run.stdout)
+                for value in said:
+                    self.assertIn(value, run.stdout)
                 self.assertIn("`#18.1` First: In progress", self.body())
                 self.assertEqual("Theirs" in self.body(), name == "over a change")
 

@@ -7,6 +7,7 @@ import os
 import re
 import unittest
 import urllib.parse
+from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import asdict
 from dataclasses import replace
@@ -298,6 +299,13 @@ class BodyWriteTest(SessionCase):
     def sizes(self) -> list[int]:
         return [variables["size"] for _, variables in self.host.queries]
 
+    def test_a_new_comment_is_posted_to_a_url_without_a_query(self) -> None:
+        self.opened()
+        session = self.session
+        with mock.patch.object(session, "get", wraps=session.get) as get:
+            session.comment(REPO, 7, "Noted.")
+        self.assertNotIn("?", get.call_args.args[0])
+
     def test_a_write_reads_five_past_edits_and_a_hundred_where_those_lack_the_edit_below_it(
         self,
     ) -> None:
@@ -365,6 +373,122 @@ class BodyWriteTest(SessionCase):
                     write()
                 self.assertEqual(caught.exception.status, 502)
                 self.assertEqual(self.body(), body)
+
+    def test_a_write_not_made_fails_where_nothing_can_be_read_or_only_an_old_edit_has_it(
+        self,
+    ) -> None:
+        self.host.refuse(self.PATH, 502)
+
+        def unreadable() -> None:
+            self.opened()
+            self.host.deny(self.PATH, 502, after=1)
+            self.host.refuse("/graphql", 502)
+
+        def ticked_back() -> None:
+            self.opened()
+            self.host.edit(REPO, 7, time="2026-01-02T00:00:00Z", body="Other.")
+
+        def ticked_back_under_a_peer() -> None:
+            ticked_back()
+            self.host.after_read(self.PATH, lambda: self.host.edit(REPO, 7, body=self.PEER))
+
+        def footed() -> None:
+            self.opened()
+            self.host.edit(REPO, 7, body=f"Text.{FOOTER}")
+
+        def untick() -> bool:
+            return self.session.edit_body(REPO, 7, lambda held: "Text.")
+
+        for name, arrange, write, left in (
+            ("unreadable", unreadable, self.add, "Text."),
+            ("an old edit", ticked_back, untick, "Other."),
+            ("an old edit under a peer's", ticked_back_under_a_peer, untick, self.PEER),
+            ("a footer drop", footed, lambda: self.session.drop_footer(REPO, 7), f"Text.{FOOTER}"),
+        ):
+            with self.subTest(name):
+                self.host.deny(self.PATH, None)
+                self.host.refuse("/graphql", None)
+                arrange()
+                with self.assertRaises(provider.HostError) as caught:
+                    write()
+                self.assertEqual(caught.exception.status, 502)
+                self.assertEqual(self.body(), left)
+
+    def test_a_repair_not_made_fails_though_it_reads_as_the_other_writers_edit(self) -> None:
+        def ticked(held: str) -> str:
+            return held if "Ours." in held else f"{held}\n\nOurs."
+
+        for name, body, write, peer in (
+            (
+                "an edit that both make",
+                "Text.",
+                lambda: self.session.edit_body(REPO, 7, ticked),
+                "Text.\n\nOurs.\n\nPeer.",
+            ),
+            (
+                "a footer drop",
+                f"Text.{FOOTER}",
+                lambda: self.session.drop_footer(REPO, 7),
+                self.PEER,
+            ),
+        ):
+            with self.subTest(name):
+                self.opened(body)
+                self.peer(peer)
+
+                def first_alone(data: dict[str, Any]) -> tuple[int, object]:
+                    self.host.refuse(self.PATH, 502)
+                    self.host.patch(self.PATH, data)
+                    return 200, self.host.answers[self.PATH]
+
+                self.host.server.patches[self.PATH] = first_alone
+                with (
+                    mock.patch.object(provider, "UNSETTLED", []) as unsettled,
+                    self.assertRaises(provider.HostError) as caught,
+                ):
+                    write()
+                self.assertEqual(caught.exception.status, 502)
+                self.assertEqual(unsettled, [f"{REPO}#7"])
+
+    def test_a_write_made_and_answered_502_under_another_writers_edit_counts_as_made(
+        self,
+    ) -> None:
+        later = self.PEER + "\n\nLater."
+        for name, body, write, before, after, left, marked in (
+            ("after it", "Text.", self.add, None, lambda made: made + "\n\nPeer.",
+             "Text.\n\nOurs.\n\nPeer.", False),
+            ("put back after it", "Text.", self.add, None, lambda made: "Text.", "Text.", False),
+            ("before and after it", "Text.", self.add, self.PEER, lambda made: later, later, True),
+            (
+                "after a footer drop",
+                f"Text.{FOOTER}",
+                lambda: self.session.drop_footer(REPO, 7),
+                None,
+                lambda made: self.PEER,
+                self.PEER,
+                False,
+            ),
+        ):  # fmt: skip
+            with self.subTest(name):
+                # A footer drop counts only in a later second than the read.
+                self.host.now = None if FOOTER in body else "2026-01-02T00:00:00Z"
+                self.opened(body)
+                self.host.now = "2026-01-02T00:00:00Z"
+                if before:
+                    self.peer(before)
+
+                def answered(
+                    data: dict[str, Any], after: Callable[[str], str] = after
+                ) -> tuple[int, object]:
+                    del self.host.server.patches[self.PATH]
+                    self.host.patch(self.PATH, data)
+                    self.host.edit(REPO, 7, editor="bob", body=after(data["body"]))
+                    return 502, {"message": "Server Error"}
+
+                self.host.server.patches[self.PATH] = answered
+                with mock.patch.object(provider, "UNSETTLED", []) as unsettled:
+                    write()
+                self.assertEqual((self.body(), bool(unsettled)), (left, marked))
 
 
 class UnansweredWriteTest(TaskCase):
