@@ -2039,7 +2039,8 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
         raise Failure(
             f"the merge into {feature} has no worktree"
             if not found
-            else f"the task folder of {task} has several task worktrees: {', '.join(found)}"
+            else f"the merge folder of {feature} has the merges of several repos: "
+            f"{', '.join(found)}; run `{abort_fix(feature)}`"
         )
     return found[0]
 

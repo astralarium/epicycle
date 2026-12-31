@@ -79,6 +79,7 @@ from .worktree import MERGE_TASK
 from .worktree import NO_PEERS
 from .worktree import PEERS_KEY
 from .worktree import Plan
+from .worktree import Removal
 from .worktree import abort_fix
 from .worktree import add_all
 from .worktree import add_task
@@ -1965,7 +1966,7 @@ def merge(
 
 
 def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
-    """Refuses a merge into feature under way.
+    """Refuses a merge into feature under way, in repo or in another one.
     Returns whether a stopped run left something to drop:
     a merge branch feature holds, its worktree gone or clean with no merge begun, or peers alone.
     A removal unlocks a peer first, so any detached worktree counts as one."""
@@ -1973,6 +1974,10 @@ def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
     ref, checkout = f"refs/heads/{branch}", layout.path(ws, repo, feature, MERGE_TASK)
     others = {name: layout.path(ws, name, feature, MERGE_TASK) for name in ws.repos if name != repo}
     held = {name: target for name, target in others.items() if (target / ".git").exists()}
+    under_way = f"has {branch}, a merge under way; {task_fixes(MERGE_TASK, feature)}"
+    for name, target in held.items():
+        if on_target(layout.path(ws, name), branch, target):
+            raise Failure(f"{name} {under_way}")
     peers = all(map(is_detached, held.values()))
     begun = has_ref(primary, ref)
     if not begun and not (held and peers):
@@ -1989,7 +1994,7 @@ def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
         )
     )
     if not stopped:
-        raise Failure(f"{repo} has {branch}, a merge under way; {task_fixes(MERGE_TASK, feature)}")
+        raise Failure(f"{repo} {under_way}")
     for name, target in held.items():
         unfinished(layout.path(ws, name), target)
         check_peer(target)
@@ -2206,7 +2211,16 @@ def merge_repos(ws: layout.Workspace, feature: str) -> list[str]:
 
 def drop_merge(ws: layout.Workspace, repos: Iterable[str], feature: str) -> None:
     rerun = shlex.join(["epc", "feature", "merge", "--abort", feature])
-    dropping = [(repo, discarding(ws, repo, feature, rerun, MERGE_TASK)) for repo in repos]
+    dropping, judged = [], set[Removal]()
+    for repo in repos:
+        folders, branches = discarding(ws, repo, feature, rerun, MERGE_TASK)
+        # A folder with the merges of two repos is judged whole for each: what both say goes once.
+        folders = [
+            (folder, held, [found for found in removals if found not in judged])
+            for folder, held, removals in folders
+        ]
+        judged.update(found for _, _, removals in folders for found in removals)
+        dropping.append((repo, (folders, branches)))
     failed = [
         failure for repo, held in dropping for failure in discard(ws, repo, feature, held, rerun)
     ]

@@ -1430,21 +1430,6 @@ class TaskCancelTest(TaskStartCase):
                 self.assertEqual(again.returncode, 1, again.stdout + again.stderr)
                 self.assertTrue(draft.exists())
 
-    def test_epc_feature_merge_abort_drops_the_merge_worktrees_of_two_repos(self) -> None:
-        self.workspace("repo", "lib")
-        self.feature_issue(body=BODY, number=12)
-        for repo, extra in (("repo", ("--peers", "none")), ("lib", ("--title", "x of lib"))):
-            self.epc("feature", "start", "feat/x", "--repo", repo, *extra)
-            self.commit(self.ws / "feat/x" / repo, "feat: x")
-            source = self.ws / ".remotes" / f"{repo}-source"
-            self.commit(source, "fix: main")
-            git("push", "-q", str(self.ws / ".remotes" / f"{repo}.git"), "main", cwd=source)
-            self.epc("feature", "merge", "feat/x", "--repo", repo, ok=False)
-        merge = self.ws / ".tasks" / "feat/x" / "merge"
-        self.assertEqual(sorted(path.name for path in merge.iterdir()), ["lib", "repo"])
-        self.epc("feature", "merge", "--abort", "feat/x")
-        self.assertFalse(merge.exists())
-
     def test_epc_task_cancel_drops_its_own_changes_and_a_locked_clean_peer(self) -> None:
         (command, checkout), *_ = self.cancellable()
         (checkout / "draft.txt").write_text("draft\n")
