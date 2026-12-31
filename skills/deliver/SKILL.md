@@ -175,10 +175,14 @@ A review has two rounds: the review, then one fix review.
 - A fix that a test or a command confirms is `confirmed`.
   Every other fix of a defect goes to the fix review.
 - If the implementer's evidence against a finding holds, rule the finding `refuted`;
-  else the defect is fixed.
+  else the defect is fixed, or `declined`.
+- A true defect may be `declined: <trigger and harm>`
+  where no work, approval, secret or gate is at stake
+  and the harm is a message or a rerun.
 - If a finding or a default turns on the user's choice,
   take the sensible default and raise the item, as The user says.
-- A defect left after the fix review is `documented` if the docs can state it.
+- A defect left after the fix review is `documented` if the docs can state it,
+  or `declined` as above.
   Otherwise, it is the user's choice.
 - Rule after the last commit of the fix.
 - A defect in the design goes back to the planner.
@@ -194,10 +198,13 @@ One fix review of the feature then covers every fix that needs one.
    where the repo names no `check.feature`, only if `epc pr ready` or `epc feature ready` names it.
 3. Unless its feature review `left no defect`, have the feature reviewed.
    Settle the findings, suggestions too.
-   A patch's task review counts as its feature review.
+   A patch's task review counts as its feature review,
+   unless `epc pr ready` or `epc feature ready` names a round:
+   have the feature reviewed by one reviewer, of the size in its command.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, mark the PR's title where its style marks a breaking change,
    and write its description as what the feature delivers and what users must edit;
+   list each defect ruled `declined`, `documented` or `answered`, with its reason;
    keep the Closes and Epic lines.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.

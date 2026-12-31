@@ -1243,6 +1243,7 @@ def sent_words(feature: Feature, issue: provider.Details) -> str:
 
 def task_fix(
     feature: Feature,
+    issue: provider.Details,
     tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
     recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
 ) -> str | None:
@@ -1253,7 +1254,11 @@ def task_fix(
         return None
     ((task, line),) = left
     rounds, _ = recorded(task.name)
-    if len(rounds) != 1 or not has_commit(feature.primary, line.status):
+    if len(rounds) != 1:
+        return None
+    if unread := review.unread_gap(task.name, issue.reference, rounds[0]):
+        return f"{unread.reason}: {unread.fix}"
+    if not has_commit(feature.primary, line.status):
         return None
     made = review.commit_change(feature.primary, line.status)
     gap = review.task_gap(task, rounds[0], made)
@@ -1297,7 +1302,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = work.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append(task_fix(feature, tasks, recorded) or "no feature review")
+        states.append(task_fix(feature, issue, tasks, recorded) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
         failed = "" if ready or opened else failed_checks(feature, feature.pull)

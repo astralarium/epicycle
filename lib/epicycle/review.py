@@ -68,11 +68,11 @@ SIZES = ("xl", "lg", "md")
 # A rulings line: finding number, ruling, reason.
 RULING = re.compile(r"([0-9]+)\.\s+([^:]*?)\s*(?::\s*(.*))?")
 RULING_FORM = "`<n>. <ruling>[: <reason>]`"
-RULINGS = ("fixed", "refuted", "documented", "answered", "confirmed")
+RULINGS = ("fixed", "refuted", "documented", "declined", "answered", "confirmed")
 RULES = Path(__file__).with_name("review.md")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
-PASSING = ("refuted", "documented", "answered", "confirmed")
+PASSING = ("refuted", "documented", "declined", "answered", "confirmed")
 # GitHub's closing words ahead of an issue: its number, a task's name, which GitHub reads as
 # its issue's, its GH- form or its URL.
 CLOSING = re.compile(
@@ -224,10 +224,11 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
             if ruling not in RULINGS:
                 raise Failure(
                     f"{where} rules finding {number} {ruling!r}; a ruling is fixed, refuted, "
-                    "documented, answered or confirmed"
+                    "documented, declined, answered or confirmed"
                 )
             if ruling != "fixed" and not (match.group(3) or "").strip():
-                why = "test or command" if ruling == "confirmed" else "reason"
+                whys = {"confirmed": "test or command", "declined": "trigger and harm"}
+                why = whys.get(ruling, "reason")
                 raise Failure(
                     f"{where} rules finding {number} {ruling} without its {why}; "
                     f"write `{number}. {ruling}: <{why}>`"
@@ -895,9 +896,11 @@ def recorded(
         )
     if review.key == "feature" and any(finding["kind"] == "defect" for finding in found):
         items.refuse_ready(review.session, review.holder, ws.root, again)
+    # A ruling moves "change" alone, so "read" stays what this round's reviewers read.
+    made = span_change(review.spans[0]) if review.task else None
     held = {
         "ranges": moved or spans,
-        **({"change": span_change(review.spans[0])} if review.task else {}),
+        **({"change": made, "read": made} if review.task else {}),
         **(
             {}
             if rounds
@@ -1275,11 +1278,14 @@ def defect_gap(label: str, item: str, rounds: list[dict[str, Any]], again: str =
         fixed = "`fixed` for a fix review or " if again else ""
         fix = (
             f"fix {them}, then rule {them} {fixed}`confirmed` by a test "
-            f"or command; or rule {them} refuted, documented or answered: {run}"
+            f"or command; or rule {them} refuted, documented, declined or answered: {run}"
         )
     else:
         words = left_words(left)
-        fix = f"rule {them} `confirmed` by a test or command, or refuted, documented or answered: {run}"
+        fix = (
+            f"rule {them} `confirmed` by a test or command, "
+            f"or refuted, documented, declined or answered: {run}"
+        )
         if again:
             fix = f"review the fixes in a round: run `{again}`, or {fix}"
     return Gap(f"round {number} of {label}: {words}", fix)
@@ -1389,6 +1395,8 @@ def keep_change(
             record = held_record(review)
             if not record.rounds or record.rounds[-1].get("change") != stored:
                 return
+            if record.rounds[-1].get("read") == stored:
+                record.rounds[-1]["read"] = made
             record.rounds[-1]["change"] = made
             write(review, record.comment, rendered(review, record.rounds))
     except (provider.HostError, WorkspaceRefusal, lock.Refusal, OSError) as error:
@@ -1502,12 +1510,31 @@ def task_gate(ws: layout.Workspace, gated: Review, task: layout.Task) -> Review:
     return replace(gated, key=task.name, task=task, fix=fix)
 
 
-def feature_due(ws: layout.Workspace, gated: Review, pull: provider.Details) -> str | None:
-    """Why pull's feature, whose review gated holds no round, needs one;
-    None for a feature of one task, whose review counts for it."""
+def unread_gap(task: str, item: str, rounds: list[dict[str, Any]]) -> Gap | None:
+    """The round that the feature issue item needs where its only task, finished,
+    has a change that no round of rounds, its task review, read; None where one did."""
+    if not rounds or rounds[-1].get("read") in (None, rounds[-1].get("change")):
+        return None
+    return Gap(
+        f"{task}, changed since round {len(rounds)} of its task review read it",
+        f"run `epc review record {item} {flags('feature', rounds)}`",
+    )
+
+
+def feature_due(
+    ws: layout.Workspace, gated: Review, pull: provider.Details, item: str
+) -> Gap | None:
+    """Why pull's feature, whose review gated holds no round, needs one.
+    None for a feature of one task, whose task review counts for it,
+    except as unread_gap says."""
     lines = tracking.task_lines(body.lines_of(gated.holder.body)[0], repo_of(ws, pull.repo))
-    left = [task for task, (_, line) in lines.items() if line.rank != fields.CANCELLED]
-    return None if len(left) == 1 else "no feature review round"
+    left = [(task, line) for task, (_, line) in lines.items() if line.rank != fields.CANCELLED]
+    if len(left) != 1:
+        return Gap("no feature review round", f"run `epc review record {item} {flags('feature')}`")
+    ((task, line),) = left
+    if line.rank != fields.DONE:
+        return None
+    return unread_gap(str(task), item, held_record(task_gate(ws, gated, task)).rounds)
 
 
 def head_uses_kit(primary: Path, pull: provider.Details) -> bool:
@@ -1739,15 +1766,15 @@ def ready_gates(
     # The one read of the comments: a gate writes nothing.
     comments = comments_of(session, issue)
     gated = Review(session, issue, "feature", issue.reference, comments=comments)
+    item = items.fix_item(issue, cwd)
     try:
         rounds = held_record(gated).rounds
-        due = None if rounds else feature_due(ws, gated, pull)
+        due = None if rounds else feature_due(ws, gated, pull, item)
     except Failure as error:
         return [*held, str(error)]
-    item = items.fix_item(issue, cwd)
-    record = f"epc review record {item} {flags('feature', rounds)}"
     if due:
-        return [*held, f"{due}: run `{record}`"]
+        return [*held, f"{due.reason}: {due.fix}"]
+    record = f"epc review record {item} {flags('feature', rounds)}"
     last = f"round {len(rounds)} of the feature review" if rounds else f"{pull.base}"
     if rounds and (gap := defect_gap("the feature review", item, rounds, record)):
         held.append(f"{gap.reason}: {gap.fix}")

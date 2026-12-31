@@ -2218,17 +2218,23 @@ class FeatureLineTest(StepsCase):
                 self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
         ended = {1: finished, 2: "Cancelled: covered"}
         made = review.commit_change(self.primary, done)
-        for name, change, state in (
-            ("its reviewed change", made, "no feature review"),
+        for name, held_change, state in (
+            ("its reviewed change", {"change": made}, "no feature review"),
+            (
+                "a change that a ruling accepted",
+                {"change": made, "read": "another", "size": "md"},
+                "#12.6, changed since round 1 of its task review read it: "
+                "run `epc review record owner/repo#12 --commit <sha> --md <file>`",
+            ),
             (
                 "another change",
-                "another",
+                {"change": "another"},
                 "#12.6, changed since round 1 of its task review: read the change, then rule on a "
                 "finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
             ),
         ):
             with self.subTest("the only task finished with " + name):
-                held = record_of("#12.6", round_of(done, "refuted") | {"change": change})
+                held = record_of("#12.6", round_of(done, "refuted") | held_change)
                 line = self.line({6: done[:12]}, held)
                 self.assertEqual(line, f"1 finished; {state}; no PR")
         for name, statuses, pull, line in (
