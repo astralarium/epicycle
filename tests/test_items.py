@@ -3656,7 +3656,8 @@ class AppTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("ask the user to run `epc agent setup`", run.stderr)
         self.assertTrue(
-            run.stderr.endswith(", or run `gh auth login` to read GitHub\n"), run.stderr
+            run.stderr.endswith(", or ask the user to run `gh auth login` to read GitHub\n"),
+            run.stderr,
         )
 
     def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(
@@ -3668,7 +3669,8 @@ class AppTest(WriteCase):
         run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn(
-            f"install the app at {INSTALL}, or run `gh auth login` to read GitHub\n", run.stderr
+            f"install the app at {INSTALL}, or ask the user to run `gh auth login` to read GitHub\n",
+            run.stderr,
         )
 
     def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(

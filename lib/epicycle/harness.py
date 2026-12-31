@@ -96,7 +96,12 @@ GH_SHIM = f"{layout.SHIMS}/gh"
 NO_EPC = f"epc gh shim: epc is missing from PATH; run `{hooks.INSTALL}`"
 GH_SHIM_TEXT = f"""#!/bin/sh
 # Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
-command -v epc >/dev/null 2>&1 || {{ echo {shlex.quote(NO_EPC)} >&2; exit 1; }}
+if ! command -v epc >/dev/null 2>&1; then
+  echo {shlex.quote(NO_EPC)} >&2
+  # git reads this answer: keep it
+  [ "$1 $2 $3" != "auth git-credential get" ] || echo quit=1
+  exit 1
+fi
 exec epc gh-shim "$0" "$@"
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and

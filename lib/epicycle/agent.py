@@ -392,12 +392,13 @@ def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
         *(config.origin(entry) for entry in list(repos.values())[:1]),
     ]
     urls = [url for url in urls if url]
-    if not urls:
-        raise Failure("cannot tell which repo to use here; pass -R <owner>/<repo>")
     found = next((repo for host, repo in map(provider.provider, urls) if host is not None), None)
-    if found is None:
-        raise Failure(f"the origin {urls[0]} is not on GitHub; pass -R <owner>/<repo>")
-    return found
+    if found is not None:
+        return found
+    listed = filter(None, map(config.entry_origin, repos.values()))
+    if all(provider.provider(url)[0] is None for url in listed):
+        raise Failure("the workspace lists no repo on GitHub")
+    raise Failure(f"the origin {urls[0]} is not on GitHub; pass -R <owner>/<repo>")
 
 
 def key_problem(who: App | Account) -> str | None:
@@ -524,7 +525,8 @@ def grant(data: dict[str, Any]) -> Grant:
 def cached(
     app: App, repo: str, asked: Iterable[str], refused: environment.Secret | None
 ) -> Grant | None:
-    """None too for a file whose token leaves out repo or is refused, the one the host refused."""
+    """The cached token for repo. None if there is none, if it expires soon,
+    if it does not open repo, or if it is `refused`, the token that the host just answered 401."""
     try:
         held = grant(json.loads(cache_file(app, asked).read_text(encoding="utf-8")))
     except (OSError, *MALFORMED):
@@ -769,10 +771,12 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
         return Unlisted(
             f"{repo} is not the repo of this folder; run the command in {repo}'s workspace or checkout"
         )
+    person = not environment.agent_session()
     listing = (layout.workspace_repos(root) or {}).values()
     upstreams = (config.entry_url(entry, config.UPSTREAM) for entry in listing)
     if repo.lower() in ((provider.provider(url)[1] or "").lower() for url in upstreams if url):
-        return Upstream(f"agents do not write to the upstream {repo}; give the user a draft")
+        step = "post the text there yourself" if person else "give the user the text to post there"
+        return Upstream(f"agents do not write to the upstream {repo}; {step}")
     owner, name = repo.split("/", 1)
     held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
     names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
@@ -785,7 +789,8 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     )
     url = provider.PROVIDERS[0].git_url(repo)
     added = shlex.quote(url if free == name else f"{free}={url}")
-    return Unlisted(f"the workspace does not list {repo}; run `epc repo add {added}`")
+    step = style.ask(f"run `epc repo add {added}`", to_user=person)
+    return Unlisted(f"the workspace does not list {repo}; {step}")
 
 
 def listed_token(
@@ -867,7 +872,7 @@ class Tokens:
             if not cause or not environment.agent_session():
                 cause = self.host.no_token()
             elif not environment.REMOTE_SESSION.read():
-                cause += f", or run `gh auth login` to read {self.host.name}"
+                cause += f", or ask the user to run `gh auth login` to read {self.host.name}"
             raise provider.Refused(cause)
         return self.user
 
@@ -971,9 +976,9 @@ class Tokens:
         return held.token
 
     def mint(self, repo: str, refused: environment.Secret | None = None) -> Grant | NotInstalled:
-        """What held has for repo, else a token kept for each repo it opens;
-        never the token refused, which the host refused.
-        A thread whose wait saw a mint for the owner fail raises that failure."""
+        """The token for repo, from this run's record or new.
+        A new one is recorded for every repo that it opens.
+        `refused`: a token that the host answered 401, which is not returned again."""
         assert self.who is not None
         owner = owner_of(repo)
         before = self.failures.get(owner)

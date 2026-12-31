@@ -273,22 +273,34 @@ def token_auth(args: list[str], account: bool) -> list[str]:
 
 
 def gh(args: list[str], shim: str | Path) -> int:
-    """Runs the next gh on PATH past the shim's folder with GH_TOKEN from shim_token;
-    a local command gets NO_TOKEN, and without an identity runs unchanged.
-    Where the token fails or the identity is missing,
-    a write prints the refusal and exits 1 without running gh;
-    where the token fails, a read prints the refusal and gives gh NO_TOKEN.
-    With the agents' account, each command but a known read counts as a write;
-    without an identity, so does one that unknown_form names.
-    With an identity, gh auth runs only as token_auth gives it.
-    A private_refusal is printed and exits 1."""
+    """run_gh, which returns only where no gh ran."""
+    try:
+        return run_gh(args, shim)
+    finally:
+        if args[:3] == ["auth", "git-credential", "get"]:
+            # git reads this answer: keep it
+            print("quit=1", flush=True)
+
+
+def run_gh(args: list[str], shim: str | Path) -> int:
+    """Runs the real gh with the agents' token.
+    If there is no token, a command that needs the host stops here,
+    so that gh does not fall back to the user's login."""
     folder = Path(shim).resolve().parent
     env = environment.copy()
     root, here = folder.parent.parent, local(args)
-    if auth_group(args) and not here and agent.has_identity(root):
+    if not here:
         try:
-            args = token_auth(args, agent.find_account(root) is not None)
-        except agent.Failure as error:
+            os.getcwd()
+        except FileNotFoundError:
+            print("epc gh shim: the folder is gone", file=sys.stderr)
+            return 1
+    helper = args[:2] == ["auth", "git-credential"]
+    if auth_group(args) and not here and not helper:
+        try:
+            if agent.has_identity(root):
+                args = token_auth(args, agent.find_account(root) is not None)
+        except (agent.Failure, layout.LayoutError) as error:
             print(f"epc gh shim: {error}", file=sys.stderr)
             return 1
     refused = None if here else private_refusal(args, root)
@@ -302,25 +314,23 @@ def gh(args: list[str], shim: str | Path) -> int:
         else:
             env["GH_TOKEN"] = shim_token(args, os.getcwd(), root).reveal()
     except (config.ConfigError, layout.LayoutError, provider.HostError) as error:
-        unknown = unknown_form(args) if isinstance(error, agent.NoApp) else None
-        write = not here and (
-            bool(unknown)
-            or guard.gh_write(args) is not None
-            or agent.find_account(root) is not None
-            and not auth_group(args)
-            and not guard.gh_read(args)
-        )
-        if write or not isinstance(error, agent.NoApp):
-            said = guard.unknown_line(unknown) if unknown else error
-            print(f"epc gh shim: {said}", file=sys.stderr)
-        if write:
-            return 1
-        if not isinstance(error, agent.NoApp):
+        if isinstance(error, agent.NoApp):
+            unknown = None if here else unknown_form(args)
+            if not here and (unknown or guard.gh_write(args) is not None):
+                said = guard.unknown_line(unknown) if unknown else error
+                print(f"epc gh shim: {said}", file=sys.stderr)
+                return 1
+        else:
+            print(f"epc gh shim: {error}", file=sys.stderr)
+            if not here and not helper:
+                return 1
+            # git reads this answer: keep it
             env["GH_TOKEN"] = NO_TOKEN
     path = [
         entry
         for entry in environment.PATH.read().split(os.pathsep)
-        if entry and Path(entry).resolve() != folder
+        # samefile, since resolving a relative entry fails in a folder that is gone.
+        if entry and not (os.path.isdir(entry) and os.path.samefile(entry, folder))
     ]
     found = shutil.which("gh", path=os.pathsep.join(path))
     if found is None:

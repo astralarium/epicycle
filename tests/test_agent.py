@@ -222,6 +222,12 @@ class TokenTest(AgentCase):
         )
         self.assertEqual(self.default_repo(checkout), "owner/two")
         self.assertEqual(self.default_repo(ws), "owner/one")
+        away = {"away": {"remotes": {"origin": "https://gitlab.com/owner/away.git"}}}
+        for repos in ({}, away):
+            with self.subTest(repos=repos):
+                (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
+                with self.assertRaisesRegex(agent.Failure, "lists no repo on GitHub"):
+                    self.default_repo(ws)
 
     def test_the_default_repo_is_the_workspace_entrys_where_the_checkouts_origin_is_a_proxy(
         self,
@@ -1104,7 +1110,8 @@ class AccountTest(AgentCase):
                     self.assertEqual(found, read)
                 else:
                     self.assertIn(read, found)
-                self.assertIn("give the user a draft", self.resolved(ws, "up/one", True, **env))
+                refusal = self.resolved(ws, "up/one", True, **env)
+                self.assertIn("give the user the text to post there", refusal)
                 other = self.resolved(ws, "other/lib", False, **env)
                 if fix is None:
                     self.assertEqual(other, "gho_stored")
@@ -1410,6 +1417,19 @@ class ListedTest(AgentCase):
                     self.assertIn(repo, refusal)
                     self.assertEqual("run `epc repo add " in refusal, added, refusal)
         self.assertEqual(self.host.minted, [])
+
+    def test_a_refused_write_words_its_step_for_an_agent_or_a_person(self) -> None:
+        tokens = self.session()[1]
+        add = "`epc repo add https://github.com/other/tools.git`"
+        for agents, repo, step in (
+            ("1", self.OTHER, f"; ask the user to run {add}"),
+            ("", self.OTHER, f"; run {add}"),
+            ("1", self.UPSTREAM, "; give the user the text to post there"),
+            ("", self.UPSTREAM, "; post the text there yourself"),
+        ):
+            env = {"EPICYCLE_AGENT": agents, "CLAUDE_CODE_CHILD_SESSION": ""}
+            with self.subTest(agent=agents, repo=repo), mock.patch.dict(os.environ, env):
+                self.assertTrue(self.refusal(tokens, repo).endswith(step))
 
     def test_a_refused_write_that_a_command_reports_is_left_out_at_its_end_and_its_twin_is_not(
         self,
