@@ -806,7 +806,7 @@ def host_error(error: Failure) -> provider.HostError:
     text, cause = str(error), error.error
     if cause is None or isinstance(cause, provider.Refused):
         return provider.Refused(text)
-    return provider.HostError(text, cause.status, text, cause.headers)
+    return provider.HostError(text, cause.sent, text, cause.headers)
 
 
 class Tokens:

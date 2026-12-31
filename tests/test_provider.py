@@ -17,6 +17,7 @@ from cases import SessionCase
 from kit import PROVIDER_REPO as REPO
 from kit import holds
 
+from epicycle import doctor
 from epicycle import environment
 from epicycle import epic
 from epicycle import provider
@@ -143,6 +144,27 @@ class RefusalTest(SessionCase):
             self.session.get(self.host.url + self.PATH)
         self.assertEqual(caught.exception.status, 302)
         self.assertNotIn("another name", str(caught.exception))
+
+    def test_a_403_that_names_a_rate_limit_is_no_refusal_and_no_empty_answer(self) -> None:
+        session, sha = self.session, "a" * 40
+        for path in (
+            f"/repos/{REPO}/actions/runs",
+            f"/repos/{REPO}/issue-types",
+            f"/repos/{REPO}/collaborators/bot/permission",
+        ):
+            self.host.deny(path, 403, headers={"Retry-After": "60"})
+        for read in (
+            lambda: session.workflow_runs(REPO, sha),
+            lambda: session.issue_types(REPO),
+        ):
+            with self.assertRaises(provider.HostError) as caught:
+                read()
+            error = caught.exception
+            self.assertTrue(error.limited)
+            self.assertEqual(str(error).count("403 Forbidden"), 1, str(error))
+            self.assertNotRegex(str(error), r"\b429\b")
+            self.assertRegex(error.without_url(), r"\A403 ")
+        self.assertTrue(doctor.can_write(session, REPO, ["bot"], None))
 
     def test_a_refusals_text_leaves_out_the_requests_token(self) -> None:
         token = self.SECRET.reveal()

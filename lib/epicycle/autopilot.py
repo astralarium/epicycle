@@ -284,7 +284,7 @@ class Autopilot:
         except Failure as error:
             host = error.error if isinstance(error, history.Unread) else None
             if host is not None:
-                ends = host.status in (401, 403) and not host.limited
+                ends = host.status in (401, 403)
             else:
                 self.unread_plans += 1
                 ends = self.unread_plans == LAST_UNREAD

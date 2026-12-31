@@ -265,7 +265,7 @@ def listed_fork(
             session = session or provider.user_session(host)
             parent = session.parent(repo)
         except provider.HostError as error:
-            if error.status in (403, 404) and not error.limited:
+            if error.status in (403, 404):
                 print(
                     f"epc: left {name} out of the search for a fork of {upstream}: "
                     f"{host.name} answers {error.status} for {repo}"

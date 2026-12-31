@@ -1141,6 +1141,24 @@ class DefaultBranchTest(StepsCase):
         with self.subTest("checks the token may not read"):
             self.assertEqual(self.next(), [])
 
+    def test_under_a_rate_limit_epc_next_reports_no_check_that_it_could_not_judge(self) -> None:
+        _, sha = self.make("feat/x", 12, pull=13)
+        self.host.end_tasks("owner/repo", 12)
+        # A later run of the workflow passed, which only the list of workflow runs shows.
+        for number, conclusion in enumerate(("failure", "success"), 1):
+            self.host.check_run(
+                "owner/repo", sha, "build", conclusion=conclusion, time="2026-01-01", suite=number
+            )
+            self.host.workflow_run("owner/repo", sha, number, 7, number, "pull_request", "feat/x")
+        head = self.default_head()
+        self.host.check_run("owner/repo", head, "lint", conclusion="failure", time="2026-01-01")
+        self.host.deny("/repos/owner/repo/actions/runs", headers={"Retry-After": "60"})
+        run = self.epc("next", ok=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertNotIn("build failure", run.stdout)
+        self.assertIn(f"checks failed on main at {head[:12]}: lint failure", run.stdout)
+        self.assertIn("rate limit reached", run.stderr)
+
 
 class MergeStepTest(StepsCase):
     def test_epc_next_names_epc_feature_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base_whatever_its_place(

@@ -26,6 +26,8 @@ GH_INSTALL = "https://cli.github.com"
 AGAIN = ", then run `epc setup` again"
 NOT_FOUND = "not found on GitHub"
 OFF_HOST = "its origin is not on GitHub"
+# What opens unfit's reason for a repo that GitHub refuses to show.
+UNREAD = "cannot read it on GitHub: "
 USER, AGENT = "user", "agent"
 # What opens the step that follows questions.
 ASK_FIRST = "ask in one message what the user has not said, then act: "
@@ -208,9 +210,17 @@ def workspace(root: Path, session: provider.Session) -> None:
         adopted = (layout.path(held, name) / layout.CONFIG).is_file()
         if not adopted:
             kitless.append(name)
-        # Read for an adopted repo too: a host that leaves it unread ends the run.
-        reason = unfit(session, config.origin(held.repos[name]))
-        if reason == NOT_FOUND:
+        # Read for an adopted repo too: one that GitHub leaves unread is never set up.
+        try:
+            reason = unfit(session, config.origin(held.repos[name]))
+        except provider.HostError as error:
+            # A note is the fix, such as a cloud session opened with the repo too.
+            if error.status != 403 or not error.note:
+                raise
+            pending = True
+            step(AGENT, f"{name}: {UNREAD}{error}")
+            continue
+        if reason and (reason == NOT_FOUND or reason.startswith(UNREAD)):
             pending = True
             step(
                 USER,
@@ -357,9 +367,9 @@ def unfit(session: provider.Session, url: str) -> str | None:
     try:
         data = session.repo(repo)
     except provider.HostError as error:
-        if error.status != 404:
+        if error.status not in (403, 404) or error.note:
             raise
-        return NOT_FOUND
+        return NOT_FOUND if error.status == 404 else f"{UNREAD}{error}"
     if host.fork(data):
         return "a fork"
     return None if host.pushes(data) else "no write access"

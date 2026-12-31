@@ -414,7 +414,8 @@ def refusal_reason(detail: str, secrets: Sequence[str] = ()) -> str:
 
 class HostError(Exception):
     """An error's text is one line, with what the host wrote escaped.
-    status: the HTTP status, None without one.
+    status: the HTTP status, None without one; 429 where limited.
+    sent: the status that the host sent.
     detail: the answer's body.
     headers: the answer's headers.
     limited: a 429, or a 403 whose headers or body name a rate limit.
@@ -434,7 +435,7 @@ class HostError(Exception):
     ) -> None:
         super().__init__(style.escaped(message))
         self.reason = style.escaped(reason)
-        self.status, self.detail, self.headers = status, detail, headers or {}
+        self.sent, self.detail, self.headers = status, detail, headers or {}
         self.limited = status == 429 or (
             status == 403
             and (
@@ -443,6 +444,7 @@ class HostError(Exception):
                 or "rate limit" in detail.lower()
             )
         )
+        self.status = 429 if self.limited else status
         self.wait, self.until = waited(self.headers) or (UNNAMED if self.limited else 0, "")
         until = f" until {self.until}" if self.until else ""
         self.note = f"rate limit reached{until}" if self.limited else refused
@@ -450,7 +452,7 @@ class HostError(Exception):
     @property
     def lasting(self) -> bool:
         """Whether a rerun gets the same refusal."""
-        return not self.limited and self.status in (TRANSFERRED, 403, 404, 410)
+        return self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
     def paced(self) -> bool:
@@ -461,13 +463,13 @@ class HostError(Exception):
     def __str__(self) -> str:
         message = super().__str__()
         # The status line can be the reason too, as `404 Not Found`.
-        if self.reason and not message.startswith(f"{self.status} {self.reason} from "):
+        if self.reason and not message.startswith(f"{self.sent} {self.reason} from "):
             message += f": {self.reason}"
         return message if self.note in message else f"{message}: {self.note}"
 
     def without_url(self) -> str:
         """The status, the host's reason and the note, for a request whose URL has a secret."""
-        said = f"{self.status} {self.reason}".strip()
+        said = f"{self.sent} {self.reason}".strip()
         return style.escaped(f"{said}: {self.note}" if self.note else said)
 
 
@@ -609,7 +611,7 @@ class GitHub:
 
     def proxy_refuses(self, error: HostError, refusal: str) -> bool:
         """refusal: NO_GRAPHQL or NO_ACCESS."""
-        return error.status == 403 and not error.limited and refusal in error.detail
+        return error.status == 403 and refusal in error.detail
 
     def proxy_draft_url(self, repo: str, number: int, ready: bool) -> str:
         """The proxy's undocumented route, a POST, that marks the PR ready where ready,
@@ -1289,7 +1291,7 @@ class GitHub:
         also where the token is not gh's stored login, which alone the command changes."""
         held = error.headers.get("X-OAuth-Scopes")
         accepted = scopes(error.headers.get("X-Accepted-OAuth-Scopes") or "")
-        if error.status not in (403, 404) or error.limited or not held or not accepted:
+        if error.status not in (403, 404) or not held or not accepted:
             return None
         if any(includes(scopes(held), scope) for scope in accepted) or self.token_variable():
             return None
@@ -1369,7 +1371,7 @@ class GitHub:
     def refused(self, error: HostError) -> bool:
         """Whether an API error answer is final: a wrong token or repo.
         A rate limit and a server error pass in time."""
-        return error.status in self.FATAL and not error.limited
+        return error.status in self.FATAL
 
     def state(self, data: dict[str, Any]) -> str:
         pull = data.get("pull_request")
@@ -2341,7 +2343,7 @@ class Session:
         raise type(failed)(
             f"{repo}#{number} is not {wanted}: {failed}; "
             f"mark it {wanted} at {self.host.pull_page(repo, number)}",
-            failed.status,
+            failed.sent,
             failed.detail,
             failed.headers,
         )
@@ -2681,7 +2683,7 @@ class Session:
 
     def unpushed(self, repo: str, error: HostError) -> bool:
         """False for a 403 naming a rate limit, with or without rate-limit headers."""
-        if error.status != 403 or not self.host.refused(error):
+        if error.status != 403:
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
@@ -2716,7 +2718,7 @@ class Session:
         try:
             data = self.get(url)[0]
         except HostError as error:
-            if error.status not in (403, 404) or error.limited:
+            if error.status not in (403, 404):
                 raise
             return {}
         if not isinstance(data, dict) or not isinstance(data.get("login") or "", str):
