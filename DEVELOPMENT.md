@@ -18,6 +18,7 @@ Git 2.54 is the first that runs hooks named in its config, as the kit installs i
 Where a system's git is older, get a newer one from Homebrew on macOS
 or from the `git-core` PPA on Ubuntu, as `README.md`, Cloud sessions, does.
 Python 3.11 is the oldest that still gets security fixes: 3.10's support ended in October 2026.
+The oldest Claude Code is 2.1.172, the first that sets `CLAUDE_CODE_CHILD_SESSION`.
 Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
 (`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
@@ -135,9 +136,16 @@ from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
 and a `PreCompact` hook runs `epc agent compacting`.
-`epc doctor` names the settings file that turns the hooks off with `"disableAllHooks": true`.
-Of the workspace's `.claude/settings.local.json`, the user's `~/.claude/settings.json`
-and the workspace's `.claude/settings.json`, the first that holds the key counts.
+`epc doctor` names the settings file that turns the hooks off with `"disableAllHooks": true`,
+and each settings file that cannot be read.
+Of the workspace's `.claude/settings.local.json`, the workspace's `.claude/settings.json`
+and the user's `~/.claude/settings.json`,
+the first that can be read and holds the key decides.
+A link in place of the workspace's `.claude/settings.json`, or a file there that cannot be read,
+fails `epc sync`, which writes the rest.
+`epc sync` replaces or removes a link in `.claude/skills/` or `.claude/agents/`
+only where it leads to the entry of that name in `.epicycle/kit/`, in `.epicycle/agents/`
+or in the same folder of a checkout in `main/`; every other entry there is the user's.
 `epc sync` writes each entry of the kit into the settings once and keeps the user's.
 A guard hook in another wording,
 and a command hook of `SessionStart` or `PreCompact` that opens with `epc agent `,
@@ -146,7 +154,8 @@ count as the kit's, and it replaces them.
 The workspace's `AGENTS.md` holds the kit's rules in full.
 `epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:
 the layout, the rules, then an import of each repo's instructions from its primary checkout:
-its `CLAUDE.md`, and its `AGENTS.md` unless that `CLAUDE.md` imports it or the two are one file.
+its `CLAUDE.md` and its `AGENTS.md`, or one of them where a link makes them one file,
+and its `AGENTS.md` where it has neither.
 An import of the conventions note of each repo without `epicycle.json`,
 `<ws>/.notes/conventions/<repo>.md`, which the deliver skill writes, follows them.
 The text above and below the two lines is the user's.
@@ -331,11 +340,14 @@ With Claude Code 2.1.295 or later, so does one that runs longer than 60 seconds.
 To see it at work, ask an agent to run `git stash drop 'stash@{9999}'` in a checkout:
 the guard blocks it; unguarded, git reports that no such stash exists.
 
-A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDECODE` is set,
+A session is an agent's where `EPICYCLE_AGENT` or Claude Code's `CLAUDE_CODE_CHILD_SESSION` is set,
 whether or not its start hook ran.
 There the commands only the user runs refuse,
 `epc` takes the user's token from `gh`, not from `GH_TOKEN`,
 and without the agents' login its writes wait for the user.
+A process of a stdio MCP server, or of a tmux session that Claude Code starts,
+counts as the user's unless `EPICYCLE_AGENT` is set there:
+Claude Code's docs list neither as having `CLAUDE_CODE_CHILD_SESSION`.
 
 ## Repository settings
 

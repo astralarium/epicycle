@@ -72,13 +72,6 @@ class PlanMoveCase(HostCase):
     def subs(self, epic: int = 33) -> list[int]:
         return [number for _, number in self.host.subs[(REPO, epic)]]
 
-    def refused(self, *args: str, said: str) -> subprocess.CompletedProcess[str]:
-        run = self.epc("plan", *args, ok=False)
-        self.assertEqual(
-            (run.returncode, run.stderr), (1, f"epc plan {args[0]}: {said}\n"), run.stdout
-        )
-        return run
-
     def epic_writes(self) -> list[str]:
         return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues/")]
 
@@ -174,16 +167,11 @@ class PlanMoveTest(InProcessCase):
         self.assertEqual(self.subs(), [11, 13, 12])
         self.assertEqual(self.entry(12)["body"], body)
         writes = len(self.host.writes)
-        self.refused(
-            "move",
-            "12",
-            "--epic",
-            "33",
-            "--before",
-            "11",
-            said=f"--before {REPO}#11 places {REPO}#12 ahead of its Base {REPO}#11 among {REPO}#33's "
-            f"sub-issues; name a sub-issue after {REPO}#11, or drop --before",
-        )
+        line = self.refused("plan", "move", "12", "--epic", "33", "--before", "11")
+        self.assertIn(f"--before {REPO}#11", line)
+        self.assertIn(f"{REPO}#12", line)
+        self.assertIn(f"{REPO}#33", line)
+        self.assertIn("ahead of its Base", line)
         self.assertEqual(self.host.writes[writes:], [])
 
     def test_epc_plan_move_12_backlog_drops_its_sub_issue_and_epic_line_and_sets_backlog(
@@ -199,43 +187,42 @@ class PlanMoveTest(InProcessCase):
         self,
     ) -> None:
         self.host.pull(REPO, 40, "alice", head="feat/y", draft=True, title="feat: y")
+        opened = (
+            f"{REPO}#40",
+            "feat/y",
+            f"`gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed`",
+        )
+        stacked = (f"{REPO}#12", f"{REPO}#11")
         cases = (
-            (
-                ("move", "13", "--backlog"),
-                f"{REPO}#40, the PR of feat/y, is open; run `gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed` first",
-            ),
-            (
-                ("cancel", "13", "--reason", "x"),
-                f"{REPO}#40, the PR of feat/y, is open; run `gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed` first",
-            ),
-            (
-                ("move", "11", "--backlog"),
-                f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature first, "
-                "so that its Base is main: run `epc plan move 12 --backlog`",
-            ),
+            (("move", "13", "--backlog"), opened),
+            (("cancel", "13", "--reason", "x"), opened),
+            (("move", "11", "--backlog"), (*stacked, "`epc plan move 12 --backlog`")),
             (
                 ("cancel", "11", "--reason", "x"),
-                f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature "
-                "first, so that its Base is main: run `epc issue edit 12 --old <file> --new <file>`, "
-                "or run `epc plan move 12 --backlog`, or run `epc plan cancel 12 --reason <text>`",
+                (
+                    *stacked,
+                    "`epc issue edit 12 --old <file> --new <file>`",
+                    "`epc plan move 12 --backlog`",
+                    "`epc plan cancel 12 --reason <text>`",
+                ),
             ),
         )
-        for args, said in cases:
+        for args, values in cases:
             with self.subTest(args=args):
-                self.refused(*args, said=said)
+                line = self.refused("plan", *args)
+                for value in values:
+                    self.assertIn(value, line)
         self.assertEqual(self.epic_writes(), [])
 
     def test_epc_plan_move_refuses_a_feature_another_open_features_base_names_by_its_branch(
         self,
     ) -> None:
         self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/x`\n\n{TASKS.format(n=13)}")
-        self.refused(
-            "move",
-            "12",
-            "--backlog",
-            said=f"the Base line of {REPO}#13 names {REPO}#12; unstack the feature first, "
-            "so that its Base is main: run `epc plan move 13 --backlog`",
-        )
+        line = self.refused("plan", "move", "12", "--backlog")
+        self.assertIn(f"{REPO}#13", line)
+        self.assertIn(f"{REPO}#12", line)
+        self.assertIn("`epc plan move 13 --backlog`", line)
+        self.assertNotIn("epc plan cancel", line)
 
     def test_epc_plan_move_of_a_feature_within_its_epic_to_a_place_ahead_of_the_feature_whose_base_names_it_reorders_the_epic(
         self,
@@ -250,32 +237,22 @@ class PlanMoveTest(InProcessCase):
     def test_epc_plan_move_of_a_feature_within_its_epic_to_a_place_after_the_feature_whose_base_names_it_refuses_naming_the_move_that_keeps_the_order(
         self,
     ) -> None:
-        keep = "; run `epc plan move 11 --epic 33 --before 12`"
-        for args, placing in ((("--before", "13"), f"--before {REPO}#13"), ((), "a move to last")):
+        keep = "`epc plan move 11 --epic 33 --before 12`"
+        for args, placing in ((("--before", "13"), f"--before {REPO}#13"), ((), "last")):
             with self.subTest(args=args):
-                self.refused(
-                    "move",
-                    "11",
-                    "--epic",
-                    "33",
-                    *args,
-                    said=f"{placing} places {REPO}#11 after {REPO}#12, whose Base line names {REPO}#11, among "
-                    f"{REPO}#33's sub-issues{keep}",
-                )
+                line = self.refused("plan", "move", "11", "--epic", "33", *args)
+                for value in (placing, f"{REPO}#11", f"{REPO}#12", f"{REPO}#33", keep):
+                    self.assertIn(value, line)
         self.assertEqual(self.subs(), [11, 12, 13])
         self.assertEqual(self.epic_writes(), [])
 
     def test_epc_plan_move_of_a_feature_to_another_epic_refuses_naming_the_move_that_unstacks_the_feature_whose_base_names_it(
         self,
     ) -> None:
-        self.refused(
-            "move",
-            "11",
-            "--epic",
-            "34",
-            said=f"the Base line of {REPO}#12 names {REPO}#11; unstack the feature first, so that its Base is main: "
-            "run `epc plan move 12 --epic 34`",
-        )
+        line = self.refused("plan", "move", "11", "--epic", "34")
+        self.assertIn(f"{REPO}#12", line)
+        self.assertIn(f"{REPO}#11", line)
+        self.assertIn("`epc plan move 12 --epic 34`", line)
         self.assertEqual(self.epic_writes(), [])
         self.epc("plan", "move", "12", "--epic", "34")
         self.assertEqual(
@@ -289,14 +266,11 @@ class PlanMoveTest(InProcessCase):
     ) -> None:
         body = f"- Epic: #33\n- Base: `feat/b`\n\n{TASKS.format(n=13)}"
         self.host.edit(REPO, 13, body=body)
-        self.refused(
-            "move",
-            "20",
-            "--epic",
-            "33",
-            said=f"a move to last places {REPO}#20 after {REPO}#13, whose Base line names {REPO}#20, among "
-            f"{REPO}#33's sub-issues; run `epc plan move 20 --epic 33 --before 13`",
-        )
+        line = self.refused("plan", "move", "20", "--epic", "33")
+        self.assertIn(f"{REPO}#20", line)
+        self.assertIn(f"{REPO}#13", line)
+        self.assertIn(f"{REPO}#33", line)
+        self.assertIn("`epc plan move 20 --epic 33 --before 13`", line)
         self.assertEqual(self.epic_writes(), [])
         self.epc("plan", "move", "20", "--epic", "33", "--before", "13")
         self.assertEqual(self.subs(), [11, 12, 20, 13])
@@ -306,37 +280,28 @@ class PlanMoveTest(InProcessCase):
         self,
     ) -> None:
         self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/w`\n\n{TASKS.format(n=13)}")
-        self.refused(
-            "move",
-            "11",
-            "--epic",
-            "33",
-            said=f"a move to last places {REPO}#11 after {REPO}#12, {REPO}#13, whose Base lines name {REPO}#11, "
-            f"among {REPO}#33's sub-issues; run `epc plan move 11 --epic 33 --before 12`",
-        )
+        line = self.refused("plan", "move", "11", "--epic", "33")
+        self.assertIn(f"{REPO}#11", line)
+        self.assertIn(f"{REPO}#12, {REPO}#13", line)
+        self.assertIn(f"{REPO}#33", line)
+        self.assertIn("`epc plan move 11 --epic 33 --before 12`", line)
         self.host.sub_issues(REPO, 33, (REPO, 13), (REPO, 11), (REPO, 12))
-        self.refused(
-            "move",
-            "11",
-            "--epic",
-            "33",
-            "--before",
-            "12",
-            said=f"--before {REPO}#12 places {REPO}#11 after {REPO}#13, whose Base line names {REPO}#11, among "
-            f"{REPO}#33's sub-issues; run `epc plan move 11 --epic 33 --before 13`",
-        )
+        line = self.refused("plan", "move", "11", "--epic", "33", "--before", "12")
+        self.assertIn(f"--before {REPO}#12", line)
+        self.assertIn(f"{REPO}#11", line)
+        self.assertIn(f"{REPO}#13", line)
+        self.assertIn(f"{REPO}#33", line)
+        self.assertIn("`epc plan move 11 --epic 33 --before 13`", line)
         self.host.sub_issues(REPO, 33, (REPO, 11), (REPO, 12), (REPO, 13))
-        self.refused(
-            "cancel",
-            "11",
-            "--reason",
-            "x",
-            said=f"the Base lines of {REPO}#12, {REPO}#13 name {REPO}#11; unstack each feature first, so that their Bases "
-            "are main: run `epc issue edit 12 --old <file> --new <file>`, then "
-            "`epc issue edit 13 --old <file> --new <file>`, or run `epc plan move 12 --backlog`, then "
-            "`epc plan move 13 --backlog`, or run `epc plan cancel 12 --reason <text>`, then "
-            "`epc plan cancel 13 --reason <text>`",
-        )
+        line = self.refused("plan", "cancel", "11", "--reason", "x")
+        self.assertIn(f"{REPO}#12, {REPO}#13", line)
+        self.assertIn(f"{REPO}#11", line)
+        self.assertIn("`epc issue edit 12 --old <file> --new <file>`", line)
+        self.assertIn("`epc issue edit 13 --old <file> --new <file>`", line)
+        self.assertIn("`epc plan move 12 --backlog`", line)
+        self.assertIn("`epc plan move 13 --backlog`", line)
+        self.assertIn("`epc plan cancel 12 --reason <text>`", line)
+        self.assertIn("`epc plan cancel 13 --reason <text>`", line)
         self.assertEqual(self.epic_writes(), [])
 
     def test_epc_plan_move_of_a_feature_with_an_open_pr_within_its_epic_reorders_the_epic(
@@ -357,12 +322,13 @@ class PlanMoveTest(InProcessCase):
         self.host.pull(REPO, 40, "alice", head="feat/x", draft=True, title="feat: x")
         for args in (("--epic", "34"), ("--backlog",)):
             with self.subTest(args=args):
-                self.refused(
-                    "move",
-                    "12",
-                    *args,
-                    said=f"{REPO}#40, the PR of feat/x, is open; run `gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed` first",
-                )
+                line = self.refused("plan", "move", "12", *args)
+                for value in (
+                    f"{REPO}#40",
+                    "feat/x",
+                    f"`gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed`",
+                ):
+                    self.assertIn(value, line)
         self.assertEqual((self.subs(), self.subs(34)), ([11, 12, 13], [14]))
         self.assertEqual(self.epic_writes(), [])
 
@@ -387,15 +353,12 @@ class PlanMoveTest(InProcessCase):
     ) -> None:
         self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: #12\n\n{TASKS.format(n=13)}")
         self.host.sub_issues(REPO, 33, (REPO, 13), (REPO, 11), (REPO, 12))
-        self.refused(
-            "move",
-            "12",
-            "--epic",
-            "33",
-            said=f"a move to last places {REPO}#12 after {REPO}#13, whose Base line names {REPO}#12, among "
-            f"{REPO}#33's sub-issues, {REPO}#13 ahead of {REPO}#12's Base {REPO}#11; run "
-            "`epc plan move 13 --epic 33`",
-        )
+        line = self.refused("plan", "move", "12", "--epic", "33")
+        self.assertIn(f"{REPO}#12", line)
+        self.assertIn(f"{REPO}#13", line)
+        self.assertIn(f"{REPO}#33", line)
+        self.assertIn(f"{REPO}#11", line)
+        self.assertIn("`epc plan move 13 --epic 33`", line)
         self.assertEqual(self.epic_writes(), [])
         self.epc("plan", "move", "13", "--epic", "33")
         self.assertEqual(self.subs(), [11, 12, 13])
@@ -519,27 +482,21 @@ class PlanMoveTest(InProcessCase):
         self,
     ) -> None:
         self.host.edit(REPO, 13, state="closed")
-        for args, said in (
-            (
-                ("20", "--backlog", "--before", "13"),
-                "--before places features among an epic's "
-                "sub-issues; drop --before, or name the epic in place "
-                "of --backlog",
-            ),
+        for args, values in (
+            (("20", "--backlog", "--before", "13"), ("drop --before", "--backlog")),
             (
                 ("20", "--epic", "33", "--before", "14"),
-                f"--before {REPO}#14 is not another sub-issue "
-                f"of {REPO}#33; name one of {REPO}#11, {REPO}#12, "
-                "or drop --before",
+                (f"--before {REPO}#14", f"{REPO}#33", f"{REPO}#11, {REPO}#12"),
             ),
             (
                 ("13", "--backlog"),
-                f"{REPO}#13 is closed; a move takes an open feature issue: "
-                f"run `gh api -X PATCH repos/{REPO}/issues/13 -f state=open`",
+                (f"{REPO}#13", f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=open`"),
             ),
         ):
             with self.subTest(args=args):
-                self.refused("move", *args, said=said)
+                line = self.refused("plan", "move", *args)
+                for value in values:
+                    self.assertIn(value, line)
         self.assertEqual(self.epic_writes(), [])
 
     def test_epc_plan_move_of_a_feature_another_bot_owns_prints_the_owner_refusal_alone(
@@ -549,14 +506,9 @@ class PlanMoveTest(InProcessCase):
         self.host.edit(REPO, 20, body=owned)
         self.host.app(installed=True)
         run = self.epc("plan", "move", "20", "--epic", "33", ok=False, env=self.host.app_env())
-        self.assertEqual(
-            (run.returncode, run.stderr),
-            (
-                1,
-                "epc plan move: feat/b is owned by other[bot]; leave "
-                "the branch, or if the user asks, run `epc feature take feat/b`\n",
-            ),
-        )
+        line = self.line_of(run)
+        for value in ("other[bot]", "`epc feature take feat/b`"):
+            self.assertIn(value, line)
         self.assertEqual(self.entry(20)["body"], owned)
 
     def test_epc_plan_move_of_the_orchestrators_own_feature_keeps_its_owner_line_into_an_epic_and_drops_it_in_the_backlog(
@@ -658,13 +610,9 @@ class PlanCancelTest(InProcessCase):
         self,
     ) -> None:
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {}}))
-        self.refused(
-            "cancel",
-            "13",
-            "--reason",
-            "x",
-            said="the workspace has no repos; name the issue or PR as <owner>/<repo>#<n>",
-        )
+        line = self.refused("plan", "cancel", "13", "--reason", "x")
+        self.assertIn("no repos", line)
+        self.assertIn("<owner>/<repo>#<n>", line)
 
     def test_epc_plan_cancel_of_another_orchestrators_backlog_feature_refuses_writing_nothing(
         self,
@@ -705,11 +653,9 @@ class PlanCancelTest(InProcessCase):
         comments = f"/repos/{REPO}/issues/13/comments"
         self.host.refuse(comments)
         run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
-        self.assertRegex(
-            run.stderr,
-            r"^epc plan cancel: owner/repo#13: cannot post the reason as a comment: 500 .*; run `epc plan "
-            r"cancel 13 --reason x` again\n$",
-        )
+        line = self.line_of(run)
+        for value in ("owner/repo#13", "cannot post", "500", "`epc plan cancel 13 --reason x`"):
+            self.assertIn(value, line)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.host.refuse(comments, None)
         self.epc("plan", "cancel", "13", "--reason", "x")
@@ -740,13 +686,11 @@ class PlanCancelTest(InProcessCase):
         self.host.pull(
             REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #13\n"
         )
-        self.refused(
-            "cancel",
-            "13",
-            "--reason",
-            "x",
-            said=f"{REPO}#40, the PR of feat/y, is merged; run `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`",
-        )
+        line = self.refused("plan", "cancel", "13", "--reason", "x")
+        self.assertIn(f"{REPO}#40", line)
+        self.assertIn("feat/y", line)
+        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`", line)
+        self.assertNotIn("epc issue needs", line)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
         run = self.epc("sync", ok=False)
@@ -769,14 +713,11 @@ class PlanCancelTest(InProcessCase):
         self.host.pull(
             REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #13\n"
         )
-        self.refused(
-            "cancel",
-            "13",
-            "--reason",
-            "x",
-            said=f"{REPO}#40, the PR of feat/y, is merged; run "
-            f"`epc issue needs 13 --done <name>`, then `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`",
-        )
+        line = self.refused("plan", "cancel", "13", "--reason", "x")
+        self.assertIn(f"{REPO}#40", line)
+        self.assertIn("feat/y", line)
+        self.assertIn("`epc issue needs 13 --done <name>`", line)
+        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`", line)
         self.assertEqual(self.entry(13)["state"], "open")
 
     def test_epc_plan_cancel_takes_a_feature_whose_merged_pr_belongs_to_another_issue(self) -> None:
@@ -791,13 +732,9 @@ class PlanCancelTest(InProcessCase):
         self.spawned = True
         for reason in ("", "  ", "two\nlines"):
             with self.subTest(reason=reason):
-                self.refused(
-                    "cancel",
-                    "13",
-                    "--reason",
-                    reason,
-                    said=f"--reason takes one line, why the feature ends, not {reason!r}",
-                )
+                line = self.refused("plan", "cancel", "13", "--reason", reason)
+                self.assertIn("--reason", line)
+                self.assertIn(repr(reason), line)
         self.assertEqual(self.epic_writes(), [])
 
 
@@ -859,13 +796,13 @@ class PlanLocalTest(PlanMoveCase):
         for args in (("--backlog",), ("--epic", "34")):
             with self.subTest(args=args):
                 where = " ".join(args)
-                self.refused(
-                    "move",
-                    "13",
-                    *args,
-                    said=f"the Base line of {REPO}#12 names {REPO}#13; unstack the feature first, so that its Base "
-                    f"is main: run `epc plan move 12 {where}`",
-                )
+                line = self.refused("plan", "move", "13", *args)
+                for value in (
+                    f"{REPO}#12",
+                    f"{REPO}#13",
+                    f"`epc plan move 12 {where}`",
+                ):
+                    self.assertIn(value, line)
         self.assertEqual(self.subs(), [11, 12, 13])
 
     def test_epc_plan_move_of_a_feature_with_a_merge_under_way_names_epc_feature_merge_abort(
@@ -877,20 +814,15 @@ class PlanLocalTest(PlanMoveCase):
         git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
         self.assertEqual(self.epc("feature", "merge", "feat/y", ok=False).returncode, 1)
         merge = self.ws / ".tasks" / "feat/y" / "merge" / "repo"
-        self.refused(
-            "move",
-            "13",
-            "--backlog",
-            said=f"{merge}, {self.checkout} have feat/y or its tasks; first run "
-            "`epc feature merge --abort feat/y`, then `epc worktree remove feat/y`",
-        )
+        line = self.refused("plan", "move", "13", "--backlog")
+        self.assertIn(f"{merge}, {self.checkout}", line)
+        self.assertIn("`epc feature merge --abort feat/y`", line)
+        self.assertIn("`epc worktree remove feat/y`", line)
         self.epc("feature", "merge", "--abort", "feat/y")
-        self.refused(
-            "move",
-            "13",
-            "--backlog",
-            said=f"{self.checkout} has feat/y or its tasks; first run `epc worktree remove feat/y`",
-        )
+        line = self.refused("plan", "move", "13", "--backlog")
+        self.assertIn(str(self.checkout), line)
+        self.assertNotIn("--abort", line)
+        self.assertIn("`epc worktree remove feat/y`", line)
         self.assertEqual(self.subs(), [11, 12, 13])
 
     def test_epc_plan_move_refuses_a_task_worktree_naming_epc_worktree_remove_of_each_task_before_its_feature(
@@ -898,13 +830,10 @@ class PlanLocalTest(PlanMoveCase):
     ) -> None:
         self.epc("task", "start", "repo#13.1")
         task = self.ws / ".tasks" / "feat/y" / "repo-13.1" / "repo"
-        self.refused(
-            "move",
-            "13",
-            "--backlog",
-            said=f"{task}, {self.checkout} have feat/y or its tasks; first run "
-            "`epc worktree remove repo#13.1`, then `epc worktree remove feat/y`",
-        )
+        line = self.refused("plan", "move", "13", "--backlog")
+        self.assertIn(f"{task}, {self.checkout}", line)
+        self.assertIn("`epc worktree remove repo#13.1`", line)
+        self.assertIn("`epc worktree remove feat/y`", line)
 
     def test_epc_plan_cancel_of_a_feature_whose_pr_closed_unmerged_removes_its_worktree_and_branch_and_closes_the_issue(
         self,

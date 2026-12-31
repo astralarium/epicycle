@@ -15,7 +15,6 @@ from pathlib import Path
 
 from . import agent
 from . import config
-from . import environment
 from . import epic
 from . import harness
 from . import history
@@ -43,11 +42,6 @@ WORK_NUMBER = re.compile(r"[1-9][0-9]*")
 # <ws>/.notes/.closed/<date> holds the working files moved on that day, for this many days.
 CLOSED = ".closed"
 CLOSED_DAYS = 30
-NO_HOOKS = (
-    "epc: the kit's hooks do not run in this session; ask the user to put "
-    "`epc agent settings > ~/.claude/settings.json` in the environment's setup script "
-    "and to start a new session"
-)
 
 
 def refuse_shared(ws: layout.Workspace) -> None:
@@ -243,6 +237,8 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
 def write_harness(ws: layout.Workspace) -> list[str]:
     try:
         harness.write(ws.root)
+    except harness.Refused as error:
+        return [f"the harness: {refusal}" for refusal in error.refused]
     except (config.ConfigError, layout.LayoutError) as error:
         return [f"the harness: {error}"]
     return []
@@ -562,9 +558,8 @@ def sync(cwd: str | Path | None = None) -> int:
     refuse_shared(ws)
     sessions = {}
     updated = update_own_code(ws, sessions)
-    # The start hook sets EPICYCLE_AGENT.
-    if environment.REMOTE_SESSION.read() and not environment.AGENT.read().strip():
-        style.say(NO_HOOKS, style.NEEDS)
+    if line := harness.unhooked_line(ws.root):
+        style.say(f"epc: {line}", style.NEEDS)
     failed = clone_missing(ws)
     failed += workspace.write_hooks(ws)
     primaries = work.present_primaries(ws)

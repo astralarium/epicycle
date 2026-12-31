@@ -11,10 +11,10 @@ from . import config
 from . import convert
 from . import doctor
 from . import environment
+from . import harness
 from . import layout
 from . import provider
 from . import style
-from . import sync
 from .git import Failure as GitFailure
 from .git import has_ref
 from .git import origin_default
@@ -201,8 +201,7 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, f"{rule}run `epc repo add <url>...`")
     if nameless or not held.repos:
         return
-    # A harness without EPICYCLE_AGENT: its session ran no start hook of the workspace.
-    if environment.session_harness() and not environment.AGENT.read().strip():
+    if harness.unhooked():
         new_session(root, held)
         return
     pending, offered, kitless = False, [], []
@@ -290,8 +289,12 @@ def new_session(root: Path, held: layout.Workspace) -> None:
             assert repo is not None
             repos.append(repo)
     app_step(root, repos)
+    # The new session would run no hook either.
+    off, unread = harness.settings_faults(root)
+    if problem := off or unread.get(root / harness.CLAUDE_SETTINGS):
+        step(USER, problem, again=False)
     if environment.REMOTE_SESSION.read():
-        step(AGENT, sync.NO_HOOKS.removeprefix("epc: "), again=False)
+        step(AGENT, harness.NO_HOOKS, again=False)
         return
     step(
         AGENT,

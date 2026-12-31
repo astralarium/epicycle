@@ -42,13 +42,13 @@ class VariableTest(unittest.TestCase):
 
 
 class AgentSessionTest(unittest.TestCase):
-    def test_epicycle_agent_or_claude_codes_variable_makes_an_agent_session(self) -> None:
+    def test_epicycle_agent_or_claude_codes_child_session_makes_an_agent_session(self) -> None:
         for held, expected in (
             ({}, False),
             ({"EPICYCLE_AGENT": " "}, False),
             ({"EPICYCLE_AGENT": "1"}, True),
-            ({"CLAUDECODE": "1"}, True),
-            ({"EPICYCLE_AGENT": "1", "CLAUDECODE": "1"}, True),
+            ({"CLAUDECODE": "1"}, False),
+            ({"CLAUDE_CODE_CHILD_SESSION": "1"}, True),
         ):
             with self.subTest(held=held), mock.patch.dict(os.environ, held, clear=True):
                 self.assertIs(environment.agent_session(), expected)

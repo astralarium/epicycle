@@ -545,7 +545,7 @@ class RefusalTest(AgentCase):
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "needs", f"{REPO}#7"]
             + ["--ask", "name", "Choose the name"],
             cwd=ws,
-            env=dict(self.env, CLAUDECODE="1", PATH=found),
+            env=dict(self.env, CLAUDE_CODE_CHILD_SESSION="1", PATH=found),
             capture_output=True,
             text=True,
             timeout=60,
@@ -994,7 +994,7 @@ class AccountTest(AgentCase):
     def test_a_request_takes_the_accounts_token_for_a_listed_repo_alone(self) -> None:
         ws = self.account_workspace()
         self.host.account()
-        for env in ({}, {"EPICYCLE_AGENT": "1"}):
+        for env in ({}, {"EPICYCLE_AGENT": "1"}, {"CLAUDE_CODE_CHILD_SESSION": "1"}):
             user = "gho_stored" if env else self.env["GH_TOKEN"]
             with self.subTest(env=env):
                 for write in (False, True):
@@ -1115,7 +1115,12 @@ class AccountTest(AgentCase):
         account = self.host.account()
         self.host.stored = self.host.gh_users["alice"] = "gho_stored"
         for name in provider.TOKEN_VARIABLES:
-            env = {"GH_TOKEN": "", "EPICYCLE_AGENT": "", "CLAUDECODE": "", name: account}
+            env = {
+                "GH_TOKEN": "",
+                "EPICYCLE_AGENT": "",
+                "CLAUDE_CODE_CHILD_SESSION": "",
+                name: account,
+            }
             with self.subTest(name):
                 for repo in ("other/lib", "up/one"):
                     line = self.resolved(ws, repo, False, **env)
@@ -1545,7 +1550,7 @@ class AppTest(AgentCase):
 
 
 class EnvTest(AgentCase):
-    CLAUDE = {"CLAUDECODE": "1"}
+    CLAUDE = {"CLAUDE_CODE_CHILD_SESSION": "1"}
 
     def agent_run(self, cwd: Path, session: dict[str, str]) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in self.env.items() if not k.startswith("CLAUDE")}
@@ -1948,8 +1953,10 @@ class SetupTest(AgentCase):
         )
         self.assertIn(f"Set as your default app in {self.user_config / 'agent.json'}.", out)
 
-    def test_epc_agent_setup_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+    def test_epc_agent_setup_refuses_in_an_agent_session_alone_and_sends_no_request_there(
+        self,
+    ) -> None:
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 run = subprocess.run(
                     [sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup", "second"],
@@ -1964,6 +1971,10 @@ class SetupTest(AgentCase):
                 self.assertEqual(self.host.authorizations, [])
                 self.assertEqual(self.opened_urls(), [])
                 self.assertFalse(self.pem.exists())
+        # A terminal of an editor has CLAUDECODE alone, and a person types there.
+        self.env = {**self.env, "CLAUDECODE": "1"}
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        self.setup("second")
 
     def test_epc_agent_setup_refuses_an_app_another_account_owns_storing_nothing(self) -> None:
         self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory")

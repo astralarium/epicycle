@@ -1949,14 +1949,14 @@ class RunGitTest(unittest.TestCase):
         stub = folder / "git"
         stub.write_text('#!/bin/sh\necho "prompt=$GIT_TERMINAL_PROMPT $*"\n')
         stub.chmod(0o755)
-        agent = ("EPICYCLE_AGENT", "CLAUDECODE", "GIT_TERMINAL_PROMPT")
+        agent = ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION", "GIT_TERMINAL_PROMPT")
         person = {name: value for name, value in ENV.items() if name not in agent}
         person["PATH"] = f"{folder}{os.pathsep}{person['PATH']}"
         limits = "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60"
         for session, prompt in (
             ({}, ""),
             ({"EPICYCLE_AGENT": "1"}, "0"),
-            ({"CLAUDECODE": "1"}, "0"),
+            ({"CLAUDE_CODE_CHILD_SESSION": "1"}, "0"),
         ):
             for command in ("fetch origin", "clone url", "remote set-head origin --auto"):
                 with (
