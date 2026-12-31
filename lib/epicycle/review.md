@@ -24,8 +24,7 @@ Defects:
   sign-off and the CLA are the user's items and no finding;
 - UI that departs from its acceptance entry, if `AGENTS.md` names accepted designs,
   without a recorded decision: compare the new golden files with the accepted ones at the base,
-  viewed as the verify skill's Golden file at a revision sets out,
-  else with `git show <revision>:<path>`.
+  viewed with `git show <revision>:<path>`.
 
 Suggestions, where no rule above makes them a defect:
 naming, structure, duplication, simplification, comments, test clarity, any other missing test,

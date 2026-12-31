@@ -8,10 +8,41 @@ A repo states the oldest release that works in it, as `minimum_version` of its `
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
 - An editable install of the primary checkout runs every command and hook of the kit's workspace.
-- Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
-- Check: `./check --changed` on every commit; `./check --task` at each finish;
-  GitHub's checks on the PR before it is merged.
-  `tests/lint --fix` writes the formatters' and ruff's fixes.
+
+## Checks
+
+`./check -h` says what each check runs.
+
+- A commit runs `./check --changed`, which runs no test: run the quick runs first.
+- A finish runs `./check --task`: the test modules that the change adds or edits,
+  and `test_<name>` of each `lib/epicycle/<name>.py` it changes.
+  Run its tests in other modules as quick runs.
+- GitHub runs `./check --full` on each PR; do not run it yourself.
+
+A missing lint tool, or one at another version, is the user's to install.
+`tests/lint --fix` writes the formatters' and ruff's fixes.
+
+### Quick runs
+
+Run the tests of what changed with
+`KIT_TEST_JOBS=4 tests/run-tests <module | module.Class | module.Class.test>...`,
+and `tests/lint <path>...` on the changed files.
+
+### Check per change kind
+
+| Change | Check |
+| -- | -- |
+| any change | `epc check` |
+| `pyproject.toml`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `lib/epicycle/lock.py`, `.github/release.py` | `epc check`, and the package tests |
+
+The package tests need the build venv (`DEVELOPMENT.md`, Tests):
+`PATH="<build venv>/bin:$PATH" KIT_PACKAGE_TESTS=1 tests/run-tests test_bootstrap`.
+
+### User checks
+
+A release: run the `release` workflow on `main` (`gh workflow run release`).
+The run builds a trial wheel and waits: try it, then approve the run
+(`DEVELOPMENT.md`, Try the wheel).
 
 ## Writing
 

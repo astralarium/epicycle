@@ -595,16 +595,12 @@ class HarnessTest(unittest.TestCase):
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"
         folder.mkdir()
-        shared = {
-            ".claude/skills/shared/SKILL.md": "# Shared\n",
-            ".claude/skills/verify/SKILL.md": "# Verify\n",
-        }
+        shared = {".claude/skills/verify/SKILL.md": "# Verify\n"}
         for name, files in (("app", dict(shared, **OWN_SKILL)), ("lib", shared)):
             run("git", "clone", "-q", self.remote(name, files), folder / name, cwd=self.dir)
-        out = self.epc("convert", cwd=folder).stdout
-        self.assertRegex(out, r"(?m)^epc: left out \.claude/skills/shared, .*: app, lib$")
-        self.assertFalse((folder / ".claude/skills/shared").exists())
-        self.assertNotIn(".claude/skills/verify", out)
+        self.epc("convert", cwd=folder)
+        out = self.epc("sync", cwd=folder).stdout
+        self.assertRegex(out, r"(?m)^epc: left out \.claude/skills/verify, .*: app, lib$")
         self.assertFalse((folder / ".claude/skills/verify").is_symlink())
         self.assertEqual(
             self.link(folder / ".claude/skills/own-skill"),
@@ -634,8 +630,8 @@ class HarnessTest(unittest.TestCase):
             "skills/kit-skill/SKILL.md": "# Kit skill\n",
             "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
             harness.RULES: "The kit's rules.\n",
-            "docs/verify/SKILL.md": "# Verify\n",
-            ".claude/skills/verify": "->../../docs/verify",
+            "docs/linked/SKILL.md": "# Linked\n",
+            ".claude/skills/linked": "->../../docs/linked",
         }
         self.epc("clone", self.remote("kit", files), "--dir", "ws", cwd=self.outside)
         ws, release = self.outside / "ws", launcher.KIT
@@ -655,7 +651,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(self.link(skill), "../../.epicycle/kit/skills/kit-skill")
                 self.assertEqual(self.link(agent), "../../.epicycle/kit/agents/kit-agent.md")
                 self.assertEqual(
-                    self.link(ws / ".claude/skills/verify"), "../../main/kit/.claude/skills/verify"
+                    self.link(ws / ".claude/skills/linked"), "../../main/kit/.claude/skills/linked"
                 )
                 self.assertIn("\nThe kit's rules.\n", (ws / "AGENTS.md").read_text())
                 self.assertEqual(self.written(ws, dry=True).stale, [])
