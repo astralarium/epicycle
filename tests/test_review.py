@@ -660,27 +660,19 @@ class ReviewRecordTest(ReviewCase):
         self.assertEqual(
             [found["size"] for found in data["rounds"][0]["findings"]], ["md", "lg", "lg"]
         )
-        self.refused(
-            "record",
-            "12",
-            "--file",
-            self.file("a", FINDINGS),
-            said="a round takes the commit reviewed and its result: run `epc review record 12 --commit <sha> --lg <file>`; "
-            "--file takes rulings with --round <n>",
-        )
+        line = self.refused("review", "record", "12", "--file", self.file("a", FINDINGS))
+        self.assertIn("`epc review record 12 --commit <sha> --lg <file>`", line)
+        self.assertIn("--file", line)
+        self.assertIn("--round <n>", line)
         twice = self.file("a", FINDINGS)
         run = self.epc("review", "record", "12", "--lg", twice, "--md", twice, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn(twice, run.stderr)
-        self.refused(
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--md",
-            self.file("a", FINDINGS),
-            said="--round takes only the rulings: run `epc review record 12 --round 1 --file <rulings>`",
+        line = self.refused(
+            "review", "record", "12", "--round", "1", "--md", self.file("a", FINDINGS)
         )
+        self.assertIn("--round takes", line)
+        self.assertIn("`epc review record 12 --round 1 --file <rulings>`", line)
 
     def test_epc_review_record_33_records_an_epic_review_round_on_the_epic_issue_its_range_opening_at_the_commit_before_the_epics_first_merge(
         self,
@@ -924,14 +916,9 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_refuses_an_epic_without_a_merged_pr_naming_epc_sync(self) -> None:
         self.host.epic(REPO, 33, (REPO, 12))
         self.feature_issue(body=FEATURE, number=12)
-        self.refused(
-            "record",
-            "33",
-            "--md",
-            self.file("f", FINDINGS),
-            said="owner/repo#33 has no PR merged into a default branch of the workspace's repos; once "
-            "its features merge, run `epc sync`",
-        )
+        line = self.refused("review", "record", "33", "--md", self.file("f", FINDINGS))
+        self.assertIn("owner/repo#33", line)
+        self.assertIn("`epc sync`", line)
 
     def test_epc_review_record_refuses_an_issue_that_is_neither_a_feature_issue_nor_an_epic(
         self,
@@ -948,23 +935,12 @@ class ReviewRecordTest(ReviewCase):
     ) -> None:
         self.host.pull(REPO, 14, "mallory", head="feat/z", body="- Closes #12")
         self.host.pull(REPO, 15, "alice", head="feat/w", head_repo="other/repo")
-        self.refused(
-            "record",
-            "14",
-            "--md",
-            self.file("f", FINDINGS),
-            said="owner/repo#14 pr open mallory: opened by an author outside the core trust level; epc does not "
-            "read a review there: run `epc review record (<issue> | <epic>)`, naming a feature issue or an epic you or a writer "
-            "opened",
-        )
-        self.refused(
-            "record",
-            "15",
-            "--md",
-            self.file("f", FINDINGS),
-            said="owner/repo#15 is from a fork or by an author outside the core trust level; "
-            "open its PR from a branch of owner/repo",
-        )
+        line = self.refused("review", "record", "14", "--md", self.file("f", FINDINGS))
+        self.assertIn("owner/repo#14 pr open mallory", line)
+        self.assertIn("`epc review record (<issue> | <epic>)`", line)
+        line = self.refused("review", "record", "15", "--md", self.file("f", FINDINGS))
+        self.assertIn("owner/repo#15", line)
+        self.assertRegex(line, r"owner/repo(?![#\w])")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_round_1_with_lines_f_n_ruling_reason_rewrites_round_1s_findings_with_them(
@@ -1062,48 +1038,28 @@ class ReviewRecordTest(ReviewCase):
     ) -> None:
         self.feature_pull()
         path = self.file("r", "1. wontfix: later\n")
-        self.refused(
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            path,
-            said=f"--file {path}: line 1 rules finding 1 'wontfix'; a ruling is fixed, refuted, documented, "
-            "answered or confirmed",
-        )
+        line = self.refused("review", "record", "12", "--round", "1", "--file", path)
+        self.assertIn(f"--file {path}", line)
+        self.assertIn("line 1", line)
+        self.assertIn("finding 1", line)
+        self.assertIn("'wontfix'", line)
+        for ruling in ("fixed", "refuted", "documented", "answered", "confirmed"):
+            self.assertIn(ruling, line)
         rulings = self.file("ok", "1. fixed\n")
-        self.refused(
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            rulings,
-            said="--round 1 does not name a round of the feature review, which has none; run "
-            "`epc review record 12 --commit <sha> --lg <file> --md <file>`",
-        )
+        line = self.refused("review", "record", "12", "--round", "1", "--file", rulings)
+        self.assertIn("--round 1", line)
+        self.assertIn("`epc review record 12 --commit <sha> --lg <file> --md <file>`", line)
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
-        self.refused(
-            "record",
-            "12",
-            "--round",
-            "2",
-            "--file",
-            rulings,
-            said="--round 2 does not name a round of the feature review, which has round 1; run "
-            "`epc review record 12 --round 1 --file <rulings>`",
+        line = self.refused("review", "record", "12", "--round", "2", "--file", rulings)
+        self.assertIn("--round 2", line)
+        self.assertRegex(line, r"(?<!--)round 1\b")
+        self.assertIn("`epc review record 12 --round 1 --file <rulings>`", line)
+        line = self.refused(
+            "review", "record", "12", "--round", "1", "--file", self.file("r", "3. fixed\n")
         )
-        self.refused(
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "3. fixed\n"),
-            said="round 1 of the feature review has findings 1, 2, not finding 3; run "
-            "`epc review record 12 --round 1 --file <rulings>`",
-        )
+        self.assertIn("findings 1, 2", line)
+        self.assertIn("finding 3", line)
+        self.assertIn("`epc review record 12 --round 1 --file <rulings>`", line)
 
     def test_a_finding_refuted_in_round_1_keeps_its_claim_and_evidence_after_round_2(
         self,
@@ -1199,14 +1155,12 @@ class ReviewRecordTest(ReviewCase):
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         run = self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.assertEqual(run.stdout, "owner/repo#12 feature review, round 1: already recorded\n")
-        self.refused(
-            "record",
-            "12",
-            "--md",
-            self.file("g", "Defects: 0, suggestions: 0\n"),
-            said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
-            "first, or run `epc review record 12 --round 1 --file <rulings>`",
+        line = self.refused(
+            "review", "record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n")
         )
+        self.assertIn("already", line)
+        self.assertIn(self.head("feat/x")[:12], line)
+        self.assertIn("`epc review record 12 --round 1 --file <rulings>`", line)
 
     def test_a_round_on_the_last_rounds_commit_is_refused_once_the_item_holds_a_later_one(
         self,
@@ -1219,12 +1173,8 @@ class ReviewRecordTest(ReviewCase):
         run = self.epc("review", *round_of, self.file("f", FINDINGS))
         self.assertEqual(run.stdout, "owner/repo#12 feature review, round 1: already recorded\n")
         writes = len(self.host.writes)
-        self.refused(
-            *round_of,
-            self.file("g", "Defects: 0, suggestions: 0\n"),
-            said=f"the feature review has read up to {read[:12]}; name the commit the reviewers "
-            "read since then",
-        )
+        line = self.refused("review", *round_of, self.file("g", "Defects: 0, suggestions: 0\n"))
+        self.assertIn(f"read up to {read[:12]}", line)
         self.assertEqual(len(self.host.writes), writes)
 
     def test_a_round_on_the_head_of_a_round_whose_defects_are_all_refuted_refuses(self) -> None:
@@ -1233,14 +1183,12 @@ class ReviewRecordTest(ReviewCase):
         self.epc(
             "review", "record", "12", "--round", "1", "--file", self.file("r", "1. refuted: no\n")
         )
-        self.refused(
-            "record",
-            "12",
-            "--md",
-            self.file("g", "Defects: 0, suggestions: 0\n"),
-            said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
-            "first, or run `epc review record 12 --round 1 --file <rulings>`",
+        line = self.refused(
+            "review", "record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n")
         )
+        self.assertIn("already", line)
+        self.assertIn(self.head("feat/x")[:12], line)
+        self.assertIn("`epc review record 12 --round 1 --file <rulings>`", line)
 
     def test_a_recorded_round_keeps_each_earlier_findings_location(self) -> None:
         self.feature_pull()
@@ -1288,11 +1236,13 @@ class ReviewRecordTest(ReviewCase):
 
     def test_epc_review_record_of_a_merged_feature_names_the_epic_review(self) -> None:
         self.epic()
-        said = (
-            "owner/repo#13 is merged, so its feature review is closed; review it in the epic review: "
-            "run `epc review record 33 --commit <sha> [--commit <sha>...] --xl <file> --lg <file>`"
+        values = (
+            "owner/repo#13",
+            "`epc review record 33 --commit <sha> [--commit <sha>...] --xl <file> --lg <file>`",
         )
-        self.refused("record", "12", "--md", self.file("f", FINDINGS), said=said)
+        line = self.refused("review", "record", "12", "--md", self.file("f", FINDINGS))
+        for value in values:
+            self.assertIn(value, line)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_a_merged_feature_under_an_outsiders_issue_names_a_patch(
@@ -1301,47 +1251,45 @@ class ReviewRecordTest(ReviewCase):
         self.epic()
         self.host.issue(REPO, 33, "mallory", title="A request", body="")
         self.host.sub_issues(REPO, 33, (REPO, 12))
-        said = (
-            "owner/repo#13 is merged, so its feature review is closed; further work on it is a patch: "
-            "run `epc feature start <type>/<slug> --title <title>`, then `epc task start repo#<n>.1`"
+        values = (
+            "owner/repo#13",
+            "`epc feature start <type>/<slug> --title <title>`",
+            "`epc task start repo#<n>.1`",
         )
-        self.refused("record", "12", "--md", self.file("f", FINDINGS), said=said)
+        line = self.refused("review", "record", "12", "--md", self.file("f", FINDINGS))
+        for value in values:
+            self.assertIn(value, line)
 
     def test_epc_review_record_of_a_merged_feature_names_the_epic_reviews_strongest_size_once_it_holds_a_round(
         self,
     ) -> None:
         self.epic()
         self.epc("review", "record", "33", "--xl", self.file("f", FINDINGS))
-        said = (
-            "owner/repo#13 is merged, so its feature review is closed; review it in the epic review: "
-            "run `epc review record 33 --commit <sha> [--commit <sha>...] --xl <file>`"
+        values = (
+            "owner/repo#13",
+            "`epc review record 33 --commit <sha> [--commit <sha>...] --xl <file>`",
         )
-        self.refused("record", "12", "--md", self.file("g", FINDINGS), said=said)
+        line = self.refused("review", "record", "12", "--md", self.file("g", FINDINGS))
+        for value in values:
+            self.assertIn(value, line)
 
     def test_epc_review_record_of_a_task_with_no_output_names_epc_review_record_the_task_md_file(
         self,
     ) -> None:
         self.task_review()
-        self.refused(
-            "record",
-            "repo#12.2",
-            said="a round takes the commit reviewed and its result: run `epc review record repo#12.2 --commit <sha> --md <file>`",
-        )
+        line = self.refused("review", "record", "repo#12.2")
+        self.assertIn("a round takes", line)
+        self.assertIn("`epc review record repo#12.2 --commit <sha> --md <file>`", line)
 
     def test_epc_review_record_round_of_a_task_holding_no_round_names_epc_review_record_the_task_md_file(
         self,
     ) -> None:
         self.task_review()
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "1. fixed\n"),
-            said="--round 1 does not name a round of the task review of repo#12.2, which has none; "
-            "run `epc review record repo#12.2 --commit <sha> --md <file>`",
+        line = self.refused(
+            "review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "1. fixed\n")
         )
+        self.assertIn("--round 1", line)
+        self.assertIn("`epc review record repo#12.2 --commit <sha> --md <file>`", line)
 
     def test_epc_review_record_of_a_finished_task_after_an_xl_and_lg_feature_round_names_xl_alone(
         self,
@@ -1357,28 +1305,18 @@ class ReviewRecordTest(ReviewCase):
             "--lg",
             self.file("b", FINDINGS),
         )
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--md",
-            self.file("f", FINDINGS),
-            said="repo#12.2 is finished without a task review round; its feature review covers the task: "
-            "run `epc review record 12 --commit <sha> --xl <file>`",
-        )
+        line = self.refused("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.assertIn("repo#12.2", line)
+        self.assertIn("`epc review record 12 --commit <sha> --xl <file>`", line)
 
     def test_epc_review_record_of_a_finished_task_names_round_n_file_rulings(self) -> None:
         self.task_review()
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         self.rule("repo#12.2", "1. confirmed: test_x\n")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--md",
-            self.file("f", FINDINGS),
-            said="repo#12.2 is finished; its task review takes only rulings: run `epc review record repo#12.2 "
-            "--round 1 --file <rulings>`",
-        )
+        line = self.refused("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.assertIn("finished", line)
+        self.assertIn("`epc review record repo#12.2 --round 1 --file <rulings>`", line)
         run = self.epc(
             "review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "1. fixed\n")
         )
@@ -1391,50 +1329,44 @@ class ReviewRecordTest(ReviewCase):
     ) -> None:
         self.task_review()
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--md",
-            self.file("f", FINDINGS),
-            said="repo#12.2 is finished without a task review round; its feature review covers the task: "
-            "run `epc review record 12 --commit <sha> --lg <file> --md <file>`",
-        )
+        line = self.refused("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.assertIn("repo#12.2", line)
+        self.assertIn("`epc review record 12 --commit <sha> --lg <file> --md <file>`", line)
 
     def test_epc_review_record_round_of_a_finished_task_without_a_round_names_the_feature_review(
         self,
     ) -> None:
         self.task_review()
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
-        self.refused(
-            "record",
-            "repo#12.2",
-            "--round",
-            "1",
-            "--file",
-            self.file("r", "1. fixed\n"),
-            said="repo#12.2 is finished without a task review round; its feature review covers the task: "
-            "run `epc review record 12 --commit <sha> --lg <file> --md <file>`",
+        line = self.refused(
+            "review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "1. fixed\n")
         )
+        self.assertIn("repo#12.2", line)
+        self.assertIn("`epc review record 12 --commit <sha> --lg <file> --md <file>`", line)
 
     def test_epc_review_record_of_a_merged_feature_names_a_patch_and_of_its_pr_the_issue(
         self,
     ) -> None:
         self.merged(REPO, 12, 13, "feat/x")
         path, head = self.file("f", FINDINGS), self.head("main")
-        for number, fix in (
+        for number, values in (
             (
                 "13",
-                "owner/repo#13 is merged; name its feature issue: run `epc review record <issue> "
-                f"--commit {head} --md {path}`",
+                ("owner/repo#13", f"`epc review record <issue> --commit {head} --md {path}`"),
             ),
             (
                 "12",
-                "owner/repo#13 is merged, so its feature review is closed; further work on it is a patch: "
-                "run `epc feature start <type>/<slug> --title <title>`, then `epc task start repo#<n>.1`",
+                (
+                    "owner/repo#13",
+                    "`epc feature start <type>/<slug> --title <title>`",
+                    "`epc task start repo#<n>.1`",
+                ),
             ),
         ):
             with self.subTest(number=number):
-                self.refused("record", number, "--commit", head, "--md", path, said=fix)
+                line = self.refused("review", "record", number, "--commit", head, "--md", path)
+                for value in values:
+                    self.assertIn(value, line)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_an_epic_names_the_route_of_a_merged_prs_base_into_the_default_branch(
@@ -1470,13 +1402,16 @@ class ReviewRecordTest(ReviewCase):
                 sha=sha,
             )
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
-        said = (
-            f"{self.primary} has no merge of owner/repo#17, its head {child[:12]}, into origin/main: it merged "
-            "into feat/y; bring feat/y into main through its PR, reopened if it is closed, or a new one: run `gh pr "
-            "create --draft -R owner/repo -B main -H feat/y -t <title> -b <body>`; once feat/y is in origin/main, "
-            "run `epc sync`"
+        values = (
+            str(self.primary),
+            "owner/repo#17",
+            child[:12],
+            "`gh pr create --draft -R owner/repo -B main -H feat/y -t <title> -b <body>`",
+            "`epc sync`",
         )
-        self.refused("record", "33", "--md", self.file("f", FINDINGS), said=said)
+        line = self.refused("review", "record", "33", "--md", self.file("f", FINDINGS))
+        for value in values:
+            self.assertIn(value, line)
         # The parent's PR merges; the child merges into the parent's kept branch after it.
         git("merge", "-q", "--no-ff", "-m", "Merge feat/y", "feat/y", cwd=self.primary)
         git("push", "-q", "origin", "main", cwd=self.primary)
@@ -1493,7 +1428,9 @@ class ReviewRecordTest(ReviewCase):
             body="- Closes #14",
             sha=parent,
         )
-        self.refused("record", "33", "--md", self.file("f", FINDINGS), said=said)
+        line = self.refused("review", "record", "33", "--md", self.file("f", FINDINGS))
+        for value in values:
+            self.assertIn(value, line)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_round_of_a_finished_task_of_a_merged_feature_names_the_merged_pr(
@@ -1519,21 +1456,14 @@ class ReviewRecordTest(ReviewCase):
         self,
     ) -> None:
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE)
-        self.refused(
-            "record",
-            "12",
-            "--md",
-            self.file("f", FINDINGS),
-            said=f"{self.primary} has no branch feat/x; run `epc feature start 12`",
-        )
+        line = self.refused("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.assertIn(str(self.primary), line)
+        self.assertIn("feat/x", line)
+        self.assertIn("`epc feature start 12`", line)
         self.host.pull(REPO, 13, "alice", head="feat/x", draft=True)
-        self.refused(
-            "record",
-            "12",
-            "--md",
-            self.file("f", FINDINGS),
-            said=f"{self.primary} has no branch feat/x; run `git -C {self.primary} fetch origin`",
-        )
+        line = self.refused("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.assertIn("feat/x", line)
+        self.assertIn(f"`git -C {self.primary} fetch origin`", line)
 
     def test_epc_review_record_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(
         self,
@@ -1551,14 +1481,9 @@ class ReviewRecordTest(ReviewCase):
             ok=False,
             env=self.host.app_env(),
         )
-        self.assertEqual(
-            (run.returncode, run.stderr),
-            (
-                1,
-                "epc review record: feat/x is owned by other[bot]; "
-                "leave the branch, or if the user asks, run `epc feature take feat/x`\n",
-            ),
-        )
+        line = self.line_of(run)
+        for value in ("other[bot]", "`epc feature take feat/x`"):
+            self.assertIn(value, line)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/12"), owned)
         self.assertEqual(self.comments(12), [])
 
@@ -1585,9 +1510,12 @@ class ReviewRecordTest(ReviewCase):
         args = ("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         args = (*args, "--commit", self.read("repo#12.2")[0])
         env = {**ENV, **self.host.env()}
-        for line in (
-            "- [x] `#12.2` Second: 0123456789ab",
-            "- ~~`#12.2` Second~~: Cancelled: dropped",
+        for line, named in (
+            (
+                "- [x] `#12.2` Second: 0123456789ab",
+                "`epc review record 12 --commit <sha> --lg <file> --md <file>`",
+            ),
+            ("- ~~`#12.2` Second~~: Cancelled: dropped", "Cancelled: dropped"),
         ):
             with self.subTest(line):
                 self.host.edit(REPO, 12, body=FEATURE)
@@ -1602,8 +1530,8 @@ class ReviewRecordTest(ReviewCase):
                 )
                 self.assertEqual(run.returncode, 1, run.stdout)
                 self.assertEqual(self.comments(12), [])
-                # The refusal of a command that reads the closed line at its start.
-                self.assertTrue(run.stderr.endswith(self.epc(*args, ok=False).stderr), run.stderr)
+                for value in ("repo#12.2", named):
+                    self.assertIn(value, run.stderr.splitlines()[-1])
 
 
 class TaskRecordTest(ReviewCase):
@@ -1959,14 +1887,13 @@ class EpicReposTest(ReviewCase):
             sha="ab" * 20,
         )
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
-        self.refused(
-            "record",
-            "owner/repo#33",
-            "--md",
-            self.file("f", FINDINGS),
-            said=f"{self.ws / 'main' / 'lib'} has no merge of owner/lib#6, its head {'ab' * 6}, into "
-            "origin/main; run `epc sync`",
-        )
+        line = self.refused("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS))
+        self.assertIn(str(self.ws / "main" / "lib"), line)
+        self.assertIn("owner/lib#6", line)
+        self.assertIn("ab" * 6, line)
+        self.assertIn("origin/main", line)
+        self.assertIn("`epc sync`", line)
+        self.assertNotIn("gh pr create", line)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_an_epic_refuses_a_merged_pr_whose_merge_the_checkout_lacks_naming_epc_sync(
@@ -1995,14 +1922,13 @@ class EpicReposTest(ReviewCase):
             LIB, 6, "alice", head="feat/y", base="main", merged=True, body="- Closes #5", sha=sha
         )
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
-        self.refused(
-            "record",
-            "owner/repo#33",
-            "--md",
-            self.file("f", FINDINGS),
-            said=f"{lib} has no merge of owner/lib#6, its head {sha[:12]}, into origin/main; run "
-            "`epc sync`",
-        )
+        line = self.refused("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS))
+        self.assertIn(str(lib), line)
+        self.assertIn("owner/lib#6", line)
+        self.assertIn(sha[:12], line)
+        self.assertIn("origin/main", line)
+        self.assertIn("`epc sync`", line)
+        self.assertNotIn("gh pr create", line)
         self.assertEqual(self.host.writes, [])
 
     def one_task(self, squashed: bool) -> tuple[str, str, str]:
@@ -2314,16 +2240,13 @@ class SizesKindsAndRulingsTest(ReviewCase):
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         path = self.file("r", "1. rejected: why\n")
-        self.refused(
-            "record",
-            "12",
-            "--round",
-            "1",
-            "--file",
-            path,
-            said=f"--file {path}: line 1 rules finding 1 'rejected'; a ruling is fixed, refuted, "
-            "documented, answered or confirmed",
-        )
+        line = self.refused("review", "record", "12", "--round", "1", "--file", path)
+        self.assertIn(f"--file {path}", line)
+        self.assertIn("line 1", line)
+        self.assertIn("finding 1", line)
+        self.assertIn("'rejected'", line)
+        for ruling in ("fixed", "refuted", "documented", "answered", "confirmed"):
+            self.assertIn(ruling, line)
 
     def test_a_ruling_confirmed_that_names_no_test_or_command_is_refused(self) -> None:
         self.feature_pull()

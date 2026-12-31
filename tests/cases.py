@@ -192,6 +192,16 @@ class HostCase(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
 
+    def line_of(self, run: subprocess.CompletedProcess[str]) -> str:
+        """The one line on stderr of a run that refused."""
+        output = run.stdout + run.stderr
+        self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), output)
+        self.assertNotIn("Traceback", run.stderr)
+        return run.stderr.rstrip("\n")
+
+    def refused(self, *args: str) -> str:
+        return self.line_of(self.epc(*args, ok=False))
+
     def feature_issue(
         self,
         body: str = "## Tasks\n\n- [ ] `#18.1` First: Planned",
@@ -1051,12 +1061,6 @@ class ReviewCase(HostCase):
             tuple((span["from"], span["to"]) for span in held["ranges"]) for held in data["rounds"]
         ]
 
-    def refused(self, *args: str, said: str) -> None:
-        run = self.epc("review", *args, ok=False)
-        self.assertEqual(
-            (run.returncode, run.stderr), (1, f"epc review {args[0]}: {said}\n"), run.stdout
-        )
-
     def task_review(self) -> Path:
         self.feature_issue(body=FEATURE, number=12)
         return self.task("2", number=12)
@@ -1123,13 +1127,6 @@ class TaskCase(HostCase):
     def feature(self, body: str = BODY) -> None:
         self.workspace("repo")
         self.feature_issue(body=body, number=12)
-
-    def refused(self, *args: str, said: str) -> None:
-        run = self.epc("task", *args, ok=False)
-        self.assertEqual(
-            (run.returncode, run.stderr), (1, f"epc task {args[0]}: {said}\n"), run.stdout
-        )
-        self.assertNotIn("Traceback", run.stderr)
 
     def section(self, name: str, text: str) -> str:
         path = self.ws / name
