@@ -77,6 +77,7 @@ class ReleaseTest(unittest.TestCase):
             ("v0.2.2", "feat(app): a feature", "v0.3.0"),
             ("v0.3.2", "fix!: a break", "v0.4.0"),
             ("v1.1.2", "Change a thing", "v1.1.3"),
+            ("v1.2.0", "feat(bad scope): a", "v1.3.0"),
             ("v1.2.2", "feat: a feature", "v1.3.0"),
             ("v1.3.2", "feat(app)!: a break", "v2.0.0"),
             ("v1.4.2", "feat(my scope)!: a break", "v2.0.0"),

@@ -86,10 +86,11 @@ class CommitMessageTest(unittest.TestCase):
     def test_accepts_the_header_of_a_revert(self) -> None:
         self.assert_accepts('Revert "feat(app): add a thing"')
 
-    def test_the_script_checks_the_title_with_the_pr_number(self) -> None:
+    def test_the_script_judges_the_title_and_counts_the_pr_number_in_its_length(self) -> None:
         for title, code, value in (
             ("fix(guard)!: a thing", 0, ""),
-            ("Fix a thing", 1, "Fix a thing (#7)"),
+            ("Fix a thing", 1, "Fix a thing"),
+            ("fix: a thing.", 1, "period"),
             ("feat: " + "a" * 62, 1, "73 characters"),
         ):
             with self.subTest(title):
@@ -103,3 +104,4 @@ class CommitMessageTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn(value, result.stderr)
+                self.assertNotIn("(#7)", result.stderr)

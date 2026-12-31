@@ -53,7 +53,7 @@ def git(*args: str) -> str:
 def bump(subject: str) -> int:
     if commit_message.marks_breaking(subject):
         return MAJOR
-    header = commit_message.HEADER.fullmatch(subject)
+    header = commit_message.LOOSE_HEADER.fullmatch(subject)
     return MINOR if header and header["type"] == "feat" else PATCH
 
 
