@@ -1332,51 +1332,50 @@ def check_finish(
     ref: str | None,
     rerun: str,
     going: str | None = None,
-    noted: bool = False,
     made: str | None = None,
-) -> tuple[Review | None, str]:
-    """Refuses the finish of a task with a review record that task_gap holds against its change.
-    Returns (the review, None without a record; the patch id of that change,
-    which the record's last round holds).
+) -> Review | None:
+    """Refuses the finish of a task that its issue has as blocked or cancelled (check_going),
+    or with a review record that task_gap holds against its change.
+    Returns the review, None without a record.
     ref: as for task_span.
     made: the patch id of that change; None for the one task_span gives.
-    Refuses a record left unread; with going, the review is None (tracking.failed_read),
-    as in a repo without a provider.
-    noted: the caller has printed that the task's feature issue goes unread."""
+    Refuses an issue or a record left unread; with going, the review is None,
+    as in a repo without a provider."""
     if made is None:
         span = task_span(ws, task, feature, ref)
         assert span is not None  # the task has its branch or its commit
         made = change_id(layout.path(ws, task.repo), *span)
     try:
-        review = task_review(ws, task, ranged=False)
+        review = task_review(ws, task, ranged=False, again=rerun)
+        tasks.check_going(ws, review.holder, task)
         rounds = held_record(review).rounds
     except tracking.Unread as error:
-        if error.host and not (going and noted):
-            tracking.failed_read(error.reference, error.reason, rerun, going, "review")
-        return None, made
+        if error.host:
+            tracking.failed_read(error.reference, error.reason, rerun, going, "line and review")
+        return None
     except provider.HostError as error:
         tracking.failed_read(f"the review of {task}", error, rerun, going, "review")
-        return None, made
+        return None
+    except (layout.LayoutError, config.ConfigError) as error:
+        raise Failure(tracking.then_rerun(error, rerun)) from None
     again = f"epc review record {task} {flags('task')}"
     gap = task_gap(task, rounds, made, again) if rounds else None
     if gap:
         raise Failure(f"{task}, {gap.reason}: {gap.fix}; then run `{rerun}` again")
-    return review if rounds else None, made
+    return review if rounds else None
 
 
-def keep_change(
-    passed: tuple[Review, str], primary: Path, start: str, tip: str, built: str
-) -> None:
-    """Stores the patch id of built, the commit a finish made of the task's change start..tip,
+def keep_change(passed: tuple[Review, str], primary: Path, built: str) -> None:
+    """Stores the patch id of built, the commit a finish made of a task's change,
     on the review that check_finish passed: the feature may have changed the lines around it.
-    Leaves the record where start..tip is not the change that passed,
-    or where another command stored one since.
+    passed: (that review, the patch id of the change that passed).
+    Leaves the record where another command stored one since.
     A failure prints one line: the commit stands,
     and the ready command asks for a ruling or a round."""
     review, stored = passed
     try:
         made = commit_change(primary, built)
-        if made == stored or change_id(primary, start, tip) != stored:
+        if made == stored:
             return
         with lock.alone("item", review.holder.reference):
             record = held_record(review)

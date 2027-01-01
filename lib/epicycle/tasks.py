@@ -1085,13 +1085,9 @@ def finish(
     commit = worktree.task_commit(ws, repo, branch, task)
     if issue is not None and commit is None:
         check_going(ws, issue, task)
-    if unread is not None:
-        then = (
-            f"the finish of {task} on {branch} goes on"
-            if commit is None
-            else f"{task} on {branch} stays"
-        )
-        unread_note(unread, task, then, tracking.finish_command(task, branch))
+    # For an unfinished task, review.check_finish prints the note.
+    if unread is not None and commit is not None:
+        unread_note(unread, task, f"{task} on {branch} stays", rerun)
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
         raise Failure(f"{task} has no worktree on {branch}; {start_fix}")
@@ -1104,7 +1100,7 @@ def finish(
         if commit is not None:
             return finish_squashed(ws, repo, task, branch, commit)
         assert message is not None  # refused above where the task is unfinished
-        return squash_task(ws, task, message, branch, noted=unread is not None)
+        return squash_task(ws, task, message, branch)
 
 
 def struck(text: str, reference: str, task: layout.Task, item: str, status: str) -> str:

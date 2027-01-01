@@ -1304,7 +1304,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 git("rm", "-qf", "--cached", "--ignore-unmatch", "loose.txt", cwd=checkout)
                 (checkout / "loose.txt").unlink()
 
-    def test_a_refused_push_after_a_commit_hook_staged_a_file_leaves_the_task_worktree_clean(
+    def test_a_refused_push_after_a_commit_hook_staged_a_file_leaves_it_in_the_task_worktree(
         self,
     ) -> None:
         ws, feature, checkout = self.task()
@@ -1312,8 +1312,11 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.checking(checkout, {"commit": stage, "task": "true"})
         head = self.head("HEAD", feature)
         self.deny_pushes(self.dir / "app.git")
-        self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
-        self.kept(ws, feature, checkout, head)
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("gen.txt", stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "A  gen.txt")
 
     def test_a_file_staged_during_the_first_push_refuses_the_rebuild_and_is_not_pushed(
         self,

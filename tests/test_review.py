@@ -2770,7 +2770,7 @@ class ReadyChecksTest(ReadyCase):
                 mock.patch.object(review.tracking, "goes_upstream", return_value=upstream),
                 contextlib.redirect_stdout(io.StringIO()) as out,
             ):
-                review.keep_change((held, "a"), self.primary, "b", "c", "d")
+                review.keep_change((held, "a"), self.primary, "b")
                 self.assertIn(command, out.getvalue())
 
     def test_a_reviewed_task_is_read_from_origins_feature_where_that_is_ahead(self) -> None:

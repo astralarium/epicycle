@@ -573,10 +573,12 @@ def failed_read(
     what: str, error: object, rerun: str, going: str | None = None, left: str = ""
 ) -> None:
     """For a read that a command's check needs: refuses, naming rerun.
-    going: the words for what continues anyway; prints a note then.
+    going: the words for what continues anyway; prints a note then, but for empty words.
     left: what of the task or feature stays unchecked, which the note names."""
     if going is None:
         raise Failure(then_rerun(f"cannot read {what}: {error}", rerun)) from None
+    if not going:
+        return
     print(f"epc: cannot read {what}: {error}; {going}, its {left} unchecked", flush=True)
 
 

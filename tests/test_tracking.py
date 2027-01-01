@@ -500,9 +500,11 @@ class TrackingTest(HostCase):
         finish = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
         run = self.epc(*finish, ok=False, env=env)
         self.assertIn("epc agent setup", run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^epc: cannot read owner/repo#18: 503.* unchecked")
-        # The one note of the unread issue covers the review's record.
-        self.assertNotIn("its review unchecked", run.stdout)
+        # One note of the unread issue and one of the unread PRs.
+        notes = [line for line in run.stdout.splitlines() if "cannot read " in line]
+        self.assertEqual(len(notes), 2, run.stdout)
+        self.assertIn("cannot read the PR of feat/x: 503", notes[0])
+        self.assertIn("cannot read owner/repo#18: 503", notes[1])
         self.assertEqual(
             git("log", "-1", "--format=%B", "refs/heads/feat/x", cwd=self.ws / "main" / "repo"),
             "feat: add the first\n\nTask: #18.1",
@@ -525,7 +527,7 @@ class TrackingTest(HostCase):
         finish = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
         run = self.epc(*finish, ok=False, env=env)
         self.assertRegex(
-            run.stdout, r"(?m)^epc: cannot read owner/repo#18: 503.*, its review unchecked"
+            run.stdout, r"(?m)^epc: cannot read owner/repo#18: 503.*, its line and review unchecked"
         )
 
     def test_a_step_after_the_push_that_is_not_done_fails_the_finish_naming_its_rerun(

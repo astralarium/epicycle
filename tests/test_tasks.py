@@ -1230,7 +1230,7 @@ class TaskFinishTest(TaskStartCase):
                 "503",
                 lambda: self.host.deny(ISSUE, 503, "unavailable", after=1),
             ),
-            ("the line at the turn", "503", lambda: self.host.deny(ISSUE, 503, "x", after=2)),
+            ("the issue at the turn", "503", lambda: self.host.deny(ISSUE, 503, "x", after=2)),
         ]
         origin = git("ls-remote", "origin", cwd=feature)
         head, work = (git("rev-parse", "HEAD", cwd=at) for at in (feature, self.checkout()))
@@ -1245,9 +1245,7 @@ class TaskFinishTest(TaskStartCase):
                     self.host.deny(path, None)
                 self.host.down(False)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                # Each read but the line's at the turn refuses ahead of any git change.
-                if state != "the line at the turn":
-                    self.assertNotIn("git -C", run.stdout)
+                self.assertNotIn("git -C", run.stdout)
                 self.assertRegex(
                     run.stderr, r"`epc task finish repo#12\.2 (feat/x )?-m <message>` again"
                 )
