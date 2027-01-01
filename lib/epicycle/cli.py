@@ -54,7 +54,7 @@ Take the steps of `agent:`; give the user those of `user:`, with the lines above
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Create an empty workspace."""
 CLONE = """Create a workspace in --dir and clone each repo to `main/<name>` in it.
-Run it again to keep the clones and run `checkout.setup` in every repo of the workspace.
+It prints the setup that a repo names, and runs none.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
 CONVERT = """Turn checkouts you already have into a workspace.
 With one path (by default the current directory) and no --dir, the folder of that checkout
@@ -62,9 +62,11 @@ becomes the workspace, and the checkout moves to `main/<name>` inside it.
 A folder of several checkouts becomes a workspace too, each checkout moving to `main/<name>`.
 With several paths, or with --dir, the checkouts move into one workspace:
 --dir, by default the folder that they are all in.
-On a folder that is a workspace already, convert runs each repo's `checkout.setup` again."""
+On a folder that is a workspace already, convert changes nothing:
+it names `epc sync` and the steps left to you."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
-Run it again to keep the clones and run their `checkout.setup` again.
+A listed repo keeps its checkout; where that is missing, `epc sync` restores it.
+It prints the setup that a cloned repo names.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 With --fork, epc also does this, with the user's token:
 it makes the user's fork if there is none, adds both remotes, also to a repo listed already,
@@ -72,8 +74,8 @@ waits up to five minutes for GitHub to serve each fork, and turns on the fork's 
 A new fork starts with its Actions off: epc prints where to turn them on.
 If the installation of the agents' app leaves a fork out, epc prints the app's install page.
 Only the user can run --fork."""
-SYNC = """Bring the workspace up to date: clone missing repos, sync each fork's default branch
-with its upstream's on GitHub, fast-forward each primary checkout,
+SYNC = """Bring the workspace up to date: clone missing repos (in an agent's session, name them),
+sync each fork's default branch with its upstream's on GitHub, fast-forward each primary checkout,
 write the kit's git hooks and the harness, and remove the folders of merged features.
 Move `<ws>/.notes/<repo>-<n>/` to `<ws>/.notes/.closed/` once `<n>` is closed,
 and delete it 30 days later.

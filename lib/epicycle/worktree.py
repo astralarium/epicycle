@@ -212,7 +212,10 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
             )
         primary = layout.path(ws, repo)
         if not (primary / ".git").is_dir():
-            raise Failure(f"the primary checkout of {repo} is missing at {primary}; run `epc sync`")
+            raise Failure(
+                f"the primary checkout of {repo} is missing at {primary}; "
+                f"{style.ask('run `epc sync`')}"
+            )
         out.append(repo)
     return out
 
@@ -2116,7 +2119,10 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
         step = f"; to remove what is left of it, run `{abort_fix(feature)}`" if left else ""
         raise Failure(f"the merge into {feature} has no worktree{step}")
     if len(found) > 1:
-        raise Failure(f"the task folder of {task} has several task worktrees: {', '.join(found)}")
+        raise Failure(
+            f"the merge folder of {feature} has the merges of several repos: "
+            f"{', '.join(found)}; run `{abort_fix(feature)}`"
+        )
     return found[0]
 
 
@@ -2201,8 +2207,7 @@ def check_late(
     present = live_record(checkout) is not None
     made, _, built = (branch_config(primary, branch, BUILT_KEY) or "").partition(" ")
     if made != commit or not has_commit(primary, built):
-        at = checkout if present else primary
-        built = tip if tip and same_change(at, feature, branch, commit) else None
+        built = tip if tip and same_change(primary, feature, branch, commit) else None
 
     def since(head: str) -> str | None:
         """The commit that head's change since the task's commit counts from.
@@ -2275,8 +2280,7 @@ def merged_task(
     checkout: Path, feature: str, branch: str, head: str
 ) -> tuple[str, str, str, list[str]]:
     """(where branch forked from feature, its tip, the tree of its change on head,
-    the paths in conflict).
-    git reads the merge's attributes from the files of checkout, the task's."""
+    the paths in conflict)."""
     start, tip = (
         task_start(checkout, feature, branch),
         git("rev-parse", f"refs/heads/{branch}", cwd=checkout),
@@ -2371,9 +2375,7 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     if not has_ref(primary, remote):
         return None
-    checkout = layout.path(ws, repo, feature, task)
-    at = checkout if live_record(checkout) else primary
-    found = [commit for commit in held(remote) if is_own(at, feature, branch, commit)]
+    found = [commit for commit in held(remote) if is_own(primary, feature, branch, commit)]
     return found[-1] if found else None
 
 
@@ -2412,7 +2414,7 @@ def is_own(at: Path, feature: str, branch: str, commit: str) -> bool:
 
 def same_change(at: Path, feature: str, branch: str, commit: str) -> bool:
     """Whether commit is what build makes of branch on commit's parent.
-    at: the checkout whose files give the merge's attributes, the task's where it stands."""
+    at: a checkout of the repo."""
     try:
         tree, conflicts = merged_task(at, feature, branch, f"{commit}^")[2:]
     except Failure:

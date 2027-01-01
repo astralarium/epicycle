@@ -49,8 +49,10 @@ class BaseTest(UpstreamCase):
         held = git("rev-list", "feat/x", cwd=self.primary).split()
         self.assertIn(taken, held)
         self.assertNotIn(fork, held)
-        run = self.epc("feature", "merge", "feat/x", "main", ok=False)
-        self.assertIn("already has upstream/main", run.stderr)
+        merged = self.head()
+        run = self.epc("feature", "merge", "feat/x", "main")
+        self.assertIn("already has upstream/main", run.stdout)
+        self.assertEqual(self.head(), merged)
         shown = self.epc("review", "view", "12").stdout
         self.assertIn(f"range: {taken[:12]}..{self.head()[:12]}\n", shown)
 

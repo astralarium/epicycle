@@ -22,6 +22,7 @@ from . import layout
 from . import style
 from . import work
 from . import worktree
+from .clone import finish_with_peers
 from .config import START_KEY
 from .git import Failure
 from .git import branch_config
@@ -33,7 +34,6 @@ from .workspace import CONFIG
 from .workspace import Spec
 from .workspace import add_to_config
 from .workspace import feature_starts
-from .workspace import finish
 from .workspace import hosted
 from .workspace import is_relative_path
 from .workspace import merged_config
@@ -627,10 +627,11 @@ def worktree_lines(
     moves: list[Move],
     defaults: dict[str, str | None],
     several: bool,
+    lead: str,
 ) -> list[str]:
     """A line per linked worktree outside the layout, or in its branch's folder
     without a start commit: that it stays where it is,
-    or the step after converting that brings it in as a feature, which runs from any folder.
+    or the step, opening with lead, that brings it in as a feature, which runs from any folder.
     The worktrees of one branch in several repos share one line,
     as `epc feature start` puts a peer where a later move would go.
     moves: the primary checkouts'.
@@ -662,7 +663,7 @@ def worktree_lines(
         checkouts = {name if several else "": primaries[name].source for name in group}
         steps = [*dict.fromkeys(moved), *feature_starts(root, branch, checkouts)]
         named = " and ".join(str(tree.source) for tree in group.values())
-        out.append(f"after converting, to bring in {named}, run {worktree.run_steps(steps)}")
+        out.append(f"{lead}to bring in {named}, run {worktree.run_steps(steps)}")
     return out
 
 
@@ -1205,7 +1206,12 @@ class Plan:
     def lines_on_worktrees(self, root: Path) -> list[str]:
         trees = [tree for listed in self.linked.values() for tree in listed]
         several = len(self.repo_names()) > 1
-        return worktree_lines(root, trees, self.moves, self.defaults, several)
+        return worktree_lines(root, trees, self.moves, self.defaults, several, self.lead())
+
+    def lead(self) -> str:
+        """What opens a step that follows the convert: nothing where the folder is
+        the workspace already."""
+        return "" if self.relay else "after converting, "
 
     def hand_updates(self) -> list[str]:
         moving = [move for move in self.new if move.moves]
@@ -1239,27 +1245,11 @@ class Plan:
             line = own_settings_line(move.name, move.source, self.root)
             if line:
                 out.append(line)
-        return [f"after converting, {line}" for line in out]
-
-    def setup_lines(self) -> list[str]:
-        """A line per checkout.setup that the convert runs."""
-        workspace = self.workspace
-        out = []
-        for move in self.moves:
-            holder = workspace or layout.Workspace(move.source, {})
-            try:
-                command = config.checkout_commands(holder, move.name, move.source).checkout.get(
-                    "setup"
-                )
-            except config.ConfigError:  # no commands, or a config that is refused
-                continue
-            if command:
-                out.append(f"run checkout.setup in {move.target}: {style.escaped(command)}")
-        return out
+        return [f"{self.lead()}{line}" for line in out]
 
     def lines(self) -> list[str]:
         out = [
-            f"{self.root} is already the workspace; convert sets it up again"
+            f"{self.root} is already the workspace; convert changes nothing"
             if self.relay
             else f"the checkouts join the workspace {self.root}"
             if self.workspace
@@ -1277,7 +1267,14 @@ class Plan:
         if self.remotes:
             assert self.root
             out.append(f"list {', '.join(self.remotes)} in {self.root / CONFIG}")
-        out += self.setup_lines() + self.worktrees + self.updates
+        steps = self.worktrees + self.updates
+        held = self.workspace
+        if self.relay and held:
+            sync = f"run `cd {shlex.quote(str(self.root))} && epc sync`"
+            if len(self.moves) < len(held.repos):  # a checkout is missing: the user's to clone
+                sync = style.ask(sync)
+            out.append(f"{sync} first" if steps else sync)
+        out += steps
         return out + [f"refused: {refusal}" for refusal in self.refusals]
 
     def move(self) -> None:
@@ -1310,14 +1307,12 @@ class Plan:
         at = ", ".join(str(move.target) for move in self.moves)
         state, step = "the workspace is not set up", ""
         if self.workspace is not None and self.remotes:
-            # A convert of the workspace sets up only the repos its config lists.
             entries = {name: {"remotes": remotes} for name, remotes in self.remotes.items()}
             state = f"the workspace does not list {', '.join(self.remotes)}"
             step = f"merge `{json.dumps(entries)}` into `repos` in {root / CONFIG}, then "
-        return (
-            f"interrupted: the checkouts are at {at}, but {state}; {step}"
-            f"run `epc convert {shlex.quote(str(root))}`, then `epc sync`"
-        )
+        # Only a convert that makes the workspace writes its epicycle.json.
+        first = "" if self.workspace else f"`epc convert {shlex.quote(str(root))}`, then "
+        return f"interrupted: the checkouts are at {at}, but {state}; {step}run {first}`epc sync`"
 
     def run(self, user: str | None = None) -> int:
         """Converts; user is the login that a new workspace's config names."""
@@ -1336,18 +1331,7 @@ class Plan:
             elif self.remotes:
                 add_to_config(root, self.remotes)
                 print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
-        problems = []
-        try:
-            # The checkouts have moved, so the caller's command no longer names them.
-            setups = f"epc convert {shlex.quote(str(root))}"
-            finish(root, [move.name for move in self.moves], setups)
-        except (Failure, config.ConfigError, layout.LayoutError) as error:
-            problems.append(str(error))
-        if self.workspace is not None:
-            for name in self.remotes:
-                worktree.add_peers(root, name)
-        if problems:
-            raise Failure("; ".join(problems))
+        finish_with_peers(root, self.remotes if self.workspace is not None else ())
         return 0
 
 
@@ -1409,14 +1393,16 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
     """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
     One path without directory becomes a workspace in place; several, or a directory, join one.
     A linked worktree outside the layout stays where it is.
-    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
+    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands.
+    A folder that is the workspace already takes that path too, unless refused."""
     plan = planned(paths, directory)
-    if dry_run:
+    if dry_run or plan.relay and not plan.refusals:
         for line in plan.lines():
             print(f"epc: {line}")
         if plan.refusals:
             raise Failure(f"the dry run changed nothing; {len(plan.refusals)} refused")
-        print("epc: dry run: nothing changed")
+        if dry_run:
+            print("epc: dry run: nothing changed")
         return 0
     if plan.refusals:
         raise Failure("\n".join(map(str, plan.refusals)))

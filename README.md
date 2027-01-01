@@ -59,7 +59,7 @@ To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
-It makes a workspace and runs the setup command the repo names.
+It makes a workspace and prints the setup command the repo names.
 
 ## Usage
 
@@ -86,9 +86,8 @@ Fix the typo on the login page
   elsewhere require them on GitHub's page.
   Read it, then approve and merge it, or comment on what to change.
 - A session keeps the autopilot, `epc autopilot`, running.
-  Where no conflict arises, it brings the default branch, or the branch a feature builds on,
-  into features before their first task and into draft pull requests;
-  in an epic, only into the draft next to merge.
+  It brings the default branch, or the branch a feature builds on, into a waiting draft
+  that needs those commits before it is marked ready, where no conflict arises.
   It marks a waiting draft ready once its wait is over,
   and returns a ready pull request to draft where it no longer passes.
 - In a repo that you added with `epc repo add --fork`, a finished feature has no pull request.
