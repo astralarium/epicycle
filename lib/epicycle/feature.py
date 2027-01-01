@@ -1974,6 +1974,7 @@ def merge(
 
 def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
     """Refuses a merge into feature under way, in repo or in another one.
+    Two merges begun at once in two repos can both pass it; both then fail, and nothing is lost.
     Returns whether a stopped run left something to drop:
     a merge branch feature holds, its worktree gone or clean with no merge begun, or peers alone."""
     branch, primary = task_branch(feature, MERGE_TASK), layout.path(ws, repo)

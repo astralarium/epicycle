@@ -2650,7 +2650,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         lines = "".join(f"{number}\n" for number in range(20))
         ours = lines.replace("3\n", "feature\n", 1)
         theirs = lines.replace("3\n", "task\n", 1)
-        # (the task's files, the feature's, what it renames, the attribute in the default branch,
+        # (the task's files, the feature's, what it renames, the attribute the feature commits,
         # config, whether the feature has the task's change)
         changed = {"d/a": theirs}, {"d/a": ours}
         cases = {
@@ -2743,7 +2743,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
                 if renamed:
                     git("mv", *renamed, cwd=feature)
                 commit(feature, own_files)
-                commit(primary, {".gitattributes": f"{driven}\n"})
+                commit(feature, {".gitattributes": f"{driven}\n"})
                 shutil.rmtree(task.parent)
                 # Without git's record of the folder, the task's branch alone tells what is left.
                 git("worktree", "prune", cwd=primary)

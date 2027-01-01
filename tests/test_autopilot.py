@@ -16,7 +16,6 @@ import sys
 import tempfile
 import threading
 import time
-import unittest
 from collections.abc import Callable
 from collections.abc import Mapping
 from pathlib import Path
@@ -44,7 +43,6 @@ from epicycle import autopilot
 from epicycle import config
 from epicycle import items
 from epicycle import launcher
-from epicycle import layout
 from epicycle import provider
 from epicycle import review
 from epicycle import steps
@@ -96,16 +94,27 @@ class RunTest(PilotCase):
         self.assertTrue(self.contains("feat/y", base))
         self.assertFalse(self.contains("feat/y", ahead))
 
-    def test_epc_autopilot_runs_no_merge_beside_the_conflict_of_a_draft_pr(self) -> None:
+    def test_epc_autopilot_runs_a_due_drafts_merge_beside_another_features_conflict(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15)
         self.due("feat/x", 12)
         self.epic(("repo", 12), ("repo", 14))
         sha = self.advance(name="feat-y.txt")
         self.assertTrue(any(line.startswith("feat/y: conflicts") for line in self.next()))
-        self.assertEqual(self.pilot().ran(), [])
+        self.assertEqual(self.pilot().ran(), ["epc feature merge --clean-only feat/x"])
         self.assertFalse(self.contains("feat/y", sha))
-        self.assertFalse(self.contains("feat/x", sha))
+        self.assertTrue(self.contains("feat/x", sha))
+
+    def test_epc_autopilot_prints_the_refusal_of_a_due_merge_naming_the_uncommitted_file(
+        self,
+    ) -> None:
+        checkout, _ = self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
+        self.advance()
+        (checkout / "scratch.txt").write_text("uncommitted\n")
+        (line,) = self.pilot().failed()
+        self.assertIn("epc feature merge --clean-only feat/x", line)
+        self.assertIn("scratch.txt", line)
 
 
 class StartableTaskTest(PilotCase):
@@ -1093,23 +1102,6 @@ class FailureTest(PilotCase):
         self.assertEqual(run.failed(), [])
         self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/y"])
         self.assertTrue(self.contains("feat/y", base))
-
-
-class HoldTest(unittest.TestCase):
-    def test_a_clean_merge_waits_for_the_orchestrators_draft_mark_continue_and_conflict(
-        self,
-    ) -> None:
-        held = {steps.DRAFT, steps.MARK, steps.CONTINUE, steps.CONFLICT}
-        ws = layout.Workspace(Path(), {})
-        pilot = autopilot.Autopilot(ws, mock.Mock(), io.StringIO(), io.StringIO(), [])
-        for kind in range(steps.SYNC, steps.START + 1):
-            for owned in (True, False):
-                for item in ("feat/x", "feat/y"):
-                    with self.subTest(kind=kind, owned=owned, item=item):
-                        step = steps.Step(kind, "feat/x", "due", [], owned)
-                        clean = steps.Step(steps.CLEAN, item, "due", ["feature", "merge"])
-                        waits = owned and kind in held
-                        self.assertEqual(pilot.runnable([clean, step]) is not clean, waits)
 
 
 class StateTest(PilotCase):
@@ -2178,6 +2170,48 @@ class MergedParentTest(WaitingCase):
         self.assertEqual(
             git("diff", "--name-only", "origin/main...feat/b", cwd=self.primary), "b.txt"
         )
+
+    def test_epc_autopilot_brings_a_waiting_pr_the_base_that_only_its_own_attributes_merge_cleanly(
+        self,
+    ) -> None:
+        checkout, _ = self.waiting()
+        (checkout / ".gitattributes").write_text("log.txt merge=union\n")
+        head = self.commit(checkout, "feat: log", name="log.txt")
+        git("push", "-q", "origin", "feat/b", cwd=checkout)
+        self.pushed_b()
+        git("config", "branch.feat/b.epc-checked", head, cwd=self.primary)
+        self.host.review_record(REPO, 14, head)
+        self.epc("pr", "ready", "15")
+        self.squash_first("echo main >log.txt", method="merge")
+        self.epc("sync")
+        merge = "epc feature merge --clean-only feat/b"
+        self.assertEqual(self.commands(self.lines_of_15()), [merge])
+        run = self.pilot(self.pushed_b, seen=False)
+        self.assertIn(merge, run.ran(), run.err)
+        self.assertNotIn("epc pr draft 15", run.ran(), run.err)
+
+    def test_epc_next_names_the_clean_merge_alone_for_a_draft_that_waits_for_a_second_pr(
+        self,
+    ) -> None:
+        checkout, _ = self.waiting()
+        _, second = self.make("feat/c", 16, pull=17)
+        git("merge", "-q", "--no-ff", "-m", "Merge", second, cwd=checkout)
+        git("push", "-q", "origin", "feat/b", cwd=checkout)
+        self.pushed_b()
+        head = git("rev-parse", "feat/b", cwd=self.primary)
+        git("config", "branch.feat/b.epc-checked", head, cwd=self.primary)
+        self.host.review_record(REPO, 14, head)
+        self.epc("pr", "ready", "15")
+        lines = ("- Ready once #13 merges", "- Ready once #17 merges")
+        for line in lines:
+            self.assertIn(line, self.waiting_body())
+        self.squash_first()
+        self.epc("sync")
+        self.assertEqual(
+            self.commands(self.lines_of_15()), ["epc feature merge --clean-only feat/b"]
+        )
+        for line in lines:
+            self.assertIn(line, self.waiting_body())
 
     def retarget(self) -> None:
         """The host sets PR 15's base to main, as where the merge deleted feat/a's branch."""

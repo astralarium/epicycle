@@ -830,19 +830,20 @@ def conflict_gates(
     held = placed(pull, cwd)
     primary = layout.path(*held) if held else None
 
-    def paths(ref: str, env: dict[str, str] | None = None) -> str:
-        if primary is None or not has_commit(primary, pull.sha) or not has_commit(primary, ref):
+    def paths(ours: str, theirs: str, env: dict[str, str] | None = None) -> str:
+        if primary is None or not has_commit(primary, ours) or not has_commit(primary, theirs):
             return ""
-        return ", ".join(merge_tree(primary, pull.sha, ref, env=env)[1])
+        return ", ".join(merge_tree(primary, ours, theirs, env=env)[1])
 
     def beside(other: provider.Details) -> str:
         if held is None or primary is None:
             return ""
         known = history.grafts(*held, pull.sha, other.sha)
         with history.replacing(primary, known) as env:
-            return paths(other.sha, env)
+            return paths(pull.sha, other.sha, env)
 
-    found = paths(history.host_base(primary, pull.base)) if primary else ""
+    # The PR merges into its base, as on the host: the base's .gitattributes count.
+    found = paths(history.host_base(primary, pull.base), pull.sha) if primary else ""
     if judged or found:
         where = f" in {found}" if found else ""
         return [f"conflicts with {pull.base}{where}: run {merge_command(pull, cwd)}"]

@@ -43,7 +43,6 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import task_branch
-from .git import uncommitted_lines
 from .plan import short
 from .watch import shifted
 
@@ -86,11 +85,6 @@ class Step:
     ) -> None:
         self.kind, self.item, self.reason, self.args = kind, item, reason, args
         self.for_orchestrator = for_orchestrator
-
-    @property
-    def holds(self) -> bool:
-        """Whether it holds back the clean merges."""
-        return self.for_orchestrator and self.kind in (DRAFT, MARK, CONTINUE, CONFLICT)
 
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
@@ -585,23 +579,19 @@ def moves(
 
 def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     """Whether a waiting PR's feature takes its base before the mark:
-    its head lacks a grafted commit of the base, and it holds no other open PR."""
-    session, pull = feature.session, feature.opened_pull
-    with unread(session.host):
-        return bool(history.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
-            session, pull, ws.root
-        )
+    its head lacks a grafted commit of the base, or conflicts where it merges into the base."""
+    primary, pull = feature.primary, feature.opened_pull
+    with unread(feature.session.host):
+        if history.lacked_grafts(ws, feature.repo, pull):
+            return True
+    return conflicts_in(primary, history.host_base(primary, pull.base), pull.sha)
 
 
-def takes_clean(feature: Feature, due: bool = False) -> bool:
-    """Whether the feature takes the clean moves: takes_base judged it due,
-    its feature worktree is clean and on its branch and no finish is under way."""
-    root = feature.root
-    if not due or git("branch", "--show-current", cwd=root) != feature.branch:
-        return False
-    if uncommitted_lines(root):
-        return False
-    return not any(place.root and worktree.is_detached(place.root) for place in feature.tasks)
+def conflicts_in(primary: Path, base: str, head: str) -> bool:
+    """Whether head conflicts where it merges into base, as the host merges a PR:
+    with the base's .gitattributes, where a merge of base into head takes those of head."""
+    held = has_commit(primary, base) and has_commit(primary, head)
+    return held and bool(merge_tree(primary, base, head)[1])
 
 
 def repo_args(ws: layout.Workspace, feature: Feature, verb: str) -> list[str]:
@@ -810,12 +800,14 @@ def merges(
     ws: layout.Workspace,
     feature: Feature,
     ready: list[provider.Details],
-    left: Container[str] = (),
-    due: bool = False,
+    left: Container[str],
+    due: bool,
+    elsewhere: bool,
 ) -> list[Step]:
     """The merge steps of a feature whose PR is a draft or which has none,
     or the step saying why it is finished.
-    due: as for takes_clean."""
+    due: takes_base holds for it, so that it takes its base's clean moves.
+    elsewhere: a merge of the feature is under way in another repo, which holds them."""
     if feature.merging():
         if merge_running(ws, feature.branch):
             return []
@@ -853,7 +845,9 @@ def merges(
     ]
     # Only the base's commits move clean; a ready PR's head moves where it conflicts.
     clean = [] if out else [move for move in found if move.argument is None]
-    if clean and takes_clean(feature, due):
+    due = due or any(conflicts_in(feature.primary, move.tip, local) for move in clean)
+    finishing = any(place.root and worktree.is_detached(place.root) for place in feature.tasks)
+    if due and not finishing and not elsewhere:
         out += [
             Step(
                 CLEAN,
@@ -1017,7 +1011,7 @@ def due(
     the quiet_times of notes, and when to read again an upstream PR that went unread.
     reading: one of ws for the caller to use again.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
-    no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
+    and no clean move of a feature it names a conflict for."""
     provider.MERGED.clear()
     tracking.SENT.clear()
     tracking.UNREAD.clear()
@@ -1152,13 +1146,13 @@ def plan(
             behind.add((feature.repo, feature.branch))
             continue
         steps += waits(ws, reading, feature, issue, unpassed_branches) if current else []
+    merging = {feature.branch for feature in features if feature.merging()}
     for feature in owned:
         if not feature.ready() and not feature.doubled and feature not in merged:
             key = feature.repo, feature.branch
             left = {branch for repo, branch in named if repo == feature.repo}
-            steps += merges(ws, feature, ready[key], left, key in behind)
-    if any(step.kind == DRAFT for step in steps):
-        steps = [step for step in steps if step.kind != CLEAN]
+            elsewhere = feature.branch in merging
+            steps += merges(ws, feature, ready[key], left, key in behind, elsewhere)
     first, stuck = startable(ws, reading, epics, ended)
     steps += stuck
     steps += [Step(START, str(task), f"can start ({words})", [], True) for task, words in first]

@@ -1184,16 +1184,24 @@ class DefaultBranchTest(StepsCase):
 
 
 class MergeStepTest(StepsCase):
-    def test_epc_next_names_epc_feature_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base_whatever_its_place(
+    def test_epc_next_names_epc_feature_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15, name="y.txt")
-        self.epic(("repo", 12), ("repo", 14))
         self.advance(name="y.txt")
         lines = [line for line in self.next() if "feat/y" in line]
         self.assertEqual(self.commands(lines), ["epc feature merge feat/y"])
         self.assertIn("y.txt", lines[0])
+
+    def test_a_draft_whose_conflict_only_its_own_attributes_settle_takes_its_base(self) -> None:
+        checkout, _ = self.make("feat/x", 12, pull=13, name="log.txt")
+        (checkout / ".gitattributes").write_text("log.txt merge=union\n")
+        sha = self.commit(checkout, "feat: more")
+        git("push", "-q", "origin", "feat/x", cwd=checkout)
+        self.pr("feat/x", 12, 13, True, sha)
+        self.advance(name="log.txt")
+        self.assertEqual(self.commands(self.next()), ["epc feature merge --clean-only feat/x"])
 
     def test_epc_next_names_no_merge_for_a_clean_base_move_of_a_draft_or_a_feature_without_a_pr(
         self,
@@ -1210,7 +1218,6 @@ class MergeStepTest(StepsCase):
         self.make("feat/x", 12, pull=13)
         self.make("feat/c", 14, pull=15, draft=False, name="feat-x.txt")
         self.host.answers["/repos/owner/repo/pulls/15"]["base"]["ref"] = "feat/x"
-        self.epic(("repo", 14), ("repo", 12))
         self.assertEqual(self.merges(), [])
 
     def test_epc_next_names_a_ready_prs_head_where_it_conflicts_with_a_draft_and_none_that_merges_cleanly(
@@ -1219,8 +1226,6 @@ class MergeStepTest(StepsCase):
         self.make("feat/y", 14, pull=15, name="feat-x.txt")
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/w", 16, pull=17, draft=False)
-        # Both ready PRs stand behind the draft in the merge order.
-        self.epic(("repo", 14), ("repo", 12), ("repo", 16))
         lines = [line for line in self.next() if line.startswith("feat/y: ")]
         self.assertEqual(self.commands(lines), ["epc feature merge feat/y feat/x"])
         self.assertIn("feat-x.txt", lines[0])
@@ -1235,20 +1240,6 @@ class MergeStepTest(StepsCase):
         self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
         git("switch", "-q", "--detach", cwd=self.ws / ".tasks" / "feat/x" / "repo-12.1" / "repo")
         self.assertEqual(self.merges(), [])
-
-    def test_epc_next_names_no_clean_merge_for_a_feature_worktree_holding_uncommitted_changes_or_off_its_branch(
-        self,
-    ) -> None:
-        checkout, _ = self.make("feat/x", 12, pull=13)
-        self.due("feat/x", 12)
-        self.advance()
-        (checkout / "scratch.txt").write_text("uncommitted\n")
-        self.assertEqual(self.merges(), [])
-        (checkout / "scratch.txt").unlink()
-        git("switch", "-q", "--detach", cwd=checkout)
-        self.assertEqual(self.merges(), [])
-        git("switch", "-q", "feat/x", cwd=checkout)
-        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
 
 class SquashedParentStepTest(StepsCase):
@@ -1346,19 +1337,14 @@ class SquashedParentStepTest(StepsCase):
 
 
 class PlanHoldsTest(StepsCase):
-    def test_epc_next_names_epc_pr_draft_of_a_ready_pr_and_no_merge_of_its_head_or_in_its_repo(
+    def test_epc_next_names_epc_pr_draft_of_a_ready_pr_and_no_merge_of_its_head(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15, name="feat-x.txt")
-        self.due("feat/y", 14)
         self.epic(("repo", 12), ("repo", 14))
         self.start_task(12, "feat/x")
-        with self.subTest("no merge of the ready PR's head"):
-            self.assertEqual(self.commands(), ["epc pr draft 13"])
-        self.advance()
-        with self.subTest("no clean move of a draft PR in the repo"):
-            self.assertEqual(self.commands(), ["epc pr draft 13"])
+        self.assertEqual(self.commands(), ["epc pr draft 13"])
 
     def test_epc_next_names_no_clean_move_of_a_feature_where_it_names_that_features_conflict(
         self,
@@ -1895,6 +1881,23 @@ class UnplacedUpstreamTest(StepsCase):
         self.assertIn("has no remote upstream", line)
         self.assertIn("epc feature start 'owner/lib#14'", self.commands(lines))
         self.assertIn("epc sync", self.commands(lines))
+
+
+class MergeInTwoReposStepTest(StepsCase):
+    repos = ("repo", "lib")
+
+    def test_epc_next_names_no_clean_merge_while_a_merge_of_the_feature_is_under_way_in_another_repo(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.make("feat/x", 14, pull=15, repo="lib")
+        self.due("feat/x", 14, repo="lib")
+        self.advance(name="feat-x.txt")
+        self.advance(repo="lib")
+        clean = "epc feature merge --clean-only feat/x --repo lib"
+        self.assertIn(clean, self.commands(self.next()))
+        self.epc("feature", "merge", "feat/x", "--repo", "repo", ok=False)
+        self.assertEqual(self.commands(self.next()), ["epc feature merge --continue feat/x"])
 
 
 class UnreadUpstreamTest(StepsCase):
