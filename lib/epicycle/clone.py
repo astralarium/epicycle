@@ -539,6 +539,23 @@ def clone_all(
     return entries
 
 
+def finish_with_peers(root: Path, repos: Iterable[str]) -> None:
+    """Finishes the workspace at root, then adds the peers of each of repos, which joined it.
+    Each step runs though another failed, and one Failure names what failed."""
+    failed = []
+    try:
+        finish(root)
+    except (Failure, config.ConfigError, layout.LayoutError) as error:
+        failed.append(str(error))
+    for name in repos:
+        try:
+            worktree.add_peers(root, name)
+        except Failure as error:
+            failed.append(str(error))
+    if failed:
+        raise Failure("; ".join(failed))
+
+
 def repo_add(
     urls: Sequence[str],
     cwd: str | Path | None = None,
@@ -646,18 +663,7 @@ def repo_add(
                 raise
             cloned += added
             print(f"epc: added {', '.join(added)} to {root / CONFIG}")
-        failed = []
-        try:
-            finish(root)
-        except (Failure, config.ConfigError, layout.LayoutError) as error:
-            failed.append(str(error))
-        for name in added:
-            try:
-                worktree.add_peers(root, name)
-            except Failure as error:
-                failed.append(str(error))
-        if failed:
-            raise Failure("; ".join(failed))
+        finish_with_peers(root, added)
     finally:
         name_setups(root, cloned)
     return 0

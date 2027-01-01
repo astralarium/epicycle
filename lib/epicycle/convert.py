@@ -21,6 +21,7 @@ from . import harness
 from . import layout
 from . import work
 from . import worktree
+from .clone import finish_with_peers
 from .config import START_KEY
 from .git import Failure
 from .git import branch_config
@@ -32,7 +33,6 @@ from .workspace import CONFIG
 from .workspace import Spec
 from .workspace import add_to_config
 from .workspace import feature_starts
-from .workspace import finish
 from .workspace import hosted
 from .workspace import is_relative_path
 from .workspace import merged_config
@@ -1331,16 +1331,7 @@ class Plan:
             elif self.remotes:
                 add_to_config(root, self.remotes)
                 print(f"epc: added {', '.join(self.remotes)} to {root / CONFIG}")
-        problems = []
-        try:
-            finish(root)
-        except (Failure, config.ConfigError, layout.LayoutError) as error:
-            problems.append(str(error))
-        if self.workspace is not None:
-            for name in self.remotes:
-                worktree.add_peers(root, name)
-        if problems:
-            raise Failure("; ".join(problems))
+        finish_with_peers(root, self.remotes if self.workspace is not None else ())
         return 0
 
 

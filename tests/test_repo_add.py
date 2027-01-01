@@ -303,6 +303,31 @@ class RepoAddTest(RepoAddCase):
             with self.subTest("the kit's hooks are in its git config", repo=name):
                 self.assertEqual(hooks.problems(ws / "main" / name), [])
 
+    def test_epc_repo_add_and_epc_convert_name_both_a_hook_and_a_peer_they_cannot_write(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        app = ws / "main" / "app"
+        git("worktree", "add", "-q", "-b", "feat/x", ws / "feat" / "x" / "app", cwd=app)
+        git("config", "--remove-section", "hook.epc-pre-commit", cwd=app)
+        (app / ".git" / "config.lock").touch()
+        lib, docs = self.remote("lib"), self.dir / "docs"
+        run("git", "clone", "-q", self.remote("docs"), docs, cwd=self.dir)
+        # No worktree can be added to the feature folder.
+        folder = ws / "feat" / "x"
+        self.addCleanup(folder.chmod, folder.stat().st_mode)
+        folder.chmod(0o555)
+        for name, cwd, command in (
+            ("lib", ws, ("repo", "add", lib)),
+            ("docs", self.outside, ("convert", docs, "--dir", ws)),
+        ):
+            with self.subTest(name):
+                result = self.epc(*command, cwd=cwd, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                (refusal,) = [t for t in result.stderr.splitlines() if t.startswith("epc ")]
+                self.assertIn(f"cannot write the hooks of {app}", refusal)
+                self.assertIn(str(folder / name), refusal)
+
     def test_epc_repo_add_refuses_a_repo_without_a_commit(self) -> None:
         ws = self.workspace("app")
         empty = self.dir / "empty.git"
