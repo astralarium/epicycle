@@ -2190,6 +2190,18 @@ class MergedParentTest(WaitingCase):
         self.assertIn(merge, run.ran(), run.err)
         self.assertNotIn("epc pr draft 15", run.ran(), run.err)
 
+    def test_epc_next_names_the_clean_merge_alone_for_a_waiting_pr_that_only_the_host_judges_conflicting(
+        self,
+    ) -> None:
+        self.waiting()
+        self.epc("pr", "ready", "15")
+        self.squash_first("echo main >other.txt", method="merge")
+        self.epc("sync")
+        self.host.judge(REPO, 15, False)
+        self.assertEqual(
+            self.commands(self.lines_of_15()), ["epc feature merge --clean-only feat/b"]
+        )
+
     def test_epc_next_names_the_clean_merge_alone_for_a_draft_that_waits_for_a_second_pr(
         self,
     ) -> None:

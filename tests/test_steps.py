@@ -1194,15 +1194,6 @@ class MergeStepTest(StepsCase):
         self.assertEqual(self.commands(lines), ["epc feature merge feat/y"])
         self.assertIn("y.txt", lines[0])
 
-    def test_a_draft_whose_conflict_only_its_own_attributes_settle_takes_its_base(self) -> None:
-        checkout, _ = self.make("feat/x", 12, pull=13, name="log.txt")
-        (checkout / ".gitattributes").write_text("log.txt merge=union\n")
-        sha = self.commit(checkout, "feat: more")
-        git("push", "-q", "origin", "feat/x", cwd=checkout)
-        self.pr("feat/x", 12, 13, True, sha)
-        self.advance(name="log.txt")
-        self.assertEqual(self.commands(self.next()), ["epc feature merge --clean-only feat/x"])
-
     def test_epc_next_names_no_merge_for_a_clean_base_move_of_a_draft_or_a_feature_without_a_pr(
         self,
     ) -> None:
@@ -1886,16 +1877,15 @@ class UnplacedUpstreamTest(StepsCase):
 class MergeInTwoReposStepTest(StepsCase):
     repos = ("repo", "lib")
 
-    def test_epc_next_names_no_clean_merge_while_a_merge_of_the_feature_is_under_way_in_another_repo(
+    def test_epc_next_names_no_merge_of_a_feature_while_one_is_under_way_in_another_repo(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/x", 14, pull=15, repo="lib")
-        self.due("feat/x", 14, repo="lib")
         self.advance(name="feat-x.txt")
-        self.advance(repo="lib")
-        clean = "epc feature merge --clean-only feat/x --repo lib"
-        self.assertIn(clean, self.commands(self.next()))
+        self.advance(name="feat-x.txt", repo="lib")
+        second = "epc feature merge feat/x --repo lib"
+        self.assertIn(second, self.commands(self.next()))
         self.epc("feature", "merge", "feat/x", "--repo", "repo", ok=False)
         self.assertEqual(self.commands(self.next()), ["epc feature merge --continue feat/x"])
 

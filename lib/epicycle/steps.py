@@ -579,19 +579,17 @@ def moves(
 
 def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     """Whether a waiting PR's feature takes its base before the mark:
-    its head lacks a grafted commit of the base, or conflicts where it merges into the base."""
+    its head lacks a grafted commit of the base,
+    or conflicts with the base, as items.conflict_gates judges it."""
     primary, pull = feature.primary, feature.opened_pull
     with unread(feature.session.host):
         if history.lacked_grafts(ws, feature.repo, pull):
             return True
-    return conflicts_in(primary, history.host_base(primary, pull.base), pull.sha)
-
-
-def conflicts_in(primary: Path, base: str, head: str) -> bool:
-    """Whether head conflicts where it merges into base, as the host merges a PR:
-    with the base's .gitattributes, where a merge of base into head takes those of head."""
-    held = has_commit(primary, base) and has_commit(primary, head)
-    return held and bool(merge_tree(primary, base, head)[1])
+        if feature.session.details(feature.own, pull.number).conflicts:
+            return True
+    base = history.host_base(primary, pull.base)
+    held = has_commit(primary, base) and has_commit(primary, pull.sha)
+    return held and bool(merge_tree(primary, base, pull.sha)[1])
 
 
 def repo_args(ws: layout.Workspace, feature: Feature, verb: str) -> list[str]:
@@ -802,12 +800,10 @@ def merges(
     ready: list[provider.Details],
     left: Container[str],
     due: bool,
-    elsewhere: bool,
 ) -> list[Step]:
     """The merge steps of a feature whose PR is a draft or which has none,
     or the step saying why it is finished.
-    due: takes_base holds for it, so that it takes its base's clean moves.
-    elsewhere: a merge of the feature is under way in another repo, which holds them."""
+    due: takes_base holds for it, so that it takes its base's clean moves."""
     if feature.merging():
         if merge_running(ws, feature.branch):
             return []
@@ -845,9 +841,8 @@ def merges(
     ]
     # Only the base's commits move clean; a ready PR's head moves where it conflicts.
     clean = [] if out else [move for move in found if move.argument is None]
-    due = due or any(conflicts_in(feature.primary, move.tip, local) for move in clean)
     finishing = any(place.root and worktree.is_detached(place.root) for place in feature.tasks)
-    if due and not finishing and not elsewhere:
+    if due and not finishing:
         out += [
             Step(
                 CLEAN,
@@ -1151,8 +1146,11 @@ def plan(
         if not feature.ready() and not feature.doubled and feature not in merged:
             key = feature.repo, feature.branch
             left = {branch for repo, branch in named if repo == feature.repo}
-            elsewhere = feature.branch in merging
-            steps += merges(ws, feature, ready[key], left, key in behind, elsewhere)
+            found = merges(ws, feature, ready[key], left, key in behind)
+            if feature.branch in merging and not feature.merging():
+                # epc feature merge refuses while one is under way in another repo.
+                found = [step for step in found if step.kind == STANDING]
+            steps += found
     first, stuck = startable(ws, reading, epics, ended)
     steps += stuck
     steps += [Step(START, str(task), f"can start ({words})", [], True) for task, words in first]
