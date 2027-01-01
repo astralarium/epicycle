@@ -2076,9 +2076,11 @@ class FeatureLineTest(StepsCase):
         git("worktree", "add", "-q", "-b", branch, str(tree), "feat/x", cwd=self.primary)
         return tree
 
-    def line(self, statuses: dict[int, str], *records: str, pull: str = "") -> str | None:
+    def line(
+        self, statuses: dict[int, str], *records: str, pull: str = "", head: str = ""
+    ) -> str | None:
         """feature_line past the feature's name, its issue's tasks 12.<k> in statuses.
-        pull: the state of its PR 13; empty for no PR."""
+        pull: the state of its PR 13, at head into main; empty for no PR."""
 
         def item(number: int, kind: str, state: str, text: str = "") -> provider.Details:
             return provider.Details(
@@ -2098,8 +2100,10 @@ class FeatureLineTest(StepsCase):
         ws = config.load_workspace(self.ws)
         root = self.ws / "feat/x" / "repo"
         feature = steps.Feature(ws, "repo", "owner/repo", "feat/x", root, session, [])
-        feature.pull = item(13, "pr", pull) if pull else None
-        line = steps.feature_line(feature, issue)
+        held = replace(item(13, "pr", pull), head="feat/x", base="main", sha=head)
+        feature.pull = held if pull else None
+        with mock.patch("epicycle.history.merged_of", return_value=None):
+            line = steps.feature_line(feature, issue)
         if line is None:
             return None
         named, _, states = line.partition(": ")
@@ -2215,21 +2219,25 @@ class FeatureLineTest(StepsCase):
         for name, statuses, records, states in cases:
             with self.subTest(name):
                 self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
-        ended = {1: finished, 2: "Cancelled: covered"}
+        # The task's finish is the branch's one commit past main.
+        git("reset", "-q", "--hard", "main", cwd=self.ws / "feat/x" / "repo")
+        done = self.commit(self.ws / "feat/x" / "repo", "feat: six\n\nTask: #12.6", name="six.txt")
+        ended = {6: done[:12], 2: "Cancelled: covered"}
+        past = (
+            f"commits past main: {done[:12]} (repo#12.6, changed since round 1 of its task review"
+        )
         made = review.commit_change(self.primary, done)
         for name, held_change, state in (
             ("its reviewed change", {"change": made}, "no feature review"),
             (
                 "a change that a ruling accepted",
                 {"change": made, "read": "another", "size": "md"},
-                "#12.6, changed since round 1 of its task review read it: "
-                "run `epc review record owner/repo#12 --commit <sha> --md <file>`",
+                f"{past} read it): run `epc review record owner/repo#12 --commit <sha> --md <file>`",
             ),
             (
                 "another change",
                 {"change": "another"},
-                "#12.6, changed since round 1 of its task review: read the change, then rule on a "
-                "finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
+                f"{past}): read the change, then rule on a finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
             ),
         ):
             with self.subTest("the only task finished with " + name):
@@ -2247,7 +2255,9 @@ class FeatureLineTest(StepsCase):
             ("a ready PR without an open task", ended, "open", None),
         ):
             with self.subTest(name):
-                self.assertEqual(self.line(statuses, pull=pull), line)
+                clean = record_of("#12.6", round_of(done) | {"change": made})
+                got = self.line(statuses, clean, pull=pull, head=done)
+                self.assertEqual(got, line)
 
 
 class WorkInProgressTest(StepsCase):

@@ -475,7 +475,7 @@ def ending(
         f"have it reviewed with `epc review view {issue.reference}` and settle the defects"
         if asks_review
         else "",
-        ": ".join(filter(None, gap)) if gap else "",
+        ": ".join(filter(None, (gap.reason, gap.fix))) if gap else "",
         f"raise an item on or close {left}" if left else "",
         ""
         if gap
@@ -1242,27 +1242,24 @@ def sent_words(feature: Feature, issue: provider.Details) -> str:
 
 
 def task_fix(
-    feature: Feature,
-    issue: provider.Details,
-    tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
-    recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
+    feature: Feature, issue: provider.Details, comments: list[dict[str, Any]]
 ) -> str | None:
-    """What epc pr ready asks of the review of a feature's only task, finished, with its command;
-    None where that review passes, and where a feature review is due."""
-    left = [(task, line) for task, (_, line) in tasks.items() if line.rank != fields.CANCELLED]
-    if len(left) != 1:
-        return None
-    ((task, line),) = left
-    rounds, _ = recorded(task.name)
-    if len(rounds) != 1:
-        return None
-    if unread := review.unread_gap(task.name, issue.reference, rounds[0]):
-        return f"{unread.reason}: {unread.fix}"
-    if not has_commit(feature.primary, line.status):
-        return None
-    made = review.commit_change(feature.primary, line.status)
-    gap = review.task_gap(task, rounds[0], made)
-    return f"{task.name}, {gap.reason}: {gap.fix}" if gap and gap.fix else None
+    """What epc pr ready holds a feature of one task for, without a feature review round;
+    None where it holds nothing, and for several tasks."""
+    gated = review.Review(feature.session, issue, "feature", issue.reference, comments=comments)
+    try:
+        lines = review.patch_gaps(
+            feature.ws,
+            gated,
+            feature.repo,
+            feature.branch,
+            feature.pull,
+            issue.reference,
+            host=False,
+        )
+    except Failure as error:
+        return str(error)
+    return "; ".join(lines) if lines else None
 
 
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
@@ -1302,7 +1299,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = work.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append(task_fix(feature, issue, tasks, recorded) or "no feature review")
+        states.append(task_fix(feature, issue, comments) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
         failed = "" if ready or opened else failed_checks(feature, feature.pull)

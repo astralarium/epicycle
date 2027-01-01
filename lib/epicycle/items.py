@@ -492,13 +492,9 @@ def refuse_ready(
     """For a write that would hold the gate of the PR of issue: refuses it while that PR is ready.
     again: the command to run after the draft."""
     from epicycle import epic
+    from epicycle import feature
 
-    pulls = epic.feature_pulls(session, issue)
-    if ready := next((pull for pull in pulls if pull.state == "open"), None):
-        raise Failure(
-            f"{ready.reference}, the PR of {issue.reference}, is ready; run "
-            f"`epc pr draft {fix_item(ready, cwd)}`, then `{again}` again"
-        )
+    feature.check_draft(epic.feature_pulls(session, issue), again, cwd)
 
 
 def needs(

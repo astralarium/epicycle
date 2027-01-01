@@ -199,8 +199,8 @@ One fix review of the feature then covers every fix that needs one.
 3. Unless its feature review `left no defect`, have the feature reviewed.
    Settle the findings, suggestions too.
    A patch's task review counts as its feature review,
-   unless `epc pr ready` or `epc feature ready` names a round:
-   have the feature reviewed by one reviewer, of the size in its command.
+   unless the feature's line in `epc next` names a round:
+   have the feature reviewed by a reviewer of each size in its command.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, mark the PR's title where its style marks a breaking change,
    and write its description as what the feature delivers and what users must edit;
@@ -215,7 +215,7 @@ Its defects become patches or features of the epic.
 Raise an item on each question that is left, or close it.
 Move each Decision that outlives the epic into the docs of the repo it binds,
 through a patch of the epic.
-Close the epic once no sub-issue is open.
+Close the epic once no sub-issue is open and its review has no open finding.
 
 ## The user
 
