@@ -72,7 +72,7 @@ def push_refusals(
             named = layout.bare_url(remote)
             return [
                 f"refusing a push to {named}: cannot read the remote {config.UPSTREAM}: {error}; "
-                f"{OVERRIDE}"
+                "ask the user to push it"
             ]
         if to_project:
             named = layout.bare_url(remote)
@@ -80,6 +80,10 @@ def push_refusals(
     branches = any(
         len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines
     )
+
+    def next_step(to_agent: str) -> str:
+        return OVERRIDE if upstream is None else to_agent
+
     out = []
     protected = None
     if branches:
@@ -88,7 +92,8 @@ def push_refusals(
         except Failure as error:
             named = layout.bare_url(remote)
             out.append(
-                f"refusing a push to {named}: cannot read its default branch: {error}; {OVERRIDE}"
+                f"refusing a push to {named}: cannot read its default branch: {error}; "
+                + next_step("ask the user to push it")
             )
     for line in lines:
         fields = line.split()
@@ -99,7 +104,7 @@ def push_refusals(
         if protected is not None and remote_ref == f"refs/heads/{protected}":
             out.append(
                 f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
-                f"{OVERRIDE}"
+                + next_step("push the feature's branch; `epc next` names its next step")
             )
         elif remote_ref.startswith("refs/heads/task/"):
             out.append(
@@ -109,7 +114,10 @@ def push_refusals(
         elif remote_ref.startswith(sent):
             out.append(f"refusing {remote_ref} on {remote}: {SEND_FIX}")
         elif ZERO.fullmatch(local_sha):
-            out.append(f"refusing to delete {remote_ref} on {remote}")
+            out.append(
+                f"refusing to delete {remote_ref} on {remote}; "
+                + next_step("ask the user to delete it")
+            )
         elif upstream is not None and remote_ref.startswith("refs/tags/"):
             tag = remote_ref.removeprefix("refs/tags/")
             out.append(
@@ -117,7 +125,10 @@ def push_refusals(
                 "or push without tags with `--no-follow-tags`"
             )
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
-            out.append(f"refusing a non-fast-forward update of {remote_ref} on {remote}")
+            out.append(
+                f"refusing a non-fast-forward update of {remote_ref} on {remote}; "
+                + next_step("ask the user to push it")
+            )
     return out
 
 
@@ -261,8 +272,11 @@ def entry(event: str) -> list[tuple[str, str]]:
     The command comes first: git refuses a commit on an event without a command.
     It ends in the call of epc, since git appends the hook's arguments."""
     adopted = f"[ -f {layout.CONFIG} ] || exit 0; " if event == "pre-commit" else ""
-    missing = f"echo '{event}: epc is missing from PATH; run `{INSTALL}`' >&2; exit 1"
-    found = f"command -v epc >/dev/null 2>&1 || {{ {missing}; }}; "
+    missing = (
+        f"{event}: epc is not on git's PATH; "
+        f"start this program from a terminal that finds `epc`, or run `{INSTALL}`"
+    )
+    found = f"command -v epc >/dev/null 2>&1 || {{ echo {shlex.quote(missing)} >&2; exit 1; }}; "
     return [
         (f"{section(event)}.command", f"{adopted}{found}epc hook {event}"),
         (f"{section(event)}.event", event),

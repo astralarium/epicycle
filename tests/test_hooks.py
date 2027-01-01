@@ -466,12 +466,30 @@ class PushRefusalTest(unittest.TestCase):
                 for value in named:
                     self.assertIn(value, refusals[0])
 
+    def test_a_refused_push_names_a_person_the_override_and_an_agent_its_next_step(self) -> None:
+        old, new, none = "2" * 40, "1" * 40, "0" * 40
+        for refs, agents in (
+            (f"refs/heads/main {new} refs/heads/main {none}", "`epc next`"),
+            (f"(delete) {none} refs/heads/feat/x {old}", "ask the user"),
+            (f"refs/heads/feat/x {new} refs/heads/feat/x {old}", "ask the user"),
+        ):
+            for upstream, named, unnamed in (
+                (None, "`--no-verify`", agents),
+                (lambda: False, agents, "`--no-verify`"),
+            ):
+                with self.subTest(refs=refs, agent=upstream is not None):
+                    (refusal,) = kit_hooks.push_refusals(
+                        "origin", f"{refs}\n", lambda: "main", upstream
+                    )
+                    self.assertIn(named, refusal)
+                    self.assertNotIn(unnamed, refusal)
+
     def test_an_agents_push_is_refused_where_the_upstream_cannot_be_read(self) -> None:
         line = f"refs/heads/feat/x {'1' * 40} refs/heads/feat/x {'0' * 40}\n"
         unread = mock.Mock(side_effect=Failure("git remote: broken"))
         refusals = kit_hooks.push_refusals("origin", line, lambda: "main", unread)
         self.assertEqual(len(refusals), 1, refusals)
-        for value in ("origin", "git remote: broken", "`--no-verify`"):
+        for value in ("origin", "git remote: broken", "ask the user"):
             self.assertIn(value, refusals[0])
 
 
@@ -714,7 +732,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(status, 1, shown)
         self.assertEqual(shown.count("Password for"), 1, shown)
         self.assertIn("origin", shown)
-        self.assertIn("`--no-verify`", shown)
+        self.assertIn("ask the user", shown)
 
         status, shown, _ = on_terminal(push, checkout, ENV, asked * 2, merged=True)
         self.assertEqual(status, 0, shown)
@@ -947,7 +965,8 @@ class PushRulesTest(unittest.TestCase):
         terms = base / "ws" / ".epicycle" / "private-terms"
         terms.parent.mkdir()
 
-        default = ("update of main", "`--no-verify`")
+        default = ("update of main", "`epc next`")
+        persons = ("update of main", "`--no-verify`")
         delete = ("delete refs/heads/feat/old",)
         force = ("non-fast-forward", "refs/heads/feat/back")
         task = ("refs/heads/task/x", "`epc task finish <task> -m <message>`")
@@ -961,7 +980,7 @@ class PushRulesTest(unittest.TestCase):
             (("origin", "HEAD:feat/new"), (), ()),
             ((str(origin), "HEAD:feat/new"), (), ()),
             (("origin", "HEAD:feat/send/x"), (), ()),
-            (("origin", "HEAD:main"), default, default),
+            (("origin", "HEAD:main"), default, persons),
             (("origin", ":feat/old"), delete, delete),
             (("origin", "+HEAD:feat/back"), force, force),
             (("origin", "HEAD:task/x"), task, task),
@@ -1025,6 +1044,37 @@ class EntryTest(unittest.TestCase):
         )
         patched.start()
         self.addCleanup(patched.stop)
+
+    def test_each_hooks_entry_says_how_to_reach_an_epc_off_the_path_and_runs_the_one_on_it(
+        self,
+    ) -> None:
+        bare, found = self.dir / "bare", self.dir / "found"
+        bare.mkdir()
+        found.mkdir()
+        (found / "epc").write_text('#!/bin/sh\necho "$@"\n')
+        (found / "epc").chmod(0o755)
+        (self.checkout / "epicycle.json").write_text("{}")
+        for event in kit_hooks.EVENTS:
+            command = dict(kit_hooks.entry(event))[f"hook.epc-{event}.command"]
+
+            def ran(path: Path) -> subprocess.CompletedProcess[str]:
+                return run(
+                    "/bin/sh",
+                    "-c",
+                    command,
+                    cwd=self.checkout,
+                    env=dict(ENV, PATH=str(path)),
+                    check=False,
+                )
+
+            with self.subTest(event):
+                missing = ran(bare)
+                self.assertEqual(missing.returncode, 1, missing.stderr)
+                (line,) = missing.stderr.splitlines()
+                for value in (f"{event}: ", "`epc`", f"`{kit_hooks.INSTALL}`"):
+                    self.assertIn(value, line)
+                held = ran(found)
+                self.assertEqual((held.returncode, held.stdout), (0, f"hook {event}\n"))
 
     def test_the_holders_of_a_url_are_the_remotes_that_fetch_or_first_push_there(self) -> None:
         https, ssh = "https://git.example.invalid/o/r.git", "git@git.example.invalid:o/r.git"

@@ -217,6 +217,14 @@ COMMENTS_REASON = "shows comments without their authors' trust levels (core, tea
 MERGES = "merges a pull request", MARK_READY
 APPROVES = "approves a pull request", f"only the user approves; run {READY} to mark the PR ready"
 MERGE_REASON = "without --ff-only can make a merge commit"
+UPDATE_FIX = (
+    "to update the checkout, run `git pull --ff-only`; "
+    "only the user merges a feature: `epc next` names its next step"
+)
+OPEN_FIX = (
+    "a new feature starts with `epc feature start <branch> --title <title>`; "
+    "`epc next` then names its next step"
+)
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, SKIPS_HOOKS, HOOK_FIX),
@@ -247,7 +255,7 @@ RULES = (
         (),
         EVERY,
         "opens a pull request ready for review",
-        f"add --draft, and run {READY} once the PR is ready",
+        OPEN_FIX,
         unless=("-d", "--draft", "--dry-run"),
     ),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <pr>`", match=reads_comments),
@@ -300,7 +308,7 @@ RULES = (
         (),
         FAST_FORWARD,
         MERGE_REASON,
-        {"primary": MARK_READY, "peer": PEER_FIX, OTHERWISE: BASE_FIX},
+        {"primary": UPDATE_FIX, "peer": PEER_FIX, OTHERWISE: BASE_FIX},
         unless=("--ff-only",) + RESUME,
     ),
     Rule(
