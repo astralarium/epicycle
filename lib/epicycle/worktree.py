@@ -2126,12 +2126,23 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
     return found[0]
 
 
-def task_start(primary: Path, feature: str, branch: str) -> str:
+def feature_ref(primary: Path, feature: str) -> str:
+    """The ref of feature that a task branch is read against:
+    origin's, as last fetched, where that is ahead of the local one."""
+    return (
+        f"refs/remotes/origin/{feature}"
+        if origin_holds(primary, feature)
+        else f"refs/heads/{feature}"
+    )
+
+
+def task_start(primary: Path, feature: str, branch: str, ref: str | None = None) -> str:
     """The commit the task branch forked from the feature branch at,
-    as the feature's reflog holds it through a rewrite; else their merge base."""
+    as the feature's reflog holds it through a rewrite; else their merge base.
+    ref: the feature's ref to read; None for the local branch."""
     for how in (["--fork-point"], []):
         run = subprocess.run(
-            ["git", "merge-base", *how, f"refs/heads/{feature}", f"refs/heads/{branch}"],
+            ["git", "merge-base", *how, ref or f"refs/heads/{feature}", f"refs/heads/{branch}"],
             cwd=primary,
             capture_output=True,
             text=True,
@@ -2277,12 +2288,13 @@ def holds_change(primary: Path, kept: str, head: str, base: str | None = None) -
 
 
 def merged_task(
-    checkout: Path, feature: str, branch: str, head: str
+    checkout: Path, feature: str, branch: str, head: str, ref: str | None = None
 ) -> tuple[str, str, str, list[str]]:
     """(where branch forked from feature, its tip, the tree of its change on head,
-    the paths in conflict)."""
+    the paths in conflict).
+    ref: as for task_start."""
     start, tip = (
-        task_start(checkout, feature, branch),
+        task_start(checkout, feature, branch, ref),
         git("rev-parse", f"refs/heads/{branch}", cwd=checkout),
     )
     # The task's start as the base serves a feature rewritten under the task too.
@@ -2350,12 +2362,15 @@ def unlock_step(primary: str | Path, target: str | Path, admin: Path | None) -> 
     )
 
 
-def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> str | None:
+def task_commit(
+    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, local: bool = False
+) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
     past the branch it merges into and its base (holding_refs), holding task's Task: trailer.
-    Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
-    (is_own): this workspace's task commit whose local move failed.
-    None where none is found or the repo lacks the branch."""
+    Else, after a fetch, that commit of origin's feature which a finish here made of task's branch:
+    this workspace's task commit whose local move failed.
+    None where none is found or the repo lacks the branch.
+    local: the local feature alone, without the fetch."""
     primary = layout.path(ws, repo)
     if not has_ref(primary, f"refs/heads/{feature}"):
         return None
@@ -2366,8 +2381,8 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
         return [commit for _, commit, _ in commits]
 
     found = held()
-    if found:
-        return found[-1]
+    if found or local:
+        return found[-1] if found else None
     branch, remote = task_branch(feature, task), f"refs/remotes/origin/{feature}"
     if not has_origin(primary) or not has_ref(primary, f"refs/heads/{branch}"):
         return None
@@ -2375,7 +2390,13 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     if not has_ref(primary, remote):
         return None
-    found = [commit for commit in held(remote) if is_own(primary, feature, branch, commit)]
+    # The record names the commit, whose files a commit hook may have changed.
+    made = (branch_config(primary, branch, BUILT_KEY) or "").partition(" ")[0]
+    found = [
+        commit
+        for commit in held(remote)
+        if commit == made or same_change(primary, feature, branch, commit)
+    ]
     return found[-1] if found else None
 
 
@@ -2403,13 +2424,6 @@ def landed_commit(
     refs = [] if merged else holding_refs(primary, repo, feature, None)[0]
     log = tracking.task_log(primary, repo, "--first-parent", *heads, "--not", *refs)
     return next((commit for commit, _, tasks, _ in log if task in tasks), None)
-
-
-def is_own(at: Path, feature: str, branch: str, commit: str) -> bool:
-    """Whether a finish of branch here made commit: the record names it, whose files
-    a commit hook may have changed, or it is the same change."""
-    made = (branch_config(at, branch, BUILT_KEY) or "").partition(" ")[0]
-    return commit == made or same_change(at, feature, branch, commit)
 
 
 def same_change(at: Path, feature: str, branch: str, commit: str) -> bool:

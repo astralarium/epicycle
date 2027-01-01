@@ -602,10 +602,12 @@ class OverTest(unittest.TestCase):
             return item(number, f"`feat/n{number}`: a feature", body=body, **ended, **more)
 
         asks = "## Needs attention\n\n- [{}] **release.** Cut v2?"
-        record = (
-            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
-        )
+        record = '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": [], "size": "xl"}]} -->'
         reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
+        unruled = record.replace('"findings": []', '"findings": [{"kind": "defect"}]')
+        defective = [{"id": 1, "body": unruled, "user": {"login": "alice"}}]
+        twice = [*defective, {**reviewed[0], "id": 2}]
+        ruling = "`epc review record owner/repo#33 --round 1 --file <rulings>`"
         merged, dropped = feature(1, 2), feature(2, 3, dropped=True)
         others = feature(3, 4, "agents[bot]/22222222")
         question = item(9, "A question")
@@ -614,7 +616,8 @@ class OverTest(unittest.TestCase):
             "Needs attention",
             "`gh api -X PATCH repos/owner/repo/issues/33",
         )
-        # The parts of the line, of those three and the question's number; none without a line.
+        parts = (look, own, close, ruling)
+        # The parts of the line; none without a line.
         cases = (
             ("one merged, the rest dropped", item(33), (merged, dropped), [], {look, close}),
             ("an open question", item(33), (merged, question), [], {look, "#9", close}),
@@ -646,6 +649,8 @@ class OverTest(unittest.TestCase):
             ),
             ("its own is checked", item(33, body=asks.format("x")), (merged,), [], {look, close}),
             ("reviewed", item(33), (merged, question), reviewed, {"#9", close}),
+            ("an unruled defect", item(33), (merged, question), defective, {"#9", ruling}),
+            ("two records", item(33), (merged,), twice, {"delete all but one"}),
         )
         with (
             mock.patch.object(tracking, "own_name", return_value=NAME),
@@ -662,7 +667,8 @@ class OverTest(unittest.TestCase):
                     step = steps.over(steps.Epic(session, issue, list(subs)))
                     said = step.reason if step else ""
                     self.assertEqual(
-                        {part for part in (look, "#9", own, close) if part in said}, wanted
+                        {part for part in (*parts, "#9", "delete all but one") if part in said},
+                        wanted,
                     )
 
 
@@ -746,6 +752,30 @@ class EpicStepTest(StepsCase):
         self.host.epic("owner/repo", 33, ("owner/far", 5), ("owner/repo", 12))
         self.host.deny("/repos/owner/far/pulls")
         self.assertEqual(self.starting(), ["repo#12.1: can start (epic #33)"])
+
+
+class OtherReleaseStepTest(StepsCase):
+    def test_epc_next_names_a_record_of_another_release_and_goes_on(self) -> None:
+        self.make("feat/x", 12)
+        self.make("feat/y", 14)
+        self.make("feat/z", 16, pull=17, draft=False)
+        self.host.feature("owner/repo", 40, "feat/old")
+        self.host.edit("owner/repo", 40, state="closed")
+        self.epic(("repo", 40))
+        for number in (12, 16, 33):
+            self.host.comment(
+                "owner/repo", number, "alice", "<!-- epc-review 2 -->", "2026-01-01T00:00:00Z"
+            )
+        lines = self.printed_next()
+        for start, reference in (
+            ("feat/x (repo#12): comment ", "owner/repo#12"),
+            ("owner/repo#17: ", "owner/repo#16"),
+            ("owner/repo#33: comment ", "owner/repo#33"),
+        ):
+            with self.subTest(reference):
+                (line,) = [line for line in lines if line.startswith(start)]
+                self.assertIn(f"of {reference} is a review record written by another release", line)
+        self.assertTrue(any(line.startswith("feat/y (repo#14): ") for line in lines), lines)
 
 
 class AppStepTest(StepsCase):
@@ -2195,7 +2225,8 @@ class UnplannedTest(StepsCase):
 def round_of(sha: str, *defects: str | None, repo: str = "owner/repo") -> dict[str, Any]:
     """A review round that read sha, with a defect for each ruling of defects, None for unruled."""
     findings = [{"kind": "defect", **({"ruling": ruling} if ruling else {})} for ruling in defects]
-    return {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": findings}
+    ranges = [{"repo": repo, "from": sha, "to": sha}]
+    return {"size": "md", "ranges": ranges, "findings": findings}
 
 
 def record_of(review: str, *rounds: dict[str, Any]) -> str:
@@ -2211,9 +2242,11 @@ class FeatureLineTest(StepsCase):
         git("worktree", "add", "-q", "-b", branch, str(tree), "feat/x", cwd=self.primary)
         return tree
 
-    def line(self, statuses: dict[int, str], *records: str, pull: str = "") -> str | None:
+    def line(
+        self, statuses: dict[int, str], *records: str, pull: str = "", head: str = ""
+    ) -> str | None:
         """feature_line past the feature's name, its issue's tasks 12.<k> in statuses.
-        pull: the state of its PR 13; empty for no PR."""
+        pull: the state of its PR 13, at head into main; empty for no PR."""
 
         def item(number: int, kind: str, state: str, text: str = "") -> provider.Details:
             return provider.Details(
@@ -2233,8 +2266,10 @@ class FeatureLineTest(StepsCase):
         ws = config.load_workspace(self.ws)
         root = self.ws / "feat/x" / "repo"
         feature = steps.Feature(ws, "repo", "owner/repo", "feat/x", root, session, [])
-        feature.pull = item(13, "pr", pull) if pull else None
-        line = steps.feature_line(feature, issue)
+        held = replace(item(13, "pr", pull), head="feat/x", base="main", sha=head)
+        feature.pull = held if pull else None
+        with mock.patch("epicycle.history.merged_of", return_value=None):
+            line = steps.feature_line(feature, issue)
         if line is None:
             return None
         named, _, states = line.partition(": ")
@@ -2350,19 +2385,29 @@ class FeatureLineTest(StepsCase):
         for name, statuses, records, states in cases:
             with self.subTest(name):
                 self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
-        ended = {1: finished, 2: "Cancelled: covered"}
+        # The task's finish is the branch's one commit past main.
+        git("reset", "-q", "--hard", "main", cwd=self.ws / "feat/x" / "repo")
+        done = self.commit(self.ws / "feat/x" / "repo", "feat: six\n\nTask: #12.6", name="six.txt")
+        ended = {6: done[:12], 2: "Cancelled: covered"}
+        past = (
+            f"commits past main: {done[:12]} (repo#12.6, changed since round 1 of its task review"
+        )
         made = review.commit_change(self.primary, done)
-        for name, change, state in (
-            ("its reviewed change", made, "no feature review"),
+        for name, held_change, state in (
+            ("its reviewed change", {"change": made}, "no feature review"),
+            (
+                "a change that a ruling accepted",
+                {"change": made, "read": "another", "size": "md"},
+                f"{past} read it): run `epc review record owner/repo#12 --commit <sha> --md <file>`",
+            ),
             (
                 "another change",
-                "another",
-                "#12.6, changed since round 1 of its task review: read the change, then rule on a "
-                "finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
+                {"change": "another"},
+                f"{past}): read the change, then rule on a finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
             ),
         ):
             with self.subTest("the only task finished with " + name):
-                held = record_of("#12.6", round_of(done, "refuted") | {"change": change})
+                held = record_of("#12.6", round_of(done, "refuted") | held_change)
                 line = self.line({6: done[:12]}, held)
                 self.assertEqual(line, f"1 finished; {state}; no PR")
         for name, statuses, pull, line in (
@@ -2376,7 +2421,9 @@ class FeatureLineTest(StepsCase):
             ("a ready PR without an open task", ended, "open", None),
         ):
             with self.subTest(name):
-                self.assertEqual(self.line(statuses, pull=pull), line)
+                clean = record_of("#12.6", round_of(done) | {"change": made})
+                got = self.line(statuses, clean, pull=pull, head=done)
+                self.assertEqual(got, line)
 
 
 class WorkInProgressTest(StepsCase):

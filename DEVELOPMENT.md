@@ -207,8 +207,7 @@ It judges its own repo's files, so it stands after another repo of the feature c
 Where the repo's own `epicycle.json` names the check,
 `epc feature check` runs nothing on a head with the files of a recorded pass.
 It records its passes, and where `check.feature` and `check.task` are one command,
-so do `epc task finish`, for a commit holding the files it checked,
-and `epc feature merge --continue`.
+so do `epc task finish` and `epc feature merge --continue`.
 Where a repo names no `check.feature`, has a workflow file in the commit and has no upstream,
 those two record none, and GitHub's checks on a PR's head are its full check:
 they pass once each workflow run, check run and commit status has finished,
@@ -615,6 +614,10 @@ a `!` raises the major, or the minor below 1.0, a `feat` the minor, and anything
 From v0.2.0 on, a release still reads a field of `epicycle.json` that it drops or renames,
 until the next minor release:
 all repos meet a new release at once, and an unknown field stops every commit.
+
+From v0.2.0 on, a change of a review record, a task line,
+an Owner, Base or Waits line, or `refs/epicycle/sent/` takes a `!`,
+and its edit is a higher `minimum_version`.
 
 ### Try the wheel
 

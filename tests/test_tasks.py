@@ -590,10 +590,20 @@ class TaskStartTest(TaskStartCase):
             "; repo#12.2 goes on feat/x unchecked, its Waits for included; run `epc task start repo#12.2 feat/x` again\n",
             run.stdout,
         )
+        self.assertIn("epc: cannot read the PR of feat/x: ", run.stdout)
         self.assertEqual(
             git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
         )
         self.assertEqual(self.body(ISSUE), BODY)
+
+    def test_epc_task_start_starts_a_task_while_the_prs_alone_go_unread_warning(self) -> None:
+        self.started()
+        self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
+        run = self.epc("task", "start", "repo#12.2", "feat/x")
+        self.assertRegex(run.stdout, r"(?m)^epc: cannot read the PR of feat/x: 503 .*unchecked")
+        self.assertEqual(
+            git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+        )
 
     def test_the_epc_task_commands_refuse_a_fence_left_open_above_the_list(self) -> None:
         self.started()
@@ -1008,6 +1018,7 @@ class TaskTakeTest(TaskStartCase):
         )
         rounds = [
             {
+                "size": "md",
                 "ranges": [{"repo": REPO, "from": start, "to": reviewed}],
                 "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}],
             }
@@ -1158,22 +1169,116 @@ class TaskFinishTest(TaskStartCase):
         self,
     ) -> None:
         feature = self.committed_task()
-        self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
-        self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
+        self.host.refuse(ISSUE)
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
+        self.host.refuse(ISSUE, None)
         self.host.pull(REPO, 40, "alice", head="feat/x")
         self.assertIn(
             "epc: task repo#12.2 is on feat/x as ", self.epc("task", "finish", "repo#12.2").stdout
         )
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
 
-    def test_epc_task_finish_finishes_where_the_host_leaves_the_pr_unread_naming_the_failed_read(
+    def test_epc_task_finish_pushes_nothing_while_the_host_leaves_the_feature_unread(
         self,
     ) -> None:
         feature = self.committed_task()
-        self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable")
-        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x")
-        self.assertRegex(run.stdout, r"(?m)^epc: cannot read the PR of feat/x: .*503")
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "feat: x\n\nTask: #12.2")
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        pulls = f"/repos/{REPO}/pulls"
+        listed = f"{pulls}?state=open&head=owner%3Afeat%2Fx&per_page=100"
+        comments = f"{ISSUE}/comments"
+        limited = {"Retry-After": "3600"}
+        answers = {
+            "PRs 429": lambda: self.host.deny(pulls, 429, "limited", headers=limited),
+            "PRs 503": lambda: self.host.deny(pulls, 503, "unavailable"),
+            "all 503": self.host.down,
+        }
+
+        def issue(body: str) -> None:
+            self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=body)
+
+        def held(status: str) -> str:
+            return STARTED.replace("Second: In progress", f"Second: {status}")
+
+        def passing() -> None:
+            issue(STARTED)
+            self.host.pull(REPO, 40, "alice", head="feat/x", state="closed")
+
+        # (the state the host is in, which epc cannot read; the run's environment)
+        states: dict[str, tuple[Callable[[], object], dict[str, str]]] = {
+            "a blocked task": (lambda: issue(held("Blocked by #900")), {}),
+            "a cancelled task": (lambda: issue(held("Cancelled: dropped")), {}),
+            "another orchestrator's": (
+                lambda: issue(f"- Owner: `other[bot]`\n{STARTED}"),
+                self.host.app_env(),
+            ),
+            "a ready PR": (
+                lambda: (issue(STARTED), self.host.pull(REPO, 40, "alice", head="feat/x")),
+                {},
+            ),
+            "a merged PR": (
+                lambda: self.host.pull(REPO, 40, "alice", head="feat/x", merged=True),
+                {},
+            ),
+        }
+        rows = [(state, answer, answers[answer]) for state in states for answer in answers]
+        # Reads that come after the feature's own, in a state the finish passes.
+        rows += [
+            ("the open PRs", "503", lambda: self.host.deny(listed, 503, "unavailable")),
+            ("the review's record", "503", lambda: self.host.deny(comments, 503, "unavailable")),
+            (
+                "the review's issue",
+                "503",
+                lambda: self.host.deny(ISSUE, 503, "unavailable", after=1),
+            ),
+            ("the issue at the turn", "503", lambda: self.host.deny(ISSUE, 503, "x", after=2)),
+        ]
+        origin = git("ls-remote", "origin", cwd=feature)
+        head, work = (git("rev-parse", "HEAD", cwd=at) for at in (feature, self.checkout()))
+        for state, answer, unread in rows:
+            with self.subTest(state=state, answer=answer):
+                setup, env = states.get(state, (passing, {}))
+                setup()
+                body, writes = self.body(ISSUE), len(self.host.writes)
+                unread()
+                run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False, env=env)
+                for path in (pulls, listed, comments, ISSUE):
+                    self.host.deny(path, None)
+                self.host.down(False)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertNotIn("git -C", run.stdout)
+                self.assertRegex(
+                    run.stderr, r"`epc task finish repo#12\.2 (feat/x )?-m <message>` again"
+                )
+                self.assertEqual(git("ls-remote", "origin", cwd=feature), origin)
+                self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
+                self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), work)
+                self.assertEqual(
+                    git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2"
+                )
+                # A token's mint is the only write.
+                written = [
+                    path for path, _ in self.host.writes[writes:] if not path.startswith("/app/")
+                ]
+                self.assertEqual((self.body(ISSUE), written), (body, []))
+
+    def test_a_finish_whose_prs_go_unread_once_it_has_the_check_turn_pushes_nothing(
+        self,
+    ) -> None:
+        feature = self.committed_task()
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["check"] = "true"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        origin = git("ls-remote", "origin", cwd=feature)
+        work = git("rev-parse", "HEAD", cwd=self.checkout())
+        # Three reads of the PRs come before the turn.
+        self.host.deny(f"/repos/{REPO}/pulls", 503, "unavailable", after=3)
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("cannot read the PR of feat/x: ", run.stderr)
+        self.assertIn("`epc task finish repo#12.2 feat/x -m <message>` again", run.stderr)
+        self.assertEqual(git("ls-remote", "origin", cwd=feature), origin)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), work)
 
     def test_epc_task_finish_refuses_a_blocked_task_naming_epc_task_unblock_and_a_cancelled_task(
         self,
@@ -1204,7 +1309,10 @@ class TaskFinishTest(TaskStartCase):
         self.assertIn("`epc task start repo#12.2`", line)
         run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False, env=DOWN)
         line = self.line_of(run)
-        for value in ("no worktree", "`epc task start repo#12.2`"):
+        for value in (
+            "cannot read owner/repo#12",
+            "`epc task finish repo#12.2 -m <message>` again",
+        ):
             self.assertIn(value, line)
 
 
