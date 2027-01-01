@@ -137,11 +137,9 @@ exec "$real" "$@"
 
     def rerun(self, command: tuple[str, ...], ws: Path) -> str:
         """Runs command, and where it refuses, the last command it names and command again.
-        A merge that was made has nothing left to run.
         Returns the refusal."""
         result = self.epc(*command, cwd=ws, check=False)
-        made = re.compile(" already has (?!the base )")
-        if result.returncode and not made.search(result.stderr):
+        if result.returncode:
             self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
             named = re.findall("`([^`]+)`", result.stderr)[-1]
             argv = shlex.split(named)
@@ -149,9 +147,7 @@ exec "$real" "$@"
                 self.epc(*argv[1:], cwd=ws)
             else:
                 run(*argv, cwd=ws, env=self.env)
-            result = self.epc(*command, cwd=ws, check=False)
-            if not made.search(result.stderr):
-                self.assertEqual(result.returncode, 0, result.stderr)
+            self.epc(*command, cwd=ws)
         return result.stderr
 
     def assert_done(self, command: tuple[str, ...], ws: Path, folder: Path) -> None:

@@ -1765,6 +1765,19 @@ class MergeTest(WorktreeTestCase):
                 self.assertEqual(self.state(feature), before)
                 self.assertFalse((ws / ".tasks").exists())
 
+    def test_epc_feature_merge_clean_only_reads_no_attribute_the_feature_lacks(self) -> None:
+        ws, feature = self.conflicting_feature()
+        primary = ws / "main" / "app"
+        git("pull", "-q", "--ff-only", cwd=primary)
+        (primary / ".gitattributes").write_text("README.md merge=union\n")
+        git("add", ".gitattributes", cwd=primary)
+        git(*HOOKLESS, "commit", "-qm", "chore: attributes", cwd=primary)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=primary)
+        before = self.state(feature)
+        stderr = self.merge("--clean-only", "feat/x", ok=False).stderr
+        self.assertIn("feat/x: conflicts with main in README.md", stderr)
+        self.assertEqual(self.state(feature), before)
+
     def test_epc_feature_merge_clean_only_refusal_names_the_repo_in_a_workspace_of_several_repos(
         self,
     ) -> None:
@@ -1781,7 +1794,7 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--clean-only", "feat/x", "--repo", "app", ok=False).stderr
         self.assertIn("run `epc feature merge feat/x --repo app`", stderr)
 
-    def test_a_feature_holding_its_base_refuses_a_merge_an_abort_and_a_task_named_merge(
+    def test_a_feature_holding_its_base_takes_no_merge_and_refuses_an_abort_and_a_task_named_merge(
         self,
     ) -> None:
         ws, feature = self.feature()
@@ -1792,16 +1805,12 @@ class MergeTest(WorktreeTestCase):
             self.assertFalse((ws / ".tasks").exists())
             self.assertTrue(feature.is_dir())
 
-        for shown, args, said in (
-            ("a merge", ("feat/x",), "feat/x of app already has main"),
-            (
-                "a clean-only merge",
-                ("--clean-only", "feat/x"),
-                "feat/x of app already has main",
-            ),
+        for shown, args in (
+            ("a merge", ("feat/x",)),
+            ("a clean-only merge", ("--clean-only", "feat/x")),
         ):
             with self.subTest(shown):
-                self.assertIn(said, self.merge(*args, ok=False).stderr)
+                self.assertIn("feat/x of app already has main", self.merge(*args).stdout)
                 kept()
         with self.subTest("an abort with no merge under way"):
             stderr = self.merge("--abort", "feat/x", ok=False).stderr
@@ -2304,7 +2313,7 @@ class MergeTest(WorktreeTestCase):
         )
         self.assertIn(
             "feat/x of app already has main",
-            self.merge("feat/x", ok=False).stderr,
+            self.merge("feat/x").stdout,
         )
         self.assertEqual(
             run(

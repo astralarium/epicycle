@@ -2089,14 +2089,16 @@ def merge_base_steps(
     if refused:
         raise Failure(refused)
     if is_ancestor(primary, ref, head):
+        held = f"epc: {feature} of {repo} already has {name}"
         merged = len(git("rev-list", "--parents", "-n", "1", head, cwd=primary).split()) == 3
         if (
             not merged
             or not has_origin(primary)
             or not git("rev-list", "-1", head, "--not", "--remotes=origin", cwd=primary)
         ):
-            raise Failure(f"{feature} of {repo} already has {name}")
-        print(f"epc: {feature} of {repo} already has {name}; pushing {feature}")
+            print(held)
+            return
+        print(f"{held}; pushing {feature}")
         author.at_work = functools.partial(at_work, rerun)
         failed = push_merged(ws, repo, feature, name, author)
         if failed:

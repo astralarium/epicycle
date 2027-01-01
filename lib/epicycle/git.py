@@ -417,6 +417,8 @@ def merge_tree(
     off: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
+    The .gitattributes files that count are those of ours, not those primary has checked out.
+    With merge.renormalize, `git merge` also reads those of theirs where ours has none at its root.
     With base, the merge takes its changes from base, and each of the three may be a tree.
     off: the git settings that are `false` for this merge.
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
@@ -424,7 +426,15 @@ def merge_tree(
     # Unlike -c, --config-env takes a name that holds `=`.
     config = [f"--config-env={name}=EPICYCLE_OFF" for name in off]
     env = {**(env or {}), "EPICYCLE_OFF": "false"}
-    args = [*config, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
+    args = [
+        *config,
+        f"--attr-source={ours}",
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+    ]
     run = run_git([*args, *since, ours, theirs], primary, env)
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):

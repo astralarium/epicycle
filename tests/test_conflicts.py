@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from kit import git
+from kit import run
 
 from epicycle.git import Failure
 from epicycle.git import merge_tree
@@ -71,6 +72,16 @@ class ConflictsTest(unittest.TestCase):
         self.assertEqual(
             git("show", f"{tree}:a.txt", cwd=self.repo), "one\n" + "".join(TAIL[:-1]) + "two"
         )
+
+    def test_merge_tree_reads_the_attributes_of_ours_and_none_of_the_checkout(self) -> None:
+        ours = self.change({"a.txt": "one\n" + "".join(TAIL)}, "one")
+        theirs = self.change(
+            {".gitattributes": "a.txt merge=union\n", "a.txt": "two\n" + "".join(TAIL)}, "main"
+        )
+        self.assertEqual(merge_tree(self.repo, ours, theirs)[1], ["a.txt"])
+        git("checkout", "-q", "one", cwd=self.repo)
+        run("git", "merge", "-q", "--no-edit", theirs, cwd=self.repo, check=False)
+        self.assertEqual(git("diff", "--name-only", "--diff-filter=U", cwd=self.repo), "a.txt")
 
     def test_merge_tree_leaves_every_branch_the_index_and_each_worktree_as_they_were(self) -> None:
         ours = self.change({"a.txt": "one\n" + "".join(TAIL)}, "one")
