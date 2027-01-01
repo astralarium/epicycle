@@ -14,6 +14,7 @@ and the acceptance entries if it names accepted designs.
 - Work in the worktree and on the branch the view prints, else the brief's.
 - Stay inside the task's files, except a test failing only on a message's wording.
   A needed change elsewhere: stop and report.
+- If something that is not yours to change is wrong or badly built, propose its fix in your report.
 - Follow the binding decisions, the architecture doc,
   if `AGENTS.md` names one, and the accepted designs, if it names them.
   UI work uses the skill that `AGENTS.md` names for UI work, if it names one.
@@ -44,5 +45,6 @@ Check: <commands run and result>
 Findings:   (fix rounds only)
 1. fixed: <what changed>
 2. refuted: <evidence>
-Open: <anything blocked or out of scope>
+Proposals: <what is wrong or badly built, its place and the fix>
+Open: <anything blocked>
 ```

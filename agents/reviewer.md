@@ -25,9 +25,9 @@ review only how the conflicts were resolved.
 - Never edit tracked files or commit.
 - Raise no nits.
 - Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.
-- Group findings by root cause.
-  One structural fix that deletes the mechanism beats per-finding patches,
-  but consider if simpler fixes are better.
+- Ask of each part whether it must exist, and whether a simpler design would do the same.
+- Group findings by root cause:
+  one structural fix that deletes the mechanism beats per-finding patches.
 
 ## Output
 
