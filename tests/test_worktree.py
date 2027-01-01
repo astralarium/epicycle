@@ -3502,6 +3502,172 @@ class WorktreeListTest(WorktreeTestCase):
         )
         self.assertEqual(self.row(out, "feat/z/app"), "no task finished, 0 ahead of main")
 
+    def trouble(self, out: str, folder: Path) -> dict[str, str]:
+        """{path: the row's text} of "checkouts in trouble"."""
+        lines = out.splitlines()
+        start = lines.index("checkouts in trouble") + 1 if "checkouts in trouble" in lines else 0
+        rows = itertools.takewhile(
+            lambda line: line.startswith(" "), lines[start:] if start else []
+        )
+        return {
+            os.path.normpath(folder / path): text.strip()
+            for path, text in (line.strip().split(" ", 1) for line in rows)
+        }
+
+    def test_epc_worktree_list_names_each_checkout_in_trouble_with_the_command_that_ends_it(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        primary, lib = ws / "main" / "app", ws / "main" / "lib"
+
+        def fail_setup(folder: str, *command: str) -> None:
+            self.env["KIT_TEST_STOP"] = f'case "$PWD" in */{folder}/*) exit 1;; esac'
+            self.assertEqual(self.epc(*command, cwd=ws, check=False).returncode, 1)
+            del self.env["KIT_TEST_STOP"]
+
+        def unlock(repo: Path, target: Path) -> None:
+            git("worktree", "unlock", target, cwd=repo)
+
+        start = ("feature", "start")
+        for branch in ("feat/x", "feat/mark", "feat/out", "feat/sync", "feat/merge"):
+            self.epc(*start, branch, "--repo", "app", cwd=ws)
+        self.epc(*start, "feat/solo", "--repo", "app", "--peers", "none", cwd=ws)
+        # First: a later epc sync would finish the other unfinished peers.
+        shutil.rmtree(ws / "feat/sync" / "lib")
+        git("worktree", "prune", cwd=lib)
+        fail_setup("feat/sync", "sync")
+        fail_setup("feat/new", *start, "feat/new", "--repo", "app")
+        fail_setup("feat/half", *start, "feat/half", "--repo", "app")
+        fail_setup("feat/chosen", *start, "feat/chosen", "--repo", "app", "--peers", "lib")
+        fail_setup("feat/own", *start, "feat/own", "--repo", "app", "--peers", "none")
+        git("worktree", "add", "-q", "--detach", ws / "feat/own" / "lib", cwd=lib)
+        fail_setup("app-1.1", "task", "start", "app#1.1", "feat/x")
+        self.push_commit("app")
+        fail_setup("merge", "feature", "merge", "feat/merge", "--repo", "app")
+        (self.admin_of(ws / "feat/half" / "lib") / "index").unlink()
+        # A stopped removal unlocks a peer and saves its mark.
+        marked = ws / "feat/mark" / "lib"
+        layout.save_mark(self.admin_of(marked), layout.PEER_LOCK)
+        unlock(lib, marked)
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
+        bare = ws / ".tasks" / "feat/x" / "app-1.2" / "lib"
+        unlock(lib, bare)
+        spare = self.outside / "spare"
+        git("worktree", "move", ws / "feat/out" / "app", spare, cwd=primary)
+        # No trouble: a run that is alive, and worktrees of the user's own.
+        self.epc(*start, "feat/live", "--repo", "app", "--peers", "none", cwd=ws)
+        live = layout.unfinished_reason(False, os.getpid(), lock.started(os.getpid()))
+        git("worktree", "lock", "--reason", live, ws / "feat/live" / "app", cwd=primary)
+        git("worktree", "add", "-q", "-b", "mine", self.outside / "mine", cwd=primary)
+        git("worktree", "add", "-q", "--detach", self.outside / "loose", cwd=primary)
+        git("worktree", "add", "-q", "--detach", ws / "feat/solo" / "lib", cwd=lib)
+
+        before = snapshot(self.outside)
+        out = self.list()
+        self.assertEqual(snapshot(self.outside), before)
+        # A listed repo without a primary checkout changes none of the rows.
+        settings = (ws / "epicycle.json").read_text()
+        listed = json.loads(settings)
+        gone = {"remotes": {"origin": str(self.outside / "gone.git")}}
+        listed["repos"] = {"gone": gone, **listed["repos"]}
+        (ws / "epicycle.json").write_text(json.dumps(listed))
+        self.assertEqual(self.list(), out)
+        (ws / "epicycle.json").write_text(settings)
+        task = ws / ".tasks" / "feat/x" / "app-1.1"
+        merge = ws / ".tasks" / "feat/merge" / "merge"
+        peer_lock = f'git -C {lib} worktree lock --reason "epicycle peer"'
+        expected = {
+            ws / "feat/new" / "app": "epc feature start feat/new --repo app",
+            ws / "feat/new" / "lib": "epc sync",
+            ws / "feat/sync" / "lib": "epc sync",
+            ws / "feat/half" / "app": "epc feature start feat/half --repo app",
+            ws / "feat/half" / "lib": f"git -C {lib} worktree remove -f -f {ws}/feat/half/lib",
+            ws / "feat/chosen" / "app": "epc feature start feat/chosen --repo app",
+            ws / "feat/chosen" / "lib": "epc feature start feat/chosen --repo app",
+            ws / "feat/own" / "app": "epc feature start feat/own --repo app",
+            task / "app": "epc task start app#1.1 feat/x",
+            task / "lib": "epc sync",
+            merge / "app": "epc feature merge --abort feat/merge",
+            merge / "lib": "epc sync",
+            marked: f"{peer_lock} {marked}",
+            bare: f"{peer_lock} {bare}",
+            spare: f"git -C {primary} worktree move {spare} {ws}/feat/out/app",
+        }
+        rows = self.trouble(out, ws)
+        self.assertEqual(set(rows), {str(path) for path in expected})
+        for path, command in expected.items():
+            with self.subTest(path=path.relative_to(self.outside)):
+                self.assertIn(f"`{command}`", rows[str(path)])
+        self.assertEqual(self.row(out, "feat/x/app"), "no task finished, 0 ahead of main")
+        self.assertEqual(self.row(out, "feat/solo/lib"), "detached")
+        self.assertEqual(self.row(out, "feat/own/lib"), "detached")
+        self.assertIn("ask the user to run", rows[str(ws / "feat/half" / "lib")])
+        self.assertIn("deletes the files there", rows[str(merge / "app")])
+
+        # Each command, as printed, ends the trouble.
+        # The removal goes first: the start beside it refuses until it has run.
+        for path, text in sorted(rows.items(), key=lambda row: "remove -f" not in row[1]):
+            with self.subTest(run=path):
+                if path not in self.trouble(self.list(), ws):
+                    continue
+                for command in re.findall("`([^`]+)`", text):
+                    words = shlex.split(command)
+                    if words[0] == "epc":
+                        self.epc(*words[1:], cwd=ws)
+                    else:
+                        run(*words, cwd=ws)
+        self.assertEqual(self.trouble(self.list(), ws), {})
+
+    def test_the_command_of_an_unfinished_peer_beside_a_merge_keeps_a_resolved_conflict(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        feature = ws / "feat/m" / "app"
+        self.epc("feature", "start", "feat/m", "--repo", "app", cwd=ws)
+        self.commit(feature, "README.md")
+        self.push_commit("app", path="README.md")
+        self.epc("feature", "merge", "feat/m", "--repo", "app", cwd=ws, check=False)
+        merge = ws / ".tasks" / "feat/m" / "merge"
+        (merge / "app" / "README.md").write_text("resolved\n")
+        git("add", "README.md", cwd=merge / "app")
+        shutil.rmtree(merge / "lib")
+        git("worktree", "prune", cwd=ws / "main" / "lib")
+        self.env["KIT_TEST_STOP"] = 'case "$PWD" in */merge/lib) exit 1;; esac'
+        self.assertEqual(self.epc("sync", cwd=ws, check=False).returncode, 1)
+        del self.env["KIT_TEST_STOP"]
+
+        # A run killed inside git merge leaves the mark of an unfinished worktree.
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        mark = layout.unfinished_reason(False, ended.pid, "ended")
+        git("worktree", "lock", "--reason", mark, merge / "app", cwd=ws / "main" / "app")
+
+        rows = self.trouble(self.list(), ws)
+        self.assertEqual(list(rows), [str(merge / "lib")])
+        self.assertIn("`epc sync`", rows[str(merge / "lib")])
+        self.epc("sync", cwd=ws)
+        self.assertEqual(self.trouble(self.list(), ws), {})
+        self.assertEqual((merge / "app" / "README.md").read_text(), "resolved\n")
+        self.assertTrue((self.admin_of(merge / "app") / "MERGE_HEAD").exists())
+        git("commit", "-q", "--no-edit", cwd=merge / "app")
+        self.assertEqual(self.trouble(self.list(), ws), {})
+
+    def test_the_command_of_an_unfinished_chosen_peer_names_the_repo_whose_start_stopped(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib", "web")
+        self.epc("feature", "start", "feat/p", "--repo", "app", "--peers", "web", cwd=ws)
+        git("worktree", "remove", "-f", "-f", ws / "feat/p" / "web", cwd=ws / "main" / "web")
+        self.env["KIT_TEST_STOP"] = 'case "$PWD" in */feat/p/web) exit 1;; esac'
+        start = ("feature", "start", "feat/p", "--repo", "lib")
+        self.assertEqual(self.epc(*start, cwd=ws, check=False).returncode, 1)
+        del self.env["KIT_TEST_STOP"]
+        rows = self.trouble(self.list(), ws)
+        self.assertEqual(set(rows), {str(ws / "feat/p" / repo) for repo in ("lib", "web")})
+        self.assertIn(f"`{shlex.join(['epc', *start])}`", rows[str(ws / "feat/p" / "web")])
+        self.epc(*start, cwd=ws)
+        self.assertEqual(self.trouble(self.list(), ws), {})
+
     def test_epc_worktree_list_shows_worktrees_whose_folder_is_gone(self) -> None:
         ws, feature = self.feature()
         outside = self.outside / "elsewhere"

@@ -419,21 +419,33 @@ def adding(target: Path) -> str | None:
     return f"process {held.pid} is adding {target}"
 
 
+def unwritten_fix(primary: Path, target: Path) -> str | None:
+    """The way out for a linked worktree whose files git has not all written: the index comes last.
+    None for one it has written."""
+    admin = layout.gitdir_of(target)
+    assert admin is not None
+    if (admin / "index").exists():
+        return None
+    remove = f"git -C {shlex.quote(str(primary))} worktree remove -f -f {shlex.quote(str(target))}"
+    return (
+        f"once no git process runs there, ask the user to run `{remove}`, which deletes its files"
+    )
+
+
 def unfinished(primary: Path, target: Path) -> bool:
     """Whether target is a worktree a stopped run left for the next one to finish.
-    Refuses one whose run is alive, and one whose files git has not all written:
-    the index comes last."""
+    Refuses one whose run is alive, and one whose files git has not all written."""
     busy = adding(target)
     if busy is not None:
         raise Failure(f"{busy}; once it ends, run the command again")
     admin = layout.gitdir_of(target)
     if admin is None or not layout.mark_of(admin).unfinished:
         return False
-    if not (admin / "index").exists():
+    removal = unwritten_fix(primary, target)
+    if removal:
         raise Failure(
-            f"git did not finish writing the files of {target}; once no git process runs there, run "
-            f"`git -C {shlex.quote(str(primary))} worktree remove -f -f {shlex.quote(str(target))}`, "
-            "which deletes its files, then run the command again"
+            f"git did not finish writing the files of {target}; {removal}, "
+            "then run the command again"
         )
     return True
 
