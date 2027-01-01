@@ -424,6 +424,31 @@ class ConvertTest(unittest.TestCase):
                 ):
                     self.assertIn(value, refused)
                 self.assertEqual(snapshot(self.outside), before)
+        with self.subTest("the checkout is the home folder, which is never converted"):
+            env = dict(self.env, HOME=str(home))
+            git("remote", "add", "origin", str(self.remote(name="dots")), cwd=home)
+            said = self.run_convert(cwd=folder, env=env).stderr
+            self.assertIn(f"`GIT_CEILING_DIRECTORIES={home} epc convert {folder}`", said)
+            self.assertNotIn(f"`epc convert {home}`", said)
+            plain = home / "plain"
+            plain.mkdir()
+            said = self.run_convert(cwd=plain, env=env).stderr
+            (command,) = re.findall(r"`([^`]+)`", said)
+            ceiling, _, *args = shlex.split(
+                command.replace("<url>", str(self.remote(name="web"))).replace(
+                    f"<a new folder in {plain}>", str(plain / "ws")
+                )
+            )
+            name, _, value = ceiling.partition("=")
+            run(sys.executable, "-B", EPC, *args, cwd=plain, env=dict(env, **{name: value}))
+            self.assertTrue((plain / "ws" / "main" / "web" / ".git").is_dir())
+            # A separate git dir makes home's .git a file: still the checkout that is home.
+            git("init", "-q", "--separate-git-dir", str(self.outside / "dots.git"), cwd=home)
+            shutil.rmtree(plain / "ws")
+            said = self.run_convert(cwd=plain, env=env).stderr
+            self.assertIn(f"`GIT_CEILING_DIRECTORIES={home} epc clone <url> --dir", said)
+            (home / ".git").unlink()
+            (self.outside / "dots.git").rename(home / ".git")
         self.convert(cwd=folder, env=dict(self.env, GIT_CEILING_DIRECTORIES=str(home)))
         self.assertEqual(sorted(p.name for p in (folder / "main").iterdir()), ["app", "lib"])
         self.assertTrue((home / ".git").is_dir())

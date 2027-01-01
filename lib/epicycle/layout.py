@@ -288,12 +288,46 @@ def is_primary(checkout: Path) -> bool:
     return os.path.lexists(root / CONFIG) and holds_primary(root, checkout.name)
 
 
+def is_home(folder: Path) -> bool:
+    """Whether folder is the user's home folder, by any path that leads to it."""
+    try:
+        return os.path.samefile(folder, os.path.expanduser("~"))
+    except OSError:
+        return False
+
+
+def check_home(folder: Path) -> None:
+    """Refuses the home folder as a new workspace."""
+    if is_home(folder):
+        raise LayoutError(f"{folder.resolve()} is your home folder; choose another folder")
+
+
+def inside_home(folder: Path, home: Path) -> str:
+    return f"{folder} is inside the checkout {home}, your home folder"
+
+
+def below_ceiling(ceiling: Path, command: str) -> str:
+    """command run so that it finds no checkout at ceiling or above."""
+    return f"GIT_CEILING_DIRECTORIES={shlex.quote(str(ceiling))} {command}"
+
+
+def new_folder(parent: Path) -> str:
+    """What stands in a command for a folder that the reader chooses."""
+    return f"<a new folder in {parent}>"
+
+
+def clone_below(top: Path, urls: str, to: str) -> str:
+    """The command making a workspace of urls in the folder to, inside the checkout top."""
+    return below_ceiling(top, f"epc clone {urls} --dir {to}")
+
+
 def is_workspace(folder: Path) -> bool:
-    """A folder inside a checkout, as a fixture sits,
+    """The home folder never is: its .claude/settings.json is the user's own.
+    A folder inside a checkout, as a fixture sits,
     must also hold a listed repo's primary checkout,
     or where its config cannot be read, which is refused, any primary checkout:
     commits can hold the config, but no checkout."""
-    if (folder / ".git").exists():
+    if (folder / ".git").exists() or is_home(folder):
         return False
     try:
         repos = workspace_repos(folder)

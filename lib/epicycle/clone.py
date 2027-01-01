@@ -72,21 +72,36 @@ def twin_specs(specs: list[Named]) -> str | None:
     return None
 
 
-def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
-    cwd = Path(cwd or Path.cwd())
-    root = (cwd / (path or ".")).resolve()
+def check_new_workspace(root: Path, add: str, choose: str, urls: str) -> None:
+    """Refuses the resolved path root as the folder of a new workspace: the home folder,
+    a folder in a workspace or in a checkout, and a file.
+    add: the command that adds repos, named where root is in a workspace already.
+    choose: how to name another folder, said where root is a file.
+    urls: the arguments of the `epc clone` named where the home folder's checkout holds root."""
+    layout.check_home(root)
+    if root.exists() and not root.is_dir():
+        raise Failure(f"{root} is not a folder; {choose}")
     held = layout.find_workspace(root)
     if held:
         said = "already a workspace" if held == root else f"inside the workspace {held}"
-        raise Failure(f"{root} is {said}; run `epc repo add <url>` there")
+        raise Failure(f"{root} is {said}; run `{add}` there")
     top = layout.checkout_root(root)
+    if top and layout.is_home(top):
+        # Not `epc init`: its workspace, with no repo yet, would count for none inside a checkout.
+        filled = root.exists() and any(root.iterdir())
+        to = layout.new_folder(root) if filled else shlex.quote(str(root))
+        raise Failure(f"{layout.inside_home(root, top)}; run `{layout.clone_below(top, urls, to)}`")
     if top:
         raise Failure(
             f"{root} is inside the checkout {top}; choose a folder outside {top}, or run "
             f"`epc convert {shlex.quote(str(top))}`"
         )
-    if root.exists() and not root.is_dir():
-        raise Failure(f"{root} is not a folder; name another folder")
+
+
+def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
+    cwd = Path(cwd or Path.cwd())
+    root = (cwd / (path or ".")).resolve()
+    check_new_workspace(root, "epc repo add <url>", "name another folder", "<url>")
     if (root / CONFIG).exists():
         again = shlex.join(["epc", "init", *([str(path)] if path else [])])
         raise Failure(
@@ -146,12 +161,8 @@ def clone(
             f"several repos need `--dir`, the workspace's folder; run `{rerun} --dir <dir>`"
         )
     root = (cwd / (path or specs[0].name)).resolve()
-    held = layout.find_workspace(root)
-    if held:
-        said = "already a workspace" if held == root else f"inside the workspace {held}"
-        raise Failure(f"{root} is {said}; run `{add}` there")
-    if root.exists() and not root.is_dir():
-        raise Failure(f"{root} is not a folder; choose another folder with `--dir`")
+    given = [*(["--fork"] if fork else []), *(found.given for found in specs)]
+    check_new_workspace(root, add, "choose another folder with `--dir`", shlex.join(given))
     if root.exists() and any(root.iterdir()):
         raise Failure(f"{root} is not empty; choose another folder with `--dir`")
     from . import agent

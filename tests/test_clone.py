@@ -292,6 +292,113 @@ class CloneTest(CloneCase):
                 self.assertIn("`epc repo add <url>`", result.stderr)
                 self.assertEqual(snapshot(ws), before)
 
+    def test_init_clone_convert_and_setup_refuse_the_home_folder(self) -> None:
+        home = (self.dir / "home").resolve()
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"model": "mine"}\n')
+        remote = self.configured()
+        run("git", "clone", "-q", remote, home / "app", cwd=self.dir)
+        link = self.outside / "link"
+        link.symlink_to(home)
+        env = dict(self.env, HOME=str(home))
+
+        def refusal(cwd: Path, *args: object) -> str:
+            before = snapshot(home)
+            result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=env, check=False)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(snapshot(home), before)
+            return result.stderr
+
+        def check(cwd: Path, *args: object) -> None:
+            said = f"epc {args[0]}: {home} is your home folder; choose another folder\n"
+            self.assertEqual(refusal(cwd, *args), said)
+
+        run("git", "clone", "-q", remote, home / "lib", cwd=self.dir)
+        for cwd, args in (
+            (home, ("init",)),
+            (self.outside, ("init", link)),
+            (self.outside, ("clone", remote, "--dir", home)),
+            (home, ("convert",)),
+            (home, ("convert", "--dry-run")),
+            (home, ("convert", "app", "lib")),
+            (home / "app", ("convert", "--dir", "..")),
+            (home, ("setup",)),
+        ):
+            with self.subTest(args=args, cwd=cwd.name):
+                check(cwd, *args)
+        # A config there makes no workspace, whatever it holds: sync would clone what it lists.
+        listed = {"repos": {"web": {"remotes": {"origin": str(remote)}}}}
+        lib = self.remote(name="web")
+        for held in (json.dumps(listed), "{"):
+            (home / "epicycle.json").write_text(held)
+            for args, command in (
+                (("sync",), "epc setup"),
+                (("doctor",), "epc setup"),
+                (("repo", "add", lib), "epc clone"),
+            ):
+                with self.subTest("a config at home", args=args, held=held):
+                    said = refusal(home, *args)
+                    self.assertIn("not in a workspace", said)
+                    self.assertIn(command, said)
+            with self.subTest("a config at home", args=("setup",), held=held):
+                check(home, "setup")
+        with self.subTest("a folder below it takes a workspace"):
+            run(sys.executable, "-B", EPC, "init", "ws", cwd=home, env=env)
+            self.assertTrue((home / "ws" / "epicycle.json").is_file())
+            shutil.rmtree(home / "ws")
+        (home / "epicycle.json").unlink()
+        # A home folder that is a checkout itself, as one of dotfiles is.
+        run("git", "init", "-q", "-b", "main", home, cwd=self.dir)
+        git("remote", "add", "origin", str(remote), cwd=home)
+        (home / "notes").mkdir()
+        with self.subTest("home is a checkout, named beside --dir"):
+            check(self.outside, "convert", home, "--dir", "ws")
+        # There init and clone name the one command that makes a workspace in a folder of it.
+        notes = home / "notes"
+        (notes / "page").write_text("mine\n")
+        for args in (("init", "page"), ("clone", remote, "--dir", "page")):
+            with self.subTest("a file below a home checkout", args=args):
+                result = run(sys.executable, "-B", EPC, *args, cwd=notes, env=env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"{notes / 'page'} is not a folder", result.stderr)
+                self.assertNotIn("GIT_CEILING_DIRECTORIES", result.stderr)
+        for args, made in (
+            (("init",), f"<a new folder in {notes}>"),
+            (("clone", remote, "--dir", "."), f"<a new folder in {notes}>"),
+            (("init", "ws"), str(notes / "ws")),
+            (("clone", remote, "--dir", "ws"), str(notes / "ws")),
+        ):
+            with self.subTest("below a home checkout", args=args):
+                result = run(sys.executable, "-B", EPC, *args, cwd=notes, env=env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertNotIn("epc convert", result.stderr)
+                (command,) = re.findall(r"`([^`]+)`", result.stderr)
+                self.assertIn(f"--dir {made}", command)
+        ceiling, _, *named = shlex.split(command)
+        name, _, value = ceiling.partition("=")
+        run(sys.executable, "-B", EPC, *named, cwd=notes, env=dict(env, **{name: value}))
+        self.assertTrue((notes / "ws" / "main" / "app" / ".git").is_dir())
+        self.assertEqual(settings.read_text(), '{"model": "mine"}\n')
+
+    def test_epc_clone_inside_a_checkout_refuses_as_init_does_and_leaves_no_folder(self) -> None:
+        remote = self.configured()
+        held = self.outside / "held"
+        run("git", "clone", "-q", remote, held, cwd=self.dir)
+        before = snapshot(held)
+        init = run(sys.executable, "-B", EPC, "init", "ws", cwd=held, env=self.env, check=False)
+        self.assertEqual(init.returncode, 1, init.stdout)
+        said = self.refused(remote, "--dir", "ws", cwd=held)
+        self.assertEqual(said.partition(": ")[2], init.stderr.partition(": ")[2])
+        self.assertEqual(snapshot(held), before)
+
+    def test_epc_clone_reads_a_relative_url_from_the_callers_folder(self) -> None:
+        shutil.copytree(self.configured(), self.dir / "near" / "app.git")
+        caller = self.dir / "near" / "caller"
+        caller.mkdir()
+        self.clone("../app.git", "--dir", "ws", cwd=caller)
+        self.assertEqual((caller / "ws" / "main" / "app" / "README.md").read_text(), "# app\n")
+
     def test_epc_init_by_an_epc_that_is_no_release_builds_an_empty_workspace_with_its_harness(
         self,
     ) -> None:

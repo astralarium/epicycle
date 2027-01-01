@@ -321,6 +321,11 @@ def folder_refusals(root: Path, rerun: str = "epc convert") -> list[Refusal]:
     return [refused] if refused else []
 
 
+def convert_below_checkout(folder: Path) -> str:
+    """The command converting folder, a folder of checkouts inside a checkout."""
+    return layout.below_ceiling(folder.parent, f"epc convert {shlex.quote(str(folder))}")
+
+
 def in_place(
     target: Path, rerun: str, name: str | None = None
 ) -> tuple[Path, list[Move], list[Refusal]]:
@@ -333,22 +338,27 @@ def in_place(
     if common:
         return top or target, [], [bare_refusal(common, top)]
     if top:
-        if not is_primary(top):
+        # The home folder, a checkout where it holds dotfiles, is never converted,
+        # whatever form its .git has.
+        home = target != top and layout.is_home(top)
+        if not home and not is_primary(top):
             return top, [], [no_primary(top)]
         held = held_checkouts(target) if target != top else []
         if held:
-            return (
-                top,
-                [],
-                [
-                    Refusal(
-                        f"{target} is inside the checkout {top} and has checkouts of its own: "
-                        f"{', '.join(f.name for f in held)}",
-                        f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; to convert the folder of "
-                        f"checkouts, run `GIT_CEILING_DIRECTORIES={shlex.quote(str(target.parent))} epc convert {shlex.quote(str(target))}`",
-                    )
-                ],
+            ways = f"run `{convert_below_checkout(target)}`"
+            if not home:
+                ways = (
+                    f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; "
+                    f"to convert the folder of checkouts, {ways}"
+                )
+            reason = (
+                f"{target} is inside the checkout {top} and has checkouts of its own: "
+                f"{', '.join(f.name for f in held)}"
             )
+            return top, [], [Refusal(reason, ways)]
+        if home:
+            way = f"run `{layout.clone_below(top, '<url>', layout.new_folder(target))}`"
+            return target, [], [Refusal(layout.inside_home(target, top), way)]
         try:
             name = name or repo_name(origin_of(top))
         except Failure as error:
@@ -1369,11 +1379,16 @@ def relay(held: Path, target: Path, rerun: str) -> Plan:
 
 def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
     """The Plan of a convert of the [<name>=]<path> arguments paths, default the current directory,
-    into the folder directory, where given."""
+    into the folder directory, where given.
+    Refuses the home folder, named or among the moves."""
     cwd = Path.cwd()
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     flags = [] if directory is None else ["--dir", directory]
     rerun = shlex.join(["epc", "convert", *paths, *flags])
+    # The folder that the caller names, which would be the workspace or hold it.
+    named = directory if directory is not None or len(specs) > 1 else specs[0].value
+    if named is not None:
+        layout.check_home(cwd / named)
     if len(specs) == 1 and directory is None:
         target = (cwd / specs[0].value).resolve()
         if not target.is_dir():
@@ -1386,6 +1401,11 @@ def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
             plan = Plan(root, None, moves, refusals, rerun)
     else:
         plan = Plan(*joined(specs, directory, cwd, rerun), rerun)
+    # A checkout above the named folder, or named beside --dir, can be the home folder too.
+    # A plan that moves nothing keeps its own refusals, which lead elsewhere.
+    if plan.root and plan.moves:
+        for folder in (plan.root, *(move.source for move in plan.moves)):
+            layout.check_home(folder)
     return plan
 
 
