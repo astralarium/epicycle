@@ -72,7 +72,7 @@ RULING_FORM = "`<n>. <ruling>[: <reason>]`"
 RULES = Path(__file__).with_name("review.md")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # Rulings that pass a defect through epc pr ready and a finished task's gate.
-REASONED = ("refuted", "documented", "declined", "answered")
+REASONED = ("refuted", "documented", "answered")
 PASSING = (*REASONED, "confirmed")
 RULINGS = ("fixed", *PASSING)
 # GitHub's closing words ahead of an issue: its number, a task's name, which GitHub reads as
@@ -234,8 +234,7 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
                     f"{where} rules finding {number} {ruling!r}; a ruling is {either(RULINGS)}"
                 )
             if ruling != "fixed" and not (match.group(3) or "").strip():
-                whys = {"confirmed": "test or command", "declined": "trigger and harm"}
-                why = whys.get(ruling, "reason")
+                why = "test or command" if ruling == "confirmed" else "reason"
                 raise Failure(
                     f"{where} rules finding {number} {ruling} without its {why}; "
                     f"write `{number}. {ruling}: <{why}>`"
