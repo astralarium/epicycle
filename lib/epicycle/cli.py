@@ -299,13 +299,14 @@ A reviewer output is a numbered list of findings, each `<n>. defect <place> <tex
 or `<n>. suggestion <place> <text>`, and ends `Defects: n, suggestions: m`.
 --round <n> --file <rulings> rules on a round with lines `<n>. <ruling>[: <reason>]`,
 numbered as its findings. A ruling is {rulings}.
-Each but fixed takes a reason; confirmed takes the test or command that confirms the fix.
+Each but fixed takes a reason: confirmed the test or command that confirms the fix,
+answered the user's answer.
 A ruling on a task says that you have read the task's change as it is now.
-A defect passes when ruled {passing}.
+Each finding needs a ruling; a defect passes when ruled {passing}.
 Review committed fixes in a new round on their commit.
-A new round on the last round's commit needs a ruling on each defect, at least one of them fixed."""
-REVIEW_VIEW = """Print what a reviewer needs: the rules of the review that is due
-(those of a fix review if the last round has a defect ruled fixed),
+A new round on the last round's commit needs a ruling on each finding,
+and at least one defect ruled fixed."""
+REVIEW_VIEW = """Print what a reviewer needs: the rules of the review,
 then the commits since the last round, the rulings and the Decisions;
 for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
