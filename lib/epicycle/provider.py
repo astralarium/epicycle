@@ -222,7 +222,9 @@ class Checks:
     finished: str
     # Whether they are the PR's full check (review.head_checks); runs then has workflow runs too.
     counted: bool = False
-    unread: str = ""  # why the host refused to list the workflow runs of counted checks
+    # What could not be read to judge the full check (review.head_checks), and why:
+    # the workflow runs of counted checks, else the configuration of the head.
+    unread: str = ""
     local: bool = True  # whether `epc feature check` has a check to run on the head
 
     def described(self) -> str:

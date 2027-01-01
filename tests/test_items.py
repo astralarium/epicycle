@@ -45,6 +45,7 @@ from epicycle import privacy
 from epicycle import provider
 from epicycle import review
 from epicycle import tracking
+from epicycle.git import has_commit
 
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 CLEAN = "Defects: 0, suggestions: 0\n"
@@ -2190,7 +2191,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(
             run.stdout.splitlines(), ["owner/repo#8 checks passed", "passed build (success)"]
         )
-        self.assertIn(f"workflow runs of {self.sha}", run.stderr)
+        self.assertIn(f"workflow runs of {self.sha[:12]}", run.stderr)
 
     def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
         started, over = "none so far; workflows ", "none in 10 minutes; workflows "
@@ -3058,7 +3059,7 @@ class RerunTest(WriteCase):
         self.host.check_run(REPO, sha, "test", suite=1)
         self.host.deny(self.RUNS)
         run = self.rerun(ok=False)
-        self.assertIn(f"cannot read the workflow runs of {sha}", run.stderr)
+        self.assertIn(f"cannot read the workflow runs of {sha[:12]}", run.stderr)
         self.assertEqual((run.stdout, self.asked()), ("", []))
 
 
@@ -3450,6 +3451,78 @@ class ReadyRecordsTest(ReviewCase):
         git("push", "-q", "origin", "main", cwd=self.primary)
         return head
 
+    def pushed_elsewhere(self, number: int | None = 13) -> str:
+        """Makes PR 13's head a commit that the primary lacks, made in another clone,
+        with a passed check and a failed workflow run that no check reports.
+        number: the PR whose ref alone, as for a fork, brings it to origin;
+        None pushes it nowhere."""
+        clone = Path(tempfile.mkdtemp(dir=self.ws))
+        origin = str(self.ws / ".remotes" / "repo.git")
+        git("clone", "-q", "--branch", "feat/x", origin, str(clone), cwd=self.ws)
+        sha = self.commit(clone, "feat: elsewhere", name=f"{clone.name}.txt")
+        if number is not None:
+            git("push", "-qf", "origin", f"HEAD:refs/pull/{number}/head", cwd=clone)
+        self.host.pulls[REPO][13]["head"]["sha"] = sha
+        self.host.commit(REPO, sha, T1)
+        self.host.check_run(REPO, sha, "build", time=T1)
+        self.host.workflow_run(REPO, sha, 2, 7, 1, "pull_request", "feat/x")
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure"
+        )
+        return sha
+
+    def full_check_on_github(self) -> None:
+        workflow = self.feature / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.feature)
+        git("commit", "-qm", "ci: add a workflow", cwd=self.feature)
+        git("push", "-q", "origin", "feat/x", cwd=self.feature)
+
+    def test_a_failed_workflow_run_is_named_on_a_head_that_the_primary_lacks(self) -> None:
+        self.full_check_on_github()
+        self.host.end_tasks(REPO, 12)
+        for command in (("pr", "checks", "13"), ("next",), ("pr", "ready", "13")):
+            with self.subTest(command):
+                self.host.workflow_runs.clear()
+                # A new commit each time, which no earlier command fetched.
+                sha = self.pushed_elsewhere()
+                self.assertFalse(has_commit(self.primary, sha))
+                run = self.epc(*command, env={"PATH": self.path}, ok=None)
+                self.assertRegex(run.stdout + run.stderr, r"tests \(?startup_failure")
+                self.assertTrue(has_commit(self.primary, sha))
+
+    def test_epc_next_judges_a_ready_pr_with_a_new_head_after_the_sync(self) -> None:
+        self.full_check_on_github()
+        self.host.end_tasks(REPO, 12)
+        self.host.pulls[REPO][13]["draft"] = False
+        sha = self.pushed_elsewhere()
+        origin = self.ws / ".remotes" / "repo.git"
+        git("update-ref", "refs/heads/feat/x", sha, cwd=origin)
+        said = self.epc("next", env={"PATH": self.path}).stdout
+        self.assertIn("`epc sync`", said)
+        self.assertNotIn("epc pr draft", said)
+        self.epc("sync", env={"PATH": self.path})
+        said = self.epc("next", env={"PATH": self.path}).stdout
+        self.assertIn("startup_failure", said)
+        self.assertIn("`epc pr draft 13`", said)
+
+    def test_no_command_passes_the_checks_of_a_head_that_cannot_be_fetched(self) -> None:
+        self.full_check_on_github()
+        sha = self.pushed_elsewhere(number=None)
+        self.host.workflow_runs.clear()
+        unread = f"cannot read the configuration of the head {sha[:12]}"
+        run = self.epc("pr", "checks", "13")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("checks pending", run.stdout)
+        self.assertIn(unread, run.stderr)
+        self.assertIn(unread, self.ready_refused().stderr)
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.host.end_tasks(REPO, 12)
+        self.host.pulls[REPO][13]["draft"] = False
+        self.assertIn("checks unknown", self.epc("status", env={"PATH": self.path}).stdout)
+        self.assertNotIn("epc pr draft", self.epc("next", env={"PATH": self.path}).stdout)
+
     def test_epc_pr_ready_holds_a_conflict_that_only_the_drafts_own_attributes_settle(
         self,
     ) -> None:
@@ -3549,7 +3622,7 @@ class ReadyRecordsTest(ReviewCase):
         with self.case("a head that the primary does not have"):
             self.moved(pushed="2" * 40)
             self.assert_gates(
-                (f"passed on {work}, not the head {'2' * 12}: {again}",),
+                (f"cannot read the configuration of the head {'2' * 12}",),
                 (f"no head of feat/x, {'2' * 12}", f"`git -C {self.primary} fetch origin`"),
             )
 

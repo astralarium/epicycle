@@ -14,6 +14,7 @@ from hoststub import orchestrator
 from kit import ENV
 from kit import REPO
 from kit import epc_env
+from kit import git
 
 from epicycle import autopilot
 from epicycle import config
@@ -74,8 +75,15 @@ class StatusCase(StepsCase):
         """A feature whose tasks are finished, with its ready PR; returns the PR's head."""
         branch = f"feat/{number}"
         self.issue(number, f"`{branch}`: {title}", tasks(number, COMMIT), repo)
-        self.host.pull(repo, pull, "alice", head=branch, body=f"- Closes #{number}")
-        return f"{pull:040x}"
+        sha = self.head_of_pull(repo, pull)
+        self.host.pull(repo, pull, "alice", head=branch, sha=sha, body=f"- Closes #{number}")
+        return sha
+
+    def head_of_pull(self, repo: str, pull: int) -> str:
+        """A commit of its own for PR pull, which repo's primary checkout holds."""
+        primary = self.ws / "main" / repo.split("/")[1]
+        tree = ("commit-tree", "HEAD^{tree}", "-p", "HEAD")
+        return git(*tree, "-m", f"chore: head {pull}", cwd=primary)
 
     def overview(self) -> list[str]:
         env = epc_env({**ENV, **self.host.env()})
@@ -91,8 +99,9 @@ class StatusCommandTest(StatusCase):
         self.issue(15, "`feat/export`: Export an invoice", waiting + tasks(15, COMMIT))
         merged = attention("- Ready once #9 merges")
         self.issue(32, "`feat/vat`: Show the VAT", merged + tasks(32, COMMIT))
-        self.host.pull(REPO, 33, "alice", head="feat/vat", draft=True, body="- Closes #32")
-        self.host.check_run(REPO, f"{33:040x}", "test", "in_progress")
+        sha = self.head_of_pull(REPO, 33)
+        self.host.pull(REPO, 33, "alice", body="- Closes #32", head="feat/vat", sha=sha, draft=True)
+        self.host.check_run(REPO, sha, "test", "in_progress")
         self.issue(20, "`feat/import`: Import invoices", tasks(20, COMMIT, "In progress"))
         self.issue(22, "`feat/later`: Send reminders", tasks(22, "Planned"))
         self.issue(30, "Invoices")
@@ -165,9 +174,9 @@ class OverviewTest(StatusCase):
         self.ready(11, 12, "Total")
         waiting = attention("- Ready once #12 merges")
         self.issue(24, "`feat/tax`: Add the tax", waiting + tasks(24, COMMIT))
-        self.host.pull(REPO, 25, "alice", head="feat/tax", draft=True, body="- Closes #24")
+        sha = self.head_of_pull(REPO, 25)
+        self.host.pull(REPO, 25, "alice", body="- Closes #24", head="feat/tax", sha=sha, draft=True)
         self.host.link()
-        sha = f"{25:040x}"
         for state, conclusion, mergeable, heading, words in (
             ("in_progress", "", True, "Ready next", "done, after #12"),
             ("completed", "failure", True, "In progress", "done, checks failed"),
@@ -249,7 +258,8 @@ class OverviewTest(StatusCase):
         self.assertEqual(self.overview()[0], "Nothing needs attention.")
 
     def test_a_pr_without_an_issue_and_another_orchestrators_feature_are_shown(self) -> None:
-        self.host.pull(REPO, 12, "alice", title="A lone change")
+        sha = self.head_of_pull(REPO, 12)
+        self.host.pull(REPO, 12, "alice", title="A lone change", sha=sha)
         self.issue(
             20, "`feat/x`: Theirs", "- Owner: `bob/1234`\n\n" + tasks(20, "In progress", "Planned")
         )

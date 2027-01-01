@@ -51,6 +51,7 @@ class EpicycleTest(KitTest):
         path = self.consumer()
         for text, named in (
             ("{", "epicycle.json is not valid JSON"),
+            ("[" * 200_000, "epicycle.json is not valid JSON"),
             ("[]", "epicycle.json must be a JSON object"),
             ('{"minimum_version": 1}', "epicycle.json: minimum_version 1 is not a release version"),
             ('{"checkout": {"setup": ""}}', "epicycle.json: checkout.setup must be a non-empty"),

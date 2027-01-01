@@ -352,7 +352,7 @@ def show_checks(
     except provider.HostError as error:
         raise Failure(str(error)) from None
     if checks.unread:
-        print(unread_runs(checks, sha), file=sys.stderr)
+        print(style.escaped(checks.unread), file=sys.stderr)
     if as_json:
         held = {
             "ref": ref,
@@ -385,10 +385,6 @@ def show_checks(
     return 0
 
 
-def unread_runs(checks: provider.Checks, sha: str) -> str:
-    return f"cannot read the workflow runs of {sha}: {style.escaped(checks.unread)}"
-
-
 def rerun(
     item: str,
     repo_option: str | None = None,
@@ -412,7 +408,7 @@ def rerun(
         tracking.check_owner(session, pull)
         checks = review.head_checks(session, pull, cwd)
         if checks.unread:
-            raise Failure(unread_runs(checks, pull.sha))
+            raise Failure(style.escaped(checks.unread))
         held = [run for run in checks.runs if run.holds]
         runs = session.runs_of(pull.repo, pull.sha, held)
     except provider.HostError as error:
