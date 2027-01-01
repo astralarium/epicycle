@@ -21,7 +21,6 @@ from cases import KitTest
 from cases import WorktreeTestCase
 from hoststub import HOOKLESS
 from kit import EPC
-from kit import SETUP
 from kit import commit
 from kit import git
 from kit import overtaken
@@ -324,12 +323,35 @@ class SyncTest(WorktreeTestCase):
         self.sync()
         self.assertEqual(self.head("HEAD", primary), commit)
 
+    def test_epc_sync_of_a_shared_config_clones_each_repo_and_an_agents_names_the_missing(
+        self,
+    ) -> None:
+        ws = self.outside / "shared"
+        ws.mkdir()
+        repos = {name: {"remotes": {"origin": str(self.remote(name))}} for name in ("app", "lib")}
+        (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
+        self.sync(cwd=ws)
+        for name in repos:
+            self.assertTrue((ws / "main" / name / ".git").is_dir(), name)
+        self.assertTrue((ws / ".claude").is_dir())
+        self.assertFalse(self.log.exists())
+        shutil.rmtree(ws / "main" / "lib")
+        shutil.rmtree(ws / ".claude")
+        self.env = dict(self.env, EPICYCLE_AGENT="1")
+        out = self.sync(cwd=ws).stdout
+        self.assertFalse((ws / "main" / "lib").exists())
+        (line,) = [t for t in out.splitlines() if "`epc sync`" in t]
+        self.assertIn("lib", line)
+        self.assertNotIn("app", line)
+        self.assertTrue((ws / ".claude").is_dir())
+        start = ("feature", "start", "feat/x", "--repo", "lib")
+        refused = self.epc(*start, cwd=ws, check=False)
+        self.assertIn("ask the user to run `epc sync`", refused.stderr)
+
     def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self) -> None:
         ws = self.workspace("app")
         self.epc("feature", "start", "feat/x", cwd=ws)
-        remote = self.remote(
-            "lib", setup=f"{SETUP}; git config --get-regexp '^hook' >>'{self.log}'"
-        )
+        remote = self.remote("lib")
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["lib"] = {"remotes": {"origin": str(remote)}}
         (ws / "epicycle.json").write_text(json.dumps(data))
@@ -340,11 +362,9 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "lib"
         self.assertIn(f"epc: cloned {remote} into {primary}", out)
         self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
-        logged = self.log.read_text().splitlines()
-        self.assertEqual(logged[0], f"setup {primary}")
-        self.assertEqual(logged[2], "hook.epc-pre-commit.event pre-commit")
-        self.assertEqual(hooks.problems(primary), [])
         peer = ws / "feat/x" / "lib"
+        self.assertEqual(self.log.read_text().splitlines(), [f"setup {peer}"])
+        self.assertEqual(hooks.problems(primary), [])
         self.assertEqual(self.head("HEAD", peer), self.head("origin/main", primary))
         self.assertTrue((ws / ".claude").is_dir())
 

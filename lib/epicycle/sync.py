@@ -23,7 +23,6 @@ from . import environment
 from . import epic
 from . import harness
 from . import history
-from . import hooks
 from . import items
 from . import launcher
 from . import layout
@@ -261,7 +260,8 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
 
 
 def clone_missing(ws: layout.Workspace) -> list[str]:
-    failed = []
+    """Clones each listed repo whose checkout is missing; in an agent's session, names them."""
+    failed, missing = [], []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
         if (primary / ".git").exists():
@@ -271,6 +271,9 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
                 f"{primary} already exists and is not a checkout of {repo}; move it elsewhere, then run `epc sync` again"
             )
             continue
+        if environment.agent_session():
+            missing.append(repo)
+            continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
             workspace.checked_clone(config.origin(entry), primary, repo, ws.root)
@@ -278,11 +281,13 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
             failed.append(str(error))
             continue
         print(f"epc: cloned {config.origin(entry)} into {primary}")
-        try:
-            hooks.write_entries(primary)
-            workspace.setup(ws, repo, primary)
-        except Failure as error:
-            failed.append(str(error))
+    if missing:
+        what = "the checkout" if len(missing) == 1 else "the checkouts"
+        style.say(
+            f"epc: {what} of {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} missing; "
+            f"{style.ask('run `epc sync`')}",
+            style.NEEDS,
+        )
     return failed
 
 

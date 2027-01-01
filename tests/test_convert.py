@@ -211,7 +211,7 @@ class ConvertTest(unittest.TestCase):
                 "repos": {"app": {"remotes": {"origin": str(remote)}}},
             },
         )
-        self.assertEqual(self.log.read_text(), f"setup {main}\n")
+        self.assertFalse(self.log.exists())
 
     def test_epc_convert_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(
         self,
@@ -265,13 +265,12 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(git("config", "--local", "fixture.key", cwd=main), "kept")
 
-    def test_epc_convert_runs_the_setups_where_the_folders_agents_md_is_refused(self) -> None:
+    def test_epc_convert_whose_folders_agents_md_is_refused_names_it(self) -> None:
         folder = self.outside / "proj"
         folder.mkdir()
         self.checkout(self.configured(), folder / "app")
         (folder / "AGENTS.md").symlink_to("app/README.md")
         self.assertIn("the harness: the workspace's AGENTS.md ", self.refused(cwd=folder))
-        self.assertEqual(len(self.log.read_text().splitlines()), 1)
 
     def test_the_plan_names_the_agent_settings_a_repo_has_and_no_others(self) -> None:
         app = self.checkout(self.remote(), self.outside / "app")
@@ -286,16 +285,13 @@ class ConvertTest(unittest.TestCase):
             self.assertIn(value, line)
         self.assertNotIn("skills", line)
 
-    def test_the_plan_prints_the_setup_command_on_one_line_and_runs_it_nowhere(self) -> None:
-        config = {"checkout": {"setup": 'echo "setup" >>"$KIT_TEST_LOG"\nexit 0'}}
+    def test_epc_convert_runs_no_setup_and_leaves_an_ignored_file_as_it_was(self) -> None:
+        config = {"checkout": {"setup": "cp .env.example .env"}}
         app = self.checkout(self.remote(config), self.outside / "app")
-        out = self.convert("--dry-run", cwd=app).stdout
-        self.assertIn(
-            f"epc: run checkout.setup in {app / 'main' / 'app'}: "
-            'echo "setup" >>"$KIT_TEST_LOG"\\nexit 0\n',
-            out,
-        )
-        self.assertFalse(self.log.exists())
+        (app / ".env.example").write_text("API=\n")
+        (app / ".env").write_text("SECRET=real\n")
+        self.convert(cwd=app)
+        self.assertEqual((app / "main" / "app" / ".env").read_text(), "SECRET=real\n")
 
     def test_epc_convert_refuses_a_checkout_that_needs_a_newer_epc_before_anything_moves(
         self,
@@ -343,24 +339,6 @@ class ConvertTest(unittest.TestCase):
                 "lib": {"remotes": {"origin": str(lib_remote)}},
             },
         )
-        setups = [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'lib'}"]
-        self.assertEqual(sorted(self.log.read_text().splitlines()), setups)
-        self.log.unlink()
-        self.convert("project", cwd=self.outside)
-        self.assertEqual(sorted(self.log.read_text().splitlines()), setups)
-
-    def test_epc_convert_whose_repos_setup_fails_exits_1_naming_the_checkout_and_a_command_that_runs(
-        self,
-    ) -> None:
-        # The setup passes once the log exists.
-        setup = 'test -f "$KIT_TEST_LOG"'
-        app = self.checkout(self.remote({"checkout": {"setup": setup}}), self.outside / "app")
-        refused = self.refused(cwd=app)
-        self.assertIn(f"in {app / 'main' / 'app'}: {setup}", refused)
-        self.assertIn(f"run `epc convert {app}` again", refused)
-        self.assertTrue((app / "main" / "app" / ".git").is_dir())
-        self.log.touch()
-        self.convert(app, cwd=app)
 
     def test_the_command_a_refused_convert_names_keeps_its_paths_and_dir(self) -> None:
         src = self.outside / "my src"
@@ -373,7 +351,7 @@ class ConvertTest(unittest.TestCase):
         self.convert(*shlex.split(command)[2:], cwd=src)
         self.assertEqual([p.name for p in src.iterdir()], ["other"])
 
-    def test_the_commands_an_interrupted_join_names_list_the_checkout_and_set_it_up(self) -> None:
+    def test_the_commands_an_interrupted_join_names_list_the_checkout_and_sync_it(self) -> None:
         ws = self.checkout(self.remote(), self.outside / "my ws")
         self.convert(cwd=ws)
         late = self.checkout(self.configured(name="late"), self.outside / "late")
@@ -394,10 +372,9 @@ class ConvertTest(unittest.TestCase):
         data = self.config(ws)
         data["repos"].update(json.loads(entries))
         (ws / "epicycle.json").write_text(json.dumps(data))
-        self.assertFalse(self.log.exists())
-        for command in ran:
-            run(sys.executable, "-B", EPC, *shlex.split(command)[1:], cwd=ws, env=self.env)
-        self.assertIn(f"setup {ws / 'main' / 'late'}\n", self.log.read_text())
+        self.assertEqual(ran, ["epc sync"])
+        run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
+        self.assertIn("@main/late/", (ws / "AGENTS.md").read_text())
 
     def test_epc_convert_of_a_folder_holding_a_checkout_named_main_whose_tree_holds_a_sibling_s_name_places_both(
         self,
@@ -1133,10 +1110,6 @@ class ConvertTest(unittest.TestCase):
             },
         )
         self.assertEqual(snapshot(other), before)
-        self.assertEqual(
-            sorted(self.log.read_text().splitlines()),
-            [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'tools'}"],
-        )
 
     def test_epc_convert_dir_at_an_existing_workspace_adds_the_checkouts_to_it(self) -> None:
         ws = self.checkout(self.configured(), self.outside / "ws")
@@ -1156,10 +1129,6 @@ class ConvertTest(unittest.TestCase):
                     "lib": {"remotes": {"origin": str(lib_remote)}},
                 },
             },
-        )
-        self.assertEqual(
-            self.log.read_text().splitlines(),
-            [f"setup {ws / 'main' / 'app'}", f"setup {ws / 'main' / 'lib'}"],
         )
         before = snapshot(self.outside)
         self.convert("ws/main/lib", "--dir", "ws", cwd=self.outside)
@@ -2030,6 +1999,15 @@ class ConvertTest(unittest.TestCase):
         renamed = ws.rename(self.outside / "renamed")
         out = self.convert("--dry-run", cwd=renamed).stdout
         self.assertIn(f"to bring in {renamed / 'feat/x' / 'app'}, run ", out)
+        (first,) = [t for t in out.splitlines() if "`epc sync`" in t]
+        self.assertLess(out.index(first), out.index("to bring in "))
+        run(sys.executable, "-B", EPC, "sync", cwd=renamed, env=self.env)
+        self.follow_steps(out)
+        place = renamed / "feat/z" / "app"
+        self.assertEqual(git("branch", "--show-current", cwd=place), "feat/z")
+        # With no worktree in the wrong place, git's records are stale all the same.
+        moved = renamed.rename(self.outside / "moved")
+        self.assertIn("`epc sync`", self.convert(cwd=moved).stdout)
 
     def test_the_plan_says_that_a_worktree_whose_place_is_not_free_stays(self) -> None:
         folder = self.outside / "project"
@@ -2087,9 +2065,14 @@ class ConvertTest(unittest.TestCase):
     ) -> None:
         app = self.checkout(self.configured(), self.outside / "app")
         self.convert(cwd=app)
+        tree = app / "feat/x" / "app"
+        git("worktree", "add", "-q", "-b", "feat/y", tree, cwd=app / "main" / "app")
         before = snapshot(self.outside)
-        out = self.convert(cwd=app / "main" / "app").stdout
+        out = self.convert(".", cwd=app / "main" / "app").stdout
         self.assertIn(f"epc: {app} is already the workspace", out)
+        (line,) = [t for t in out.splitlines() if str(tree) in t]
+        self.assertIn(f"to bring in {tree}, run ", line)
+        self.assertNotIn("after converting", line)
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_of_a_folder_inside_a_workspace_that_is_no_checkout_of_it_refuses_naming_it(

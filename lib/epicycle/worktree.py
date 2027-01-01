@@ -212,7 +212,10 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
             )
         primary = layout.path(ws, repo)
         if not (primary / ".git").is_dir():
-            raise Failure(f"the primary checkout of {repo} is missing at {primary}; run `epc sync`")
+            raise Failure(
+                f"the primary checkout of {repo} is missing at {primary}; "
+                f"{style.ask('run `epc sync`')}"
+            )
         out.append(repo)
     return out
 

@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
 from pathlib import Path
@@ -228,13 +227,11 @@ def write_hooks(workspace: layout.Workspace) -> list[str]:
     return failed
 
 
-def finish(root: str | Path, repos: Collection[str], rerun: str | None = None) -> int:
+def finish(root: str | Path) -> int:
     """Completes the workspace at root around its primary checkouts:
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
-    makes origin gh's default repo in each present primary,
-    and runs the setup of those in repos;
-    what failed raises Failure once every setup has run.
-    rerun: the command that runs the setups again, which the Failure of a setup names."""
+    and makes origin gh's default repo in each present primary;
+    what failed raises Failure once every step has run."""
     workspace = config.load_workspace(Path(root).resolve())
     if config.read_object(workspace.root).get(config.USER.name) is None:
         print(f"epc: {config.no_user(workspace.root)}")
@@ -244,24 +241,15 @@ def finish(root: str | Path, repos: Collection[str], rerun: str | None = None) -
         if (layout.path(workspace, repo) / ".git").exists()
     }
     failed = write_hooks(workspace)
-    setup_failed = False
     try:
         harness.write(workspace.root)
     except (config.ConfigError, layout.LayoutError) as error:
         failed.append(f"the harness: {error}")
-    for repo, primary in primaries.items():
-        try:
-            if repo in repos:
-                setup(workspace, repo, primary)
-        except Failure as error:
-            failed.append(str(error))
-            setup_failed = True
+    for primary in primaries.values():
         try:
             set_gh_default(primary)
         except Failure as error:
             failed.append(str(error))
-    if setup_failed and rerun:
-        failed.append(f"fix the setup, then run `{rerun}` again")
     if failed:
         raise Failure("; ".join(failed))
     print(f"epc: the workspace {root} is ready")
