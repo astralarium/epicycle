@@ -87,7 +87,7 @@ def login(cwd: Path) -> provider.Session | None:
                 raise
             session = None
     if session is None:
-        step(USER, provider.login_fix(host.token_fix(), to_user=True))
+        step(USER, host.token_fix(to_user=True))
         return None
     if problem:
         step(USER, problem)

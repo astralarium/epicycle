@@ -147,6 +147,7 @@ class LoginTest(SetupTest):
                 line = self.step(self.outside, dict(self.env, **{name: "1"}))
                 self.assertIn("`gh auth login`", line)
                 self.assertNotIn("GH_TOKEN", line)
+                self.assertNotIn("ask the user", line)
         self.host.revoked.add(self.env["GH_TOKEN"])
         self.assertIn("`gh auth login`", self.step(self.outside))
 

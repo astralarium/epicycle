@@ -19,7 +19,7 @@ Where a system's git is older, get a newer one from Homebrew on macOS
 or from the `git-core` PPA on Ubuntu, as `README.md`, Cloud sessions, does.
 Python 3.11 is the oldest that still gets security fixes: 3.10's support ended in October 2026.
 The oldest Claude Code is 2.1.172, the first that sets `CLAUDE_CODE_CHILD_SESSION`.
-Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
+Each `epc` command, hooks and the guard included, refuses an older Python
 (`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
 commands that change a workspace refuse an older git, and `epc doctor` names one.
@@ -103,14 +103,17 @@ The user decides which repos the workspace holds, and each repo's own setup is i
 The workspace links each repo's skills and agents.
 A session in the workspace loads no other agent settings of a repo, such as its `.mcp.json`:
 `epc clone`, `epc repo add` and `epc convert` name those files.
-`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents and `lib/`,
+`.epicycle/kit/` is the workspace's own copy of the kit's skills and agents,
 and its file `release` names the release.
-The harness's links and the `gh` shim, `.epicycle/shims/gh`, lead there.
+The harness's links lead there.
+The `gh` shim, `.epicycle/shims/gh`, runs the `epc` on `PATH`.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
 `.epicycle/agents/` holds the kit's file of each agent
 whose effort the workspace's `epicycle.json` sets, with that effort.
 The agent's link in `.claude/agents/` leads there, and `epc sync` replaces that folder whole too.
 A plain file in `.claude/agents/` is the user's, and `epc sync` keeps it.
+`.epicycle/removed/` holds the folders of removed worktrees until they are deleted;
+`epc sync` deletes those that a stopped removal left.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
@@ -195,7 +198,7 @@ These files stay: a deleted one would let two commands in.
 
 An adopted repo has an `epicycle.json` (fields: `epc -h`), and nothing else of the kit's.
 `epc` writes and checks no other file of a repo.
-What a repo may tell the agents in its `AGENTS.md`, its verify skill and its checks:
+What a repo may tell the agents in its `AGENTS.md` and its checks:
 `skills/deliver/project.md`.
 
 A clean base merge runs no `check.task`.
@@ -482,7 +485,6 @@ and ran on the last PR merged into the default branch.
 
 ## Tests
 
-The checks to run on your machine: the `verify` skill (`docs/skills/verify/SKILL.md`).
 The full check of a pull request is GitHub's checks, `check.yml` and `title.yml`.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
@@ -528,6 +530,15 @@ python3 -m venv <build venv>
 
 To make that file again after a change to `.github/build-requirements.in`,
 go to `.github/` and run the command that its header names.
+
+The package tests alone, from that venv:
+
+```sh
+PATH="<build venv>/bin:$PATH" KIT_PACKAGE_TESTS=1 tests/run-tests test_bootstrap
+```
+
+Run them after a change to `pyproject.toml`, `.github/release.py`
+or one of `environment.py`, `launcher.py`, `layout.py` and `lock.py` in `lib/epicycle/`.
 
 ## Releases
 

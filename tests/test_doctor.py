@@ -580,7 +580,7 @@ class AppTest(HostCase):
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: the app's key {key} is missing; restore the key, or ask the user to run `epc agent setup` for a new app\n",
+            f"epc doctor: failed: the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n",
             run.stderr,
         )
 

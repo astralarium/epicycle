@@ -139,6 +139,28 @@ class Request:
         return self.err.read_text() if self.err.exists() else ""
 
 
+class StartedTest(unittest.TestCase):
+    def test_a_processes_start_is_one_word_in_any_environment_and_empty_once_it_ended(
+        self,
+    ) -> None:
+        process = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        seen = []
+        for env in ({"TZ": "UTC", "LC_ALL": "C"}, {"TZ": "Asia/Tokyo", "LC_ALL": "de_DE.UTF-8"}):
+            with mock.patch.dict(os.environ, env):
+                seen.append(lock.started(process.pid))
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(seen[0].split(), [seen[0]])
+        self.assertNotEqual(seen[0], lock.UNREAD)
+        with mock.patch.object(os.path, "isdir", lambda path: False):
+            with mock.patch.object(subprocess, "run", side_effect=OSError):
+                self.assertEqual(lock.started(process.pid), lock.UNREAD)
+        process.kill()
+        process.wait()
+        self.assertEqual(lock.started(process.pid), "")
+
+
 class LockTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-lock-test.")).resolve()

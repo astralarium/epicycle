@@ -245,7 +245,8 @@ AUTOPILOT = """Do the routine steps of `epc next` and wait; end when something n
 It prints `ran <command>: <reason>`, `failed <command>: <error>` and the lines of `epc watch`,
 and at its end what `epc next` prints.
 It ends at a line of the watch, a PR that it returned to draft,
-or a step or failure that its last output did not show.
+a step or failure that its last output did not show,
+or a read that cannot succeed, which ends each run until it is fixed.
 After each exit, do what it printed, then start it again: it goes on where the last run stopped.
 A workspace has one at a time."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
@@ -308,16 +309,16 @@ for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
 an epic's open sub-issues in order, and the Decisions of the issues' epics.
 With --code, print only the rules of a code review, without reading GitHub."""
-PLAN_ADD = """Post each file as a feature issue: in <epic> as its last sub-issue, or before --before,
-or with --backlog outside any epic, with status Backlog.
+PLAN_ADD = """Post each file as a feature issue: in an epic (--epic, before the --before sub-issue,
+else last) or outside any epic with status Backlog (--backlog).
 A file is a title line, "`<type>/<slug>`: <summary>", a blank line and a body.
 The body has `- Base: <branch or item>`, its Decisions and a section `## #N.<k> <title>` per task.
 To post the issue in another repo, head its task sections `## <owner>/<repo>#N.<k> <title>`;
 without that, it goes to the repo that a bare issue number would name.
-epc replaces N with the new issue's number.
+epc replaces the N of each #N.<k> with the new issue's number.
 In a later file, a Base that names this file's branch in the same repo becomes that issue,
 and `<branch>` task <k> becomes the id of that task.
-epc adds Needs attention, the task lines and, in an epic, the Epic line.
+epc adds Needs attention and the task lines.
 If a post fails, run the command again to finish it."""
 PLAN_MOVE = """Move a feature to an epic (--epic, before the --before sub-issue, else last)
 or to the backlog (--backlog).
@@ -325,7 +326,7 @@ In an epic it gets status Todo and the repo's default branch as Base;
 within its own epic it keeps its Base.
 Where the Base does not change, a status of In progress or In review stays.
 In the backlog it gets status Backlog and the default branch as Base,
-leaves its epic and loses its Epic line and Owner line."""
+leaves its epic and loses its Owner line."""
 PLAN_CANCEL = """Cancel a feature: comment the reason on its issue, remove the feature's local worktrees
 and branch with their commits, then close the issue as not planned.
 The issue keeps its epic.
@@ -449,6 +450,13 @@ class Formatter(argparse.RawDescriptionHelpFormatter):
 class Parser(argparse.ArgumentParser):
     children: Optional[dict[str, Parser]] = None
     summary: str = ""
+    # Gives the usage line at the help, so that no other command imports its module.
+    usage_of: Optional[Callable[[], str]] = None
+
+    def format_help(self) -> str:
+        if self.usage_of:
+            self.usage = self.usage_of()
+        return super().format_help()
 
     def error(self, message: str) -> NoReturn:
         style.error(self.prog, f"{message}; run `{self.prog} -h` for its usage")
@@ -511,6 +519,9 @@ class Command:
     def text(self, *names: str, **options: Any) -> None:
         """An argument holding text for the host."""
         self.argument(*names, given="text", **options)
+
+    def usage_of(self, usage: Callable[[], str]) -> None:
+        self._parser.usage_of = usage
 
     def file(self, *names: str, **options: Any) -> None:
         """An argument naming a file of text for the host."""
@@ -1238,21 +1249,22 @@ def parser() -> Root:
         PLAN_ADD,
         run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
-    command.file(
-        "epic",
-        nargs="?",
+    command.usage_of(lambda: epicycle.plan.USAGE)
+    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    mode = command.exclusive()
+    mode.argument(
+        "--epic",
         metavar="<epic>",
         type=item_name,
         help=f"the epic the features join, {ITEM_FORMS}",
     )
-    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    mode.argument("--backlog", action="store_true", help="post to the backlog")
     command.argument(
         "--before",
         metavar="<issue>",
         type=item_name,
         help=f"the feature the new ones precede, {ITEM_FORMS}",
     )
-    command.argument("--backlog", action="store_true", help="post to the backlog")
     command = add_command(
         actions,
         "move",
