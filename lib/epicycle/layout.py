@@ -367,43 +367,11 @@ class Mark(NamedTuple):
     user: bool = False
 
 
-# Beside git's lock in a worktree's admin folder: the lock's reason, kept while a peer is unlocked.
-KEPT_MARK = "epicycle-mark"
-
-
-def save_mark(admin: Path, reason: str | None) -> None:
-    """reason: None forgets the one saved."""
-    if reason is None:
-        (admin / KEPT_MARK).unlink(missing_ok=True)
-    else:
-        write_whole(admin / KEPT_MARK, reason)
-
-
-def kept_mark(admin: Path) -> str | None:
-    try:
-        return (admin / KEPT_MARK).read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return None
-
-
-def kept_marks(primary: str | Path) -> dict[str, str]:
-    """The real path of each worktree of primary with a saved reason -> that reason."""
-    return {
-        os.path.realpath(recorded): reason
-        for admin, recorded in admin_records(primary)
-        if (reason := kept_mark(admin)) is not None
-    }
-
-
-def read_mark(reason: str | None, branch: str | None = None, kept: str | None = None) -> Mark:
+def read_mark(reason: str | None, branch: str | None = None) -> Mark:
     """reason: the reason of git's lock on a worktree; None where it has no lock.
     branch: the worktree's branch; None where detached.
-    kept: the saved reason, which counts for a detached worktree without a lock:
-    on a branch, the user has taken the worktree over.
     An unfinished worktree on a branch is no peer: a run that stopped as it took a peer
     leaves the peer's reason behind."""
-    if reason is None and branch is None:
-        reason = kept
     if reason is None:
         return Mark()
     reason = reason.strip()
@@ -424,15 +392,14 @@ def unfinished_reason(peer: bool, pid: int, start: str) -> str:
 def mark_of(gitdir: Path) -> Mark:
     """The Mark of the linked worktree whose git dir is gitdir."""
     reason = lock_reason(gitdir) if (gitdir / "locked").exists() else None
-    kept = kept_mark(gitdir) if reason is None else None
-    mark = read_mark(reason, kept=kept)
-    if not (mark.peer and (mark.unfinished or reason is None)):
+    mark = read_mark(reason)
+    if not (mark.peer and mark.unfinished):
         return mark
     from .git import read_git  # git imports this module
 
     # Git alone can read HEAD in a reftable repo.
     head = read_git(f"--git-dir={gitdir}", "symbolic-ref", "-q", "HEAD", cwd=gitdir)
-    return read_mark(reason, head, kept)
+    return read_mark(reason, head)
 
 
 def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path | None:

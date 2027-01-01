@@ -117,11 +117,8 @@ from .worktree import origin_holds
 from .worktree import peer_choice
 from .worktree import peer_repos
 from .worktree import raw
-from .worktree import removal_lines
 from .worktree import remove_empty
 from .worktree import remove_folders
-from .worktree import repair_gitfile
-from .worktree import restore_missing
 from .worktree import some
 from .worktree import take_peer
 from .worktree import task_commit
@@ -1981,16 +1978,12 @@ def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
     branch, primary = task_branch(feature, MERGE_TASK), layout.path(ws, repo)
     ref, checkout = f"refs/heads/{branch}", layout.path(ws, repo, feature, MERGE_TASK)
     others = {name: layout.path(ws, name, feature, MERGE_TASK) for name in ws.repos if name != repo}
-    for name, target in ((repo, checkout), *others.items()):
-        repair_gitfile(ws, name, target)
     held = {name: target for name, target in others.items() if (target / ".git").exists()}
     peers = all(map(is_peer, held.values()))
     begun = has_ref(primary, ref)
     if not begun and not (held and peers):
         return False
     unfinished(primary, checkout)
-    if (checkout / ".git").is_file():
-        restore_missing(checkout, ".gitignore")
     stopped = not begun or (
         peers
         and is_ancestor(primary, ref, f"refs/heads/{feature}")
@@ -1998,15 +1991,14 @@ def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
             not (checkout / ".git").exists()
             or on_target(primary, branch, checkout)
             and not in_progress(checkout, "MERGE_HEAD")
-            and not removal_lines(checkout)
+            and not uncommitted_lines(checkout)
         )
     )
     if not stopped:
         raise Failure(f"{repo} has {branch}, a merge under way; {task_fixes(MERGE_TASK, feature)}")
     for name, target in held.items():
         unfinished(layout.path(ws, name), target)
-        restore_missing(target, ".gitignore")
-        check_peer(target, removing=True)
+        check_peer(target)
     return True
 
 

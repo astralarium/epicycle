@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import re
@@ -13,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
-from typing import Any
 from unittest import mock
 
 from cases import BODY
@@ -1387,7 +1385,7 @@ class TaskCancelTest(TaskStartCase):
     def test_each_cancel_keeps_a_file_written_to_a_peer_or_the_feature_worktree_after_its_judgement(
         self,
     ) -> None:
-        check_submodules, shown = worktree.check_submodules, worktree.shown
+        check_submodules = worktree.check_submodules
         # (the command, the worktree written, the judgement of it that the removal follows)
         rows = (
             (0, ".tasks/feat/x/repo-12.2/lib", 1),
@@ -1396,7 +1394,7 @@ class TaskCancelTest(TaskStartCase):
             (1, "feat/x/lib", 2),
             (2, ".tasks/feat/x/merge/lib", 1),
         )
-        for (row, path, last), name in itertools.product(rows, ("check_submodules", "shown")):
+        for row, path, last in rows:
             self.ws = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
             self.addCleanup(shutil.rmtree, self.ws, ignore_errors=True)
             command = self.cancellable()[row][0]
@@ -1412,14 +1410,8 @@ class TaskCancelTest(TaskStartCase):
                     if len(judged) == last:
                         draft.write_text("draft\n")
 
-            def removing(*args: str, **options: Any) -> None:
-                if "remove" in args and args[-1] == str(target):
-                    draft.write_text("draft\n")
-                shown(*args, **options)
-
-            patch = judging if name == "check_submodules" else removing
-            with self.subTest(command=command[:2], target=path, written_at=name):
-                with mock.patch.object(worktree, name, patch):
+            with self.subTest(command=command[:2], target=path):
+                with mock.patch.object(worktree, "check_submodules", judging):
                     run = self.cancel_here(command)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertIn(str(target), run.stderr)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
@@ -9,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -158,6 +161,9 @@ def teardown(workspace: layout.Workspace, repo: str, root: str | Path) -> None:
         return
     run_command(commands, root, "teardown")
 
+
+# Under a workspace's root: the folders of removed worktrees until they are deleted.
+REMOVED = f"{layout.LOCAL}/removed"
 
 # gh's default repo: the remote whose remote.<name>.gh-resolved is set;
 # `gh repo set-default` writes base,
@@ -482,6 +488,29 @@ def drop_folder(folder: Path) -> bool:
     except OSError:
         return False
     return True
+
+
+def set_aside(root: Path, folder: Path) -> None:
+    """Takes folder, of a removed worktree, out of its place in one step,
+    for delete_removed to delete. A folder that is gone is no error."""
+    removed = root / REMOVED
+    removed.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        folder.rename(tempfile.mkdtemp(dir=removed))
+
+
+def delete_removed(root: Path) -> None:
+    """Deletes each folder that set_aside took, those of a run that was killed too."""
+    for folder in layout.subfolders(root / REMOVED):
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            report_stuck(folder)
+
+
+@functools.lru_cache(maxsize=None)
+def report_stuck(folder: Path) -> None:
+    """Prints once for each folder: a run sweeps after each of its removals."""
+    print(f"epc: cannot delete {folder}, a removed worktree; ask the user to delete it")
 
 
 def keep_sends(primary: str | Path) -> None:

@@ -24,13 +24,11 @@ from . import work
 from . import worktree
 from .config import START_KEY
 from .git import Failure
-from .git import WorktreeEntry
 from .git import branch_config
 from .git import default_branch
 from .git import git
 from .git import is_bare
 from .git import read_git
-from .git import worktree_entries
 from .workspace import CONFIG
 from .workspace import Spec
 from .workspace import add_to_config
@@ -228,7 +226,7 @@ def bare_refusal(common: Path, checkout: Path | None) -> Refusal:
     project = common.parent if checkout else common
     trees = []
     with contextlib.suppress(Failure):
-        trees = [str(found.path) for found in worktree_list(common)]
+        trees = [found.path for found in worktree_list(common)]
     held = f" (its worktrees: {', '.join(trees)})" if trees else ""
     reason = f"{common} is a bare repo{held}"
     return Refusal(reason, fresh_fix(common, project))
@@ -379,29 +377,10 @@ def first_into_main(moves: list[Move], main: Path) -> list[Move]:
     return sorted(moves, key=lambda move: move.source != main)
 
 
-class Listed:
-    """A linked worktree as git lists it.
-
-    path    where git records it, its symlinks resolved
-    branch  its branch; None where detached
-    lock    its lock reason, "" for a lock without one; None where unlocked
-    kept    the reason saved for it; None for none
-    """
-
-    def __init__(self, entry: WorktreeEntry, kept: str | None = None) -> None:
-        """kept: as layout.read_mark takes it."""
-        self.path = Path(entry.path).resolve()
-        self.branch, self.lock, self.kept = entry.branch, entry.lock, kept
-
-
-def worktree_list(checkout: str | Path) -> list[Listed]:
+def worktree_list(checkout: str | Path) -> list[worktree.Listed]:
     """A Listed per linked worktree of the repo of checkout, its primary checkout."""
-    kept = layout.kept_marks(checkout)
-    out = [
-        Listed(entry, kept.get(os.path.realpath(entry.path)))
-        for entry in worktree_entries(checkout)
-    ]
-    return [found for found in out if found.path != Path(checkout).resolve()]
+    primary = os.path.realpath(checkout)
+    return [found for found in worktree.worktrees(checkout) if found.path != primary]
 
 
 # Files in a worktree's git dir while an operation is under way.
@@ -574,7 +553,7 @@ def linked_worktrees(
     names: set[str],
     move: Move,
     moves: list[Move],
-    listed: list[Listed],
+    listed: list[worktree.Listed],
     stale: dict[Path, Path],
 ) -> list[Linked]:
     """A Linked per Listed of listed, the linked worktrees of the repo of move,
@@ -586,8 +565,9 @@ def linked_worktrees(
     out = []
     admins = (move.source / ".git" / "worktrees").resolve()
     for found in listed:
-        place = stale.get(found.path)
-        named = layout.gitdir_of(place or found.path)
+        path = Path(found.path)
+        place = stale.get(path)
+        named = layout.gitdir_of(place or path)
         admin = None
         if named and same_path(named.parent, admins):
             admin = admins / named.name
@@ -598,9 +578,8 @@ def linked_worktrees(
             admin = admins / named.name
         if admin and not admin.exists():
             admin = None
-        source = place or moved_path(found.path, moves)
-        mark = layout.read_mark(found.lock, found.branch, found.kept)
-        outside = not mark.peer and not at_place(root, names, move.name, source, found.branch)
+        source = place or moved_path(path, moves)
+        outside = not found.peer and not at_place(root, names, move.name, source, found.branch)
         out.append(Linked(move.name, found.branch, source, admin, outside))
     return out
 

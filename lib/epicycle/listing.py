@@ -258,23 +258,6 @@ def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]
     return None if held else work.no_branch(folder)
 
 
-def lost_peer(ws: layout.Workspace, place: layout.Place, entry: worktree.Listed) -> bool:
-    """Whether the unlocked worktree at place is a peer: by its saved mark,
-    else as a detached worktree in a task folder of a repo without the task branch."""
-    if entry.peer:
-        return True
-    if entry.branch is not None or place.task is None:
-        return False
-    assert place.folder is not None
-    task = folder_task(place.task)
-    if task is None and place.task != worktree.MERGE_TASK:
-        return False
-    if task is not None and task.repo == place.repo:
-        return False
-    primary = layout.path(ws, repo_of(place))
-    return not worktree.has_branch(primary, task_branch(place.folder, place.task))
-
-
 def finish_step(ws: layout.Workspace, place: layout.Place, peer: bool) -> str:
     """The step that finishes the unfinished worktree at place, or drops a merge's.
     epc sync leaves out the peers of a feature started with --peers:
@@ -302,15 +285,9 @@ def finish_step(ws: layout.Workspace, place: layout.Place, peer: bool) -> str:
 
 def trouble_of(ws: layout.Workspace, place: layout.Place, entry: worktree.Listed) -> str | None:
     """What is wrong with the linked worktree at place, with the command that ends it:
-    a peer without its lock, or a worktree that a run, now ended, left unfinished."""
+    a run, now ended, left it unfinished."""
     assert place.root is not None and place.folder is not None
     primary = layout.path(ws, repo_of(place))
-    target = shlex.quote(str(place.root))
-    if not entry.locked:
-        if not lost_peer(ws, place, entry):
-            return None
-        lock = f'git -C {shlex.quote(str(primary))} worktree lock --reason "{layout.PEER_LOCK}"'
-        return f"a peer without its lock; run `{lock} {target}`"
     admin = layout.gitdir_of(place.root)
     if admin is None or worktree.adding(place.root) is not None:
         return None

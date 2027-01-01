@@ -111,6 +111,8 @@ The harness's links and the `gh` shim, `.epicycle/shims/gh`, lead there.
 whose effort the workspace's `epicycle.json` sets, with that effort.
 The agent's link in `.claude/agents/` leads there, and `epc sync` replaces that folder whole too.
 A plain file in `.claude/agents/` is the user's, and `epc sync` keeps it.
+`.epicycle/removed/` holds the folders of removed worktrees until they are deleted;
+`epc sync` deletes those that a stopped removal left.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.

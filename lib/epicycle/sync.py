@@ -626,6 +626,7 @@ def sync(cwd: str | Path | None = None) -> int:
         sys.stdout.flush()
     elsewhere: set[tuple[str, str]] = set()
     failed += delete_closed_folders(ws)
+    workspace.delete_removed(ws.root)
     behind: work.Left = {}
     failed += host_steps(ws, features, elsewhere, todo.kept, behind)
     print_kept(ws, todo, elsewhere, behind)
