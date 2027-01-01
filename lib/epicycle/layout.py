@@ -623,8 +623,16 @@ def gone_worktrees(workspace: Workspace, repo: str) -> list[Record]:
 
 
 def gone_line(primary: str | Path, record: Record, remove: str | None = None) -> str:
-    """The line naming a gone record and the command for a moved and for a deleted folder.
-    remove: the command for a deleted one, in place of git's."""
+    """The line naming a gone record and its next step, by what is at its path:
+    nothing, a folder whose .git file git can write again, or something else.
+    remove: the command for a deleted folder, in place of git's."""
+    dotgit = record.path / ".git"
+    if record.path.is_dir() and not os.path.lexists(dotgit):
+        return f"the worktree {record.recorded} has no .git file; run `epc sync`"
+    if dotgit.is_file():
+        return f"{dotgit} does not name git's record of the worktree; run `epc sync`"
+    if os.path.lexists(record.recorded):
+        return f"{record.recorded} is not the worktree that git records there; move it away"
     git = f"git -C {shlex.quote(str(primary))} worktree"
     force = "-f -f " if (record.admin / "locked").exists() else ""
     remove = remove or f"{git} remove {force}{shlex.quote(str(record.recorded))}"

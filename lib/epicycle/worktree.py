@@ -712,7 +712,12 @@ def switched(primary: Path, at: str | Path, held: str, branch: str) -> str:
         return fact
     step = switch_by_user(at, branch)
     other = checked_out(primary, branch)
-    first = f"{other} has {branch}: switch it to another branch first, then " if other else ""
+    if other and not (Path(other) / ".git").exists():
+        first = (
+            f"git records {branch} at {other}, but no worktree is there: run `epc doctor`, then "
+        )
+    else:
+        first = f"once {other} is off {branch}, " if other else ""
     return f"{fact}; {first}{step}"
 
 
@@ -1054,12 +1059,6 @@ def check_submodules(ws: layout.Workspace, repo: str, target: Path) -> None:
         raise Failure("; ".join(said))
 
 
-def check_whole(target: Path) -> None:
-    """Refuses a folder without a .git file where git records a worktree."""
-    if target.is_dir() and not (target / ".git").exists():
-        raise Failure(f"{target} has no .git, but git records a worktree there; move or delete it")
-
-
 def check_unlocked(ws: layout.Workspace, repo: str, target: Path, found: Listed) -> None:
     """Refuses the worktree found, at target, where the user locked it."""
     if found.locked and not found.kit:
@@ -1092,7 +1091,8 @@ def check_removable(
         raise Failure(switched(layout.path(ws, repo), target, found.branch, branch))
     if found.path != os.path.realpath(target):
         raise Failure(f"git records the worktree {target} as {found.path}; use that spelling")
-    check_whole(target)
+    if os.path.lexists(target):
+        check_gone(ws, repo, target)
     if target.is_dir():
         unfinished(layout.path(ws, repo), target)
     check_unlocked(ws, repo, target, found)
@@ -1804,11 +1804,13 @@ def named_step(ws: layout.Workspace, name: str) -> str | None:
     if parts[0] == "task" and len(parts) > 2:
         what, feature, folder = "branch", "/".join(parts[1:-1]), parts[-1]
     else:
-        _, feature, folder = layout.laid_out(ws, parts)
-        listed = feature not in (None, layout.PRIMARY) and "" not in parts
+        repo, feature, folder = layout.laid_out(ws, parts)
+        if repo is None or feature == layout.PRIMARY or "" in parts or branch_held(ws, name):
+            return None
         # fix/app is the folder of a feature too, whose branch may be gone.
-        at = ws.root / name / ("" if folder else ".git")
-        if not listed or branch_held(ws, name) or not at.exists():
+        at = os.path.realpath(ws.root / name)
+        held = [os.path.realpath(record.path) for record in layout.records(ws, repo)]
+        if not any(workspace.same_path(path, at) for path in held):
             return None
         what = "folder"
     assert feature is not None

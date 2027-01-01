@@ -2302,8 +2302,13 @@ class WorktreeRemoveTest(WorktreeTestCase):
             self.epc("worktree", "list", cwd=ws).stdout,
             self.refused("feat/x", cwd=ws, action="remove"),
         ):
-            self.assertIn(f"{primary} has feat/x: ", said)
+            self.assertIn(f"once {primary} is off feat/x, {step}", said)
         git("switch", "-q", "main", cwd=primary)
+        git("worktree", "add", "-q", self.dir / "away", "feat/x", cwd=primary)
+        shutil.rmtree(self.dir / "away")
+        said = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn(f"run `epc doctor`, then {step}", said)
+        git("worktree", "prune", cwd=primary)
         shutil.rmtree(feature)
         said = self.refused("feat/x", cwd=ws, action="remove")
         self.assertIn("feat/other", said)
@@ -2377,6 +2382,8 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature = self.feature_in_another_case()
+        said = self.refused("Feat/X/app", cwd=ws, action="remove")
+        self.assertIn("run `epc worktree remove Feat/X`", said)
         stderr = self.refused("Feat/X", cwd=ws, action="remove")
         self.assertIn("Feat/X/app has feat/x checked out", stderr)
         self.assertNotIn("delete", stderr)
@@ -2631,6 +2638,14 @@ class WorktreeRemoveTest(WorktreeTestCase):
                 ("d", "e"),
                 "e/new merge=ours",
                 {"merge.directoryRenames": "true"},
+                False,
+            ),
+            "through a clean filter": (
+                {"d/a": lines + "secret\n"},
+                {"d/a": ours},
+                None,
+                "d/a filter=drop",
+                {"merge.renormalize": "true", "filter.drop.clean": "sed /secret/d"},
                 False,
             ),
             "the feature has the change": (
@@ -4125,34 +4140,59 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((ws / "feat/x" / "docs" / ".git").is_file())
 
-    def test_epc_worktree_list_names_the_repair_of_a_worktree_that_lost_its_git_file(
-        self,
-    ) -> None:
+    def test_each_command_names_epc_sync_for_a_worktree_that_lost_its_git_file(self) -> None:
         ws, feature = self.feature()
-        primary = ws / "main" / "app"
         (feature / "notes.txt").write_text("mine\n")
         before = dict(contents(feature))
         (feature / ".git").unlink()
-        row = self.trouble(self.list(), ws)[str(feature)]
-        command = f"git -C {primary} worktree repair"
-        self.assertIn(f"run `{command}`", row)
-        run(*shlex.split(command), cwd=ws, env=self.env)
+        self.assertIn("`epc doctor`", self.trouble(self.list(), ws)[str(feature)])
+        for command in (
+            ("doctor",),
+            ("worktree", "remove", "feat/x"),
+            ("feature", "start", "feat/x", "--repo", "app"),
+        ):
+            with self.subTest(command=command):
+                result = self.epc(*command, cwd=ws, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                line = f"{feature} has no .git file; run `epc sync`"
+                self.assertIn(line, result.stdout + result.stderr)
+        said = self.refused("feat/x/app", cwd=ws, action="remove")
+        self.assertIn("run `epc worktree remove feat/x`", said)
+        self.epc("sync", cwd=ws)
         self.assertNotIn("checkouts in trouble", self.list())
         self.assertEqual(dict(contents(feature)), before)
-
-        (feature / ".git").write_text("gitdir: /nowhere\n")
-        self.assertNotIn("is gone", self.trouble(self.list(), ws)[str(feature)])
         shutil.rmtree(feature)
-        self.assertIn("folder is gone", self.trouble(self.list(), ws)[str(feature)])
+        said = self.refused("feat/x/app", cwd=ws, action="remove")
+        self.assertIn("run `epc worktree remove feat/x`", said)
 
-        self.epc("feature", "start", "feat/z", cwd=ws)
-        copy = self.dir / "copy"
-        shutil.copytree(ws, copy, symlinks=True)
-        self.epc("feature", "start", "feat/y", cwd=copy)
-        (copy / "feat/y" / "app" / ".git").unlink()
-        row = self.trouble(self.list(cwd=copy), copy)[str(copy / "feat/y" / "app")]
-        self.assertNotIn("worktree repair", row)
-        self.assertIn("epc clone", row)
+    def test_each_command_names_a_step_that_ends_what_is_wrong_at_a_worktrees_path(self) -> None:
+        def no_record(feature: Path) -> None:
+            (feature / ".git").write_text("gitdir: /nowhere\n")
+
+        def clone(feature: Path) -> None:
+            primary = feature.parents[2] / "main" / "app"
+            feature.rename(self.dir / "kept")
+            git("clone", "-q", primary, feature, cwd=self.dir)
+
+        def broken_link(feature: Path) -> None:
+            feature.rename(self.dir / "kept")
+            feature.symlink_to(self.dir / "nowhere")
+
+        for spoil, step in ((no_record, "epc sync"), (clone, "move it"), (broken_link, "move it")):
+            with self.subTest(spoil.__name__):
+                self.setUp()
+                ws, feature = self.feature()
+                spoil(feature)
+                for command in (("doctor",), ("worktree", "remove", "feat/x")):
+                    result = self.epc(*command, cwd=ws, check=False)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(step, result.stdout + result.stderr)
+                if step == "epc sync":
+                    self.epc("sync", cwd=ws)
+                else:
+                    feature.rename(self.dir / "moved")
+                self.epc("worktree", "remove", "feat/x", cwd=ws)
+                self.assertEqual(self.branches(ws), ["main"])
 
     def test_epc_worktree_list_counts_a_feature_against_the_default_branch_once_its_base_is_gone(
         self,
