@@ -684,8 +684,9 @@ def item_review(
         spans = epic_spans(ws, session, held) if ranged else []
         return Review(session, held, "epic", item, spans)
     raise Failure(
-        f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
-        f"with a feature among its sub-issues; run `epc review {command} (<issue> | <epic>)`"
+        f"{held.reference} is neither a feature issue nor an epic with a feature among its "
+        f"sub-issues; run `epc review {command} (<issue> | <epic>)`. The title of a feature issue "
+        f'is "`<type>/<slug>`: <summary>", the type {epic.TYPES}'
     )
 
 

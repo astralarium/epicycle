@@ -99,7 +99,7 @@ def tool_problem() -> str | None:
         else f"{name} is {found[name]}, not {wanted[name]}"
         for name in off
     ]
-    return f"tests/lint: {'; '.join(problems)}; run `{INSTALL}` ({SETUP})"
+    return f"tests/lint: {'; '.join(problems)}; ask the user to run `{INSTALL}` ({SETUP})"
 
 
 def is_fixture(path: str) -> bool:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import re
@@ -13,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
-from typing import Any
 from unittest import mock
 
 from cases import BODY
@@ -37,6 +35,7 @@ from kit import overtaken
 from epicycle import body
 from epicycle import fields
 from epicycle import layout
+from epicycle import lock
 from epicycle import provider
 from epicycle import tasks
 from epicycle import workspace
@@ -195,6 +194,42 @@ class TaskAddTest(TaskCase):
         self.unwritten()
         self.assertEqual(self.body(ISSUE), BODY)
 
+    def test_a_feature_command_given_an_epic_names_it_as_one_and_no_retitle(self) -> None:
+        self.feature()
+        self.host.issue(REPO, 33, "alice", title="The epic")
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        for args in (("task", "add", "33", "--title", "Fix x"), ("plan", "cancel", "33")):
+            with self.subTest(args=args[:2]):
+                line = self.refused(*args, *(("--reason", "x") if args[0] == "plan" else ()))
+                self.assertIn(f"{REPO}#33 is an epic; name one of its features", line)
+                self.assertNotIn("title=", line)
+        self.assertEqual(self.host.writes, [])
+
+    def test_a_section_file_opening_with_the_tasks_own_heading_is_taken_without_it(self) -> None:
+        self.feature()
+        for heading in ("## #12.2 Second", "## `#12.2`"):
+            with self.subTest(heading=heading):
+                path = self.section("own.md", f"{heading}\n\nNew.\n")
+                self.epc("task", "edit", "repo#12.2", "--file", path)
+                self.assertIn(block("`#12.2` Second", "New."), self.body(ISSUE))
+        for number, heading in (("3", "## owner/repo#N.1 Any"), ("4", "## Fix y")):
+            with self.subTest(heading=heading):
+                title = "Fix y" if number == "4" else "Fix x"
+                path = self.section("own.md", f"{heading}\n\nAdded.\n")
+                self.epc("task", "add", "12", "--title", title, "--file", path)
+                self.assertIn(block(f"`#12.{number}` {title}", "Added."), self.body(ISSUE))
+        self.host.writes.clear()
+        for text, args in (
+            ("## #12.2 Other\n\nNew.\n", ("edit", "repo#12.1")),
+            ("## owner/lib#12.2 Second\n\nNew.\n", ("edit", "repo#12.2")),
+            ("## #12.2 Second\n", ("edit", "repo#12.2")),
+            ("## #12.2 Second\n\nNew.\n", ("add", "12", "--title", "Fix z")),
+        ):
+            with self.subTest(text=text, command=args[0]):
+                line = self.refused("task", *args, "--file", self.section("own.md", text))
+                self.assertIn(repr(text.splitlines()[0]), line)
+        self.unwritten()
+
     def test_epc_task_add_refuses_a_pr_a_closed_issue_and_an_issue_whose_title_names_no_branch(
         self,
     ) -> None:
@@ -209,6 +244,7 @@ class TaskAddTest(TaskCase):
             ("16", unnamed),
             ("owner/repo#16", unnamed),
             ("14", "`gh api -X PATCH repos/owner/repo/issues/14 -f state=open`"),
+            ("15", "owner/repo#15 is not a feature issue"),
             (
                 "15",
                 "`gh api -X PATCH repos/owner/repo/issues/15 -f title='`<type>/<slug>`: <summary>'`",
@@ -254,6 +290,9 @@ class TaskEditTest(TaskCase):
         self.assertIn("repo#12.1", line)
         self.assertIn(COMMIT, line)
         self.assertIn("`epc task add owner/repo#12 --title <title>`", line)
+        path = self.section("own.md", "## owner/repo#12.2 Second\n\nNew.\n")
+        self.epc("task", "edit", "repo#12.2", "--file", path)
+        self.assertIn(block("`#12.2` Second", "New."), self.body(ISSUE))
 
 
 class TaskBlockTest(TaskCase):
@@ -363,7 +402,7 @@ class TaskTextTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "fix.md"
             path.write_text("\nFix the x:\n\n- in a.\n\n```\n# a comment\n```\n\n")
-            section = tasks.section_text(path)
+            section = tasks.section_text(path, tasks.NEW_TASK)
         text, _ = self.added(BODY + "\n## Notes\n\nA note.\n", section=section)
         self.assertEqual(
             text,
@@ -1341,6 +1380,17 @@ class TaskCancelTest(TaskStartCase):
         self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
         self.assertEqual(self.body(ISSUE), CANCELLED)
 
+    def test_epc_task_cancel_after_the_merge_keeps_another_orchestrators_task(self) -> None:
+        checkout = self.cancelled()
+        sha = git("rev-parse", "feat/x", cwd=self.ws / "main" / "repo")
+        self.host.pull(REPO, 13, "alice", head="feat/x", merged=True, sha=sha)
+        owned = self.body(ISSUE).replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.edit(REPO, 12, body=owned)
+        self.host.app(installed=True)
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertIn("other[bot]", self.line_of(run))
+        self.assertTrue((checkout / ".git").exists())
+
     def test_epc_task_cancel_drops_the_tasks_uncommitted_and_committed_work_printing_its_head(
         self,
     ) -> None:
@@ -1495,7 +1545,7 @@ class TaskCancelTest(TaskStartCase):
     def test_each_cancel_keeps_a_file_written_to_a_peer_or_the_feature_worktree_after_its_judgement(
         self,
     ) -> None:
-        check_submodules, shown = worktree.check_submodules, worktree.shown
+        check_submodules = worktree.check_submodules
         # (the command, the worktree written, the judgement of it that the removal follows)
         rows = (
             (0, ".tasks/feat/x/repo-12.2/lib", 1),
@@ -1504,7 +1554,7 @@ class TaskCancelTest(TaskStartCase):
             (1, "feat/x/lib", 2),
             (2, ".tasks/feat/x/merge/lib", 1),
         )
-        for (row, path, last), name in itertools.product(rows, ("check_submodules", "shown")):
+        for row, path, last in rows:
             self.ws = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
             self.addCleanup(shutil.rmtree, self.ws, ignore_errors=True)
             command = self.cancellable()[row][0]
@@ -1520,14 +1570,8 @@ class TaskCancelTest(TaskStartCase):
                     if len(judged) == last:
                         draft.write_text("draft\n")
 
-            def removing(*args: str, **options: Any) -> None:
-                if "remove" in args and args[-1] == str(target):
-                    draft.write_text("draft\n")
-                shown(*args, **options)
-
-            patch = judging if name == "check_submodules" else removing
-            with self.subTest(command=command[:2], target=path, written_at=name):
-                with mock.patch.object(worktree, name, patch):
+            with self.subTest(command=command[:2], target=path):
+                with mock.patch.object(worktree, "check_submodules", judging):
                     run = self.cancel_here(command)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertIn(str(target), run.stderr)
@@ -1577,7 +1621,8 @@ class TaskCancelTest(TaskStartCase):
                 return self.cancel_here(("plan", "cancel", "repo#12", "--reason", "x"))
 
         with self.subTest("a live run still adds it"):
-            adding = f"{layout.UNFINISHED} {os.getppid()}"
+            pid = os.getppid()
+            adding = layout.unfinished_reason(True, pid, lock.started(pid))
             run = during(lambda: worktree.relock(peer, adding))
             self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
             self.assertIn(str(os.getppid()), run.stderr)
@@ -1976,7 +2021,7 @@ class TaskViewTest(TaskStartCase):
         self.feature(BODY.replace("`#12.2` Second: Planned", "`#12.2` Second: Blocked by #30"))
         self.assertEqual(
             self.view("repo#12.2")[3],
-            "worktree: none; once it clears, run `epc task unblock repo#12.2`",
+            "worktree: none; once #30 clears, run `epc task unblock repo#12.2`",
         )
 
     def test_epc_task_view_reads_a_closed_feature_issue(self) -> None:

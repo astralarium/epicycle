@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import signal
+import subprocess
 import tempfile
 import time
 import unittest
@@ -111,6 +112,53 @@ class SettingsTest(GitCase):
             with self.subTest(case):
                 self.setUp()
                 self.assertEqual(read(), expected)
+
+
+class OneLineTest(GitCase):
+    def said(self, *args: object, cwd: Path) -> str:
+        result = subprocess.run(
+            ["git", *map(str, args)], cwd=cwd, capture_output=True, text=True, check=False
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        return result.stderr
+
+    def test_one_line_keeps_each_reason_and_file_of_gits_refusals_and_no_hint(self) -> None:
+        def hook() -> str:
+            script = self.origin / "hooks" / "pre-receive"
+            script.write_text("#!/bin/sh\necho 'not today' >&2\nexit 1\n")
+            script.chmod(0o755)
+            git("commit", "-qm", "feat: more", "--allow-empty", cwd=self.clone)
+            said = self.said("push", "origin", "main", cwd=self.clone)
+            script.unlink()
+            return said
+
+        def switch() -> str:
+            git("switch", "-q", "-c", "other", cwd=self.clone)
+            (self.clone / "new.txt").write_text("theirs\n")
+            git("add", "new.txt", cwd=self.clone)
+            git("commit", "-qm", "feat: new", cwd=self.clone)
+            git("switch", "-q", "main", cwd=self.clone)
+            (self.clone / "new.txt").write_text("mine\n")
+            return self.said("switch", "other", cwd=self.clone)
+
+        def behind() -> str:
+            git("commit", "-qm", "feat: theirs", "--allow-empty", cwd=self.source)
+            git("push", "-q", "-f", self.origin, "main", cwd=self.source)
+            said = self.said("push", "origin", "main", cwd=self.clone)
+            self.assertIn("hint:", said)
+            return said
+
+        for refused, kept in (
+            (hook, ("not today", "pre-receive hook declined", "failed to push")),
+            (switch, ("would be overwritten", "new.txt", "Aborting")),
+            (behind, ("! [rejected]", "failed to push")),
+        ):
+            with self.subTest(refused.__name__):
+                line = kit_git.one_line(refused())
+                for text in kept:
+                    self.assertIn(text, line)
+                self.assertNotIn("hint:", line)
+                self.assertNotIn("\n", line)
 
 
 class LimitTest(GitCase):

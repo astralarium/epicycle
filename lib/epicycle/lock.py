@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
     from types import FrameType
+    from typing import TextIO
 
     Handler = Callable[[int, FrameType | None], object] | int | None
 
@@ -48,6 +49,8 @@ MARKER = environment.TURN.name
 FOLDER = "lock"
 CHECK = "check"
 HOLDER = "holder"
+# What started gives for a running process whose start cannot be read.
+UNREAD = "?"
 # The kinds alone locks, in the order one process takes them, so no two wait for each other.
 KINDS = ("workspace", "repo", "item")
 WAITING = "epc: waiting for the check of {holder}"
@@ -117,6 +120,22 @@ def try_lock(fd: int, check: str | Path) -> bool | None:
         raise Refusal(UNLOCKABLE.format(path=check, error=error.strerror or error))
 
 
+def try_flock(handle: TextIO, kind: int) -> bool:
+    """Whether the lock of kind on a file of a workspace is taken without waiting."""
+    try:
+        fcntl.flock(handle, kind | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        from .git import Failure
+
+        raise Failure(
+            f"cannot lock {handle.name}: {error.strerror}; "
+            "keep the workspace on a local file system"
+        ) from None
+    return True
+
+
 def wait_lock(fd: int, path: str | Path) -> None:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -179,6 +198,41 @@ def alive(pid: int) -> bool:
     return True
 
 
+def proc_stat(pid: int) -> list[str]:
+    """The fields of /proc/<pid>/stat after the process's name, the state first;
+    [] where it cannot be read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read().decode("utf-8", "replace")
+        return stat[stat.rindex(")") + 2 :].split()
+    except (OSError, ValueError):
+        return []
+
+
+def started(pid: int) -> str:
+    """When the running process pid started, to tell it from a later process with its number:
+    one word, the same in every environment.
+    "" where no process pid runs; UNREAD where it runs and its start cannot be read."""
+    if not 0 < pid < 2**31:
+        return ""
+    if os.path.isdir("/proc/self"):
+        fields = proc_stat(pid)
+        # Field 22 of the file, the first of these being field 3.
+        if len(fields) > 19:
+            return fields[19]
+    else:
+        env = {**environment.copy(), "LC_ALL": "C", "TZ": "UTC"}
+        command = ["ps", "-o", "lstart=", "-p", str(pid)]
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, env=env)
+        except OSError:
+            pass
+        else:
+            if run.stdout.strip():
+                return "-".join(run.stdout.split())
+    return UNREAD if alive(pid) else ""
+
+
 def same_file_fds(fd: int) -> list[int]:
     target = os.fstat(fd)
     for folder in FD_FOLDERS:
@@ -234,10 +288,8 @@ def read_marker(check: str | Path) -> int | None:
 
 def proc_parent(pid: int) -> int:
     try:
-        with open(f"/proc/{pid}/stat", "rb") as f:
-            stat = f.read().decode("utf-8", "replace")
-        return int(stat[stat.rindex(")") + 2 :].split()[1])
-    except (OSError, ValueError, IndexError):
+        return int(proc_stat(pid)[1])
+    except (ValueError, IndexError):
         return 0
 
 

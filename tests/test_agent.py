@@ -222,6 +222,12 @@ class TokenTest(AgentCase):
         )
         self.assertEqual(self.default_repo(checkout), "owner/two")
         self.assertEqual(self.default_repo(ws), "owner/one")
+        away = {"away": {"remotes": {"origin": "https://gitlab.com/owner/away.git"}}}
+        for repos in ({}, away):
+            with self.subTest(repos=repos):
+                (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
+                with self.assertRaisesRegex(agent.Failure, "lists no repo on GitHub"):
+                    self.default_repo(ws)
 
     def test_the_default_repo_is_the_workspace_entrys_where_the_checkouts_origin_is_a_proxy(
         self,
@@ -609,9 +615,7 @@ class RefusalTest(AgentCase):
         (self.user_config / "agent.json").write_text("{nope")
         message = self.refused(REPO)
         self.assertIn(str(self.user_config / "agent.json"), message)
-        self.assertIn(
-            "fix its JSON, or ask the user to delete the file and run `epc agent setup`", message
-        )
+        self.assertIn("fix its JSON, or delete the file and run `epc agent setup`", message)
 
     def test_agent_token_names_the_keys_path_where_openssl_cannot_sign(self) -> None:
         self.host.app(installed=[REPO])
@@ -775,6 +779,28 @@ class AccountTest(AgentCase):
                 self.assertIn(self.ACCOUNT, str(caught.exception))
                 self.assertIn(self.LOGIN, str(caught.exception))
         self.assertEqual([path for path, _ in self.host.writes if path != "/stub/gh"], [])
+
+    def test_an_agent_is_told_to_ask_the_user_for_a_step_of_theirs_and_a_person_to_run_it(
+        self,
+    ) -> None:
+        ws = self.account_workspace()
+        for agents in ("1", ""):
+            env = {**self.env, "EPICYCLE_AGENT": agents, "CLAUDE_CODE_CHILD_SESSION": ""}
+            agent.ACCOUNT_USERS.clear()
+            with self.subTest(agent=agents), mock.patch.dict(os.environ, env):
+                with self.assertRaises(agent.NoLogin) as caught:
+                    agent.account_user(self.ACCOUNT)
+                refused = agent.Tokens(provider.PROVIDERS[0], ws).refused_fix()
+                for line in (str(caught.exception), refused):
+                    self.assertIn(self.LOGIN, line)
+                host = provider.PROVIDERS[0]
+                steps = (str(caught.exception), refused, host.no_token(), agent.no_app())
+                for line in steps:
+                    self.assertEqual("ask the user to run" in line, bool(agents), line)
+                    self.assertEqual(line.count("ask the user"), bool(agents), line)
+                # A line that speaks to the user in an agent's session too.
+                for line in (host.token_fix(to_user=True), agent.no_app(to_user=True)):
+                    self.assertNotIn("ask the user", line)
 
     def gh_calls(self) -> int:
         return sum(path == "/stub/gh" for path, _ in self.host.writes)
@@ -1104,7 +1130,9 @@ class AccountTest(AgentCase):
                     self.assertEqual(found, read)
                 else:
                     self.assertIn(read, found)
-                self.assertIn("give the user a draft", self.resolved(ws, "up/one", True, **env))
+                    self.assertNotIn("post", found)
+                refusal = self.resolved(ws, "up/one", True, **env)
+                self.assertIn("give the user the text to post there", refusal)
                 other = self.resolved(ws, "other/lib", False, **env)
                 if fix is None:
                     self.assertEqual(other, "gho_stored")
@@ -1259,13 +1287,13 @@ class MissingAppTest(AgentCase):
                 "the user's config",
                 plain,
                 f"the agents' app in {config_file}; correct its app and key, "
-                "or ask the user to delete the file and run `epc agent setup`",
+                "or delete the file and run `epc agent setup`",
             ),
             (
                 "the workspace's agent field",
                 ws,
                 f"the agents' app in the agent field of {field}; correct that "
-                "field, or ask the user to run `epc agent setup` and set the field to the new app",
+                "field, or run `epc agent setup` and set the field to the new app",
             ),
         )
         self.configure()
@@ -1410,6 +1438,34 @@ class ListedTest(AgentCase):
                     self.assertIn(repo, refusal)
                     self.assertEqual("run `epc repo add " in refusal, added, refusal)
         self.assertEqual(self.host.minted, [])
+
+    def test_a_refused_write_words_its_step_for_an_agent_or_a_person(self) -> None:
+        tokens = self.session()[1]
+        add = "`epc repo add https://github.com/other/tools.git`"
+        upstream = {}
+        for agents in ("1", ""):
+            env = {"EPICYCLE_AGENT": agents, "CLAUDE_CODE_CHILD_SESSION": ""}
+            with self.subTest(agent=agents), mock.patch.dict(os.environ, env):
+                refusal = self.refusal(tokens, self.OTHER)
+                self.assertIn(add, refusal)
+                self.assertEqual("ask the user" in refusal, bool(agents), refusal)
+                upstream[agents] = self.refusal(tokens, self.UPSTREAM)
+                self.assertNotIn("epc repo add", upstream[agents])
+        self.assertNotEqual(upstream["1"], upstream[""])
+
+    def test_a_refused_read_of_an_upstream_names_the_login_and_no_text_to_post(self) -> None:
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        env = {"PATH": self.host.cli(tools), "EPICYCLE_AGENT": "1", "GH_TOKEN": ""}
+        self.host.stored = None
+        with mock.patch.dict(os.environ, env):
+            tokens = self.session()[1]
+            with self.assertRaises(provider.HostError) as caught:
+                tokens.token(self.UPSTREAM, False)
+        line = str(caught.exception)
+        self.assertIn(self.UPSTREAM, line)
+        self.assertIn("ask the user to run `gh auth login`", line)
+        self.assertNotIn("post", line)
 
     def test_a_refused_write_that_a_command_reports_is_left_out_at_its_end_and_its_twin_is_not(
         self,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -26,19 +27,14 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 def kit_files() -> list[str]:
     """Leaves out files the root .gitignore ignores (`.claude/settings.local.json`)."""
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=ROOT)
-    return sorted(
-        {p for p in listed.split("\0") if p and ((ROOT / p).exists() or (ROOT / p).is_symlink())}
-    )
+    return sorted({p for p in listed.split("\0") if p and (ROOT / p).exists()})
 
 
 def copy_kit(target: Path) -> None:
     for rel in kit_files():
         source, path = ROOT / rel, target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        if source.is_symlink():
-            os.symlink(os.readlink(source), path)
-        else:
-            shutil.copy2(source, path)
+        shutil.copy2(source, path)
     config = json.loads((target / "epicycle.json").read_text())
     config["check"] = "true"
     (target / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -61,11 +57,6 @@ def setUpModule() -> None:
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
-
-
-class KitCheckoutTest(unittest.TestCase):
-    def test_the_kits_checkout_links_its_verify_skill_for_claude(self) -> None:
-        self.assertEqual(os.readlink(ROOT / ".claude/skills/verify"), "../../docs/skills/verify")
 
 
 class SelfConsumptionTest(unittest.TestCase):
@@ -208,6 +199,28 @@ class SelfConsumptionTest(unittest.TestCase):
             result.stdout.index(f"epc: fast-forwarded {self.kit} to origin/main"),
             result.stdout.index("epc: by the new code"),
         )
+
+    def test_a_sync_that_waited_while_another_brought_new_code_finishes_on_that_code(self) -> None:
+        ws = self.new_sync_code()
+        with open(ws / ".epicycle/sync.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            waiting = subprocess.Popen(
+                [self.kit / "bin" / "epc", "sync"],
+                cwd=ws,
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(waiting.communicate)
+            self.addCleanup(waiting.kill)
+            assert waiting.stderr is not None
+            self.assertIn("waiting for another `epc sync`", waiting.stderr.readline())
+            git("fetch", "-q", "origin", cwd=self.kit)
+            git("merge", "-q", "--ff-only", "origin/main", cwd=self.kit)
+        out, err = waiting.communicate(timeout=120)
+        self.assertEqual(waiting.returncode, 0, out + err)
+        self.assertIn("epc: by the new code", out)
 
     def test_epc_sync_leaves_the_kit_it_runs_from_on_a_work_branch_tracking_the_default_branch(
         self,

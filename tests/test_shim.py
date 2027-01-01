@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -315,11 +315,14 @@ class ShimTest(AgentCase):
         shim.parent.mkdir(parents=True)
         shim.write_text(harness.GH_SHIM_TEXT)
         shim.chmod(0o755)
-        (self.ws / harness.KIT_COPY).symlink_to(ROOT)
         tools = self.scratch / "tools"
         tools.mkdir()
         (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$GH_TOKEN" "$*"\n')
         (tools / "gh").chmod(0o755)
+        # An installed epc, whose Python is not the python3 of PATH.
+        epc = shlex.join([sys.executable, "-B", str(ROOT / "bin" / "epc")])
+        (tools / "epc").write_text(f'#!/bin/sh\nexec {epc} "$@"\n')
+        (tools / "epc").chmod(0o755)
         self.env["PATH"] = os.pathsep.join((str(shim.parent), str(tools), self.env["PATH"]))
 
     def checkout(self, repo: str) -> Path:
@@ -415,26 +418,86 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual((run.returncode, run.stdout), (0, "acme\n"), run.stderr)
 
-    def test_the_gh_shim_on_a_python_below_3_11_is_refused_in_one_line(self) -> None:
-        stubbed = (
-            "import runpy, sys; sys.version_info = (3, 9, 6, 'final', 0); "
-            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-        )
+    def test_the_gh_shim_runs_under_epcs_python_passing_gh_its_arguments_and_status(self) -> None:
+        tools = self.scratch / "tools"
+        (tools / "python3").write_text("#!/bin/sh\necho 'python3 is 3.9.6' >&2\nexit 1\n")
+        (tools / "python3").chmod(0o755)
+        self.assertEqual(self.gh("--version"), (shim.NO_TOKEN, None))
+        (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
         run = subprocess.run(
-            [sys.executable, "-B", "-c", stubbed, str(self.ws / harness.GH_SHIM), "pr", "list"],
+            ["gh", "help", "two words", ""],
             cwd=self.ws,
             env=self.env,
             capture_output=True,
             text=True,
             timeout=60,
         )
-        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
-        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("3.11", run.stderr)
-        self.assertIn("3.9.6", run.stderr)
+        self.assertEqual((run.returncode, run.stdout), (7, "help\ntwo words\n\n"), run.stderr)
 
-    def test_the_gh_shim_parses_on_python_3_9(self) -> None:
-        ast.parse((self.ws / harness.GH_SHIM).read_text(), feature_version=(3, 9))
+    def test_the_gh_shims_script_answers_git_where_epc_does_not_start(self) -> None:
+        self.host.app(installed=["owner/one"])
+        path = self.ws / harness.GH_SHIM
+        tools = self.scratch / "tools"
+        for name in ("git", "openssl"):
+            found = shutil.which(name, path=self.env["PATH"])
+            assert found is not None
+            (tools / name).symlink_to(found)
+        # No folder of the machine's PATH, so that only these stubs can be gh.
+        env = dict(self.env, PATH=os.pathsep.join((str(path.parent), str(tools))))
+        stubs = {name: (tools / name).read_text() for name in ("epc", "gh")}
+        mode = path.stat().st_mode
+        get, other = "auth git-credential get", "--version"
+        old = "#!/bin/sh\necho 'invalid choice' >&2\nexit 2\n"
+        broken = "#!/nowhere/interpreter\n"
+        silent = "#!/bin/sh\nexit 1\n"
+        killed = "#!/bin/sh\nkill -KILL $$\n"
+        for name, epc, gh, command, status, quits, said in (
+            ("both work", stubs["epc"], stubs["gh"], get, 0, False, ""),
+            ("gh fails without an answer", stubs["epc"], silent, get, 0, False, ""),
+            ("gh is killed", stubs["epc"], killed, get, 1, True, ""),
+            ("no epc", None, stubs["gh"], get, 1, True, "`pipx install epicycle`"),
+            ("no epc", None, stubs["gh"], other, 1, False, "`pipx install epicycle`"),
+            ("epc exits 2", old, stubs["gh"], get, 1, True, "invalid choice"),
+            ("epc exits 2", old, stubs["gh"], other, 2, False, "invalid choice"),
+            ("epc has no interpreter", broken, stubs["gh"], get, 1, True, ""),
+            ("no gh", stubs["epc"], None, get, 1, True, "epc gh shim: "),
+            ("gh cannot start", stubs["epc"], broken, get, 1, True, "epc gh shim: "),
+            ("gh cannot start", stubs["epc"], broken, other, 1, False, "epc gh shim: "),
+        ):
+            for tool, script in (("epc", epc), ("gh", gh)):
+                (tools / tool).unlink(missing_ok=True)
+                if script is not None:
+                    (tools / tool).write_text(script)
+                    (tools / tool).chmod(0o755)
+            with self.subTest(name, command=command):
+                run = subprocess.run(
+                    ["gh", *command.split()],
+                    cwd=self.ws,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertEqual("quit=1" in run.stdout.splitlines(), quits, run.stdout)
+                self.assertIn(said, run.stderr)
+        self.assertEqual(path.stat().st_mode, mode)
+        # A system error of the shim, here an openssl that does not start.
+        (tools / "openssl").unlink()
+        (tools / "openssl").write_text(broken)
+        (tools / "openssl").chmod(0o755)
+        (tools / "epc").write_text(stubs["epc"])
+        shutil.rmtree(self.cache, True)
+        run = subprocess.run(
+            ["gh", "pr", "view", "1"],
+            cwd=self.ws,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
 
     def test_the_gh_shim_runs_the_next_gh_on_path_with_the_token_of_the_repo_r_names(self) -> None:
         self.host.app(installed=["owner/one", "other/thing"])
@@ -506,6 +569,7 @@ class ShimTest(AgentCase):
                     text=True,
                     timeout=60,
                 )
+                self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
                 self.assertIn("not installed on owner/one", run.stderr)
                 self.assertNotIn("epc repo add", run.stderr)
                 asked = [path for path in map(str, self.host.requests) if "installation" in path]
@@ -538,7 +602,8 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual((run.returncode, run.stdout), (1, ""))
                 self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-                self.assertIn("source/tool; run `epc repo add ", run.stderr)
+                self.assertIn("source/tool; ", run.stderr)
+                self.assertIn("`epc repo add ", run.stderr)
         self.assertEqual(self.host.minted, [])
 
     def test_the_gh_shim_mints_for_a_command_that_may_reach_the_host_and_none_for_a_local_one(
@@ -661,9 +726,11 @@ class ShimTest(AgentCase):
                 self.assertNotIn(account, run.stderr)
         with self.subTest("without a login of the account"):
             self.host.gh_users.clear()
+            self.env["EPICYCLE_AGENT"] = "1"
             for command, status, out in (
-                ("pr view 1", 0, [shim.NO_TOKEN]),
+                ("pr view 1", 1, []),
                 ("pr comment 1 -b hi -R owner/one", 1, []),
+                ("auth git-credential get", 0, [shim.NO_TOKEN]),
             ):
                 run = subprocess.run(
                     ["gh", *command.split()],
@@ -675,7 +742,7 @@ class ShimTest(AgentCase):
                 )
                 self.assertEqual((run.returncode, run.stdout.splitlines()[:1]), (status, out))
                 self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-                self.assertIn("octo-agent; run `gh auth login` as that account", run.stderr)
+                self.assertIn("ask the user to run `gh auth login` as that account", run.stderr)
 
     def test_the_gh_shim_in_a_session_without_the_app_refuses_a_write_in_one_line_naming_epc_agent_setup(
         self,
@@ -712,81 +779,70 @@ class ShimTest(AgentCase):
                 self.assertEqual("`-f query=<query>`" in run.stderr, "graphql" in args)
         self.assertEqual(self.host.requests, [])
 
-    def test_the_gh_shim_gives_a_read_a_token_the_host_refuses_where_the_workspaces_epicycle_json_fails_printing_the_refusal(
-        self,
-    ) -> None:
-        self.host.app(installed=["owner/one"])
-        (self.ws / "epicycle.json").write_text("{nope")
-        run = subprocess.run(
-            ["gh", "pr", "view", "1"],
-            cwd=self.ws,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.splitlines()[0], shim.NO_TOKEN)
-        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
-        self.assertIn("epicycle.json", run.stderr)
-
-    def test_the_gh_shim_gives_a_read_a_token_other_than_the_users_where_the_mint_fails_printing_the_refusal(
+    def test_the_gh_shim_runs_a_local_command_and_git_credential_alone_where_the_token_fails(
         self,
     ) -> None:
         self.host.app(installed=["owner/one"])
         self.host.refuse(MINT.format(100), 403)
-        run = subprocess.run(
-            ["gh", "pr", "view", "1"],
-            cwd=self.ws,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        token = run.stdout.splitlines()[0]
-        self.assertNotEqual(token, self.env["GH_TOKEN"])
-        self.assertEqual(token, shim.NO_TOKEN)
-        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn("epc gh shim: cannot get a token for owner/one: 403 ", run.stderr)
+        config = self.ws / "epicycle.json"
+        for name, data, said, local_said in (
+            ("the mint", config.read_text(), "cannot get a token for owner/one: 403 ", 0),
+            ("epicycle.json", "{nope", "epicycle.json", 1),
+        ):
+            config.write_text(data)
+            for command, status, out, lines in (
+                ("pr view 1", 1, [], 1),
+                ("pr comment 1 -b hi", 1, [], 1),
+                ("auth status", 1, [], 1),
+                ("auth git-credential get", 0, [shim.NO_TOKEN], 1),
+                ("--version", 0, [shim.NO_TOKEN], local_said),
+            ):
+                with self.subTest(name, command=command):
+                    run = subprocess.run(
+                        ["gh", *command.split()],
+                        cwd=self.ws,
+                        env=self.env,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    self.assertEqual(run.returncode, status, run.stderr)
+                    self.assertEqual(run.stdout.splitlines()[:1], out)
+                    errors = run.stderr.splitlines()
+                    self.assertEqual(len(errors), lines, run.stderr)
+                    for line in errors:
+                        self.assertTrue(line.startswith("epc gh shim: "), line)
+                        self.assertIn(said, line)
 
-    def test_the_gh_shim_refuses_a_write_where_the_mint_fails_in_one_line_running_no_gh(
+    def test_the_gh_shim_in_a_deleted_folder_runs_a_local_command_and_refuses_another(
         self,
     ) -> None:
         self.host.app(installed=["owner/one"])
-        self.host.refuse(MINT.format(100), 403)
-        run = subprocess.run(
-            ["gh", "pr", "comment", "1", "-b", "hi"],
-            cwd=self.ws,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(run.returncode, 1)
-        self.assertEqual(run.stdout, "")
-        self.assertRegex(
-            run.stderr, r"\Aepc gh shim: cannot get a token for owner/one: 403 .*: refused\n\Z"
-        )
-
-    def test_the_gh_shim_refuses_a_write_where_the_workspaces_epicycle_json_fails_in_one_line_running_no_gh(
-        self,
-    ) -> None:
-        self.host.app(installed=["owner/one"])
-        (self.ws / "epicycle.json").write_text("{nope")
-        run = subprocess.run(
-            ["gh", "pr", "comment", "1", "-b", "hi"],
-            cwd=self.ws,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(run.returncode, 1)
-        self.assertEqual(run.stdout, "")
-        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
-        self.assertIn("epicycle.json", run.stderr)
+        for command, status, out, lines in (
+            ("pr view 1", 1, [], 1),
+            ("auth status", 1, [], 1),
+            ("auth git-credential get", 1, ["quit=1"], 1),
+            ("--version", 0, [shim.NO_TOKEN], 0),
+        ):
+            with self.subTest(command):
+                folder = self.scratch / "gone"
+                folder.mkdir()
+                run = subprocess.run(
+                    ["gh", *command.split()],
+                    cwd=folder,
+                    # Runs in the child, after its chdir.
+                    preexec_fn=folder.rmdir,
+                    env=dict(self.env, PATH=f"relative{os.pathsep}{self.env['PATH']}"),
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertEqual(run.stdout.splitlines()[:1], out)
+                # sh can print a line of its own ahead.
+                said = [line for line in run.stderr.splitlines() if line.startswith("epc")]
+                self.assertEqual(len(said), lines, run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
 
     def test_the_gh_shim_refuses_a_write_to_a_repo_the_installation_leaves_out_naming_the_install_page_running_no_gh(
         self,

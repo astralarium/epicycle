@@ -40,8 +40,9 @@ class Finding:
 
 
 def ask(step: str, to_user: bool = False) -> str:
-    """step, which only the user takes, as its reader gets it: an agent is told to ask."""
-    return step if to_user else f"ask the user to {step}"
+    """step, which only the user takes, as its reader gets it: an agent is told to ask.
+    to_user: the user reads it, also in an agent's session."""
+    return step if to_user or not environment.agent_session() else f"ask the user to {step}"
 
 
 def escaped(text: str) -> str:
