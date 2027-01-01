@@ -5,8 +5,12 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import tracemalloc
 import unittest
 from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
 
@@ -362,6 +366,38 @@ class ScanTest(unittest.TestCase):
         patch = [b"\x00a b c", *diff, b"\x00a b c", *diff]
         added = [*privacy.added_files(patch, {"a": {b"t\tw"}})]
         self.assertEqual([lines for _, _, lines in added], [[(1, b"y")]])
+
+    def test_a_scan_reads_no_line_that_a_merge_only_brings(self) -> None:
+        self.git("switch", "-q", "-c", "side")
+        self.commit("feat: side", {"both.txt": "side\n"})
+        self.git("update-ref", "refs/remotes/origin/side", "HEAD")
+        self.git("switch", "-q", "main")
+        self.commit("feat: main", {"new.txt": "main\n"})
+        self.git("merge", "-q", "--no-edit", "side")
+        seen: list[bytes] = []
+        real = privacy.added_files
+
+        def added(
+            lines: Iterable[bytes], merged: Mapping[str, set[bytes]]
+        ) -> Iterator[privacy.Added]:
+            seen.extend(lines)
+            return real(seen, merged)
+
+        with mock.patch.object(privacy, "added_files", added):
+            self.assertEqual(self.scan(), [])
+        self.assertIn(b"+main", seen)
+        self.assertNotIn(b"+side", seen)
+
+    def test_a_binary_file_is_not_held(self) -> None:
+        def patch() -> Iterator[bytes]:
+            yield from (b"\0a b", b"diff 1", b"+++ b/one", b"@@ -0,0 +1,40 @@", b"+\0")
+            yield from (b"+" + bytes([at]) * 2**20 for at in range(1, 40))
+            yield from (b"diff 2", b"+++ b/two", b"@@ -0,0 +1 @@", b"+x")
+
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual([path for _, path, _ in privacy.added_files(patch(), {})], ["two"])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 2**20)
 
     def test_a_scan_leaves_out_the_commits_a_branch_of_upstream_holds(self) -> None:
         self.commit("feat: for Acme", {})

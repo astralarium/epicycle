@@ -85,20 +85,21 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
     return out
 
 
-def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
-    """The type of each object of hashes that the clone holds."""
+def object_types(root: str | Path, names: list[str]) -> dict[str, str]:
+    """The type of each object of names, a hash or `<hash>^{}`, that the clone holds."""
     run = subprocess.run(
-        ["git", "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        ["git", "--no-replace-objects", "cat-file", "--batch-check=%(objecttype)"],
         cwd=root,
         env=config.project_env(),
-        input="".join(f"{name}\n" for name in hashes),
+        input="".join(f"{name}\n" for name in names),
         capture_output=True,
         text=True,
     )
     if run.returncode != 0:
         raise OSError(style.escaped(one_line(run.stderr)))
-    pairs = (line.split() for line in run.stdout.splitlines())
-    return {name: kind for name, kind in pairs if kind != "missing"}
+    # A line for each name; that of an object the clone lacks ends in "missing".
+    kinds = run.stdout.splitlines()
+    return {name: kind for name, kind in zip(names, kinds, strict=True) if " " not in kind}
 
 
 def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
@@ -179,9 +180,10 @@ def pre_push(args: list[str], refs: str) -> int:
             """What the remote holds, as revisions; the scan asks only where it has terms,
             so a pushed object it cannot read refuses the push here."""
             nonlocal names
-            for _, sha, ref, _ in lines:
-                peeled = [] if ZERO.fullmatch(sha) else [f"{sha}^{{}}"]
-                if peeled and "commit" not in object_types(root, peeled).values():
+            pushed = [(f"{sha}^{{}}", ref) for _, sha, ref, _ in lines if not ZERO.fullmatch(sha)]
+            kinds = object_types(root, [peeled for peeled, _ in pushed])
+            for peeled, ref in pushed:
+                if kinds.get(peeled) != "commit":
                     raise OSError(f"cannot read {ref}: it is not a commit or a tag of one")
             names = holders(root, url or remote)
             types = object_types(root, [held for _, _, _, held in lines])

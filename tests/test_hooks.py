@@ -928,8 +928,8 @@ class HookTest(unittest.TestCase):
         git("tag", "tree", "HEAD^{tree}", cwd=work)
         self.list_terms("acme\n")
 
-        def push(tag: str) -> subprocess.CompletedProcess[str]:
-            return git("push", "-q", "origin", tag, cwd=work, check=False)
+        def push(*tags: str) -> subprocess.CompletedProcess[str]:
+            return git("push", "-q", "origin", *tags, cwd=work, check=False)
 
         for tag in ("blob", "noted", "tree"):
             with self.subTest(tag):
@@ -938,6 +938,34 @@ class HookTest(unittest.TestCase):
                 self.assertIn(f"cannot read refs/tags/{tag}", refused.stderr)
                 self.assertNotIn("git fetch", refused.stderr)
         self.assertEqual(git("for-each-ref", "refs/tags", cwd=remote).stdout, "")
+        started = []
+        for number in (1, 20):
+            names = [f"v{number}.{at}" for at in range(number)]
+            for name in names:
+                git("tag", name, cwd=work)
+            trace = self.dir / f"trace-{number}"
+            env = {**ENV, "GIT_TRACE": str(trace)}
+            passed = git("push", "-q", "origin", *names, cwd=work, env=env, check=False)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            started.append(trace.read_text().count("built-in: git cat-file"))
+        self.assertGreater(started[0], 0)
+        self.assertEqual(*started)
+        git("tag", "fresh", cwd=work)
+        self.assertIn("cannot read refs/tags/blob", push("fresh", "blob").stderr)
+        lost = f"refs/tags/lost {'1' * 40} refs/tags/lost {'0' * 40}\n"
+        hook = [
+            sys.executable,
+            "-B",
+            str(ROOT / "bin" / "epc"),
+            "hook",
+            "pre-push",
+            "origin",
+            remote,
+        ]
+        refused = subprocess.run(
+            hook, cwd=work, env=ENV, input=lost, capture_output=True, text=True
+        )
+        self.assertIn("cannot read refs/tags/lost", refused.stderr)
         (self.dir / "ws" / ".epicycle" / "private-terms").unlink()
         for tag in ("blob", "noted", "tree"):
             with self.subTest("without terms", tag=tag):

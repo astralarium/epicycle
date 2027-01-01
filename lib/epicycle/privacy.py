@@ -186,7 +186,7 @@ def raw_texts(out: bytes) -> Iterator[tuple[str, str]]:
 def messages_and_paths(out: bytes, paths: dict[str, set[bytes]]) -> Iterator[tuple[str, str]]:
     """(place, text) of each author, committer, message and added path in `log -z --name-status`
     with NAMES_FORMAT; a combined status adds a path where no parent held it.
-    Fills paths with the paths of each commit, which for a merge differ from each parent."""
+    Fills paths with the paths of each merge that differ from each parent."""
     fields = iter(out.split(b"\0"))
     commit = ""
     for field in fields:
@@ -203,7 +203,8 @@ def messages_and_paths(out: bytes, paths: dict[str, set[bytes]]) -> Iterator[tup
         path = next(fields)
         if status[1:].isdigit() and status[0] in "RC":
             path = next(fields)
-        paths.setdefault(commit, set()).add(path)
+        if len(status.rstrip("0123456789")) > 1:  # a letter for each parent
+            paths.setdefault(commit, set()).add(path)
         if set(status.rstrip("0123456789")) <= set("ARC"):
             yield f"the file name {lossy(path)!r} in {commit}", decoded(path)
 
@@ -259,7 +260,8 @@ def unquoted(path: bytes) -> bytes:
 
 def added_files(lines: Iterable[bytes], merged: Mapping[str, set[bytes]]) -> Iterator[Added]:
     """(commit, path, numbered added lines) of each file in
-    `log -p --diff-merges=separate --unified=0 --format=%x00%H %P`.
+    `log -p --diff-merges=separate --unified=0 --format=%x00%H %P`,
+    or with --diff-merges=off where merged is empty.
     A merge adds the lines that its diff with each parent adds, in the paths of merged alone.
     A file whose added lines hold a NUL is binary and left out."""
     commit, path = "", b""
@@ -298,6 +300,9 @@ def added_files(lines: Iterable[bytes], merged: Mapping[str, set[bytes]]) -> Ite
         elif not line.startswith((b"-", b"\\")):
             if line.startswith(b"+") and wanted:
                 added[number] = line[1:]
+                # A merge's file is binary only where the NUL is in a line of its own.
+                if parents == 1 and b"\0" in line:
+                    added, wanted = {}, False
             number += 1
 
 
@@ -367,7 +372,7 @@ def scan(
         revisions,
         lines_of,
         "-p",
-        "--diff-merges=separate",
+        f"--diff-merges={'separate' if merged else 'off'}",
         "--text",
         "--unified=0",
         "--no-textconv",
