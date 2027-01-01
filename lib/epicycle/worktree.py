@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import itertools
 import os
 import re
@@ -1551,8 +1552,15 @@ def drop(
         try:
             workspace.set_aside(ws.root, Path(at))
         except OSError as error:
+            kept = f"{target} stays{f' with {branch}' if tip else ''}"
+            into = ws.root / workspace.REMOVED
+            if error.errno == errno.EXDEV:
+                raise Failure(
+                    f"{kept}: it is on another disk than {into}; ask the user to delete the folder, "
+                    f"then run `{rerun}` again"
+                ) from None
             raise Failure(
-                f"{target} stays{f' with {branch}' if tip else ''}: cannot move it into {ws.root / workspace.REMOVED}: {error.strerror}; "
+                f"{kept}: cannot move it into {into}: {error.strerror}; "
                 f"fix that, then run `{rerun}` again"
             ) from None
         force = ["-f", "-f"] if entry.locked else []
@@ -1578,14 +1586,23 @@ def remove_all(
     echo: bool = False,
     cancel: bool = False,
 ) -> list[str]:
-    """A failing teardown keeps its worktree; rerun removes it.
-    The peers go first, and one that stays keeps the rest of its folder,
-    so a folder never has peers alone.
-    echo prints each git command. cancel: as for drop.
+    """Runs every teardown ahead of the first removal, as an epc sync in one adds a missing peer.
+    A worktree that stays keeps the rest of its folder, and the peers go first:
+    a peer has no use alone.
+    rerun: the command that removes what stays. echo prints each git command. cancel: as for drop.
     Returns the failures."""
-    failed, held = [], set()  # the folders where a peer stays
-    for plan in sorted(removals, key=lambda found: not found.peer):
-        if plan.target.parent in held and not plan.peer:
+    failed, held = [], set()  # held: the folders where a worktree stays
+    plans = sorted(removals, key=lambda found: not found.peer)
+    for plan in plans:
+        if plan.target.parent in held:
+            continue
+        try:
+            workspace.teardown(ws, plan.repo, plan.target)
+        except Failure as error:
+            failed.append(f"{error}; the worktree stays: fix the failure, then run `{rerun}` again")
+            held.add(plan.target.parent)
+    for plan in plans:
+        if plan.target.parent in held:
             continue
         if plan.closed is not None:
             print(
@@ -1594,18 +1611,10 @@ def remove_all(
                 flush=True,
             )
         try:
-            workspace.teardown(ws, plan.repo, plan.target)
-        except Failure as error:
-            failed.append(f"{error}; the worktree stays: fix the failure, then run `{rerun}` again")
-            if plan.peer:
-                held.add(plan.target.parent)
-            continue
-        try:
             drop(ws, plan, rerun, echo, cancel)
         except Failure as error:
             failed.append(str(error))
-            if plan.peer:
-                held.add(plan.target.parent)
+            held.add(plan.target.parent)
             continue
         print(
             f"epc: removed the peer {plan.target}"

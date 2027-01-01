@@ -626,6 +626,8 @@ def gone_line(primary: str | Path, record: Record, remove: str | None = None) ->
     """The line naming a gone record and its next step, by what is at its path:
     nothing, a folder whose .git file git can write again, or something else.
     remove: the command for a deleted folder, in place of git's."""
+    from .git import run_git  # git imports this module
+
     dotgit = record.path / ".git"
     if record.path.is_dir() and not os.path.lexists(dotgit):
         return f"the worktree {record.recorded} has no .git file; run `epc sync`"
@@ -636,6 +638,15 @@ def gone_line(primary: str | Path, record: Record, remove: str | None = None) ->
     git = f"git -C {shlex.quote(str(primary))} worktree"
     force = "-f -f " if (record.admin / "locked").exists() else ""
     remove = remove or f"{git} remove {force}{shlex.quote(str(record.recorded))}"
+    head = f"worktrees/{record.admin.name}/HEAD"
+    found = run_git(["rev-parse", "-q", "--verify", "--short", f"{head}^{{commit}}"], primary)
+    commit = found.stdout.strip()
+    past = ("--not", "--branches", "--remotes")
+    # A failure, as at a broken remote branch, leaves open whether another branch has the commit.
+    alone = run_git(["rev-list", "-1", head, *past], primary)
+    if commit and (alone.returncode or alone.stdout):
+        keep = f"git -C {shlex.quote(str(primary))} branch <name> {commit}"
+        remove = f"{keep}`, which keeps its commits, then `{remove}"
     return (
         f"git records a worktree at {record.recorded}, whose folder is gone: if it moved, run "
         f"`{git} repair <its new path>`; if it was deleted, run `{remove}`"

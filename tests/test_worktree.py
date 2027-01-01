@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import builtins
 import contextlib
+import errno
+import io
 import itertools
 import json
 import os
@@ -643,6 +645,58 @@ done; exit 1"""
                 self.assertIn(f"branch <name> {head[:12]}", result.stderr)
                 listed = git("worktree", "list", "--porcelain", cwd=ws / "main" / "lib")
                 self.assertIn(head, listed)
+                said = self.epc("doctor", cwd=ws, check=False).stderr
+                step = rf"branch <name> {head[:7]}.*worktree remove"
+                self.assertRegex(said, step)
+                broken = ws / "main" / "lib" / ".git" / "refs" / "remotes" / "origin" / "gone"
+                broken.write_text(f"{'1' * 40}\n")
+                self.assertRegex(self.epc("doctor", cwd=ws, check=False).stderr, step)
+
+    def test_a_sync_in_a_teardown_puts_no_peer_back(self) -> None:
+        for command in (self.REMOVE, self.REMOVE_TASK):
+            with self.subTest(command=command):
+                ws, folder = self.removable(command)
+                sync = f"cd {shlex.quote(str(ws))}; {sys.executable} {EPC} sync"
+                self.env["KIT_TEST_TEARDOWN"] = f'case "$PWD" in */app) {sync};; esac'
+                self.epc(*command, cwd=ws)
+                self.assert_removed(ws, folder)
+
+    def test_a_teardown_that_fails_keeps_the_whole_folder(self) -> None:
+        for name in ("app", "lib"):
+            with self.subTest(name):
+                ws, folder = self.removable(self.REMOVE)
+                self.env["KIT_TEST_TEARDOWN"] = f'case "$PWD" in */{name}) exit 3;; esac'
+                said = self.refused("feat/x", cwd=ws, action="remove")
+                self.assertIn(f"exited 3 in {folder / name}", said)
+                self.assertTrue(all((folder / one / ".git").is_file() for one in ("app", "lib")))
+
+    def test_a_worktree_on_another_disk_stays_and_the_user_deletes_its_folder(self) -> None:
+        ws, folder = self.removable(self.REMOVE)
+        rename, stderr = Path.rename, io.StringIO()
+
+        def other_disk(path: Path, to: str) -> Path:
+            if path.name == "lib":
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+            return rename(path, to)
+
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(Path, "rename", other_disk),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(Failure) as raised,
+        ):
+            worktree.remove(["feat/x"], ws)
+        said = str(raised.exception)
+        self.assertIn(f"{folder / 'lib'} stays", said)
+        self.assertIn("ask the user to delete the folder, then run `epc worktree remove", said)
+        self.assertTrue((folder / "app" / ".git").is_file())
+        shutil.rmtree(folder / "lib")
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(Path, "rename", other_disk),
+        ):
+            worktree.remove(["feat/x"], ws)
+        self.assert_removed(ws, folder)
 
     @unittest.skipIf(os.geteuid() == 0, "root writes to a folder without write permission")
     def test_a_folder_that_cannot_be_moved_or_deleted_is_named(self) -> None:
@@ -669,7 +723,7 @@ done; exit 1"""
         self.assertFalse(left.exists())
 
     def test_a_folder_that_git_does_not_record_as_the_worktree_stays_at_a_removal(self) -> None:
-        for other in ("a clone", "a link to the primary checkout"):
+        for other in ("a clone", "a worktree of a clone", "a link to the primary checkout"):
             with self.subTest(other):
                 ws, folder = self.removable(self.REMOVE)
                 primary, target = ws / "main" / "app", folder / "app"
@@ -677,13 +731,18 @@ done; exit 1"""
                 if other == "a clone":
                     git("clone", "-q", "--branch", "feat/x", primary, target, cwd=ws)
                     kept = target
+                elif other == "a worktree of a clone":
+                    git("clone", "-q", primary, self.dir / "other" / "app", cwd=self.dir)
+                    clone = self.dir / "other" / "app"
+                    git("worktree", "add", "-q", "--detach", target, cwd=clone)
+                    kept = target
                 else:
                     git("switch", "-q", "--ignore-other-worktrees", "feat/x", cwd=primary)
                     target.symlink_to(primary)
                     kept = primary
                 said = self.refused("feat/x", cwd=ws, action="remove")
                 self.assertIn(str(target), said)
-                self.assertTrue((kept / ".git").is_dir() and (kept / "README.md").is_file())
+                self.assertTrue((kept / ".git").exists() and (kept / "README.md").is_file())
 
     def test_a_detached_worktree_of_the_users_stays_at_a_cancel_and_a_sync(self) -> None:
         self.setUp()

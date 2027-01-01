@@ -493,6 +493,8 @@ def drop_folder(folder: Path) -> bool:
 def set_aside(root: Path, folder: Path) -> None:
     """Takes folder, of a removed worktree, out of its place in one step,
     for delete_removed to delete. A folder that is gone is no error."""
+    if not os.path.lexists(folder):
+        return  # Linux says of a missing folder on another disk that it cannot be moved
     removed = root / REMOVED
     removed.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(FileNotFoundError):
