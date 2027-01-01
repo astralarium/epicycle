@@ -186,7 +186,7 @@ class PlanMoveTest(InProcessCase):
         opened = (
             f"{REPO}#40",
             "feat/y",
-            f"`gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed`",
+            f"`epc pr edit {REPO}#40 --close`",
         )
         stacked = (f"{REPO}#12", f"{REPO}#11")
         cases = (
@@ -320,7 +320,7 @@ class PlanMoveTest(InProcessCase):
                 for value in (
                     f"{REPO}#40",
                     "feat/x",
-                    f"`gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed`",
+                    f"`epc pr edit {REPO}#40 --close`",
                 ):
                     self.assertIn(value, line)
         self.assertEqual((self.subs(), self.subs(34)), ([11, 12, 13], [14]))
@@ -942,7 +942,7 @@ class PlanLocalTest(PlanMoveCase):
         release.touch()
         self.assertEqual(proceed.wait(timeout=60), 0, proceed_said.read_text())
         self.assertEqual(cancel.wait(timeout=60), 1, said.read_text())
-        self.assertIn(f"repos/{REPO}/pulls/40 -f state=closed", said.read_text())
+        self.assertIn(f"`epc pr edit {REPO}#40 --close`", said.read_text())
         self.assertEqual(self.entry(13)["state"], "open")
         self.assertTrue((self.checkout / ".git").exists())
 

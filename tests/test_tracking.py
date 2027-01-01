@@ -1899,7 +1899,7 @@ class SettleTest(HostCase):
         run = self.epc("sync")
         (line,) = [line for line in run.stdout.splitlines() if line.startswith("owner/repo#42: ")]
         self.assertIn("403 Forbidden", line)
-        self.assertIn("`gh api -X PATCH repos/owner/repo/pulls/42 -f base=main`", line)
+        self.assertIn("base to main on https://github.com/owner/repo/pull/42", line)
         self.assertEqual(self.base(42), "feat/x")
 
     def test_epc_sync_leaves_another_orchestrators_pr_without_a_folder_here_and_prints_no_line(
@@ -1971,7 +1971,7 @@ class SettleTest(HostCase):
         run = self.epc("sync")
         for said in (
             "owner/repo#40",
-            "`gh api -X PATCH repos/owner/repo/pulls/40 -f state=open`",
+            "`epc pr edit owner/repo#40 --reopen`",
             "`epc worktree remove feat/x`",
             "`epc plan move 18 --backlog`",
             "`epc plan cancel 18 --reason <text>`",
@@ -2350,7 +2350,7 @@ class BaseRuleTest(HostCase):
         out = self.printed(tracking.check_bases)
         for number, named in ((43, "pr (fork) open bob"), (44, "pr open mallory")):
             self.assertIn(f"owner/repo#{number} {named}: ", out)
-            self.assertIn(f"`gh api -X PATCH repos/owner/repo/pulls/{number} -f base=main`", out)
+            self.assertIn(f"base to main on https://github.com/owner/repo/pull/{number}", out)
         written = [path for path, _ in self.host.writes]
         self.assertEqual(written, ["/repos/owner/repo/pulls/42"])
 

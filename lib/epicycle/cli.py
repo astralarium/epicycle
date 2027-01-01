@@ -294,8 +294,11 @@ One call changes one thing; instead of a passage:
 --title <old> <new> replaces the title; <old> is the title as it is now.
 --close closes the issue, --reopen opens it again, --parent <epic> puts it into an epic."""
 EDIT_PULL = """
---title <old> <new> replaces the whole title instead; <old> is the title as it is now.
-Edit works only on a draft: run `epc pr draft` on a ready PR first."""
+One call changes one thing; instead of a passage:
+--title <old> <new> replaces the title; <old> is the title as it is now.
+--close closes the PR, --reopen opens it again as a draft,
+--base <branch> sets its base and the Base line of its issue.
+A passage, a title and a base change only on a draft: run `epc pr draft` on a ready PR first."""
 REVIEW_RECORD = """Record a review round in one comment on the feature or epic issue.
 A task's round goes on its feature issue.
 Give the reviewers' outputs (--xl, --lg, --md, each repeatable)
@@ -656,8 +659,9 @@ def account_login(text: str) -> str:
     return text
 
 
-def edit_options(command: Command) -> Exclusive:
-    """The options of an edit command, which takes one of them, --new going with --old."""
+def edit_options(command: Command, noun: str) -> Exclusive:
+    """The options that both edit commands have; a command takes one of its group,
+    --new going with --old."""
     one = command.exclusive(required=True)
     # held: a file of text that the host has already; ahead of the file that takes its place,
     # which may keep its private terms.
@@ -670,6 +674,8 @@ def edit_options(command: Command) -> Exclusive:
         given="titles",
         help="the title as it is, and the title in its place",
     )
+    one.argument("--close", action="store_true", help=f"close the {noun}")
+    one.argument("--reopen", action="store_true", help=f"open the closed {noun} again")
     return one
 
 
@@ -680,12 +686,14 @@ def run_edit(kind: str, args: argparse.Namespace) -> int:
     chosen = None
     if args.title:
         chosen = ["--title", *args.title]
-    elif getattr(args, "close", False):
+    elif args.close:
         chosen = ["--close"]
-    elif getattr(args, "reopen", False):
+    elif args.reopen:
         chosen = ["--reopen"]
     elif getattr(args, "parent", None):
         chosen = ["--parent", args.parent]
+    elif getattr(args, "base", None) is not None:
+        chosen = ["--base", args.base]
     if chosen:
         return items.change(kind, args.item, chosen, args.repo)
     return items.edit(kind, args.item, args.old, args.new, args.repo)
@@ -1174,9 +1182,7 @@ def parser() -> Root:
         run=partial(run_edit, "issue"),
     )
     command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
-    one = edit_options(command)
-    one.argument("--close", action="store_true", help="close the issue")
-    one.argument("--reopen", action="store_true", help="open the closed issue again")
+    one = edit_options(command, "issue")
     one.argument(
         "--parent", metavar="<epic>", type=item_name, help=f"the epic it joins, {ITEM_FORMS}"
     )
@@ -1184,12 +1190,13 @@ def parser() -> Root:
     command = add_command(
         pr,
         "edit",
-        "Replace a PR's title or a passage of its description",
+        "Change a PR's description, title, state or base",
         EDIT.format(text="a PR's description", read="epc pr view <pr>") + EDIT_PULL,
         run=partial(run_edit, "pr"),
     )
     command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
-    edit_options(command)
+    one = edit_options(command, "PR")
+    one.argument("--base", metavar="<branch>", help="the branch the PR is to merge into")
     repo_option(command, "the PR's repo")
     command = add_command(
         pr,

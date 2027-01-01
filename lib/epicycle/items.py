@@ -685,6 +685,7 @@ class Changed(NamedTuple):
     issues: tracking.Issues
     cwd: str | Path
     repo_option: str | None
+    out: TextIO
 
 
 def change(
@@ -710,7 +711,8 @@ def change(
         issues = tracking.Issues(session, [repo])
         if (kind, option) != ("issue", "--reopen"):
             tracking.check_owner(session, details, issues)
-        done = CHANGES[option](Changed(session, details, issues, cwd, repo_option), *values)
+        held = Changed(session, details, issues, cwd, repo_option, out)
+        done = CHANGES[option](held, *values)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} {done}", file=out)
@@ -801,9 +803,13 @@ def check_free(held: Changed, issue: provider.Details, branch: str, fix: str) ->
 
 
 def close(held: Changed) -> str:
+    """Closes the item: a PR whether draft or ready, an issue once open_work is empty."""
     item = held.item
-    if item.state != "open":
-        return "is already closed"
+    if item.state not in ("open", "draft"):
+        return f"is already {item.state}"
+    if item.kind == "pr":
+        held.session.change(item, state="closed")
+        return "closed"
     if found := open_work(held.session, item, held.cwd):
         raise Failure(f"{item.reference} stays open: {'; '.join(found)}")
     held.session.change(item, state="closed", state_reason="completed")
@@ -871,6 +877,8 @@ def reopen(held: Changed) -> str:
     from epicycle import tracking
 
     item = held.item
+    if item.kind == "pr":
+        return reopen_pull(held)
     if item.state == "open":
         return "is already open"
     with lock.alone("repo", item.repo):
@@ -878,6 +886,72 @@ def reopen(held: Changed) -> str:
             check_free(held, item, branch, "go on with that one")
         held.session.change(item, state="open")
     return "reopened"
+
+
+def reopen_pull(held: Changed) -> str:
+    """Opens a closed PR and makes it a draft: its branch may hold commits that no review read."""
+    item = held.item
+    if item.state == "merged":
+        raise Failure(f"{item.reference} is merged, and a merged PR cannot be reopened")
+    if item.state == "draft":
+        return "is already open"
+    name = fix_item(item, held.cwd)
+    repo_option = ["-R", held.repo_option] if held.repo_option else []
+    to_draft = shlex.join(["epc", "pr", "draft", name, *repo_option])
+    if item.state == "open":
+        raise Failure(f"{item.reference} is open and ready; run `{to_draft}`")
+    try:
+        held.session.change(item, state="open")
+    except provider.HostError as error:
+        # The host may have opened the PR and lost the answer.
+        raise Failure(f"{error}; if the PR is open now, run `{to_draft}`") from None
+    draft(name, held.repo_option, held.cwd, held.out)
+    return "reopened as a draft"
+
+
+def retarget(held: Changed, base: str) -> str:
+    """Sets the base of a draft, then the one that the primary checkout holds for its branch
+    and the Base line of its issue.
+    The PR goes first, as the host refuses a branch that it lacks; a rerun does the rest."""
+    from epicycle import tracking
+
+    session, pull = held.session, held.item
+    base = one_line(base, "--base", "<branch>")
+    again = shlex.join(["epc", "pr", "edit", fix_item(pull, held.cwd), "--base", base])
+    issue = check_draft(session, pull, held.cwd, again, held.issues)
+    if leads_back(session, pull, base):
+        raise Failure(
+            f"{pull.reference} cannot take the base {base}, which leads back to {pull.head}, "
+            "the PR's own branch; name another base"
+        )
+    line = tracking.base_line(held.issues, issue.repo, base)
+    primary = holding(session, pull.repo, pull.head)
+    written = ""
+    try:
+        if base != pull.base:
+            session.change(pull, base=base)
+        written = f"{pull.reference} has the base {base}, but a later write failed: "
+        if primary:
+            tracking.hold_base(primary, pull.head, base)
+        session.edit_body(issue.repo, issue.number, Edit(issue.reference, tracking.set_base, line))
+    except (provider.HostError, WorkspaceRefusal) as error:
+        # The host refuses a base that it lacks, each time.
+        refused = not written and isinstance(error, provider.HostError) and error.status == 422
+        rerun = "" if refused else f"; run `{again}` again"
+        raise Failure(f"{written}{error}{rerun}") from None
+    return f"has the base {base}"
+
+
+def holding(session: provider.Session, repo: str, branch: str) -> Path | None:
+    """The primary checkout of owner/repo that has the branch; None without one."""
+    from epicycle import tracking
+
+    place = tracking.repo_of(session, repo)
+    if place is None:
+        return None
+    primary = layout.path(*place)
+    held = (primary / ".git").exists() and has_ref(primary, f"refs/heads/{branch}")
+    return primary if held else None
 
 
 def adopt(held: Changed, epic_text: str) -> str:
@@ -911,6 +985,7 @@ CHANGES: dict[str, Callable[..., str]] = {
     "--close": close,
     "--reopen": reopen,
     "--parent": adopt,
+    "--base": retarget,
 }
 
 
@@ -968,8 +1043,8 @@ def check_draft(
     cwd: str | Path,
     again: str,
     issues: tracking.Issues,
-) -> None:
-    """Refuses a PR that is no draft or has not its one open issue."""
+) -> provider.Details:
+    """The feature issue of pull; refuses a PR that is no draft or has not its one open issue."""
     from epicycle import tracking
 
     if pull.state == "open":
@@ -979,8 +1054,10 @@ def check_draft(
         )
     if pull.state != "draft":
         raise Failure(f"{pull.reference} is {pull.state}")
-    if tracking.pull_feature(session, pull, issues) is None:
+    issue = tracking.pull_feature(session, pull, issues)
+    if issue is None:
         raise Failure(f"{pull.reference} {tracking.no_feature(issues, pull, again)}")
+    return issue
 
 
 def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -997,6 +1074,22 @@ def base_pull(session: provider.Session, pull: provider.Details) -> provider.Det
     )
 
 
+def leads_back(session: provider.Session, pull: provider.Details, base: str) -> bool:
+    """Whether the branch base builds on the branch of pull, by the bases of the other open PRs.
+    A PR based on such a branch and pull would each merge into the other."""
+    default, pulls = session.default_branch(pull.repo), other_pulls(session, pull)
+    queue, seen = [base], set()
+    while queue:
+        at = queue.pop()
+        if at == pull.head:
+            return True
+        # The default branch builds on no other, whatever PR merges it back.
+        if at != default and at not in seen:
+            seen.add(at)
+            queue += [found.base for found in pulls if found.head == at]
+    return False
+
+
 def unopened_base(issues: tracking.Issues, pull: provider.Details) -> str:
     from epicycle import tracking
 
@@ -1007,7 +1100,7 @@ def unopened_base(issues: tracking.Issues, pull: provider.Details) -> str:
     if feature is None:
         return (
             f"its base {pull.base} has no open PR and no feature issue; "
-            f"run `{tracking.base_command(pull, issues.session.default_branch(pull.repo))}`"
+            f"{tracking.base_command(issues.session, pull, issues.session.default_branch(pull.repo))}"
         )
     return f"its base {pull.base} has no open PR: finish a task of {feature.reference} to open the PR of {pull.base}"
 
@@ -1318,7 +1411,7 @@ def gates(
         if not pull.fork and (why := history.finished(*place, pull.head, pull.sha)):
             return [why], []
         if merged := history.ending_pull(*place, pull.base, base):
-            fix = f"run `{tracking.base_command(pull, session.default_branch(pull.repo))}`"
+            fix = tracking.base_command(session, pull, session.default_branch(pull.repo))
             return [history.ended_reason(pull.base, merged, fix)], []
     out = list(own)
     if issue and place:

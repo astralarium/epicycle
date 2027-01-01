@@ -2189,6 +2189,129 @@ class PrEditTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         return run.stderr
 
+    def changed(self, *args: str) -> None:
+        run = self.edit(*args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def state(self) -> str:
+        pull = self.host.pulls[REPO][8]
+        return "draft" if pull["state"] == "open" and pull["draft"] else pull["state"]
+
+    def test_close_and_reopen_leave_a_ready_pr_a_draft_and_a_rerun_writes_nothing(self) -> None:
+        for draft in (True, False):
+            self.host.edit(REPO, 8, draft=draft)
+            for option, state in (("--close", "closed"), ("--reopen", "draft")):
+                with self.subTest(option, draft=draft):
+                    self.changed(option)
+                    self.assertEqual(self.state(), state)
+                    self.changed(option)
+                    self.assertEqual(self.host.writes, [])
+        self.host.edit(REPO, 8, merged=True, state="closed")
+        self.changed("--close")
+        self.assertEqual(self.host.writes, [])
+        self.assertIn("merged", self.refused("--reopen"))
+
+    def test_a_reopening_that_leaves_the_pr_ready_names_epc_pr_draft(self) -> None:
+        path = f"/repos/{REPO}/pulls/8"
+        self.host.edit(REPO, 8, draft=False, state="closed")
+        self.host.lose_answer(path)
+        run = self.edit("--reopen")
+        self.assertEqual((run.returncode, self.state()), (1, "open"), run.stdout)
+        self.assertIn("`epc pr draft 8`", run.stderr)
+        self.assertIn("`epc pr draft 8`", self.refused("--reopen"))
+        # Here the PR opens, and the draft fails.
+        self.host.server.unanswered.discard(path)
+        self.host.edit(REPO, 8, state="closed")
+        self.host.refuse("/graphql")
+        run = self.edit("--reopen")
+        self.assertEqual((run.returncode, self.state()), (1, "open"), run.stdout)
+        self.assertIn("`epc pr draft 8`", run.stderr)
+
+    def test_base_sets_the_base_of_the_pr_and_the_base_line_of_its_issue(self) -> None:
+        self.host.feature(REPO, 9, "feat/a", pull=10)
+        issue = f"/repos/{REPO}/issues/7"
+        for base, line in (("feat/a", "- Base: #9"), ("main", "- Base: `main`")):
+            with self.subTest(base):
+                self.host.refuse(issue)
+                run = self.edit("--base", base)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                for value in (f"has the base {base}", f"`epc pr edit 8 --base {base}`"):
+                    self.assertIn(value, run.stderr)
+                self.assertEqual(self.host.pulls[REPO][8]["base"]["ref"], base)
+                self.assertNotIn(line, self.host.answers[issue]["body"])
+                self.host.refuse(issue, None)
+                self.changed("--base", base)
+                self.assertEqual([path for path, _ in self.host.writes], [issue])
+                body = self.host.answers[issue]["body"]
+                self.assertIn(line, body)
+                self.assertEqual(body.count("- Base:"), 1, body)
+        # A branch that the host lacks is refused each time.
+        self.host.refuse(f"/repos/{REPO}/pulls/8", 422)
+        run = self.edit("--base", "nope")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertNotIn("epc pr edit 8", run.stderr)
+        self.host.refuse(f"/repos/{REPO}/pulls/8", None)
+        # The host sets the base and loses the answer.
+        self.host.lose_answer(f"/repos/{REPO}/pulls/8")
+        run = self.edit("--base", "feat/a")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("`epc pr edit 8 --base feat/a`", run.stderr)
+
+    def test_base_sets_the_base_that_a_primary_holds_for_the_branch(self) -> None:
+        self.sync_workspace()
+        primary = self.scratch / "main" / "repo"
+        key = "branch.feat/x.epicycleBase"
+
+        def held() -> str:
+            return git("config", "--default=", "--get", key, cwd=primary).strip()
+
+        self.host.feature(REPO, 9, "feat/a", pull=10)
+        # A primary without the branch gets nothing.
+        self.changed("--base", "feat/a")
+        self.assertEqual(held(), "")
+        git("branch", "feat/x", cwd=primary)
+        for base in ("main", "feat/a"):
+            with self.subTest(base):
+                self.changed("--base", base)
+                self.assertEqual(held(), base)
+        # A run again writes it too.
+        git("config", key, "main", cwd=primary)
+        self.changed("--base", "feat/a")
+        self.assertEqual(held(), "feat/a")
+
+    def test_base_refuses_a_ready_pr_and_a_branch_that_leads_back_to_the_prs_own(self) -> None:
+        self.host.pull(REPO, 11, "alice", head="feat/b", base="feat/x")
+        self.host.pull(REPO, 12, "alice", head="feat/c", base="feat/b")
+        # The older PR of feat/d leads to main, the newer one to feat/x.
+        self.host.pull(REPO, 20, "alice", head="feat/d", base="main")
+        self.host.pull(REPO, 21, "alice", head="feat/d", base="feat/x")
+        for base in ("feat/x", "feat/b", "feat/c", "feat/d"):
+            with self.subTest(base):
+                self.assertIn("feat/x", self.refused("--base", base))
+        self.assertIn("--base", self.refused("--base", ""))
+        for number in (30, 31):
+            self.host.issue(REPO, number, "alice", title="`feat/two`: a feature")
+        self.assertIn(f"{REPO}#31", self.refused("--base", "feat/two"))
+        self.host.edit(REPO, 8, draft=False)
+        self.assertIn("`epc pr draft 8`", self.refused("--base", "feat/e"))
+
+    def test_a_change_of_anothers_pr_names_take_and_of_an_outsiders_pr_asks_the_user(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        self.host.edit(REPO, 7, body="- Owner: `other[bot]/22222222`")
+        self.host.pull(REPO, 9, "mallory", draft=True, title="feat: theirs")
+        env = self.host.app_env()
+        for args in (("--close",), ("--reopen",), ("--base", "feat/d")):
+            for number, named in (("8", "epc feature take feat/x"), ("9", "ask the user")):
+                with self.subTest(args[0], number=number):
+                    self.host.writes.clear()
+                    run = self.epc("pr", "edit", number, *args, env={"PATH": self.path, **env})
+                    writes = [path for path, _ in self.host.writes if path.startswith("/repos/")]
+                    self.assertEqual((run.returncode, writes), (1, []), run.stdout + run.stderr)
+                    self.assertIn(named, run.stderr)
+
     def test_epc_pr_edit_replaces_a_passage_leaving_the_rest_and_the_title(
         self,
     ) -> None:
@@ -2497,12 +2620,17 @@ class ReadyTest(WriteCase):
 
     def test_a_base_branch_without_an_open_pr_of_a_core_author_holds_a_pr(self) -> None:
         no_pr = "its base feat/a has no open PR"
-        retarget = f"run `gh api -X PATCH repos/{REPO}/pulls/8 -f base=main`"
+        retarget = f"run `epc pr edit {REPO}#8 --base main`"
         cancel = "`epc plan cancel <n> --reason <text>`"
         # (the base, the issues of feat/a, whether it has an open PR, what the gate names)
+        ready = f"run `epc pr draft {REPO}#8`, then `epc pr edit {REPO}#8 --base main`"
+        page = "https://github.com/owner/repo/pull/8"
         cases: dict[str, tuple[str, tuple[int, ...], bool, tuple[str, ...]]] = {
             "the default branch": ("main", (), False, ()),
             "no feature issue": ("feat/a", (), False, (f"{no_pr} and no feature issue", retarget)),
+            "a ready PR": ("feat/a", (), False, (ready,)),
+            "a fork's PR": ("feat/a", (), False, (page,)),
+            "an outsider's PR": ("feat/a", (), False, (page,)),
             "a feature issue": ("feat/a", (12,), False, (no_pr, f"finish a task of {REPO}#12 ")),
             "two feature issues": (
                 "feat/a",
@@ -2514,7 +2642,12 @@ class ReadyTest(WriteCase):
         }
         for name, (base, issues, opened, named) in cases.items():
             with self.subTest(name):
-                self.fresh(base=base)
+                fork = name == "a fork's PR"
+                self.fresh(base=base, **({"head_repo": "bob/repo"} if fork else {}))
+                if name == "a ready PR":
+                    self.host.edit(REPO, 8, draft=False)
+                if name == "an outsider's PR":
+                    self.host.edit(REPO, 8, user={"login": "mallory"})
                 self.host.pull(REPO, 39, "mallory", head="feat/a")
                 self.host.pull(REPO, 40, "alice", head="feat/a", state="closed")
                 for number in issues:
@@ -2522,9 +2655,10 @@ class ReadyTest(WriteCase):
                 if opened:
                     self.host.pull(REPO, 41, "alice", head="feat/a", draft=True)
                 gates = self.judged()[0]
-                self.assertEqual(len(gates), 1 if named else 0, gates)
+                # A fork's and an outsider's PR have no feature issue either.
+                self.assertEqual(len(gates), 2 if page in named else 1 if named else 0, gates)
                 for value in named:
-                    self.assertIn(value, gates[0])
+                    self.assertIn(value, gates[-1])
 
     def test_the_gates_of_a_pr_are_read_in_a_workspace_alone(self) -> None:
         self.fresh()

@@ -841,9 +841,7 @@ class KeptTimeTest(PilotCase):
 
 
 class LinesTest(PilotCase):
-    MISMATCH = (
-        "owner/repo#5: its base merged; run `gh api -X PATCH repos/owner/repo/pulls/5 -f base=main`"
-    )
+    MISMATCH = "owner/repo#5: its base merged; run `epc pr edit owner/repo#5 --base main`"
 
     def test_epc_autopilot_survives_a_step_line_it_cannot_split(self) -> None:
         self.advance(fetch=False)
@@ -1756,7 +1754,7 @@ class WaitingTest(WaitingCase):
         run = self.pilot(merged_and_fetched)
         self.assertEqual(run.status, 0, run.err)
         (line,) = [line for line in run.lines if line.startswith("owner/repo#15: ")]
-        self.assertIn("`gh api -X PATCH repos/owner/repo/pulls/15 -f base=main`", line)
+        self.assertIn("run `epc sync` again", line)
         self.assertTrue(self.draft())
         self.assertNotIn("epc pr ready 15", self.commands())
 
@@ -2394,7 +2392,7 @@ class MergedParentTest(WaitingCase):
                 self.on_reused()
                 for number, fix in (
                     (19, "`epc feature start <branch> --title <title>`"),
-                    (17, "`gh api -X PATCH repos/owner/repo/pulls/17 -f base=main`"),
+                    (17, "`epc pr edit owner/repo#17 --base main`"),
                 ):
                     refused = self.epc("pr", "ready", str(number), ok=False)
                     self.assertEqual(refused.returncode, 1)

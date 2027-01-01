@@ -1132,6 +1132,11 @@ def held_base(primary: Path, branch: str | None) -> str | None:
     return (branch_config(primary, branch, config.BASE_KEY) or None) if branch else None
 
 
+def hold_base(primary: Path, branch: str, base: str) -> None:
+    """Records base as the base of branch in primary, which the checks of the branch read."""
+    git("config", f"branch.{branch}.{config.BASE_KEY}", base, cwd=primary)
+
+
 def base_chain(
     issues: Issues,
     issue: provider.Details | None,
@@ -1196,13 +1201,12 @@ def follow_base(
         source, moved = held_chain[0], held_chain[-1] == new
     # The config first: the next run finds the move by the Base line.
     if moved:
-        git("config", f"branch.{branch}.{config.BASE_KEY}", new, cwd=primary)
+        hold_base(primary, branch, new)
     lines = body.lines_of(issue.body)[0] if issue is not None else []
     found = (fields.base_in(lines[index]) for index in body.preamble(lines))
     written = next((value for value in found if value is not None), None)
     if issue is not None and old != new and written is not None:
-        feature = issues.feature(new, issue.repo)
-        line = fields.base_line(feature.number if feature else new)
+        line = base_line(issues, issue.repo, new)
         edit = partial(rebased, written=written, line=line)
         try:
             moved = session.edit_body(issue.repo, issue.number, edit) or moved
@@ -1216,6 +1220,22 @@ def follow_base(
         item = issue.reference if issue is not None else own
         print(f"epc: {item}: moved {branch} from its merged base {source} to {new}")
     return new
+
+
+def base_line(issues: Issues, repo: str, base: str) -> str:
+    """The Base line for the branch base of repo, which names its feature issue where it has one."""
+    feature = issues.feature(base, repo)
+    return fields.base_line(feature.number if feature else base)
+
+
+def set_base(text: str, line: str) -> str:
+    """text with line as its Base line, over the one it has."""
+    lines, newline = body.lines_of(text)
+    for index in body.preamble(lines):
+        if fields.BASE.fullmatch(lines[index]):
+            lines[index] = line
+            return newline.join(lines)
+    return with_base(text, line)
 
 
 def rebased(text: str, written: str, line: str) -> str:
@@ -1351,11 +1371,11 @@ class Based:
         return f"`{work_fix(work, self.branch)}`, then {take}" if work else take
 
     def base_line(self, issues: Issues, repo: str, base: str) -> str:
+        """base_line, naming the branch where its issue cannot be read."""
         try:
-            found = issues.feature(base, repo)
+            return base_line(issues, repo, base)
         except (Failure, provider.HostError):
-            found = None
-        return fields.base_line(found.number if found else base)
+            return fields.base_line(base)
 
     def refusal(self, repo: str, base: str | None) -> str | None:
         found = self.bases.get(repo)
@@ -1600,34 +1620,49 @@ def base_ref(primary: Path, repo: str, branch: str) -> str:
     raise Failure(f"the base {branch} does not name a branch of {repo}, local or of origin")
 
 
-def base_command(pull: provider.Details, base: str) -> str:
-    """The command that sets pull's base where GitHub's GraphQL is out of reach."""
-    return f"gh api -X PATCH repos/{pull.repo}/pulls/{pull.number} -f base={shlex.quote(base)}"
+def base_command(session: provider.Session, pull: provider.Details, base: str) -> str:
+    """The step that sets the base of the open PR pull,
+    or of a feature that goes upstream, which feature.change gives as its issue."""
+    if pull.kind == "issue":
+        edit = f"`epc issue edit {pull.reference} --old <file> --new <file>`"
+        return f"run {edit} to make its Base line name {base}"
+    if not membership.ours(session, pull):
+        return base_step(session, pull, base)
+    command = f"`epc pr edit {pull.reference} --base {shlex.quote(base)}`"
+    if pull.state == "open":
+        return f"run `epc pr draft {pull.reference}`, then {command}"
+    return f"run {command}"
+
+
+def base_step(session: provider.Session, pull: provider.Details, base: str) -> str:
+    """The user's step where epc cannot set the base of pull."""
+    page = session.host.pull_page(pull.repo, pull.number)
+    return f"ask the user to change its base to {base} on {page}"
 
 
 def state_command(item: provider.Details, state: str) -> str:
-    """The command that closes or reopens the issue or PR item: state is closed or open.
-    A PR's goes through `gh api`, since `gh pr` needs GraphQL."""
-    if item.kind == "pr":
-        return f"gh api -X PATCH repos/{item.repo}/pulls/{item.number} -f state={state}"
-    return f"epc issue edit {item.reference} {'--close' if state == 'closed' else '--reopen'}"
+    """The command that closes or reopens the issue or PR item: state is closed or open."""
+    option = "--close" if state == "closed" else "--reopen"
+    return f"epc {item.kind} edit {item.reference} {option}"
 
 
 def write_base(
-    session: provider.Session, pull: provider.Details, base: str, done: str, again: str = ""
+    session: provider.Session, pull: provider.Details, base: str, done: str, again: bool = False
 ) -> None:
     """Sets the base of pull and prints done; where the host refuses,
-    prints its reason and the command for the user instead.
-    again: the word of that line for a base that pull has already."""
+    prints its reason and the next step instead.
+    again: pull has base already, so that its page has nothing to change."""
     try:
         session.change(pull, base=base)
     except provider.HostError as error:
         # The line names a refused write; the exit status stays sync's.
         if error in agent.REFUSED:
             agent.REFUSED.remove(error)
+        step = "run `epc sync` again" if again else base_step(session, pull, base)
+        word = " again" if again else ""
         print(
-            f"{pull.reference}: {session.host.name} did not set the base {base}{again}: "
-            f"{error}; run `{base_command(pull, base)}`",
+            f"{pull.reference}: {session.host.name} did not set the base {base}{word}: "
+            f"{error}; {step}",
             flush=True,
         )
         return
@@ -1673,7 +1708,7 @@ def moves_base(issues: Issues, pull: provider.Details) -> bool:
 def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
     """Sets the settled base of each open PR whose base gives way; returns the failures.
     A PR from a fork or by an author outside the core trust level keeps its base:
-    its line shows its number, kind, state and author only, and names the command.
+    its line shows its number, kind, state and author only, and the user's step.
     One of another orchestrator keeps its base without a line.
     elsewhere: the (owner/repo, branch) of each feature whose PR to leave out."""
     session, failed = issues.session, []
@@ -1707,7 +1742,7 @@ def check_bases(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> 
                 kind = "pr (fork)" if pull.fork else "pr"
                 print(
                     f"{pull.reference} {kind} {pull.state} {pull.author}: "
-                    f"its base {pull.base} merged; run `{base_command(pull, base)}`",
+                    f"its base {pull.base} merged; {base_step(session, pull, base)}",
                     flush=True,
                 )
                 continue

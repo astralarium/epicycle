@@ -638,10 +638,8 @@ def epic_spans(
                 raise Failure(
                     f"{primary} has no merge of {pull.reference}, its head {short(pull.sha)}, "
                     f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
-                    f"{name} through its PR, reopened if it is closed, or a new one: run `gh pr "
-                    f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
-                    f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
-                    f"origin/{name}, run `epc sync`"
+                    f"{name} through its PR, reopened if it is closed, or a new one that the "
+                    f"user opens; once {pull.base} is in origin/{name}, run `epc sync`"
                 )
             raise Failure(
                 f"{primary} has no merge of {pull.reference}, its head {short(pull.sha or '')}, into "

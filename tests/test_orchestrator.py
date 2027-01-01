@@ -162,11 +162,19 @@ class TwoWorkspacesTest(HostCase):
     def test_a_closed_feature_of_another_reopens_and_the_take_makes_it_this_ones(self) -> None:
         self.run_in(self.first, "feature", "start", "18")
         self.host.edit(REPO, 18, state="closed")
+        self.host.pull(REPO, 19, BOT, head="feat/x", body="- Closes #18", state="closed")
         self.run_in(self.second, "issue", "edit", "18", "--reopen")
         self.assertEqual(self.host.issues[REPO][18]["state"], "open")
+        reopen = ("pr", "edit", "19", "--reopen")
+        run = self.run_in(self.second, *reopen, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("epc feature take feat/x", run.stderr)
         self.run_in(self.second, "feature", "take", "feat/x")
         name = f"{BOT}/{id_file(self.second).read_text().strip()}"
         self.assertIn(f"- Owner: `{name}`\n", self.body())
+        self.run_in(self.second, *reopen)
+        pull = self.host.pulls[REPO][19]
+        self.assertEqual((pull["state"], pull["draft"]), ("open", True))
 
     def test_a_second_workspace_of_an_account_is_refused_the_first_ones_feature(self) -> None:
         self.host.account()

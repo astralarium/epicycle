@@ -225,7 +225,7 @@ class ReadyTest(ReadyCase):
 
     def test_an_open_pr_of_the_branch_refuses(self) -> None:
         self.host.pull(REPO, 13, "alice", head="feat/x", draft=True, sha=self.head())
-        self.assert_refused(f"`gh api -X PATCH repos/{REPO}/pulls/13 -f state=closed`")
+        self.assert_refused(f"`epc pr edit {REPO}#13 --close`")
 
     def test_commits_of_another_feature_refuse_until_upstream_holds_them(self) -> None:
         self.host.feature(REPO, 14, "feat/y")
@@ -275,6 +275,21 @@ class ReadyTest(ReadyCase):
         self.assert_refused(
             "conflicts with upstream/main in work.txt", "run `epc feature merge feat/x`"
         )
+
+    def test_a_merged_base_that_a_local_branch_still_has_names_the_edit_of_the_issue(self) -> None:
+        scratch = self.ws / "scratch"
+        git("clone", "-q", str(self.origin), str(scratch), cwd=self.ws)
+        git("checkout", "-q", "-b", "feat/base", cwd=scratch)
+        merged = self.commit(scratch, "feat: base", name="base.txt")
+        git("push", "-q", "origin", "feat/base", cwd=scratch)
+        git("checkout", "-q", "-b", "feat/base", "main", cwd=self.primary)
+        self.commit(self.primary, "feat: a reused name", name="own.txt")
+        git("checkout", "-q", "main", cwd=self.primary)
+        self.squashed("origin/feat/base", "feat/base", merged)
+        self.host.edit(REPO, 12, body=f"- Base: `feat/base`\n\n{self.text()}")
+        said = self.ready()
+        self.assertIn(f"`epc issue edit {REPO}#12 --old <file> --new <file>`", said)
+        self.assertNotIn("epc pr", said)
 
     def squashed(self, parent: str, head: str, sha: str | None = None) -> str:
         """Squash-merges the commit parent, as PR 11 of head, into main of origin and upstream.
