@@ -610,6 +610,10 @@ def past_commits(
 MERGE_KEY = "epicycleMerge"
 
 
+def forget_built(primary: Path, branch: str) -> None:
+    read_git("config", "--unset", f"branch.{branch}.{MERGE_KEY}", cwd=primary)
+
+
 def parent_of(checkout: Path, commit: str) -> str | None:
     return read_git("rev-parse", f"{commit}^", cwd=checkout)
 
@@ -647,6 +651,7 @@ def put_back(
     Returns what changed meanwhile, and the fix of a refused switch, for the finish's failure;
     empty for neither."""
     if not is_detached(checkout):
+        forget_built(primary, branch)
         return ""
     paths, theirs, refusal = [], [], None
     try:
@@ -660,17 +665,19 @@ def put_back(
             shown("update-ref", "--no-deref", "HEAD", built, head, cwd=checkout, echo=True)
         paths = uncommitted_paths(checkout)
         shown(*SWITCH, branch, cwd=checkout, echo=True)
-        read_git("config", "--unset", f"branch.{branch}.{MERGE_KEY}", cwd=checkout)
     except Failure as error:
         refusal = str(error)
+    # A failing post-checkout hook fails a switch git made.
+    back = not is_detached(checkout)
+    if back:
+        forget_built(primary, branch)
     said = []
     if paths or theirs:
         among = f", from the commit {', '.join(c[:12] for c in theirs)} too" if theirs else ""
         said.append(
             f"what changed meanwhile is uncommitted in {checkout}: {some(paths) or 'no file'}{among}"
         )
-    # A failing post-checkout hook fails a switch git made.
-    if refusal is not None and is_detached(checkout):
+    if refusal is not None and not back:
         said.append(
             f"{refusal}; {checkout} is not back on {branch}: commit or move the changes there, then "
             + bring(checkout, branch, "<commit>")
@@ -690,7 +697,8 @@ def take_back(primary: Path, checkout: Path, feature: str, branch: str, rerun: s
         built = merged
     left = put_back(primary, checkout, feature, branch, built)
     if left:
-        raise Failure(f"{left}; then run `{rerun}` again")
+        step = "" if is_detached(checkout) else "commit or discard that, "
+        raise Failure(f"{left}; {step}then run `{rerun}` again")
 
 
 class StepsEnded(Failure):
@@ -860,7 +868,6 @@ def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = 
 
 
 def judged_merge(
-    primary: Path,
     checkout: Path,
     feature: str,
     branch: str,
@@ -876,7 +883,7 @@ def judged_merge(
     if conflicts:
         raise Unmerged(f"{branch} conflicts with {feature} in {some(conflicts)}{then}")
     # The feature may have changed the lines around the task's.
-    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
+    if change_id(checkout, head, tree, around=0) != change_id(checkout, start, tip, around=0):
         raise Unmerged(
             f"the change {branch} makes on {feature} differs from the task's own, "
             f"{start[:12]}..{branch}{then}"
@@ -920,7 +927,7 @@ def build(
     paragraphs: the commit message's paragraphs.
     writer: the Writer that names the author.
     Returns the commit, noted in report and the branch's config ahead of the check."""
-    start, tip, tree = judged_merge(primary, checkout, feature, branch, head)
+    start, tip, tree = judged_merge(checkout, feature, branch, head)
     built = plain_commit(checkout, tree, head)
     report.note(built=built, start=start, tip=tip)
     git("config", f"branch.{branch}.{MERGE_KEY}", built, cwd=primary)
@@ -1487,6 +1494,9 @@ def squash_task(
     paragraphs = [message, f"Task: {task.name}"]
     if not has_ref(primary, f"refs/heads/{branch}"):
         raise Failure(f"{repo} has no branch {branch}")
+    if not is_detached(checkout):
+        # What a kill ahead of the switch of an earlier finish left.
+        forget_built(primary, branch)
     check_held(primary, checkout, feature, branch)
     if is_detached(checkout):
         # finish_steps takes it back, once in the check turn.
@@ -1520,7 +1530,7 @@ def squash_task(
     # A merge in a worktree that a killed finish left detached would not reach the task:
     # finish_steps takes it back first.
     if not is_detached(checkout):
-        judged_merge(primary, checkout, feature, branch, onto, way, source)
+        judged_merge(checkout, feature, branch, onto, way, source)
     report = Report()
     try:
         commit = run_held(

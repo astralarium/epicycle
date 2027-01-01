@@ -1127,6 +1127,40 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "A  mine.txt")
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
 
+    def test_a_finish_after_one_whose_switch_was_refused_leaves_a_detached_worktree_its_files(
+        self,
+    ) -> None:
+        feature, checkout = self.plain()
+        common = Path(git("rev-parse", "--git-common-dir", cwd=self.ws / "main" / "plain"))
+        exclude = self.ws / "main" / "plain" / common / "info" / "exclude"
+        exclude.write_text("out.log\n")
+        (checkout / "out.log").write_text("mine\n")
+        (feature / "out.log").write_text("theirs\n")
+        git("add", "-f", "out.log", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: log", cwd=feature)
+        self.assertIn("out.log", self.finish("plain#1.1", ok=False).stderr)
+        (checkout / "out.log").unlink()
+        git("switch", "-q", "--detach", "feat/x", cwd=checkout)
+        (checkout / "mine.txt").write_text("mine\n")
+        git("add", "mine.txt", cwd=checkout)
+        self.assertIn("mine.txt", self.finish("plain#1.1", ok=False).stderr)
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "A  mine.txt")
+
+    def test_a_finish_drops_what_one_killed_ahead_of_its_switch_recorded(self) -> None:
+        _, checkout = self.plain()
+        primary, branch = self.ws / "main" / "plain", "task/feat/x/plain-1.1"
+        built = git("commit-tree", "-p", "feat/x", "-m", "merge", f"{branch}^{{tree}}", cwd=primary)
+        git("config", f"branch.{branch}.{features.MERGE_KEY}", built, cwd=primary)
+        loose = checkout / "loose.txt"
+        loose.write_text("loose\n")
+        self.assertIn("loose.txt", self.finish("plain#1.1", ok=False).stderr)
+        loose.unlink()
+        git("switch", "-q", "--detach", "feat/x", cwd=checkout)
+        (checkout / "mine.txt").write_text("mine\n")
+        git("add", "mine.txt", cwd=checkout)
+        self.assertIn("mine.txt", self.finish("plain#1.1", ok=False).stderr)
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "A  mine.txt")
+
     def test_a_finish_judges_the_change_it_built(self) -> None:
         feature, checkout, record = self.reviewed(self.probe())
         head = self.head("HEAD", feature)

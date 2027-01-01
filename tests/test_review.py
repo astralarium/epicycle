@@ -447,7 +447,10 @@ class ReviewRecordTest(ReviewCase):
         issue = f"/repos/{REPO}/issues/12"
         started = self.body(issue)
         self.rule("repo#12.2", "1. confirmed: test_x\n")
+        early = git("rev-parse", "HEAD^", cwd=checkout)
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        # Only the line that the ruling reads under the lock leads to the finished commit.
+        git("branch", "task/feat/x/repo-12.2", early, cwd=self.primary)
         finished = self.body(issue)
         self.host.edit(REPO, 12, body=started)
         ruled = self.file("r", "1. confirmed: test_y\n")
