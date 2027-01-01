@@ -59,7 +59,7 @@ To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
-It makes a workspace and runs the setup command the repo names.
+It makes a workspace and prints the setup command the repo names.
 
 ## Usage
 
@@ -278,11 +278,14 @@ and its source control view shows only the repos and feature worktrees:
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
-A line matches exactly what it says, as a whole word, ignoring capitals.
+A line matches what it says, as a whole word, ignoring capitals;
+white space in it matches any run of white space, line breaks too.
 A push from any clone of the workspace is refused for a term in a commit,
-a new branch or tag name, or a tag's message;
+a new branch or tag name, a tag's message, or a tagged file or folder;
 the names and emails of author, committer and tagger count.
 Binary and UTF-16 files are not read.
+A file in Git LFS is judged by its pointer: its content, which the push uploads, is not read.
+A submodule's own pushes are not read.
 A title, body or comment given to `epc`,
 or by an agent to `gh issue`, `gh pr`, `gh release` or `gh discussion`,
 in an argument or in a file it names, is refused for a term;

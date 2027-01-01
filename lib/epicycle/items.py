@@ -17,6 +17,7 @@ from epicycle import config
 from epicycle import environment
 from epicycle import fields
 from epicycle import layout
+from epicycle import privacy
 from epicycle import provider
 from epicycle.git import Failure as WorkspaceRefusal
 from epicycle.git import git
@@ -295,7 +296,7 @@ def one_line(value: str | None, flag: str, what: str) -> str:
 def read_file(path: str | Path, flag: str) -> str:
     """Refuses an unreadable file. flag: the option that takes path, after any refusal prefix."""
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return privacy.read_given(path)
     except (OSError, UnicodeDecodeError) as error:
         raise Failure(
             f"{flag} {path}: cannot read the file: {getattr(error, 'strerror', None) or error}; "
