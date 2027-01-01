@@ -131,10 +131,21 @@ class Details:
     parent: tuple[str, int] | None = None
     subs: int = 0  # how many sub-issues an issue has, closed ones included
     completed_subs: int = 0  # how many of them the host counts as completed
+    url: str = field(default="", compare=False)  # the item's page
+    labels: tuple[str, ...] = field(default=(), compare=False)
+    type: str = field(default="", compare=False)  # an issue's type; empty where it has none
+    # Who a PR asks for a review: logins, and teams as <org>/<slug>.
+    asked: tuple[str, ...] = field(default=(), compare=False)
+    # A PR's count of commits, changed files and lines, from its own read:
+    # None for an issue and in a list's entry.
+    commits: int | None = field(default=None, compare=False)
+    changed_files: int | None = field(default=None, compare=False)
+    added: int | None = field(default=None, compare=False)
+    removed: int | None = field(default=None, compare=False)
 
     @property
     def reference(self) -> str:
-        return f"{self.repo}#{self.number}"
+        return str(Ref(self.repo, self.number))
 
     @property
     def key(self) -> tuple[str, int]:
@@ -151,7 +162,7 @@ class Part:
     association: str = ""  # the author's relation to the repo, as Details.association
     id: int = 0  # a review comment's id; else 0
     reply_to: int = 0  # the id of the thread's first comment, for a review comment replying in it
-    review: int = 0  # a review's id; else 0
+    host_id: int = 0  # the id of the comment or review, of any kind
 
 
 @dataclass(frozen=True)
@@ -1294,6 +1305,20 @@ class GitHub:
         """How many more features an epic takes whose sub-issues, closed ones included, are subs."""
         return max(0, 100 - len(subs))
 
+    def files_url(self, repo: str, number: int) -> str:
+        return f"{self.api(repo)}/pulls/{number}/files?per_page=100"
+
+    def changed_file(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A PR's changed file as --json of a view gives it;
+        previous is a renamed file's old path."""
+        return {
+            "path": data.get("filename", ""),
+            "previous": data.get("previous_filename"),
+            "status": data.get("status", ""),
+            "added": data.get("additions", 0),
+            "removed": data.get("deletions", 0),
+        }
+
     def sub_issues_base(self, repo: str, number: int) -> str:
         return f"{self.item_url(repo, number)}/sub_issues"
 
@@ -1536,12 +1561,15 @@ class GitHub:
                 status=self.status_name(issue) if "pull_request" not in issue else "",
                 association=association(issue),
                 updated=issue.get("updated_at") or "",
+                url=self.html_url(issue),
+                labels=label_names(issue),
             )
         )
         # What only the issues entry holds.
         return replace(
             found,
             dropped=issue.get("state_reason") in ("not_planned", "duplicate"),
+            type=(issue.get("type") or {}).get("name") or "",
             id=issue.get("id") or 0,
             parent=self.parent_issue(issue.get("parent_issue_url")),
             subs=(issue.get("sub_issues_summary") or {}).get("total", 0),
@@ -1588,6 +1616,19 @@ class GitHub:
             node=pull.get("node_id") or "",
             association=association(pull),
             conflicts=conflict_of(pull),
+            url=self.html_url(pull),
+            labels=label_names(pull),
+            asked=(
+                *(login(user) for user in pull.get("requested_reviewers") or ()),
+                *(
+                    f"{repo.split('/')[0]}/{team['slug']}"
+                    for team in pull.get("requested_teams") or ()
+                ),
+            ),
+            commits=pull.get("commits"),
+            changed_files=pull.get("changed_files"),
+            added=pull.get("additions"),
+            removed=pull.get("deletions"),
         )
 
     def entry_repo(self, data: dict[str, Any]) -> str:
@@ -1608,7 +1649,7 @@ class GitHub:
                 self.text(data),
                 self.VERDICTS.get(data.get("state"), (data.get("state") or "").lower()),
                 association(data),
-                review=data.get("id") or 0,
+                host_id=data.get("id") or 0,
             )
         note = ""
         if kind == "review comment":
@@ -1623,6 +1664,7 @@ class GitHub:
             association(data),
             data.get("id") or 0 if kind == "review comment" else 0,
             data.get("in_reply_to_id") or 0,
+            host_id=data.get("id") or 0,
         )
 
     def writes(self, data: dict[str, Any]) -> bool:
@@ -1729,6 +1771,10 @@ def merge_commit(pull: dict[str, Any] | None) -> str:
 def login(user: object) -> str:
     found = user.get("login") if isinstance(user, dict) else None
     return found if isinstance(found, str) and found else "ghost"
+
+
+def label_names(data: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(label.get("name") or "" for label in data.get("labels") or ())
 
 
 def association(data: dict[str, Any]) -> str:
@@ -2750,6 +2796,11 @@ class Session:
             self.host.details(self.host.entry_repo(data), data, None)
             for data in self.pages(self.host.sub_issues_url(repo, number))
         ]
+
+    def changed_files(self, repo: str, number: int) -> list[dict[str, Any]]:
+        """The PR's files, as GitHub.changed_file gives each; the host lists at most 3000."""
+        url = self.host.files_url(repo, number)
+        return [self.host.changed_file(data) for data in self.pages(url)]
 
     def open_issues(self, repo: str) -> list[Details]:
         return [

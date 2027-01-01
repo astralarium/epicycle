@@ -7,6 +7,8 @@ import json
 import re
 import shlex
 import sys
+from dataclasses import dataclass
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -163,49 +165,131 @@ def last_edits(
     return {edit.field: edit for edit in edits if edit.editor.lower() != own}, history is None
 
 
-def render(
-    details: provider.Details,
-    parts: list[provider.Part],
-    trust: Callable[[str, str], str],
-    edits: Mapping[str, provider.TextEdit],
-    unread: bool = False,
-) -> list[str]:
-    """trust(author, association) gives an author's trust level.
+UNREAD_EDITS = (
+    "cannot read the edits of the description: the host refused; "
+    "someone other than the author may have changed the text"
+)
+# The reviews that decide a reviewer's word on a PR; a dismissed one takes it back.
+DECIDING = ("approved", "changes requested", "dismissed")
+
+
+@dataclass(frozen=True)
+class Viewed:
+    """One issue or PR with all that epc reads of it for a view."""
+
+    details: provider.Details
+    # trust(author, association, repo) gives a trust level; repo is the item's by default.
+    trust: Callable[..., str]
+    edits: Mapping[str, provider.TextEdit]  # as last_edits gives them
+    unread_edits: bool  # whether the host refused to give the description's edits
+    parts: Sequence[provider.Part] = ()
+    subs: Sequence[provider.Details] = ()  # an issue's sub-issues, in their order
+
+    @property
+    def opener(self) -> str:
+        return self.trust(self.details.author, self.details.association)
+
+    def editor_level(self, edit: provider.TextEdit) -> str:
+        own = edit.editor == self.details.author
+        return self.trust(edit.editor, self.details.association if own else "")
+
+
+def verdicts(parts: Sequence[provider.Part]) -> list[provider.Part]:
+    """Each reviewer's last approval or request for changes that still stands."""
+    last = {part.author: part for part in parts if part.kind == "review" and part.note in DECIDING}
+    return [part for part in last.values() if part.note != "dismissed"]
+
+
+def edit_lines(viewed: Viewed, fields: Iterable[str]) -> tuple[list[str], dict[str, str]]:
+    """(a line naming the last editor of each of fields that was edited,
+    {field: the editor as a heading names it} of those whose editor is outside core)."""
+    lines, outside = [], {}
+    for name in fields:
+        if (edit := viewed.edits.get(name)) is None:
+            continue
+        level = viewed.editor_level(edit)
+        named = edit.editor if level == provider.CORE else labelled(edit.editor, level)
+        lines.append(f"{name} last edited by {named}, {edit.time}")
+        if level != provider.CORE:
+            outside[name] = named
+    return lines, outside
+
+
+def pull_facts(viewed: Viewed) -> list[str]:
+    details = viewed.details
+    lines = [f"head commit: {details.sha}"]
+    if details.merge_commit_sha:
+        lines.append(f"merge commit: {details.merge_commit_sha}")
+    if details.state in ("open", "draft"):
+        said = {True: "yes", False: "no", None: "GitHub has not said"}
+        lines.append(f"conflicts with its base: {said[details.conflicts]}")
+    for part in verdicts(viewed.parts):
+        reviewer = labelled(part.author, viewed.trust(part.author, part.association))
+        lines.append(f"review: {reviewer} {part.note} at {part.time}")
+    if details.asked:
+        lines.append(f"asked to review: {', '.join(details.asked)}")
+    if details.commits is not None:
+        lines.append(
+            f"size: {plural(details.commits, 'commit')}, "
+            f"{plural(details.changed_files or 0, 'file')}, "
+            f"{plural(details.added or 0, 'line')} added, {details.removed or 0} removed"
+        )
+    lines.append(f"checks: run `epc pr checks {details.reference}`")
+    return lines
+
+
+def sub_line(viewed: Viewed, sub: provider.Details) -> str:
+    level = viewed.trust(sub.author, sub.association, sub.repo)
+    by = "" if level == provider.CORE else f" by {labelled(sub.author, level)}"
+    return f"sub-issue: {sub.reference} {sub.state}{by}: {style.escaped(sub.title)}"
+
+
+def facts(viewed: Viewed) -> list[str]:
+    """The head's lines on the item's state and relations, each only where there is a value."""
+    details = viewed.details
+    lines = []
+    if details.type:
+        lines.append(f"type: {style.escaped(details.type)}")
+    if details.labels:
+        lines.append(f"labels: {', '.join(map(style.escaped, details.labels))}")
+    if details.closed:
+        word = "merged" if details.state == "merged" else "closed"
+        dropped = ", not planned" if details.dropped else ""
+        lines.append(f"{word}: {details.closed}{dropped}")
+    if details.kind == "pr":
+        lines += pull_facts(viewed)
+    return lines + [sub_line(viewed, sub) for sub in viewed.subs]
+
+
+def render(viewed: Viewed) -> list[str]:
+    """The lines of a view.
     A core author's text prints as written, the others' fenced.
-    A title or description of a core author's item counts as its last editor's,
-    whom edits, as last_edits gives them and unread, names.
+    A title or description of a core author's item counts as its last editor's.
     A review comment's file and line, which the head branch's pushers chose,
     go in the heading where the opener and the commenter are core and
     the head is in the repo itself,
     else in the fence."""
+    details = viewed.details
     kind = "pr (fork)" if details.fork else details.kind
-    opener = trust(details.author, details.association)
+    opener = viewed.opener
     lines = [
         f"{details.reference} {kind} {details.state}",
         f"author: {labelled(details.author, opener)}",
         f"assignees: {', '.join(details.assignees) or 'none'}",
     ]
     if details.parent:
-        lines.append(f"epic: {details.parent[0]}#{details.parent[1]}")
+        lines.append(f"epic: {provider.Ref(*details.parent)}")
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
-    outside = {}
-    for field, edit in edits.items():
-        level = trust(edit.editor, details.association if edit.editor == details.author else "")
-        named = edit.editor if level == provider.CORE else labelled(edit.editor, level)
-        lines.append(f"{field} last edited by {named}, {edit.time}")
-        if level != provider.CORE:
-            outside[field] = named
-    if unread:
-        lines.append(
-            "cannot read the edits of the description: the host refused; "
-            "someone other than the author may have changed the text"
-        )
+    edited, outside = edit_lines(viewed, viewed.edits)
+    lines += edited
+    if viewed.unread_edits:
+        lines.append(UNREAD_EDITS)
     if opener == provider.CORE:
         lines += [] if "title" in outside else [f"title: {details.title}"]
-        lines += [*base, *head]
+        lines += [*base, *head, *facts(viewed)]
         if "title" in outside:
-            lines += ["", f"title by {outside['title']}:", *fence(details.title)]
+            lines += ["", f"title by {outside['title']}:", *fence(style.escaped(details.title))]
         if details.body.strip():
             lines += (
                 ["", f"description by {outside['description']}:", *fence(details.body)]
@@ -213,15 +297,16 @@ def render(
                 else ["", *details.body.rstrip("\n").split("\n")]
             )
     else:
-        opening = [f"title: {details.title}", *head, "", details.body]
+        opening = [f"title: {style.escaped(details.title)}", *head, "", details.body]
         lines += [
             *base,
+            *facts(viewed),
             "",
             f"title and body by {labelled(details.author, opener)}:",
             *fence("\n".join(opening)),
         ]
-    for part in threaded(parts):
-        held = trust(part.author, part.association)
+    for part in threaded(list(viewed.parts)):
+        held = viewed.trust(part.author, part.association)
         shown = held == opener == provider.CORE and not details.fork
         if held == provider.CORE:
             where = (
@@ -240,13 +325,110 @@ def render(
     return lines
 
 
-def view(
+def description(viewed: Viewed) -> str:
+    """What --body prints: the description as it is, where its author and last editor are core
+    and the host gave its edits; else fenced under the name of whom it is by."""
+    details = viewed.details
+    lines, outside = edit_lines(viewed, ["description"])
+    opener = viewed.opener
+    if not outside and opener == provider.CORE and not viewed.unread_edits:
+        return details.body
+    if viewed.unread_edits:
+        lines.append(UNREAD_EDITS)
+    named = outside.get("description") or labelled(details.author, opener)
+    lines += [f"description by {named}:", *fence(details.body)]
+    return "\n".join(lines) + "\n"
+
+
+def as_object(viewed: Viewed, files: list[dict[str, Any]]) -> dict[str, Any]:
+    """The object that --json of a view prints. files: a PR's changed files."""
+    details = viewed.details
+
+    def by(author: str, association: str, repo: str = details.repo) -> dict[str, str]:
+        return {"author": author, "trust": viewed.trust(author, association, repo)}
+
+    edits = {
+        name: None
+        if (edit := viewed.edits.get(name)) is None
+        else {"editor": edit.editor, "trust": viewed.editor_level(edit), "time": edit.time}
+        for name in ("title", "description")
+    }
+    unread = ["edits.description"] if viewed.unread_edits else []
+    held: dict[str, Any] = {
+        "ref": details.reference,
+        "url": details.url or None,
+        "kind": details.kind,
+        "title": details.title,
+        "state": "open" if details.state == "draft" else details.state,
+        "draft": details.state == "draft",
+        **by(details.author, details.association),
+        "assignees": list(details.assignees),
+        "labels": list(details.labels),
+        "parent": str(provider.Ref(*details.parent)) if details.parent else None,
+        "created": details.created or None,
+        "updated": details.updated or None,
+        "closed": details.closed or None,
+        "body": details.body,
+        "edits": edits,
+        "comments": [
+            {
+                "kind": part.kind,
+                "id": part.host_id,
+                "reply_to": part.reply_to or None,
+                "state": part.note if part.kind == "review" else None,
+                **by(part.author, part.association),
+                "time": part.time,
+                "place": part.note if located(part) else None,
+                "text": part.body,
+            }
+            for part in threaded(list(viewed.parts))
+        ],
+    }
+    if details.kind == "issue":
+        held["type"] = details.type or None
+        held["dropped"] = details.dropped
+        held["subs"] = [
+            {
+                "ref": sub.reference,
+                "state": sub.state,
+                **by(sub.author, sub.association, sub.repo),
+                "title": sub.title,
+            }
+            for sub in viewed.subs
+        ]
+    else:
+        if details.changed_files is not None and len(files) < details.changed_files:
+            unread.append("files")
+        held.update(
+            base=details.base,
+            head=details.head,
+            sha=details.sha,
+            fork=details.fork,
+            merge_commit=details.merge_commit_sha or None,
+            conflicts=details.conflicts if details.state in ("open", "draft") else None,
+            reviews=[
+                {**by(part.author, part.association), "state": part.note, "time": part.time}
+                for part in verdicts(viewed.parts)
+            ],
+            asked=list(details.asked),
+            commits=details.commits,
+            added=details.added,
+            removed=details.removed,
+            changed_files=details.changed_files,
+            files=files,
+        )
+    held["unread"] = unread
+    return held
+
+
+def shown_item(
     kind: str,
     text: str,
-    repo_option: str | None = None,
-    cwd: str | Path = ".",
-    out: TextIO = sys.stdout,
-) -> int:
+    repo_option: str | None,
+    cwd: str | Path,
+    shape: Literal["text", "body", "json"],
+) -> str:
+    """What the view of the item that text names prints, reading only what shape shows."""
     host, repo, number = resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
@@ -256,17 +438,60 @@ def view(
                 f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
                 f"run `epc {details.kind} view {details.reference}`"
             )
-        parts = session.parts(details)
-        lines = render(
-            details,
-            parts,
-            lambda author, association: session.trust_level(repo, author, association),
-            *last_edits(session, details),
+
+        def trust(author: str, association: str, at: str = repo) -> str:
+            return session.trust_level(at, author, association)
+
+        viewed = Viewed(details, trust, *last_edits(session, details))
+        if shape == "body":
+            return description(viewed)
+        viewed = replace(
+            viewed,
+            parts=session.parts(details),
+            subs=session.sub_issues(repo, number) if details.subs else (),
         )
+        if shape == "text":
+            return "\n".join(render(viewed)) + "\n"
+        files = session.changed_files(repo, number) if kind == "pr" else []
+        return json.dumps(as_object(viewed, files)) + "\n"
     except provider.HostError as error:
         raise Failure(str(error)) from None
-    print("\n".join(lines), file=out)
-    return 0
+
+
+def view(
+    kind: str,
+    items: Sequence[str],
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+    body_only: bool = False,
+    as_json: bool = False,
+) -> int:
+    """Prints each item of items.
+    Of several, one that cannot be read is named on stderr and makes the result 1."""
+    if body_only and as_json:
+        raise Failure("pass --body or --json, not both")
+    if body_only and len(items) > 1:
+        raise Failure("--body takes one item; run it once for each")
+    shape: Literal["text", "body", "json"] = "body" if body_only else "json" if as_json else "text"
+    status, between = 0, ""
+    for text in items:
+        try:
+            shown = shown_item(kind, text, repo_option, cwd, shape)
+        except Failure as error:
+            if len(items) == 1:
+                raise
+            message = str(error)
+            # A message that starts with a whole reference names the item already;
+            # a bare number could be the start of an HTTP status.
+            named = "#" in text and message.startswith(f"{text} ")
+            style.error(f"epc {kind} view", message if named else f"{text}: {message}")
+            status = 1
+            continue
+        out.write(between + shown)
+        out.flush()
+        between = "\n" if shape == "text" else ""
+    return status
 
 
 def print_objects(objects: Iterable[Mapping[str, object]], out: TextIO) -> None:

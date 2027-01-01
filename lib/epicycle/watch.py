@@ -329,7 +329,7 @@ class Watch:
         which can be before any window that holds the review."""
         if part.kind != "review" or part.note != "approved" or part.body.strip():
             return False
-        url = self.session.host.inline_comments_url(pull.repo, pull.number, part.review)
+        url = self.session.host.inline_comments_url(pull.repo, pull.number, part.host_id)
         return not self.session.get(url)[0]
 
     def sent_checks(

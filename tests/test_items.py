@@ -175,6 +175,9 @@ class ItemsTest(HostCase):
                 "title: A change",
                 "base: main",
                 "head: feature",
+                "head commit: 0000000000000000000000000000000000000008",
+                "conflicts with its base: no",
+                f"checks: run `epc pr checks {REPO}#8`",
                 "",
                 "The body.",
                 "",
@@ -208,6 +211,10 @@ class ItemsTest(HostCase):
                 "title: A change",
                 "base: main",
                 "head: feat/change",
+                "head commit: 0000000000000000000000000000000000000008",
+                "conflicts with its base: no",
+                f"review: carol (core) approved at {T3}",
+                f"checks: run `epc pr checks {REPO}#8`",
                 "",
                 f"review comment by mallory (community) at {T1}:",
                 "```",
@@ -654,6 +661,208 @@ class WriteCase(HostCase):
 
     def held(self, *numbers: int) -> list[list[str]]:
         return [self.assignees(f"/repos/{REPO}/issues/{number}") for number in numbers]
+
+
+class ViewTest(WriteCase):
+    def test_two_prs_print_past_a_missing_one_between_them_and_the_exit_status_is_1(self) -> None:
+        self.host.pull(REPO, 8, "alice", title="One", body="Text.")
+        self.host.pull(REPO, 10, "alice", title="Two")
+        run = self.epc("pr", "view", f"{REPO}#8", f"{REPO}#9", f"{REPO}#10")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn(f"{REPO}#9", run.stderr)
+        self.assertTrue(run.stdout.startswith(f"{REPO}#8 pr open\n"), run.stdout)
+        self.assertIn(f"\nText.\n\n{REPO}#10 pr open\n", run.stdout)
+
+    def test_a_missing_item_named_by_a_number_is_named_ahead_of_an_error_that_starts_so(
+        self,
+    ) -> None:
+        run = self.epc("issue", "view", "404", "40", "-R", REPO)
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        first, second = run.stderr.splitlines()
+        self.assertIn(" 404: 404 ", first)
+        self.assertIn(" 40: ", second)
+
+    def test_the_body_alone_is_the_descriptions_bytes_which_issue_edit_finds(self) -> None:
+        text = "The `first` line.  \r\n\r\n```\r\ncode\r\n```\r\n\r\nThe last, without a newline"
+        self.host.issue(REPO, 7, "alice", body=text)
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "bin" / "epc"),
+                "issue",
+                "view",
+                f"{REPO}#7",
+                "--body",
+            ],
+            cwd=self.scratch,
+            env=epc_env({**ENV, **self.host.env()}),
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stdout), (0, text.encode()), run.stderr)
+        (self.scratch / "old").write_bytes(run.stdout)
+        (self.scratch / "new").write_text("New text.")
+        files = ("--old", str(self.scratch / "old"), "--new", str(self.scratch / "new"))
+        edited = self.epc("issue", "edit", f"{REPO}#7", *files, env={"PATH": self.path})
+        self.assertEqual(edited.returncode, 0, edited.stderr)
+        self.assertEqual(self.body(ISSUE), "New text.")
+
+    def test_the_body_alone_is_fenced_under_a_name_outside_core(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.edit(REPO, 7, body="Theirs.", editor="mallory", time=T3)
+        self.assertEqual(
+            self.view("issue", f"{REPO}#7", "--body"),
+            f"description last edited by mallory (community), {T3}\n"
+            "description by mallory (community):\n```\nTheirs.\n```\n",
+        )
+        self.host.issue(REPO, 9, "mallory", body="Mine.")
+        self.assertEqual(
+            self.view("issue", f"{REPO}#9", "--body"),
+            "description by mallory (community):\n```\nMine.\n```\n",
+        )
+
+    def test_the_body_takes_one_item_and_goes_without_json(self) -> None:
+        for args in (("7", "9", "--body"), ("7", "--body", "--json")):
+            with self.subTest(args):
+                run = self.epc("issue", "view", *args)
+                self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+                self.assertIn("--body", run.stderr)
+
+    def test_the_head_of_a_merged_and_of_an_open_pr_says_how_its_merge_stands(self) -> None:
+        self.host.pull(REPO, 8, "alice", merged=True, merge_commit="c" * 40)
+        self.host.edit(REPO, 8, closed_at=T2)
+        self.host.pull(REPO, 9, "alice", mergeable=False)
+        self.host.pull(REPO, 10, "alice", mergeable=None)
+        for number, said, unsaid in (
+            (8, [f"merged: {T2}", f"merge commit: {'c' * 40}"], "conflicts with"),
+            (9, ["conflicts with its base: yes"], "merge"),
+            (10, ["conflicts with its base: GitHub has not said"], "merge"),
+        ):
+            with self.subTest(number):
+                lines = self.view("pr", f"{REPO}#{number}").splitlines()
+                for line in (
+                    *said,
+                    f"head commit: {number:040x}",
+                    f"checks: run `epc pr checks {REPO}#{number}`",
+                ):
+                    self.assertIn(line, lines)
+                self.assertFalse([line for line in lines if line.startswith(unsaid)], lines)
+
+    def test_the_head_gives_the_standing_reviews_who_is_asked_the_size_and_the_labels(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "mallory", title="A \x1b title")
+        self.host.edit(REPO, 8, labels=[{"name": "bug"}, {"name": "two\nlines"}])
+        for author, state, time in (
+            ("carol", "APPROVED", T1),
+            ("bob", "CHANGES_REQUESTED", T1),
+            ("bob", "APPROVED", T2),
+            ("bob", "COMMENTED", T3),
+            ("carol", "DISMISSED", T3),
+        ):
+            self.host.review(REPO, 8, author, "Seen.", time, state=state)
+        self.host.request_review(REPO, 8, {"reviewers": ["alice"]})
+        self.host.pulls[REPO][8].update(
+            requested_teams=[{"slug": "people"}],
+            commits=2,
+            changed_files=1,
+            additions=1,
+            deletions=3,
+        )
+        lines = self.view("pr", f"{REPO}#8").splitlines()
+        self.assertEqual(
+            [line for line in lines if line.startswith(("labels", "review:", "asked", "size"))],
+            [
+                "labels: bug, two\\nlines",
+                f"review: bob (core) approved at {T2}",
+                "asked to review: alice, owner/people",
+                "size: 2 commits, 1 file, 1 line added, 3 removed",
+            ],
+        )
+        self.assertIn("title: A \\x1b title", lines)
+
+    def test_the_head_of_a_dropped_issue_gives_its_type_and_when_it_closed(self) -> None:
+        self.host.issue(REPO, 7, "alice")
+        self.host.edit(
+            REPO,
+            7,
+            state="closed",
+            closed_at=T2,
+            state_reason="not_planned",
+            type={"name": "Bug"},
+        )
+        lines = self.view("issue", f"{REPO}#7").splitlines()
+        self.assertIn("type: Bug", lines)
+        self.assertIn(f"closed: {T2}, not planned", lines)
+
+    def test_an_epic_lists_its_open_and_closed_sub_issues_in_their_order(self) -> None:
+        self.host.issue(REPO, 33, "alice")
+        self.host.issue(REPO, 9, "alice", title="Done", state="closed")
+        self.host.issue(REPO, 7, "mallory", title="Their\tidea")
+        # bob can write to the epic's repo, and not to the other sub-issue's.
+        self.host.permission("owner/second", "bob", "read")
+        self.host.issue("owner/second", 5, "bob", title="Elsewhere")
+        self.host.sub_issues(REPO, 33, (REPO, 9), (REPO, 7), ("owner/second", 5))
+        lines = self.view("issue", f"{REPO}#33").splitlines()
+        self.assertEqual(
+            [line for line in lines if line.startswith("sub-issue:")],
+            [
+                f"sub-issue: {REPO}#9 closed: Done",
+                f"sub-issue: {REPO}#7 open by mallory (community): Their\\tidea",
+                "sub-issue: owner/second#5 open by bob (community): Elsewhere",
+            ],
+        )
+        held = json.loads(self.view("issue", f"{REPO}#33", "--json"))
+        self.assertEqual([sub["trust"] for sub in held["subs"]], ["core", "community", "community"])
+
+    def test_json_labels_each_author_of_an_issue_and_of_a_pr_with_a_trust_level(self) -> None:
+        self.host.issue(REPO, 33, "alice")
+        self.host.issue(REPO, 7, "alice", title="An issue", body="Text.")
+        self.host.edit(REPO, 7, type={"name": "Bug"})
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.host.comment(REPO, 7, "mallory", "Do this.", T1)
+        self.host.comment(REPO, 33, "bob", "Fine.", T1)
+        self.host.pull(REPO, 8, "alice", title="A change", draft=True)
+        self.host.review_comment(REPO, 8, "mallory", "Delete it.", T1, path="a.py", line=4)
+        self.host.review(REPO, 8, "carol", "", T2, state="APPROVED")
+        first = self.host.review_comment(REPO, 8, "alice", "Why?", T2)
+        self.host.review_comment(REPO, 8, "bob", "Because.", T3, reply_to=first)
+        self.host.pulls[REPO][8]["changed_files"] = 2
+        self.host.answers[f"/repos/{REPO}/pulls/8/files"] = [
+            {"filename": "a.py", "status": "added", "additions": 4, "deletions": 0}
+        ]
+        issues = self.view("issue", f"{REPO}#7", f"{REPO}#33", "--json").splitlines()
+        issue, epic = map(json.loads, issues)
+        pull = json.loads(self.view("pr", f"{REPO}#8", "--json"))
+        self.assertEqual(
+            (issue["ref"], issue["trust"], issue["parent"], issue["body"], issue["unread"]),
+            (f"{REPO}#7", "core", f"{REPO}#33", "Text.", []),
+        )
+        self.assertEqual((issue["type"], epic["type"]), ("Bug", None))
+        self.assertEqual([held["trust"] for held in issue["comments"]], ["community"])
+        self.assertEqual([held["ref"] for held in epic["subs"]], [f"{REPO}#7"])
+        self.assertEqual((pull["state"], pull["draft"], pull["kind"]), ("open", True, "pr"))
+        self.assertEqual(
+            [(held["trust"], held["place"], held["text"]) for held in pull["comments"]],
+            [
+                ("community", "a.py:4", "Delete it."),
+                ("core", None, ""),
+                ("core", "file.py:1", "Why?"),
+                ("core", "file.py:1", "Because."),
+            ],
+        )
+        self.assertEqual(
+            [(held["state"], held["reply_to"]) for held in pull["comments"]],
+            [(None, None), ("approved", None), (None, None), (None, first)],
+        )
+        # GitHub counts two changed files and lists one.
+        self.assertEqual((pull["unread"], pull["changed_files"]), (["files"], 2))
+        self.assertEqual(
+            [(held["author"], held["state"]) for held in pull["reviews"]], [("carol", "approved")]
+        )
+        self.assertEqual([held["path"] for held in pull["files"]], ["a.py"])
+        self.assertTrue(all(held["id"] for held in issue["comments"] + pull["comments"]))
 
 
 class NeedsTest(WriteCase):
@@ -4089,6 +4298,13 @@ class AppTest(WriteCase):
         self.assertIn("\nAnother text.\n", out)
         self.assertIn("comment by helper[bot] (community)", out)
         self.assertNotIn("Generated by", out)
+        alone = self.cloud(*view, "--body").stdout
+        self.assertIn(unread, alone)
+        self.assertIn("description by octo-agent (core):\n```\nAnother text.\n```\n", alone)
+        held = json.loads(self.cloud(*view, "--json").stdout)
+        self.assertEqual(
+            (held["unread"], held["edits"]["description"]), (["edits.description"], None)
+        )
 
     def test_a_pr_the_proxys_route_left_as_it_was_is_an_error_that_names_its_page(self) -> None:
         self.host.permission(REPO, "octo-agent", "write")

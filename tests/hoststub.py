@@ -966,6 +966,7 @@ sys.exit(answer["status"])
             "user": user(author),
             "assignees": [user(login) for login in assignees],
             "labels": [],
+            "html_url": f"https://github.com/{repo}/issues/{number}",
             "comments": 0,
             "created_at": created,
             "updated_at": created,
@@ -1193,7 +1194,11 @@ sys.exit(answer["status"])
         self.issue(repo, number, author, **fields)
         entry = self.answers[f"/repos/{repo}/issues/{number}"]
         merged_at = "2026-01-02T00:00:00Z" if merged else None
-        entry.update(pull_request={"merged_at": merged_at}, draft=draft)
+        entry.update(
+            pull_request={"merged_at": merged_at},
+            draft=draft,
+            html_url=f"https://github.com/{repo}/pull/{number}",
+        )
         sha = sha or f"{number:040x}"
         node = f"PR_{len(self.nodes) + 1}"
         self.nodes[node] = (repo, number)
@@ -1215,6 +1220,8 @@ sys.exit(answer["status"])
                     "body",
                     "user",
                     "assignees",
+                    "labels",
+                    "html_url",
                     "created_at",
                     "updated_at",
                     "author_association",
@@ -1227,6 +1234,7 @@ sys.exit(answer["status"])
             )
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
+        self.answers.setdefault(f"/repos/{repo}/pulls/{number}/files", [])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
         self.answers[requested] = {"users": [], "teams": []}
         self.server.posts[requested] = lambda data: self.request_review(repo, number, data)

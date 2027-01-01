@@ -251,12 +251,16 @@ a step or failure that its last output did not show,
 or a read that cannot succeed, which ends each run until it is fixed.
 After each exit, do what it printed, then start it again: it goes on where the last run stopped.
 A workspace has one at a time."""
-VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
-core (who can write to the repo, and the bots of their apps),
-team (the repo's other members and collaborators) or community (everyone else).
-In a repo that the workspace does not list, core is only the agents' login and the owner
-of its app; for a machine account, the user's own login, where gh has it, replaces the owner.
-Team and community text is fenced.{more}"""
+VIEW = """Print each {noun} with its state{parts}.
+Each author has a trust level: core can write to the repo,
+team is the repo's other members and collaborators, and community is everyone else.
+In a repo that the workspace does not list, core is only the agents and whom they work for.
+Text that team or community wrote, or edited last, is fenced{but}.{more}
+--body takes one {noun} and prints its description alone,
+fenced also where GitHub does not say who edited it.
+--json prints one JSON object a line for each {noun}, and fences nothing:
+`trust` beside a text is its author's, and in `edits` that of its last editor.
+`unread` names what GitHub did not give in full."""
 CHECKS = """Print each check of a PR, or of a commit that GitHub has, and the verdict on them:
 for a PR, the checks and the verdict that `epc pr ready` goes by.
 A check is pending, passed, failed, skipped or cancelled,
@@ -1089,33 +1093,44 @@ def parser() -> Root:
     )
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
-    for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
+    for actions, noun, kind in ((pr, "PR", "pr"), (issue, "issue", "issue")):
         command = add_command(
             actions,
             "view",
-            f"View {noun}",
+            f"View {noun}s",
             VIEW.format(
                 noun=noun,
-                reviews=" and reviews" if kind == "PR" else "",
-                more="\nIt names who last edited the title and the description,"
-                " if not the agents' login;\ntext last edited by a login outside core is fenced."
+                parts=", comments and reviews" if kind == "pr" else ", sub-issues and comments",
+                but="" if kind == "pr" else ";\na sub-issue's title follows its author instead",
+                more="\nA line names who last edited the title or the description,"
+                " if not the agents' login."
                 + (
                     "\nEach review comment's heading has its id, for `epc pr reply`;"
                     "\nreplies follow the first comment of their thread."
-                    if kind == "PR"
+                    if kind == "pr"
                     else ""
                 ),
             ),
-            run=lambda a: epicycle.items.view(a.command, a.item, a.repo),
+            run=lambda a: epicycle.items.view(
+                a.command, a.items, a.repo, body_only=a.body, as_json=a.json
+            ),
             writes=False,
         )
-        command.argument(
-            "item",
-            metavar=f"<{kind.lower()}>",
-            type=item_name,
-            help=f"the {kind}, {ITEM_FORMS}",
+        command.usage_of(
+            lambda kind=kind: (
+                f"epc {kind} view <{kind}>... [--body | --json] [-R <repo>|<owner>/<repo>]"
+            )
         )
-        repo_option(command, f"the {kind}'s repo")
+        command.argument(
+            "items",
+            nargs="+",
+            metavar=f"<{kind}>",
+            type=item_name,
+            help=f"the {noun}s, {ITEM_FORMS}",
+        )
+        command.argument("--body", action="store_true", help="print the description alone")
+        command.argument("--json", action="store_true", help="print JSON objects")
+        repo_option(command, f"the {noun}s' repo")
     command = add_command(
         pr,
         "checks",
@@ -1172,7 +1187,7 @@ def parser() -> Root:
         issue,
         "edit",
         "Replace a passage of an issue's body",
-        EDIT.format(text="an issue's body", read="epc issue view <issue>"),
+        EDIT.format(text="an issue's body", read="epc issue view <issue> --body"),
         run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
     )
     command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
@@ -1182,7 +1197,7 @@ def parser() -> Root:
         pr,
         "edit",
         "Replace a PR's title or a passage of its description",
-        EDIT.format(text="a PR's description", read="epc pr view <pr>") + EDIT_PULL,
+        EDIT.format(text="a PR's description", read="epc pr view <pr> --body") + EDIT_PULL,
         run=lambda a: epicycle.items.edit("pr", a.item, a.old, a.new, a.title, a.repo),
     )
     command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")

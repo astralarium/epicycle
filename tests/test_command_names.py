@@ -56,8 +56,11 @@ def unknown(span: str, parser: cli.Parser) -> list[str]:
         return []
     while words and parser.children and words[0] in parser.children:
         parser = parser.children[words.pop(0)]
-    if parser.children and words and "<" not in words[0] and not words[0].startswith("-"):
-        return words[:1]
+    if parser.children and words and not words[0].startswith("-"):
+        if "<" not in words[0]:
+            return words[:1]
+        rest = " ".join(words[1:])
+        return min((unknown(rest, child) for child in parser.children.values()), key=len)
     options = {option for action in parser._actions for option in action.option_strings}
     given = words[: words.index("--")] if "--" in words else words
     named = [o.partition("=")[0] for w in given for o in w.split("|") if o.startswith("-")]
@@ -79,3 +82,8 @@ class CommandNamesTest(unittest.TestCase):
         found = [word for span in markdown_spans(text) for word in unknown(span, parser)]
         self.assertEqual(found, ["nope"])
         self.assertEqual(len(markdown_spans(text)), 2)
+
+    def test_a_placeholder_for_a_command_stands_for_one_that_has_the_options(self) -> None:
+        parser = cli.parser()
+        self.assertEqual(unknown("<x> view <n> [--body | --json]", parser), [])
+        self.assertEqual(unknown("<x> view <n> --nope", parser), ["--nope"])
