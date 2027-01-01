@@ -298,14 +298,14 @@ and --commit <sha>, the commit they read; for an epic, one for each repo that it
 A reviewer output is a numbered list of findings, each `<n>. defect <place> <text>`
 or `<n>. suggestion <place> <text>`, and ends `Defects: n, suggestions: m`.
 --round <n> --file <rulings> rules on a round with lines `<n>. <ruling>[: <reason>]`,
-numbered as its findings. A ruling is fixed, refuted, documented, answered or confirmed.
+numbered as its findings. A ruling is {rulings}.
 Each but fixed takes a reason; confirmed takes the test or command that confirms the fix.
 A ruling on a task says that you have read the task's change as it is now.
-A defect passes when ruled refuted, documented, answered or confirmed.
+A defect passes when ruled {passing}.
 Review committed fixes in a new round on their commit.
 A new round on the last round's commit needs a ruling on each defect, at least one of them fixed."""
 REVIEW_VIEW = """Print what a reviewer needs: the rules of the review that is due
-(those of a fix review if there are only fixes to read),
+(those of a fix review if the last round has a defect ruled fixed),
 then the commits since the last round, the rulings and the Decisions;
 for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
@@ -452,12 +452,15 @@ class Formatter(argparse.RawDescriptionHelpFormatter):
 class Parser(argparse.ArgumentParser):
     children: Optional[dict[str, Parser]] = None
     summary: str = ""
-    # Gives the usage line at the help, so that no other command imports its module.
+    # Each gives a part of the help at the help, so that no other command imports its module.
     usage_of: Optional[Callable[[], str]] = None
+    description_of: Optional[Callable[[], str]] = None
 
     def format_help(self) -> str:
         if self.usage_of:
             self.usage = self.usage_of()
+        if self.description_of:
+            self.description = self.description_of()
         return super().format_help()
 
     def error(self, message: str) -> NoReturn:
@@ -524,6 +527,9 @@ class Command:
 
     def usage_of(self, usage: Callable[[], str]) -> None:
         self._parser.usage_of = usage
+
+    def description_of(self, description: Callable[[], str]) -> None:
+        self._parser.description_of = description
 
     def file(self, *names: str, **options: Any) -> None:
         """An argument naming a file of text for the host."""
@@ -1192,6 +1198,12 @@ def parser() -> Root:
         run=lambda a: epicycle.review.record(
             a.item, a.outputs, a.files, a.round, commits=a.commits
         ),
+    )
+    command.description_of(
+        lambda: REVIEW_RECORD.format(
+            rulings=epicycle.review.either(epicycle.review.RULINGS),
+            passing=epicycle.review.either(epicycle.review.PASSING),
+        )
     )
     command.argument(
         "item",

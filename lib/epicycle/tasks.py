@@ -1183,7 +1183,7 @@ def view(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     try:
-        lines, _, _ = feature_view(ws, task.repo, task, f"epc task view {task}")
+        lines, _ = feature_view(ws, task.repo, task, f"epc task view {task}")
     except provider.HostError as error:
         raise Failure(f"cannot read {task}: {error}; run `epc task view {task}` again") from None
     print("\n".join(lines), file=out)
@@ -1192,8 +1192,8 @@ def view(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
 
 def feature_view(
     ws: layout.Workspace, repo: str, task: layout.Task, again: str
-) -> tuple[list[str], review.Review, list[review.Record]]:
-    """(the lines of task's view, its Review, the records of that review).
+) -> tuple[list[str], list[review.Record]]:
+    """(the lines of task's view, the records of its review).
     again: the command a failed read tells the user to run again."""
     from . import review
 
@@ -1244,7 +1244,7 @@ def feature_view(
     for held in review.record_lines("task review", reviewed.name, records):
         out += held
     out += review.decisions(session, issue) + review.epic_decisions(session, issue)
-    return out, reviewed, records
+    return out, records
 
 
 def checkout_lines(
