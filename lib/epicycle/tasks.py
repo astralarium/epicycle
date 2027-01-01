@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 from typing import TextIO
 
+from . import agent
 from . import body
 from . import config
+from . import environment
 from . import epic
 from . import fields
 from . import history
@@ -441,13 +443,17 @@ def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) 
     return 0
 
 
-def unread_note(error: tracking.Unread, task: str, then: str, command: str, also: str = "") -> str:
-    """error: a tracking.Unread.
+def unread_note(error: tracking.Unread, task: str, then: str, command: str, also: str = "") -> None:
+    """Says that the check of task against its issue did not happen.
+    Says nothing for a repo without a provider, which has nothing to read.
     then: what continues unchecked.
     command: the `epc` command that redoes the check.
     also: what else stays unchecked."""
-    rerun = f"; run `{command}` again" if error.host else ""
-    return f"epc: cannot read {error.reference}: {error.reason}; {then} unchecked{also}{rerun}"
+    if error.host:
+        style.say_rerun(
+            f"epc: cannot read {error.reference}: {error.reason}; {then} unchecked{also}; "
+            f"run `{command}` again"
+        )
 
 
 def titled_refusal(issue: provider.Details, task: str, titled: str, branch: str | None) -> None:
@@ -486,7 +492,7 @@ def start_issue(
 ) -> tuple[provider.Session, provider.Details, str] | None:
     """Returns (session, feature issue, branch) of task;
     a given branch is checked against the issue's title.
-    Returns None, with a warning, where the issue goes unread and branch is given.
+    Returns None where the issue goes unread and branch is given (unread_note).
     Refuses an unread issue without branch.
     rerun: the caller's command."""
     try:
@@ -498,16 +504,7 @@ def start_issue(
             raise Failure(
                 f"cannot read {error.reference}: {error.reason}; {again}run `{named}`"
             ) from None
-        print(
-            unread_note(
-                error,
-                task,
-                f"{task} goes on {branch}",
-                rerun,
-                ", its Waits for included",
-            ),
-            flush=True,
-        )
+        unread_note(error, task, f"{task} goes on {branch}", rerun, ", its Waits for included")
         return None
     titled_refusal(issue, task, titled, branch)
     return session, issue, titled
@@ -981,7 +978,7 @@ def start(
     else:
         assert branch is not None  # start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
-    check_at_work(ws, repo, branch, task, [], rerun)
+    check_at_work(ws, repo, branch, task, [], rerun, f"{task} goes on {branch}")
     worktree.check_feature_folder(ws, repo, branch, fix)
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
@@ -1034,6 +1031,8 @@ def finish(
 ) -> int:
     """A task whose trailer the branch or origin holds is not committed again
     (feature.finish_squashed).
+    Refuses an unread feature issue; the finish of an agent without an identity,
+    which sends nothing, goes on.
     Refuses, where agents have an identity, a feature another orchestrator owns (check_owner),
     a message holding a Task: trailer or closing words,
     and an unfinished task that is cancelled, blocked or without its task folder or message."""
@@ -1044,15 +1043,20 @@ def finish(
     repo = task.repo
     usage = tracking.finish_command(task, tracking.BRANCH, tracking.MESSAGE)
     start_fix = f"run `epc task start {task}`"
+    given = tracking.MESSAGE if message is not None else None
     issue = unread = None
     try:
         session, issue, titled = task_issue(ws, task)
     except tracking.Unread as error:
+        waiting = environment.agent_session() and not agent.has_identity(ws.root)
+        if error.host and not waiting:
+            again = tracking.finish_command(task, branch, given)
+            tracking.failed_read(error.reference, error.reason, again)
         branch = branch or worktree.task_feature(ws, repo, task, usage, start_fix)
         unread = error
     else:
         titled_refusal(issue, task, titled, branch)
-        check_owner(session, issue, f"the finish of {task} on {titled} goes on")
+        check_owner(session, issue, rerun=tracking.finish_command(task, titled, given))
         branch = titled
     if issue is not None:
         check_fences(issue.body, issue.reference)
@@ -1071,8 +1075,7 @@ def finish(
             if commit is None
             else f"{task} on {branch} stays"
         )
-        say = style.say_rerun if unread.host else style.say
-        say(unread_note(unread, task, then, tracking.finish_command(task, branch)))
+        unread_note(unread, task, then, tracking.finish_command(task, branch))
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
         raise Failure(f"{task} has no worktree on {branch}; {start_fix}")
@@ -1085,7 +1088,7 @@ def finish(
         if commit is not None:
             return finish_squashed(ws, repo, task, branch, commit)
         assert message is not None  # refused above where the task is unfinished
-        return squash_task(ws, task, message, branch)
+        return squash_task(ws, task, message, branch, noted=unread is not None)
 
 
 def struck(text: str, reference: str, task: layout.Task, item: str, status: str) -> str:

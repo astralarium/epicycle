@@ -1442,10 +1442,6 @@ class ListedTest(AgentCase):
         status, said = end()
         self.assertEqual(status, 1)
         self.assertIn(str(twin.exception), said)
-        # A failure of the host with that text is no refused write.
-        same = provider.HostError(str(twin.exception), 403)
-        self.assertEqual(tracking.unwritten(pull, "repo#7.1", twin.exception, "epc sync"), [])
-        self.assertEqual(len(tracking.unwritten(pull, "repo#7.1", same, "epc sync")), 1)
 
     def test_an_unlisted_repo_is_refused_as_one_after_the_host_refused_the_apps_jwt(self) -> None:
         tokens = self.session()[1]

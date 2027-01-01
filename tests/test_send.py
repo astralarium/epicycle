@@ -54,6 +54,22 @@ class BaseTest(UpstreamCase):
         shown = self.epc("review", "view", "12").stdout
         self.assertIn(f"range: {taken[:12]}..{self.head()[:12]}\n", shown)
 
+    def test_upstreams_prs_left_unread_refuse_a_merge_and_not_a_task_start(self) -> None:
+        self.work()
+        self.advance(self.upstream, "up.txt")
+        self.host.deny("/repos/up/repo/pulls", 503, "unavailable")
+        head, origin = self.head(), git("rev-parse", "feat/x", cwd=self.origin)
+        stderr = self.epc("feature", "merge", "feat/x", ok=False).stderr
+        self.assertIn("cannot read the PR of feat/x: 503", stderr)
+        self.assertIn("run `epc feature merge --continue feat/x` again", stderr)
+        self.assertEqual((self.head(), git("rev-parse", "feat/x", cwd=self.origin)), (head, origin))
+        self.host.deny("/repos/up/repo/pulls", None)
+        self.epc("feature", "merge", "--continue", "feat/x")
+        self.assertNotEqual(git("rev-parse", "feat/x", cwd=self.origin), origin)
+        self.host.deny("/repos/up/repo/pulls", 503, "unavailable")
+        run = self.epc("task", "start", "repo#12.2", "feat/x")
+        self.assertIn("cannot read the upstream PR of feat/x: 503", run.stderr)
+
     def test_the_base_listed_for_work_is_upstreams_in_place_of_origins_default_branch_only(
         self,
     ) -> None:

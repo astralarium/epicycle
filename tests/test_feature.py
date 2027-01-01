@@ -1095,8 +1095,8 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         result = self.finish("app#1.1", "feat/x", "-m", " \n", ok=False)
         self.assertIn("run `epc task finish app#1.1 feat/x -m <message>`", result.stderr)
-        for value in ("cannot read app#1:", "the finish of app#1.1 on feat/x goes on unchecked"):
-            self.assertIn(value, result.stdout)
+        # A repo that is not on GitHub has nothing to read.
+        self.assertNotIn("cannot read", result.stdout + result.stderr)
         head, work = self.head("HEAD", feature), self.head("HEAD", checkout)
         message = "feat: land the work\n\nThis fixes #7."
         self.assertIn(
@@ -1999,16 +1999,47 @@ class MergeTest(WorktreeTestCase):
         self.assertTrue(checkout.is_dir())
         self.assertEqual(self.head("HEAD", feature), head)
 
-    def test_epc_feature_merge_of_a_feature_whose_prs_the_host_leaves_unread_warns_once_and_merges(
+    def test_epc_feature_merge_changes_nothing_while_the_host_leaves_the_prs_unread(
         self,
     ) -> None:
-        ws, feature = self.feature()
-        head, main = self.head("HEAD", feature), self.push_commit("app")
+        # A feature without commits of its own has no merged PRs to look up.
+        feature = self.feature()[1]
+        self.push_commit("app")
         host = self.hosted(self.ws)
-        host.deny("/repos/example/app/pulls", 503, "unavailable")
-        out = self.merge("feat/x").stdout
-        self.assertEqual(out.count("cannot read the PR of feat/x"), 1, out)
-        self.assert_merged(feature, head, main)
+        pulls = "/repos/example/app/pulls"
+        limited = {"Retry-After": "3600"}
+        before = self.state(feature)
+        for answer, unread in (
+            ("PRs 429", lambda: host.deny(pulls, 429, "limited", headers=limited)),
+            ("PRs 503", lambda: host.deny(pulls, 503, "unavailable")),
+            ("all 503", host.down),
+        ):
+            with self.subTest(answer):
+                unread()
+                stderr = self.merge("feat/x", ok=False).stderr
+                host.deny(pulls, None)
+                host.down(False)
+                self.assertIn("cannot read the PR of feat/x: ", stderr)
+                self.assertIn("run `epc feature merge feat/x --repo app` again", stderr)
+                # The base that the branch's config records stays unmerged.
+                self.assertEqual(self.state(feature), before)
+
+    def test_a_merge_whose_prs_go_unread_once_it_has_the_check_turn_pushes_nothing(
+        self,
+    ) -> None:
+        feature = self.feature()[1]
+        self.push_commit("app")
+        host = self.hosted(self.ws)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["app"]["check"] = "true"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        before = self.state(feature)
+        # One read of the PRs comes before the turn.
+        host.deny("/repos/example/app/pulls", 503, "unavailable", after=1)
+        stderr = self.merge("feat/x", ok=False).stderr
+        self.assertIn("cannot read the PR of feat/x: ", stderr)
+        self.assertIn("run `epc feature merge feat/x --repo app` again", stderr)
+        self.assertEqual(self.state(feature), before)
 
     def test_epc_feature_merge_pushes_no_finished_merge_to_the_branch_of_a_ready_pr(self) -> None:
         feature, head, main = self.moved_main()
@@ -2180,7 +2211,8 @@ class MergeTest(WorktreeTestCase):
         git("push", "-q", "origin", "feat/parent", cwd=parent)
         ws, feature = self.feature("feat/x", "--base", "feat/parent")
         host = self.hosted(ws)
-        host.deny("/repos/example/app/pulls", 500, "down")
+        parents = "?state=all&head=example%3Afeat%2Fparent&per_page=100"
+        host.deny(f"/repos/example/app/pulls{parents}", 500, "down")
         stderr = self.merge("feat/x", ok=False).stderr
         self.assertIn("run `epc feature merge feat/x feat/parent --repo app`", stderr)
         self.assertFalse((ws / ".tasks").exists())
@@ -2816,7 +2848,8 @@ class MergedTest(MergedCase):
         parent, child = self.stacked()
         self.land(7, parent)
         head = self.head("HEAD", child)
-        self.host.deny("/repos/example/app/pulls", 503, "unavailable")
+        merged = "?state=closed&sort=updated&direction=desc&per_page=100"
+        self.host.deny(f"/repos/example/app/pulls{merged}", 503, "unavailable")
         stderr = self.merge("feat/x", ok=False).stderr
         self.assertIn("cannot read the merged PRs of app", stderr)
         self.assertIn("run `epc feature merge feat/x --repo app` again", stderr)

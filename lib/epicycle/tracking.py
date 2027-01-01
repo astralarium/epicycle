@@ -571,19 +571,31 @@ def quoted(words: Iterable[str]) -> str:
     return " ".join(word if isinstance(word, Placeholder) else shlex.quote(word) for word in words)
 
 
-def unread(branch: str, error: Exception, then: str) -> str:
+def then_rerun(error: object, rerun: str) -> str:
+    """error and the run of rerun, in order after a step that error names."""
+    join = ", then" if "run `" in str(error) else ";"
+    return f"{error}{join} run `{rerun}` again"
+
+
+def failed_read(
+    what: str, error: object, rerun: str, going: str | None = None, left: str = ""
+) -> None:
+    """For a read that a command's check needs: refuses, naming rerun.
+    going: the words for what continues anyway; prints a note then.
+    left: what of the task or feature stays unchecked, which the note names."""
+    if going is None:
+        raise Failure(then_rerun(f"cannot read {what}: {error}", rerun)) from None
+    print(f"epc: cannot read {what}: {error}; {going}, its {left} unchecked", flush=True)
+
+
+def unread(branch: str, error: Exception, rerun: str) -> str:
     if isinstance(error, provider.HostError):
-        return f"epc: cannot read the feature issue of {branch}: {error}; {then}"
-    return f"{error}; {then}"
+        return then_rerun(f"cannot read the feature issue of {branch}: {error}", rerun)
+    return then_rerun(error, rerun)
 
 
-def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> list[str]:
-    """The failure, naming the rerun; none for a refused write, as `epc` names it on stderr."""
-    if error in agent.REFUSED:
-        return []
-    return [
-        f"{issue.reference}: cannot write the line of task {task}: {error}; run `{rerun}` again"
-    ]
+def unwritten(issue: provider.Details, task: str, error: Exception, rerun: str) -> str:
+    return then_rerun(f"{issue.reference}: cannot write the line of task {task}: {error}", rerun)
 
 
 def start(session: provider.Session, issue: provider.Details, task: layout.Task) -> None:
@@ -591,8 +603,9 @@ def start(session: provider.Session, issue: provider.Details, task: layout.Task)
     try:
         write(session, issue, [(task, fields.STARTED_STATUS, None)])
     except provider.HostError as error:
-        for line in unwritten(issue, task, error, f"epc task start {task}"):
-            style.say_rerun(line)
+        # `epc` names a refused write on stderr at its end.
+        if error not in agent.REFUSED:
+            style.say_rerun(unwritten(issue, task, error, f"epc task start {task}"))
     session.advance(issue, "In progress")
 
 
@@ -606,54 +619,40 @@ def finish(
     rerun: str,
 ) -> list[str]:
     """Writes the task's line and opens the feature's PR.
-    Returns the failure of a refused write of the line; any other failure warns.
-    Each names rerun: the `epc task finish` that redoes the step.
-    Owned (another orchestrator's feature) warns with its own message."""
-    failed: list[str] = []
+    Returns the failure of each step not done, naming rerun, the `epc task finish` that redoes it;
+    that of another orchestrator's feature (Owned) keeps its own message."""
     host, own = served(ws, repo)
     if host is None:
-        return failed
+        return []
     try:
         session = provider.session_of(host, ws.root)
         issues = Issues(session, epic.workspace_repos(ws.root, host))
         issue = issues.feature(branch, own)
+        fix = issue_fix(issues, own, branch) if issue is None else None
     except (provider.HostError, Failure) as error:
-        style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-        return failed
+        return [unread(branch, error, rerun)]
     if issue is None:
-        try:
-            fix = issue_fix(issues, own, branch)
-        except provider.HostError as error:
-            style.say_rerun(unread(branch, error, f"run `{rerun}` again"))
-            return failed
-        style.say_rerun(
-            f"epc: {branch} has no open feature issue; run `{fix}`, then `{rerun}` again"
-        )
-        return failed
+        return [f"{branch} has no open feature issue; run `{fix}`, then `{rerun}` again"]
+    failed: list[str] = []
     try:
         if task.number == issue.number:
             write(session, issue, [(task, commit[:12], title)])
         else:
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
-        failed = unwritten(issue, task, error, rerun)
+        failed.append(unwritten(issue, task, error, rerun))
     except Owned as error:
-        print(f"epc: {error}", flush=True)
+        return [str(error)]
+    into = ""
     try:
-        open_pull(
-            issues,
-            issue,
-            ws,
-            repo,
-            branch,
-            base_branch(issues, issue, ws, repo, branch),
-        )
+        base = base_branch(issues, issue, ws, repo, branch)
+        into = f" into {base}"
+        open_pull(issues, issue, ws, repo, branch, base)
     except Owned as error:
-        print(f"epc: {error}", flush=True)
+        failed.append(str(error))
     except (provider.HostError, Failure) as error:
-        style.say_rerun(
-            f"epc: cannot open the PR of {branch} in {own}: {error}; run `{rerun}` again"
-        )
+        what = f"cannot open the PR of {branch}{into} in {own}: {error}"
+        failed.append(then_rerun(what, rerun))
     return failed
 
 
@@ -1450,9 +1449,9 @@ def open_pull(
 ) -> provider.Details | None:
     """Opens the feature's draft PR of branch into base; prints the PR made.
     Returns None where a PR of the repo belongs to issue,
-    for an open PR of branch by an author outside the core trust level, which it names,
     and in a repo with an upstream (upstream_of), where it names epc feature ready.
-    The body: `- Closes #<n>`, then the Epic line of a feature in an epic."""
+    The body: `- Closes #<n>`, then the Epic line of a feature in an epic.
+    Refuses an open PR of branch into base by an author outside the core trust level."""
     if upstream_of(ws, repo):
         print(
             f"{issue.reference}: {branch} goes upstream without a PR here; "
@@ -1468,12 +1467,10 @@ def open_pull(
         (pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None
     )
     if held is not None:
-        print(
+        raise Failure(
             f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core "
-            "trust level; close it to let epc open the feature's PR",
-            flush=True,
+            "trust level; close it to let epc open the feature's PR"
         )
-        return None
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = issue.title[named.end() :].strip()
@@ -1777,7 +1774,7 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
             try:
                 issues.feature(branch, repo)
             except Failure as error:
-                failed.append(f"{error}; run `epc sync` again")
+                failed.append(then_rerun(error, "epc sync"))
             continue
         issue = held[0]
         if (repo, branch) in elsewhere:
@@ -1870,9 +1867,7 @@ def check_features(
                     elsewhere.add((own, branch))
                     print(f"{layout.path(ws, repo, branch)}: {error}", flush=True)
                 else:
-                    failed.append(
-                        unread(branch, error, "run `epc sync` again").removeprefix("epc: ")
-                    )
+                    failed.append(unread(branch, error, "epc sync"))
                 continue
             if refusal:
                 elsewhere.add((own, branch))
@@ -1928,7 +1923,7 @@ def check_issueless(
     try:
         fix = issue_fix(issues, own, branch)
     except provider.HostError as error:
-        return [unread(branch, error, "run `epc sync` again").removeprefix("epc: ")]
+        return [unread(branch, error, "epc sync")]
     lacks = f"epc: {branch} has no open feature issue in {own}"
     if numbered:
         named = ", ".join(f"{own}#{number}" for number in numbered)

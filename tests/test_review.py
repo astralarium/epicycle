@@ -559,23 +559,23 @@ class ReviewRecordTest(ReviewCase):
             self.assertEqual(run.returncode, 1, run.stdout)
             self.assertIn(rerun, run.stderr)
             self.assertNotIn("next: ", run.stdout)
-        for name, path, status in (
-            ("the PR waits", f"/repos/{REPO}/pulls", 0),
-            ("the line waits", f"/repos/{REPO}/issues/12", 1),
+        for name, path in (
+            ("the PR waits", f"/repos/{REPO}/pulls"),
+            ("the line waits", f"/repos/{REPO}/issues/12"),
         ):
             with self.subTest(name):
                 self.host.edit(REPO, 12, body=FEATURE.replace("Planned", "In progress"))
                 self.host.refuse(path)
                 run = self.epc(*finish, ok=False)
                 self.host.refuse(path, None)
-                self.assertEqual(run.returncode, status, run.stdout + run.stderr)
-                self.assertIn(rerun, run.stderr if status else run.stdout)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(rerun, run.stderr)
                 self.assertNotIn("next: ", run.stdout)
         with self.subTest("the issue goes unread"):
             self.host.deny(f"/repos/{REPO}/issues/12", 500, after=0)
             run = self.epc(*finish, "feat/x", ok=False)
             self.host.deny(f"/repos/{REPO}/issues/12", None)
-            self.assertIn(rerun, run.stdout)
+            self.assertIn("run `epc task finish repo#12.2 feat/x -m <message>` again", run.stderr)
             self.assertNotIn("next: ", run.stdout)
         with self.subTest("nothing waits"):
             self.assertIn("next: run `epc next`", self.epc(*finish).stdout.splitlines()[-1])
@@ -2363,11 +2363,14 @@ class ReadyCase(ReviewCase):
         return self.head("feat/x")
 
     def finish_unread(self, k: int | str) -> None:
-        """Finishes a task while the host refuses the comments that hold its record."""
+        """Finishes a task whose record goes unchecked: an agent without an identity commits it
+        while the host refuses the comments, and a second finish pushes it and writes its line."""
         path = f"/repos/{REPO}/issues/12/comments"
+        finish = ("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         self.host.deny(path, 500)
-        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+        self.epc(*finish, ok=False, env={"EPICYCLE_AGENT": "1"})
         self.host.deny(path, None)
+        self.epc(*finish)
 
     def prune(self) -> None:
         """Leaves the primary the commits its branches hold, as in another clone."""

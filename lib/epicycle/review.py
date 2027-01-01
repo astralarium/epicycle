@@ -1323,20 +1323,30 @@ def ruled_change(
 
 
 def check_finish(
-    ws: layout.Workspace, task: layout.Task, feature: str, ref: str, rerun: str
+    ws: layout.Workspace,
+    task: layout.Task,
+    feature: str,
+    ref: str,
+    rerun: str,
+    going: str | None = None,
+    noted: bool = False,
 ) -> tuple[Review, str] | None:
     """Refuses the finish of a task with a review record that task_gap holds against its branch.
     Returns (the review, the patch id its last round holds) of one that passes;
     None for a task without a record.
     ref: the ref of feature the finish builds on.
-    A record left unread lets the finish go on, as None: epc pr ready asks again."""
+    Refuses a record left unread; with going, returns None (tracking.failed_read).
+    None too in a repo without a provider.
+    noted: the caller has printed that the task's feature issue goes unread."""
     try:
         review = task_review(ws, task, ranged=False)
         rounds = held_record(review).rounds
-    except tracking.Unread:
-        return None  # tasks.finish has said so.
+    except tracking.Unread as error:
+        if error.host and not (going and noted):
+            tracking.failed_read(error.reference, error.reason, rerun, going, "review")
+        return None
     except provider.HostError as error:
-        print(f"epc: cannot read the review of {task}: {error}; its finish goes on", flush=True)
+        tracking.failed_read(f"the review of {task}", error, rerun, going, "review")
         return None
     if not rounds:
         return None

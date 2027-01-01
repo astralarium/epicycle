@@ -148,8 +148,6 @@ CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 SWITCH = ("switch", "-q", "--no-overwrite-ignore", "--no-recurse-submodules")
 # A fast-forward of a feature worktree that keeps ignored files.
 FOLLOW = ("merge", "-q", "--ff-only", "--no-overwrite-ignore")
-# The features warn_unread named in this process.
-WARNED: set[str] = set()
 # What the steps of run_held return.
 Value = TypeVar("Value")
 # `HELD <lib> <payload>`: the steps of a finish, merge or feature check, as a process of the kit.
@@ -1186,12 +1184,12 @@ class Moved(Failure):
 
 
 def push_commit(
-    ws: layout.Workspace, repo: str, feature: str, commit: str, writer: Writer
+    ws: layout.Workspace, repo: str, feature: str, commit: str, writer: Writer, rerun: str
 ) -> Failure | None:
     """Pushes as writer does: to writer's URL with its token, else to origin.
     Origin's tracking ref and feature's upstream follow.
     Refuses, as Unpushed, where a commit the push would send holds a private term.
-    Where agents have an identity, raises for a feature another orchestrator owns (check_owner).
+    Raises for what check_owner and writer.at_work refuse.
     Returns the push's Failure, origin fetched; None where origin holds commit."""
     primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
     cwd = cwd if cwd.is_dir() else primary
@@ -1199,7 +1197,7 @@ def push_commit(
     if found:
         return Unpushed("\n".join(found))
     assert writer.at_work is not None
-    check_owner(ws, repo, feature, writer)
+    check_owner(ws, repo, feature, writer, rerun)
     writer.at_work()
     ref = f"{commit}:refs/heads/{feature}"
     try:
@@ -1220,13 +1218,15 @@ def push_commit(
     return None
 
 
-def push(ws: layout.Workspace, repo: str, feature: str, fix: str, writer: Writer) -> list[str]:
+def push(
+    ws: layout.Workspace, repo: str, feature: str, fix: str, writer: Writer, rerun: str
+) -> list[str]:
     """Returns the failures, each ending in fix."""
     primary = layout.path(ws, repo)
     if not has_origin(primary):
         return []
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
-    error = push_commit(ws, repo, feature, head, writer)
+    error = push_commit(ws, repo, feature, head, writer, rerun)
     return [f"{one_line(str(error))}; {fix}"] if error else []
 
 
@@ -1343,22 +1343,19 @@ def unmoved(
     )
 
 
-def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer) -> None:
+def check_owner(ws: layout.Workspace, repo: str, feature: str, writer: Writer, rerun: str) -> None:
     """Refuses, where agents have an identity,
-    a feature whose issue's Owner line names another orchestrator than this workspace's.
-    An unread issue warns and the push goes on."""
+    a feature whose issue's Owner line names another orchestrator than this workspace's,
+    and one whose Owner line goes unread."""
     if not writer.author:
         return
     try:
         refusal = tracking.owned_branch(ws, repo, feature)
-    except items.Failure:  # the workspace's ID is damaged
+    except (items.Failure, tracking.Doubled):  # a damaged workspace ID, or two issues
         raise
     except (config.ConfigError, layout.LayoutError, provider.HostError, Failure) as error:
-        print(
-            f"epc: cannot read the Owner line of {feature}: {error}; going on as its owner",
-            flush=True,
-        )
-        return
+        what = f"cannot read the Owner line of {feature}: {error}"
+        raise Failure(tracking.then_rerun(what, rerun)) from None
     if refusal:
         raise Failure(refusal)
 
@@ -1461,6 +1458,7 @@ def squash_task(
     task: layout.Task,
     message: str,
     feature: str,
+    noted: bool = False,
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
     Where the task's checkout names a check, one check turn spans finish_steps.
@@ -1468,13 +1466,15 @@ def squash_task(
     or whose change the merge alters (judged_merge).
     Refuses a feature another orchestrator owns (check_owner),
     and a task whose review stands against it (review.check_finish).
+    Refuses each read of these that fails, but for a waiting writer.
     Opens the feature's PR where it has none.
     A repo without origin, or a waiting writer, commits locally.
     A failure puts the task worktree back on its branch (put_back)
     and leaves the feature branch unchanged,
     unless origin holds the task commit:
     then the task worktree stays at it for the finish that removes it.
-    Prints each git command that changes a ref, the index or a worktree."""
+    Prints each git command that changes a ref, the index or a worktree.
+    noted: the caller has printed that the task's feature issue goes unread."""
     repo = task_repo(ws, feature, task)
     primary = layout.path(ws, repo)
     checkout = layout.path(ws, repo, feature, task)
@@ -1491,12 +1491,14 @@ def squash_task(
         check_feature_worktree(ws, repo, feature)
     else:
         check_worktrees(ws, repo, feature, checkout)
-    pulls = open_pulls(ws, repo, feature, warn=False)
+    author = writer_of(ws, repo, rerun)
+    # A finish that sends nothing goes on past a failed read.
+    going = f"the finish of {task} on {feature} goes on" if author.waiting else None
+    pulls = open_pulls(ws, repo, feature, rerun, going)
     check_draft(pulls, rerun)
     # review imports this module.
     from . import review
 
-    author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     # The head follow_origin gives the feature in finish_steps, which moves no branch here.
     source = f"refs/heads/{feature}"
@@ -1507,7 +1509,7 @@ def squash_task(
     start = task_start(primary, feature, branch, source)
     if not git("diff", "--stat", start, f"refs/heads/{branch}", cwd=primary):
         raise Failure(f"{branch} has no changes to commit onto {feature}")
-    passed = review.check_finish(ws, task, feature, source, rerun)
+    passed = review.check_finish(ws, task, feature, source, rerun, going, noted)
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
     # build judges the merge again: the feature can move during the wait.
     named = source.removeprefix("refs/heads/").removeprefix("refs/remotes/")
@@ -1602,7 +1604,8 @@ def finish_steps(
     check_worktrees(ws, repo, feature, checkout)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
-    author.at_work = functools.partial(check_at_work, ws, repo, feature, task, opened, rerun)
+    going = f"the finish of {task} on {feature} goes on" if author.waiting else None
+    author.at_work = functools.partial(check_at_work, ws, repo, feature, task, opened, rerun, going)
     for rebuild in (False, True):
         if remote:
             follow_origin(ws, repo, primary, feature, feature_at, rerun)
@@ -1631,7 +1634,7 @@ def finish_steps(
         except Failure as error:
             way = merge_way(feature, feature, head, branch, checkout, rerun)
             raise Failure(f"{error}; {way}") from None
-        check_line(ws, repo, feature, task, rerun)
+        check_line(ws, repo, feature, task, rerun, going)
         try:
             settle(ws, repo, feature, task, head, commit, remote, author, rerun)
             break
@@ -1656,10 +1659,15 @@ def finish_steps(
 
 
 def check_line(
-    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, rerun: str
+    ws: layout.Workspace,
+    repo: str,
+    feature: str,
+    task: layout.Task,
+    rerun: str,
+    going: str | None = None,
 ) -> None:
-    """Refuses a task that its issue has as blocked or cancelled now, or whose feature ended;
-    an unread issue warns."""
+    """Refuses a task that its issue has as blocked or cancelled now, or whose feature ended,
+    and an unread issue (tracking.failed_read)."""
     # tasks imports this module.
     from . import tasks
 
@@ -1667,11 +1675,7 @@ def check_line(
         _, issue, _ = task_issue(ws, task, rerun)
     except tracking.Unread as error:
         if error.host:
-            print(
-                f"epc: cannot read {error.reference}: {error.reason}; "
-                f"going on without the line of {task}",
-                flush=True,
-            )
+            tracking.failed_read(error.reference, error.reason, rerun, going, "line")
         return
     except (layout.LayoutError, config.ConfigError) as error:
         raise Failure(
@@ -1702,7 +1706,7 @@ def settle(
     fix = f"take it out of the files in {checkout} and commit there, or out of the -m message"
     check_private(ws, primary, commit, fix, f"then run `{rerun}` again")
     if remote:
-        error = push_commit(ws, repo, feature, commit, writer)
+        error = push_commit(ws, repo, feature, commit, writer, rerun)
         if isinstance(error, Unpushed):
             raise Failure(
                 f"{one_line(str(error))}; {feature} and the task stay as they were: run `{rerun}` again"
@@ -1792,6 +1796,7 @@ def after_squash(
             feature,
             f"{feature} is not pushed, and its task line and PR are not updated: run `{rerun}` again",
             writer,
+            rerun,
         )
     else:
         failed = []
@@ -1819,11 +1824,11 @@ def pulls_session(host: provider.GitHub, root: Path) -> provider.Session:
 
 
 def open_pulls(
-    ws: layout.Workspace, repo: str, feature: str, warn: bool = True
+    ws: layout.Workspace, repo: str, feature: str, rerun: str, going: str | None = None
 ) -> list[provider.Details]:
     """The open PRs of feature in ws's repo by a core author, oldest first.
-    Empty for a repo without a provider, and for a host that leaves them unread,
-    which warns where warn."""
+    Empty for a repo without a provider.
+    Refuses unread PRs; with going, they are empty (tracking.failed_read)."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return []
@@ -1833,17 +1838,8 @@ def open_pulls(
             pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)
         ]
     except provider.HostError as error:
-        if warn:
-            warn_unread(feature, str(error))
+        tracking.failed_read(f"the PR of {feature}", error, rerun, going, "state")
         return []
-
-
-def warn_unread(feature: str, reason: str) -> None:
-    """Prints once a feature: a command reads its PRs more than once."""
-    if feature in WARNED:
-        return
-    WARNED.add(feature)
-    print(f"epc: cannot read the PR of {feature}: {reason}; going on without its state", flush=True)
 
 
 def check_draft(pulls: list[provider.Details], rerun: str, cwd: str | Path | None = None) -> None:
@@ -1864,6 +1860,7 @@ def check_at_work(
     task: layout.Task | None,
     opened: Sequence[int],
     rerun: str,
+    going: str | None = None,
 ) -> list[int]:
     """Refuses work on a feature whose PR is ready, or merged with none open:
     a push would make its deleted branch again.
@@ -1871,13 +1868,14 @@ def check_at_work(
     A new branch may reuse a merged one's name: a merged PR is the feature's where it was open then.
     A merged upstream PR refuses where it belongs to the branch's issue and none is open there;
     an open one takes the push, whose commits a later send brings.
-    Unread PRs warn. Returns the numbers of the open PRs."""
+    Refuses unread PRs; with going, returns opened (tracking.failed_read).
+    Returns the numbers of the open PRs."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return []
     try:
         session = pulls_session(host, ws.root)
-        found = tracking.branch_pulls(session, own, feature)
+        found = tracking.branch_pulls(session, own, feature, needed=going is None)
         found = [pull for pull in found if session.trusted(own, pull.author)]
         pulls = [pull for pull in found if pull.repo == own]
         sent = [pull for pull in found if pull.repo != own]
@@ -1888,7 +1886,7 @@ def check_at_work(
         else:
             gone = []
     except provider.HostError as error:
-        warn_unread(feature, str(error))
+        tracking.failed_read(f"the PR of {feature}", error, rerun, going, "state")
         return list(opened)
     except (layout.LayoutError, config.ConfigError) as error:
         raise Failure(f"{error}; {feature} stays as it is: run `{rerun}` again") from None
@@ -2004,7 +2002,7 @@ def merge(
         rerun = continue_command(feature)
         with finishing_merge(ws, feature, rerun):
             repo = task_repo(ws, feature, MERGE_TASK)
-            check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
+            check_draft(open_pulls(ws, repo, feature, rerun), rerun, cwd)
             author = writer_of(ws, repo, rerun)
             check_continue(ws, repo, feature)
             checkout = layout.path(ws, repo, feature, MERGE_TASK)
@@ -2034,7 +2032,7 @@ def merge(
         raise Failure(
             f"{repo} has no branch {feature}; run `epc feature start {feature} --repo {repo}`"
         )
-    check_draft(open_pulls(ws, repo, feature, warn=False), rerun, cwd)
+    check_draft(open_pulls(ws, repo, feature, rerun), rerun, cwd)
     # Refuses before the wait for the check turn.
     writer_of(ws, repo, rerun)
     feature_at = layout.path(ws, repo, feature)
@@ -2140,7 +2138,7 @@ def merge_base_steps(
     with finishing_merge(ws, feature, rerun):
         if check_merging(ws, repo, feature):
             drop_merge(ws, [repo], feature)
-    pulls = open_pulls(ws, repo, feature)
+    pulls = open_pulls(ws, repo, feature, rerun)
     check_draft(pulls, rerun)
     author, opened = writer_of(ws, repo, rerun), [pull.number for pull in pulls]
     at_work = functools.partial(check_at_work, ws, repo, feature, None, opened)
@@ -2340,7 +2338,7 @@ def continue_steps(
     ws: layout.Workspace, report: Report, repo: str, feature: str, rerun: str
 ) -> dict[str, Any]:
     """The steps of --continue; returns as commit_merge does."""
-    pulls = open_pulls(ws, repo, feature)
+    pulls = open_pulls(ws, repo, feature, rerun)
     check_draft(pulls, rerun)
     writer, opened = writer_of(ws, repo, rerun), [pull.number for pull in pulls]
     writer.at_work = functools.partial(check_at_work, ws, repo, feature, None, opened, rerun)
@@ -2426,7 +2424,7 @@ def commit_merge(
     )
     commit = authored(checkout, branch, commit, writer, merge_redo(ws, repo, feature, base))
     if remote:
-        error = push_commit(ws, repo, feature, commit, writer)
+        error = push_commit(ws, repo, feature, commit, writer, continue_command(feature))
         if isinstance(error, Unpushed):
             raise Failure(
                 f"{one_line(str(error))}; {feature} and the merge in {checkout} stay as they were: "
@@ -2480,7 +2478,7 @@ def push_merged(
     rerun = shlex.join(["epc", "feature", "merge", feature, base, "--repo", repo])
     if writer.waiting:
         return [writer.waits(f"{feature} is not pushed", rerun)]
-    return push(ws, repo, feature, f"run `{rerun}`", writer)
+    return push(ws, repo, feature, f"run `{rerun}`", writer, rerun)
 
 
 def authored(checkout: Path, branch: str, commit: str, writer: Writer, redo: str) -> str:
