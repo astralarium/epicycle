@@ -62,11 +62,25 @@ class TitleTest(unittest.TestCase):
             ("`main`: `feat/a`: it stops", None),
             ("feat/a: a feature", None),
             ("`feat/a.b/..c`: a feature", "feat/a.b/..c"),
-            ("`mainly/a`: a feature", "mainly/a"),
+            ("`test/a`: a feature", "test/a"),
+            ("`lib/epicycle/epic.py`: it stops", None),
+            ("`mainly/a`: a feature", None),
             *(
                 (f"`{name}`: a text", None)
-                for name in ("docs/", "/a", "a//b", "a/..", "./a/b", "Main/a")
+                for name in ("docs/", "/a", "docs//b", "docs/..", "./a/b", "Main/a")
             ),
         ):
             with self.subTest(title=title):
                 self.assertEqual(tracking.title_branch(title), branch)
+
+    def test_feature_head_is_none_for_an_outsiders_title_and_a_file_path(self) -> None:
+        session = cast(provider.Session, Session())
+        for title, author, branch in (
+            ("`feat/a`: a feature", "alice", "feat/a"),
+            ("`feat/a`: a feature", "mallory", None),
+            ("`lib/a.py`: it stops", "alice", None),
+        ):
+            with self.subTest(title=title, author=author):
+                self.assertEqual(
+                    epic.feature_head(session, issue(12, title, author=author)), branch
+                )

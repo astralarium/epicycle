@@ -43,7 +43,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import task_branch
-from .plan import short
+from .tracking import short
 from .watch import shifted
 
 if TYPE_CHECKING:

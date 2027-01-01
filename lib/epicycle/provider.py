@@ -2240,7 +2240,12 @@ class Session:
         return self.heads[key]
 
     def edit_body(
-        self, repo: str, number: int, edit: Callable[[str], str], claim: bool = False
+        self,
+        repo: str,
+        number: int,
+        edit: Callable[[str], str],
+        claim: bool = False,
+        correction: bool = False,
     ) -> bool:
         """Writes edit(body), then checks the write against the edit history:
         where another writer's body came in between, edit runs again, on that body,
@@ -2250,9 +2255,11 @@ class Session:
         or the history does not show whether it did, though the host refuses nothing.
         claim: the edit writes an Owner line, so it may change a body
         that another orchestrator owns, for which any other edit raises tracking.Owned.
+        correction: such a body passes also where the issue is closed as this write reads it,
+        unless the edit changes its owner.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):
-            return self.edit_held(repo, number, edit, claim)
+            return self.edit_held(repo, number, edit, claim, correction=correction)
 
     def edit_held(
         self,
@@ -2261,6 +2268,7 @@ class Session:
         edit: Callable[[str], str],
         claim: bool,
         footer: bool = False,
+        correction: bool = False,
     ) -> bool:
         """edit_body under the item's lock; where footer, a body with a proxy's footer is written
         without it, also where edit changes nothing.
@@ -2272,6 +2280,8 @@ class Session:
         item = self.host.details(repo, data, None)
         before = item.body
         written = edit(before)
+        if correction and item.state == "closed":
+            claim = claim or tracking.owner_of(written) == tracking.owner_of(before)
         footed = footer and before != (data.get("body") or "")
         if normalised(written) == normalised(before) and not footed:
             return False

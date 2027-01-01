@@ -39,20 +39,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASKS = "Tasks"
-# The <type> of a feature's branch `<type>/<slug>`, which tells it from a lasting branch.
-BRANCH_TYPES = (
-    "feat",
-    "fix",
-    "perf",
-    "refactor",
-    "test",
-    "docs",
-    "build",
-    "ci",
-    "chore",
-    "style",
-    "revert",
-)
 OPEN = {"open", "draft"}
 # (upstream, the fork, a feature's branch) -> its PRs there, or the failure of their read;
 # kept for the command, a plan of epc next starting afresh.
@@ -404,8 +390,7 @@ class Issues:
             issue
             for repo in (self.repos if repos is None else repos)
             for issue in self.opened(repo)
-            if title_branch(issue.title) is not None
-            and self.session.trusted(issue.repo, issue.author)
+            if epic.feature_head(self.session, issue) is not None
         ]
 
     def feature(
@@ -418,8 +403,7 @@ class Issues:
             issue
             for issue in self.opened(repo)
             if (named is None or issue.key != named.key)
-            and title_branch(issue.title) == branch
-            and self.session.trusted(issue.repo, issue.author)
+            and epic.feature_head(self.session, issue) == branch
         ]
         if len(found) > 1:
             raise Doubled(found, branch)
@@ -539,10 +523,18 @@ def feature_issue(
         raise Failure(f"{found.reference} is a PR; run `{naming(item)}`")
     branch = title_branch(found.title)
     if branch is None:
-        raise Failure(
-            f"the title of {found.reference} does not name a branch; run `{retitle_command(found)}`"
-        )
+        raise Failure(unnamed(found))
     return session, found, branch
+
+
+def unnamed(issue: provider.Details) -> str:
+    """The refusal of an issue whose title names no branch."""
+    if issue.subs:
+        return f"{issue.reference} is an epic; name one of its features"
+    return (
+        f"{issue.reference} is not a feature issue; name one, or if it is meant as a feature, "
+        f"run `{retitle_command(issue)}`, the type {epic.TYPES}"
+    )
 
 
 class Placeholder(str):
@@ -680,7 +672,7 @@ def merged_base(issues: Issues, repo: str, branch: str, primary: Path | None = N
             return None
     head = session.branch_head(repo, branch)
     kind, slash, _ = branch.partition("/")
-    ended = bool(slash) and kind in BRANCH_TYPES and head == sha
+    ended = bool(slash) and kind in epic.BRANCH_TYPES and head == sha
     if head is not None and not ended:
         return None
     sent = pulls[-1].repo.lower() != repo.lower()
@@ -1452,7 +1444,7 @@ def open_pull(
     Returns None where a PR of the repo belongs to issue,
     for an open PR of branch by an author outside the core trust level, which it names,
     and in a repo with an upstream (upstream_of), where it names epc feature ready.
-    The body: `- Closes #<n>`, then the Epic line of a feature in an epic."""
+    The body: `- Closes #<n>`."""
     if upstream_of(ws, repo):
         print(
             f"{issue.reference}: {branch} goes upstream without a PR here; "
@@ -1477,11 +1469,7 @@ def open_pull(
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = issue.title[named.end() :].strip()
-    text = fields.closes_line(issue.number)
-    held = epic_of(session, issue)
-    if held:
-        text += "\n" + fields.epic_line(short(held.repo, held.number, issue.repo))
-    pull = session.create_pull(own, branch, base, title, text)
+    pull = session.create_pull(own, branch, base, title, fields.closes_line(issue.number))
     print(
         f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}"
     )

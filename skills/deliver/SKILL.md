@@ -200,7 +200,7 @@ One fix review of the feature then covers every fix that needs one.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, mark the PR's title where its style marks a breaking change,
    and write its description as what the feature delivers and what users must edit;
-   keep the Closes and Epic lines.
+   keep the Closes line.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once, while GitHub's checks still run.
@@ -264,6 +264,7 @@ With the agents' login, a feature's Owner line names the orchestrator that owns 
 - If `epc next` names a quiet feature, tell the user, and take it over at their word.
 - Any orchestrator adds a feature or a Decision to an epic, changes its order,
   and removes a Decision once its work has merged and no later work needs it.
+- Any orchestrator corrects the text of a closed feature issue.
 - Act on a request that a person writes on an epic if it names your feature;
   else ask the user who takes it.
 
