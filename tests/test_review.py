@@ -140,10 +140,8 @@ class FindingsTest(unittest.TestCase):
         for text, parts in (
             ("F1 fixed\n", ("line 1 `F1 fixed`", "`<n>. <ruling>[: <reason>]`")),
             ("1. fixed\nF2 refuted: no\n", ("line 2 `F2 refuted: no`",)),
-            *(
-                (f"1. {ruling}\n", ("line 1", f"`1. {ruling}: <reason>`"))
-                for ruling in ("refuted", "documented", "answered")
-            ),
+            ("1. refuted\n", ("line 1", "`1. refuted: <reason>`")),
+            ("1. answered\n", ("line 1", "`1. answered: <user's answer>`")),
             ("1. confirmed\n", ("line 1", "`1. confirmed: <test or command>`")),
             ("1. fixed\n1. refuted: no\n", ("line 2", "finding 1")),
         ):
@@ -187,7 +185,7 @@ class ClosingWordsTest(unittest.TestCase):
 
 
 class TaskGapTest(unittest.TestCase):
-    def test_a_task_passes_with_no_open_defect_and_the_change_its_last_round_holds(self) -> None:
+    def test_a_task_passes_with_no_open_finding_and_the_change_its_last_round_holds(self) -> None:
         ruling = "epc review record repo#1.2 --round 1 --file <rulings>"
         again = "epc review record repo#1.2 --commit <sha> --md <file>"
 
@@ -196,7 +194,7 @@ class TaskGapTest(unittest.TestCase):
             return {"findings": findings, **({} if change is None else {"change": change})}
 
         unruled, fixed = ("defect", None), ("defect", "fixed")
-        passed, suggested = ("defect", "refuted"), ("suggestion", None)
+        passed, suggested = ("defect", "refuted"), ("suggestion", "fixed")
         for name, rounds, commands in (
             ("clean, unchanged", [held("a")], None),
             ("ruled, unchanged", [held("a", passed, suggested)], None),
@@ -205,6 +203,7 @@ class TaskGapTest(unittest.TestCase):
             ("a suggestion, changed", [held("b", suggested)], (again, ruling)),
             ("no change stored", [held(None, passed)], (again, ruling)),
             ("unruled", [held("a", unruled)], (ruling,)),
+            ("a suggestion unruled", [held("a", ("suggestion", None))], (ruling,)),
             ("one of two unruled", [held("a", fixed, unruled)], (ruling,)),
             ("ruled fixed", [held("a", fixed)], (again, ruling)),
             ("an earlier round's defect", [held("b", unruled), held("a")], None),
@@ -226,6 +225,9 @@ class TaskGapTest(unittest.TestCase):
         assert finished
         self.assertNotIn("`fixed`", finished.fix)
         self.assertIn(ruling, finished.fix)
+        # A suggestion ruled fixed needs none.
+        finished = review.task_gap("repo#1.2", [held("a", ("suggestion", None))], "a")
+        self.assertIn("`fixed`", finished.fix if finished else "")
         finished = review.task_gap("repo#1.2", [held("b")], "a")
         self.assertEqual(finished and finished.fix, "")
 
@@ -1238,10 +1240,11 @@ class ReviewRecordTest(ReviewCase):
             [found["at"] for found in data["rounds"][0]["findings"]], ["lib/x.py:3", "lib/y.py:1"]
         )
         self.assertIn(
-            "1. **defect** lib/x.py:3: fixed\n2. **suggestion** lib/y.py:1\n", comment["body"]
+            "1. **defect** lib/x.py:3: fixed\n2. **suggestion** lib/y.py:1: refuted: not taken\n",
+            comment["body"],
         )
         self.assertIn(
-            "  1. defect lib/x.py:3: fixed\n  2. suggestion lib/y.py:1\n",
+            "  1. defect lib/x.py:3: fixed\n  2. suggestion lib/y.py:1: refuted: not taken\n",
             self.epc("review", "view", "12").stdout,
         )
 
@@ -2039,7 +2042,7 @@ class ReviewViewTest(ReviewCase):
         reviewed = self.head("feat/x")
         self.commit(self.ws / "feat/x" / "repo", "fix: x", name="fix.txt")
         self.assertEqual(
-            self.shown("Fix", "12"),
+            self.shown("Code", "12"),
             "\n".join(
                 [
                     "owner/repo#12 feature review: 1 round recorded",
@@ -2113,24 +2116,7 @@ class ReviewViewTest(ReviewCase):
             self.assertEqual(self.shown("Code", name), view)
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         self.rule("repo#12.2", "1. fixed\n")
-        self.assertIn("its findings `#12.2 R1F<n>`:\n", self.shown("Fix", "repo#12.2"))
-
-    def test_the_kind_is_fix_where_the_last_round_has_a_defect_ruled_fixed(self) -> None:
-        def ruled(*rulings: str | None) -> dict[str, Any]:
-            return {"findings": [{"kind": "defect", "ruling": ruling} for ruling in rulings]}
-
-        for name, records, kind in (
-            ("no record", [], "Code"),
-            ("no round", [[]], "Code"),
-            ("a round without rulings", [[ruled(None)]], "Code"),
-            ("a defect ruled fixed", [[ruled("refuted", "fixed")]], "Fix"),
-            ("a passed round", [[ruled("confirmed")]], "Code"),
-            ("a passed round after a fix", [[ruled("fixed"), ruled()]], "Code"),
-            ("two records", [[ruled("fixed")], [ruled("fixed")]], "Code"),
-        ):
-            with self.subTest(name):
-                held = [review.Record(rounds=rounds) for rounds in records]
-                self.assertEqual(review.kind(held), kind)
+        self.assertIn("its findings `#12.2 R1F<n>`:\n", self.shown("Code", "repo#12.2"))
 
     def plan(self, author: str = "alice") -> None:
         """Epic 33 and its features 12 and 14, 14 by author."""
@@ -2426,11 +2412,12 @@ class OtherReleaseTest(ReadyCase):
 
 
 class ReadyRoundTest(ReadyCase):
-    def test_a_feature_round_with_a_defect_on_a_ready_pr_is_refused_until_the_draft(self) -> None:
+    def test_a_feature_round_with_a_finding_on_a_ready_pr_is_refused_until_the_draft(self) -> None:
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         self.host.pulls[REPO][13]["draft"] = self.host.issues[REPO][13]["draft"] = False
         self.host.writes.clear()
-        args = ("review", "record", "12", "--md", self.file("f", FINDINGS))
+        one = "1. suggestion lib/y.py:1 a name.\n\nDefects: 0, suggestions: 1\n"
+        args = ("review", "record", "12", "--md", self.file("f", one))
         run = self.epc(*args, ok=False)
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn("`epc pr draft 13`", run.stderr)
@@ -2442,7 +2429,7 @@ class ReadyRoundTest(ReadyCase):
     def test_a_ruling_that_holds_the_gate_of_a_ready_pr_is_refused(self) -> None:
         self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
         self.round(("md", FINDINGS))
-        self.rule("12", "1. documented: the README\n")
+        self.rule("12", "1. refuted: the README\n")
         self.checked()
         self.host.pulls[REPO][13]["draft"] = self.host.issues[REPO][13]["draft"] = False
         self.host.writes.clear()
@@ -2471,23 +2458,12 @@ class ReadyRoundTest(ReadyCase):
         for k in (2, 3):
             self.task(k, number=12)
             self.epc("review", "record", f"repo#12.{k}", "--md", self.file("f", FINDINGS))
-            self.rule(f"repo#12.{k}", "1. documented: README, Limits\n")
+            self.rule(f"repo#12.{k}", "1. refuted: README, Limits\n")
             self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         self.round()
         self.checked()
         self.ready()
         self.rule("repo#12.2", "1. fixed\n")
-
-
-class FixViewTest(ReadyCase):
-    def test_a_feature_view_prints_the_code_rules_where_two_records_hold_its_review(self) -> None:
-        self.commit(self.ws / "feat/x" / "repo", "feat: work", name="feature.txt")
-        self.round(("md", FINDINGS))
-        self.rule("12", "1. fixed\n")
-        self.shown("Fix", "12")
-        (held,) = self.comments(12)
-        self.host.comment(REPO, 12, "alice", held["body"], "2026-01-01T00:00:00Z")
-        self.shown("Code", "12")
 
 
 class OneTaskTest(ReadyCase):
@@ -2502,6 +2478,33 @@ class OneTaskTest(ReadyCase):
         (line,) = [line for line in out.splitlines() if line.startswith("feat/x (")]
         return line
 
+    def test_a_suggestion_without_a_ruling_holds_the_finish_and_the_ready(self) -> None:
+        self.task("2", number=12)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        ruled = ("review", "record", "repo#12.2", "--round", "1", "--file")
+        self.epc(*ruled, self.file("r", "1. refuted: no\n"))
+        held = self.comments(12)[0]["body"]
+        self.assertIn(
+            "answered: <user's answer>",
+            self.epc(*ruled, self.file("r", "2. answered\n"), ok=False).stderr,
+        )
+        self.assertEqual(self.comments(12)[0]["body"], held)
+        head = self.head("feat/x")
+        run = self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        for part in ("finding 2", "epc review record repo#12.2 --round 1 --file <rulings>"):
+            self.assertIn(part, run.stderr)
+        self.assertEqual(self.head("feat/x"), head)
+        self.epc(*ruled, self.file("r", "2. fixed\n"))
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
+        self.round(("md", "1. suggestion lib/y.py:1 a name.\n\nDefects: 0, suggestions: 1\n"))
+        self.checked()
+        line = self.ready_refused()
+        for part in ("finding 1", "epc review record 12 --round 1 --file <rulings>"):
+            self.assertIn(part, line)
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "1. fixed\n"))
+        self.ready()
+
     def test_a_one_task_feature_is_ready_after_its_task_review_and_a_second_task_asks_for_a_feature_review(
         self,
     ) -> None:
@@ -2514,19 +2517,19 @@ class OneTaskTest(ReadyCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_a_documented_defect_passes_both_gates_and_a_fixed_ruling_waits_for_the_draft(
+    def test_an_answered_defect_passes_both_gates_and_a_fixed_ruling_waits_for_the_draft(
         self,
     ) -> None:
         self.task("2", number=12)
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
-        self.rule("repo#12.2", "1. documented: README, Limits\n")
+        self.rule("repo#12.2", "1. answered: keep it\n")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
         self.checked()
         self.ready()
         view = self.epc("review", "view", "12").stdout
         for part in (
             "task review of repo#12.2: 1 round",
-            "documented: README, Limits",
+            "answered: keep it",
         ):
             self.assertIn(part, view)
         self.host.writes.clear()
@@ -2872,7 +2875,7 @@ class ReadyChecksTest(ReadyCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn(self.head("feat/x")[:12], run.stderr)
         self.checked()
-        self.assertIn("finding 1 has no ruling", self.ready_refused())
+        self.assertIn("findings 1, 2 have no ruling", self.ready_refused())
 
     def test_epc_review_record_takes_a_round_on_the_last_rounds_head_where_one_defect_is_ruled_fixed_and_another_confirmed(
         self,
@@ -3045,7 +3048,7 @@ class ReadyChecksTest(ReadyCase):
         ruling = "`epc review record repo#12.2 --round 1 --file <rulings>`"
         again = "`epc review record repo#12.2 --commit <sha> --xl <file>`"
         for name, rulings, named in (
-            ("unruled", "", ("finding 1", ruling, *review.RULINGS)),
+            ("unruled", "", ("findings 1, 2", ruling, *review.RULINGS)),
             ("ruled fixed", "1. fixed\n", ("finding 1", ruling, again, *review.RULINGS[1:])),
         ):
             with self.subTest(name):

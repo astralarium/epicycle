@@ -69,8 +69,9 @@ RULING = re.compile(r"([0-9]+)\.\s+([^:]*?)\s*(?::\s*(.*))?")
 RULING_FORM = "`<n>. <ruling>[: <reason>]`"
 RULES = Path(__file__).with_name("review.md")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
-# Rulings that pass a defect through epc pr ready and a finished task's gate.
-REASONED = ("refuted", "documented", "answered")
+# Rulings that pass a defect through epc pr ready and a finished task's gate;
+# a suggestion passes with any ruling.
+REASONED = ("refuted", "answered")
 PASSING = (*REASONED, "confirmed")
 RULINGS = ("fixed", *PASSING)
 # GitHub's closing words ahead of an issue: its number, a task's name, which GitHub reads as
@@ -232,9 +233,10 @@ def rulings(paths: Sequence[str | Path]) -> dict[int, tuple[str, str]]:
                     f"{where} rules finding {number} {ruling!r}; a ruling is {either(RULINGS)}"
                 )
             if ruling != "fixed" and not (match.group(3) or "").strip():
-                why = "test or command" if ruling == "confirmed" else "reason"
+                needs = {"confirmed": "test or command", "answered": "user's answer"}
+                why = needs.get(ruling, "reason")
                 raise Failure(
-                    f"{where} rules finding {number} {ruling} without its {why}; "
+                    f"{where} rules finding {number} {ruling} without the {why}; "
                     f"write `{number}. {ruling}: <{why}>`"
                 )
             if number in out:
@@ -865,7 +867,7 @@ def recorded(
 ) -> int:
     """Records in review's record the round of found, the findings of outputs;
     or the rulings ruled on round round_number.
-    Refuses a round while a defect of the last one is unruled,
+    Refuses a round while a finding of the last one is unruled,
     since the gates read the last round alone,
     and what holds the gate of the feature's PR while that PR is ready.
     The caller holds review's item, so each round and ruling reads the one before."""
@@ -880,7 +882,7 @@ def recorded(
         if review.task and (held := ruled_change(ws, review, rounds, again)):
             rounds[-1]["change"], covered = held
         text = rendered(review, rounds)
-        if any(number in ruled for number, _ in defects_left(rounds)):
+        if any(number in ruled for number, _ in findings_left(rounds)):
             refuse_holding(ws, review, comment, text, again)
         write(review, comment, text)
         listed = ", ".join(
@@ -898,12 +900,12 @@ def recorded(
     moved = [span for span in spans if span["from"] != span["to"]]
     if rounds and unchanged(review, rounds, found, out, bool(moved)):
         return 0
-    if rounds and (left := [held for held in defects_left(rounds) if held[1] is None]):
+    if rounds and (left := [held for held in findings_left(rounds) if held[1] is None]):
         raise Failure(
             f"round {len(rounds)} of the {review.label} has {left_words(left)}; rule on it first: "
             f"run `{ruling_command(review.item, len(rounds))}`"
         )
-    if review.key == "feature" and any(finding["kind"] == "defect" for finding in found):
+    if review.key == "feature" and found:
         items.refuse_ready(review.session, review.holder, ws.root, again)
     # A ruling moves "change" alone, so "read" stays what this round's reviewers read.
     made = span_change(review.spans[0]) if review.task else None
@@ -942,10 +944,7 @@ def recorded(
     )
     if found:
         ruling = ruling_command(review.item, len(rounds))
-        style.next_step(
-            "settle the findings, then rule on each defect and each suggestion you take: "
-            f"run `{ruling}`"
-        )
+        style.next_step(f"settle the findings, then rule on each: run `{ruling}`")
     return 0
 
 
@@ -991,7 +990,7 @@ def unchanged(
     also on the head of a task whose last round holds another change, or none.
     Refuses a commit older than the last one read in its repo. Where no range moved,
     refuses that commit once the item's head is past it, and other findings on the head,
-    unless a new round confirms: a defect ruled fixed and each other defect ruled."""
+    unless a new round confirms: each finding ruled, at least one defect fixed."""
     heads = last_heads(rounds)
     lasts = [
         (span, reached(span.primary, heads.get(span.repo.lower()), span.tip))
@@ -1022,9 +1021,10 @@ def unchanged(
         raise Failure(
             f"the {review.label} has read up to {read}; name the commit the reviewers read since then"
         )
-    defects = [finding for finding in last if finding["kind"] == "defect"]
-    held = [finding.get("ruling") for finding in defects]
-    if "fixed" in held and all(held):
+    fixed = any(
+        finding["kind"] == "defect" and finding.get("ruling") == "fixed" for finding in last
+    )
+    if fixed and all(finding.get("ruling") for finding in last):
         return False
     heads = ", ".join(short(span.head) for span in review.spans)
     way = (
@@ -1111,14 +1111,6 @@ def round_lines(rounds: list[dict[str, Any]], name: str) -> list[str]:
     return out
 
 
-def kind(records: Sequence[Record]) -> str:
-    """The section of RULES for the next review of the item of records.
-    Code where two or more hold the review, since none of them has its last round."""
-    rounds = records[0].rounds if len(records) == 1 else []
-    fixed = rounds and any(ruling == "fixed" for _, ruling in defects_left(rounds))
-    return "Fix" if fixed else "Code"
-
-
 def rules(name: str) -> list[str]:
     """The section name of RULES."""
     lines = body.lines_of(RULES.read_text(encoding="utf-8"))[0]
@@ -1161,8 +1153,7 @@ def view(
             lines = opening("Plan") + plan_lines(ws, named, cwd)
         elif layout.TYPED_TASK.fullmatch(named[0]):
             task = worktree.task_named(ws, named[0], cwd)
-            held, records = tasks.feature_view(ws, task.repo, task, again)
-            lines = opening(kind(records)) + held
+            lines = opening("Code") + tasks.feature_view(ws, task.repo, task, again)
         else:
             lines = item_view(ws, named[0], cwd)
     except (provider.HostError, history.Unread) as error:
@@ -1189,7 +1180,7 @@ def item_view(ws: layout.Workspace, item: str, cwd: Path) -> list[str]:
             gate = task_gate(ws, review, found[0])
             others += record_lines(gate.label, gate.name, held_records(gate))
     lines = [
-        *opening(kind(records)),
+        *opening("Code"),
         f"{review.holder.reference} {count}",
         *ranged,
         *rounds,
@@ -1238,12 +1229,14 @@ def sub_issue_lines(session: provider.Session, held: provider.Details) -> list[s
     return [f"Open sub-issues of {held.reference}, in order:", *lines, ""] if lines else []
 
 
-def defects_left(rounds: list[dict[str, Any]]) -> list[tuple[int, str | None]]:
-    """(finding number, ruling or None) of each defect of the last round ruled outside PASSING."""
+def findings_left(rounds: list[dict[str, Any]]) -> list[tuple[int, str | None]]:
+    """(finding number, ruling or None) of each finding of the last round without a ruling,
+    and of each defect there ruled outside PASSING."""
     return [
         (number, finding.get("ruling"))
         for number, finding in enumerate(rounds[-1]["findings"], 1)
-        if finding["kind"] == "defect" and finding.get("ruling") not in PASSING
+        if not finding.get("ruling")
+        or (finding["kind"] == "defect" and finding["ruling"] not in PASSING)
     ]
 
 
@@ -1271,25 +1264,32 @@ def ruled_round(rounds: list[dict[str, Any]]) -> int:
     return max((at for at, held in enumerate(rounds, 1) if held["findings"]), default=0)
 
 
-def defect_gap(label: str, item: str, rounds: list[dict[str, Any]], again: str = "") -> Gap | None:
-    """What the defects of the last round of rounds, the review label of item, still need.
+def finding_gap(label: str, item: str, rounds: list[dict[str, Any]], again: str = "") -> Gap | None:
+    """What the findings of the last round of rounds, the review label of item, still need.
     again: the command that records another round; empty where none is taken."""
-    left = defects_left(rounds)
+    left = findings_left(rounds)
     if not left:
         return None
     number = len(rounds)
     unruled = [at for at, ruling in left if ruling is None]
     them = "it" if len(unruled or left) == 1 else "each"
+    write = f"write a line {RULING_FORM} for each, then run `{ruling_command(item, number)}`"
     confirm = (
-        f"`confirmed` by a test or command; or rule {them} {either(REASONED)}: "
-        f"write a line {RULING_FORM} for each, then run `{ruling_command(item, number)}`"
+        f"`confirmed` by a test or command; or rule {them} {either(REASONED)}, "
+        f"`answered` with the user's answer: {write}"
     )
     if unruled:
         noun = "finding" if them == "it" else "findings"
         has = "has" if them == "it" else "have"
         words = f"{noun} {', '.join(map(str, unruled))} {has} no ruling"
-        fixed = "`fixed` for a fix review or " if again else ""
-        fix = f"fix {them}, then rule {them} {fixed}{confirm}"
+        if all(rounds[-1]["findings"][at - 1]["kind"] == "suggestion" for at in unruled):
+            fix = (
+                f"fix {them}, then rule {them} `fixed`, "
+                f"or rule {them} `refuted` with the reason: {write}"
+            )
+        else:
+            fixed = "`fixed` for a fix review or " if again else ""
+            fix = f"fix {them}, then rule {them} {fixed}{confirm}"
     else:
         words = left_words(left)
         fix = f"rule {them} {confirm}"
@@ -1300,11 +1300,11 @@ def defect_gap(label: str, item: str, rounds: list[dict[str, Any]], again: str =
 
 def task_gap(task: str, rounds: list[dict[str, Any]], made: str, again: str = "") -> Gap | None:
     """Why the change of task, whose patch id (change_id) is made, is not the one rounds reviewed.
-    None where the last round leaves no defect outside PASSING
+    None where the last round leaves no finding (findings_left)
     and it, or the last ruling on it, was recorded on that change.
     again: the command that records another round; empty for a finished task, which takes none."""
     number = len(rounds)
-    if gap := defect_gap("its task review", task, rounds, again):
+    if gap := finding_gap("its task review", task, rounds, again):
         return gap
     if rounds[-1].get("change") == made:
         return None
@@ -1850,7 +1850,7 @@ def review_gates(
     record = f"epc review record {item} {flags('feature', rounds)}"
     last = f"round {len(rounds)} of the feature review"
     held = []
-    if gap := defect_gap("the feature review", item, rounds, record):
+    if gap := finding_gap("the feature review", item, rounds, record):
         held.append(f"{gap.reason}: {gap.fix}")
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if lacked := unread_range(primary, pull.head, pull.sha):
