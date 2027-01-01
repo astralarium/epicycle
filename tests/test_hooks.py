@@ -768,6 +768,23 @@ class HookTest(unittest.TestCase):
         self.assertEqual(status, 0, shown)
         self.assertEqual(shown.count("Password for"), 2, shown)
 
+    def test_a_push_in_a_partial_clone_names_the_fetch_of_what_the_remote_has(self) -> None:
+        work = app(self.dir, config())
+        remote = self.remote(work)
+        git("config", "uploadpack.allowFilter", "true", cwd=remote)
+        git(*HOOKLESS, "push", "-q", "origin", "main", "main:feat/x", cwd=work)
+        partial = self.dir / "ws" / "partial"
+        git("clone", "-q", "--filter=blob:none", remote.as_uri(), partial, cwd=self.dir)
+        kit_hooks.write_entries(partial)
+        git("commit", "-q", "--allow-empty", "-m", "feat: theirs", cwd=work)
+        git(*HOOKLESS, "push", "-q", "origin", "main:feat/x", cwd=work)
+        git("commit", "-q", "--allow-empty", "-m", "feat: mine", cwd=partial)
+        refused = git("push", "-q", "origin", "HEAD:feat/x", cwd=partial, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("`git fetch origin refs/heads/feat/x`", refused.stderr)
+        theirs = git("rev-parse", "HEAD", cwd=work).stdout.strip()
+        self.assertEqual(kit_hooks.object_types(partial, [theirs]), {})
+
     def test_an_agents_push_passes_where_the_global_config_alone_names_the_upstream(
         self,
     ) -> None:
@@ -1156,6 +1173,25 @@ class EntryTest(unittest.TestCase):
         self.assertFalse(kit_hooks.to_upstream(self.checkout, other))
         with self.assertRaises(Failure):
             kit_hooks.to_upstream(self.dir, other)
+
+    def test_the_upstream_is_the_one_that_the_workspace_lists_too(self) -> None:
+        url, listing = "https://git.example.invalid/o/a.git", self.dir / "ws" / "epicycle.json"
+        for remotes, upstream in (({"upstream": url}, True), ({"origin": url}, False), ({}, False)):
+            with self.subTest(remotes):
+                listing.write_text(json.dumps({"repos": {"app": {"remotes": remotes}}}))
+                self.assertIs(kit_hooks.to_upstream(self.checkout, url), upstream)
+        listing.write_text(json.dumps({"repos": {"app": {"remotes": {"upstream": url}}}}))
+        for rewrite in ("insteadOf", "pushInsteadOf"):
+            with self.subTest(rewrite):
+                args = (f"url.git@host.invalid:o/.{rewrite}", "https://git.example.invalid/o/")
+                git("config", *args, cwd=self.checkout)
+                self.assertTrue(kit_hooks.to_upstream(self.checkout, "git@host.invalid:o/a.git"))
+                git("config", "--unset", args[0], cwd=self.checkout)
+        for entry in (1, {"remotes": [url]}, {"remotes": {"upstream": 5}}):
+            with self.subTest(entry=entry):
+                listing.write_text(json.dumps({"repos": {"app": entry}}))
+                with self.assertRaises(Failure):
+                    kit_hooks.to_upstream(self.checkout, url)
 
     def test_a_push_without_a_list_of_terms_asks_nothing_about_the_remote(self) -> None:
         head = git("rev-parse", "HEAD", cwd=self.checkout).stdout.strip()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import shlex
 import subprocess
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
 INSTALL = "pipx install epicycle"
 EVENTS = ("pre-commit", "pre-push")
 ZERO = re.compile(r"0+")
+# In git's environment: the rules judge by what a partial clone has, which would fetch the rest.
+NO_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
 OVERRIDE = "only the user may push anyway, with `--no-verify`"
 SEND_FIX = (
     "only the user sends a feature upstream; to ask for that, run `epc feature ready <branch>`"
@@ -36,12 +39,8 @@ SEND_FIX = (
 
 
 def succeeds(*args: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        ).returncode
-        == 0
-    )
+    quiet, env = subprocess.DEVNULL, {**environment.copy(), **NO_FETCH}
+    return subprocess.run(["git", *args], stdout=quiet, stderr=quiet, env=env).returncode == 0
 
 
 def push_refusals(
@@ -141,12 +140,12 @@ def push_refusals(
     return out
 
 
-def remote_urls(root: str | Path) -> dict[str, tuple[list[str], list[str]]]:
+def remote_urls(root: str | Path, *options: str) -> dict[str, tuple[list[str], list[str]]]:
     """(fetch URLs, push URLs) of each remote that has a URL, as `git remote -v` prints them:
     rewritten by insteadOf and pushInsteadOf, here without the user part.
-    Of the fetch URLs git prints the first alone."""
+    Of the fetch URLs git prints the first alone. options: git's, such as -c."""
     out: dict[str, tuple[list[str], list[str]]] = {}
-    for line in git("remote", "-v", cwd=root).splitlines():
+    for line in git(*options, "remote", "-v", cwd=root).splitlines():
         name, _, rest = line.partition("\t")
         url, _, kind = rest.rpartition(" (")
         if url:
@@ -155,19 +154,37 @@ def remote_urls(root: str | Path) -> dict[str, tuple[list[str], list[str]]]:
 
 
 def to_upstream(root: str | Path, url: str) -> bool:
-    """Whether url, where git pushes, is among the fetch and push URLs of the remote upstream."""
-    held = remote_urls(root).get(config.UPSTREAM)
-    if held is None:
-        return False
+    """Whether url, where git pushes, is among the fetch and push URLs of the remote upstream,
+    or is the upstream that the workspace lists for the repo."""
     from .workspace import same_origin  # slow to load, and it imports this module
 
-    url = layout.bare_url(url)
+    # As a remote of this one call, the listed URL is rewritten as git rewrites that of a push.
+    listed, own = listed_upstream(root), "epc-listed-upstream"
+    options = ["-c", f"remote.{own}.url={listed}"] if listed else []
+    remotes = remote_urls(root, *options)
+    held = [*remotes.get(config.UPSTREAM, ([], [])), *remotes.get(own, ([], []))]
     # The further fetch URLs. git refuses this for a remote that the global config alone names.
     more = read_git("remote", "get-url", "--all", config.UPSTREAM, cwd=root) or ""
+    url = layout.bare_url(url)
     return any(
         same_origin(url, layout.bare_url(other), root)
-        for other in (*held[0], *held[1], *more.splitlines())
+        for other in dict.fromkeys([*itertools.chain(*held), *more.splitlines()])
     )
+
+
+def listed_upstream(root: str | Path) -> str | None:
+    """The upstream that the workspace's epicycle.json lists for the repo of root, if any."""
+    gitdir, folder = layout.gitdir_of(Path(root)), privacy.holding(root)
+    if gitdir is None or folder is None:
+        return None
+    ws = layout.read_workspace(folder)
+    repo = layout.repo_of(ws, gitdir)
+    entry = ws.repos[repo] if repo else {}
+    remotes = entry.get("remotes", {}) if isinstance(entry, dict) else None
+    url = remotes.get(config.UPSTREAM, "") if isinstance(remotes, dict) else None
+    if not isinstance(url, str):
+        raise Failure(f"{folder / layout.CONFIG} does not list the remotes of {repo} as URLs")
+    return url or None
 
 
 def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
@@ -175,7 +192,7 @@ def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
     run = subprocess.run(
         ["git", "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
         cwd=root,
-        env=config.project_env(),
+        env={**config.project_env(), **NO_FETCH},
         input="".join(f"{name}\n" for name in hashes),
         capture_output=True,
         text=True,

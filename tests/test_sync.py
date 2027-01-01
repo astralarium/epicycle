@@ -281,19 +281,46 @@ class SyncTest(WorktreeTestCase):
         self.assertIn(f"epc: added the remote upstream {upstream} to {primary}", out)
         self.assertEqual(git("config", "remote.upstream.url", cwd=primary), str(upstream))
 
-    def test_epc_sync_names_the_step_for_a_listed_remote_that_the_clone_has_without_a_url(
-        self,
-    ) -> None:
+    def test_epc_sync_completes_a_listed_remote_that_the_clone_has_without_a_url(self) -> None:
         ws = self.workspace("app")
         primary, mirror = ws / "main" / "app", str(self.remote("mirror", own_config=False))
-        git("config", "remote.mirror.prune", "true", cwd=primary)
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["app"]["remotes"]["mirror"] = mirror
         (ws / "epicycle.json").write_text(json.dumps(data))
-        step = f"git -C {primary} config remote.mirror.url {mirror}"
-        self.assertIn(f"run `{step}`, then `epc sync` again", self.sync(ok=False).stderr)
-        run(*step.split(), cwd=self.dir)
-        self.sync()
+        every, own = (
+            "+refs/heads/*:refs/remotes/mirror/*",
+            "+refs/heads/main:refs/remotes/mirror/main",
+        )
+        for held, refs in ((("prune", "true"), every), (("fetch", own), own)):
+            with self.subTest(held=held):
+                git("config", f"remote.mirror.{held[0]}", held[1], cwd=primary)
+                self.assertIn(f"added the remote mirror {mirror}", self.sync().stdout)
+                self.assertEqual(
+                    git("rev-parse", "refs/remotes/mirror/main", cwd=primary),
+                    git("rev-parse", "refs/heads/main", cwd=Path(mirror)),
+                )
+                self.assertEqual(
+                    git("config", "--get-all", "remote.mirror.fetch", cwd=primary), refs
+                )
+                self.assertNotIn("mirror", self.sync().stdout)
+                git("remote", "remove", "mirror", cwd=primary)
+        git("config", "remote.mirror.prune", "true", cwd=primary)
+        real = shutil.which("git", path=self.env["PATH"])
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        (folder / "git").write_text(
+            f'#!/bin/sh\ncase " $* " in *" remote.mirror.$STOP "*) exit 1;; esac\nexec {real} "$@"\n'
+        )
+        (folder / "git").chmod(0o755)
+        path = self.env["PATH"]
+        for stop in ("url", "fetch +refs/heads/*:refs/remotes/mirror/*"):
+            with self.subTest(stop=stop):
+                self.env.update(PATH=f"{folder}{os.pathsep}{path}", STOP=stop)
+                self.sync(ok=False)
+                self.env["PATH"] = path
+                self.assertIn(f"added the remote mirror {mirror}", self.sync().stdout)
+                self.assertEqual(git("config", "remote.mirror.fetch", cwd=primary), every)
+                git("config", "--unset", "remote.mirror.url", cwd=primary)
+                git("config", "--unset", "remote.mirror.fetch", cwd=primary)
 
     def test_epc_sync_keeps_a_remote_whose_url_differs_in_its_user_part_and_prints_nothing_of_it(
         self,

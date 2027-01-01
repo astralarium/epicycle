@@ -265,17 +265,18 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     }
     for name, url in listed.items():
         if name not in held:
-            # A name in the clone's own config without a URL: git refuses to add it.
-            if read_git(
-                "config", "--local", "--get-regexp", rf"^remote\.{re.escape(name)}\.", cwd=primary
-            ):
-                fix = shlex.join(["git", "-C", str(primary), "config", f"remote.{name}.url", url])
-                failed.append(
-                    f"the remote {name} of {primary} has no URL; run `{fix}`, then `epc sync` again"
-                )
-                continue
+            section = f"remote.{name}"
+            own = ("config", "--local", "--get-regexp", rf"^{re.escape(section)}\.")
             try:
-                git("remote", "add", name, url, cwd=primary)
+                # git refuses to add a name that the clone's own config has without a URL.
+                if read_git(*own, cwd=primary):
+                    if not read_git("config", "--get-all", f"{section}.fetch", cwd=primary):
+                        refs = f"+refs/heads/*:refs/remotes/{name}/*"
+                        git("config", f"{section}.fetch", refs, cwd=primary)
+                    # Last: a run that stops ahead of it leaves the remote for the next one.
+                    git("config", f"{section}.url", url, cwd=primary)
+                else:
+                    git("remote", "add", name, url, cwd=primary)
                 print(f"epc: added the remote {name} {url} to {primary}")
                 fetch_remote(primary, name)
             except Failure as error:
