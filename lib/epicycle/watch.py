@@ -195,7 +195,7 @@ class Upstream:
     forks: dict[str, str] = field(default_factory=dict)
     bound: str = ""  # each change dated before it is reported
     resume: str = ""  # the host's time before which it is not read again
-    refused: bool = False  # whether the last read's refusal is HostError.paced
+    refused: bool = False  # whether the last read's refusal is HostError.standing
     pulls: list[provider.Details] = field(default_factory=list)  # as last found
     # (number, head commit) of each open PR -> the verdict of its checks, as last read;
     # pending too where they finished at or after bound
@@ -268,7 +268,7 @@ class Watch:
                     (f"cannot read {upstream.repo} since {upstream.bound}: {error}", error)
                 )
                 upstream.resume = shifted(now, math.ceil(error.wait))
-                upstream.refused = error.paced
+                upstream.refused = error.standing
                 continue
             upstream.bound, upstream.verdicts, upstream.refused = upper, verdicts, False
             upstream.lines += lines

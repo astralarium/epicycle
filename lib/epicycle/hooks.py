@@ -187,20 +187,21 @@ def listed_upstream(root: str | Path) -> str | None:
     return url or None
 
 
-def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
-    """The type of each object of hashes that the clone holds."""
+def object_types(root: str | Path, names: list[str]) -> dict[str, str]:
+    """The type of each object of names, a hash or `<hash>^{}`, that the clone holds."""
     run = subprocess.run(
-        ["git", "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        ["git", "--no-replace-objects", "cat-file", "--batch-check=%(objecttype)"],
         cwd=root,
         env={**config.project_env(), **NO_FETCH},
-        input="".join(f"{name}\n" for name in hashes),
+        input="".join(f"{name}\n" for name in names),
         capture_output=True,
         text=True,
     )
     if run.returncode != 0:
         raise OSError(style.escaped(one_line(run.stderr)))
-    pairs = (line.split() for line in run.stdout.splitlines())
-    return {name: kind for name, kind in pairs if kind != "missing"}
+    # A line for each name; that of an object the clone lacks ends in "missing".
+    kinds = run.stdout.splitlines()
+    return {name: kind for name, kind in zip(names, kinds, strict=True) if " " not in kind}
 
 
 def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
@@ -213,11 +214,16 @@ def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
         yield ref, text
         if types.get(sha) != "tag":
             continue
-        # A tag can be in another encoding than UTF-8. git fails on an object of another type.
-        read = ("--no-replace-objects", "cat-file", "tag")
-        while tag := run_git([*read, sha], root, errors="replace").stdout:
-            yield from privacy.tag_texts(ref, tag)
-            sha = tag.partition("\n")[0].removeprefix("object ")
+        # git fails on an object of another type, which ends a chain of tags.
+        while tag := subprocess.run(
+            ["git", "--no-replace-objects", "cat-file", "tag", sha],
+            cwd=root,
+            env=config.project_env(),
+            capture_output=True,
+        ).stdout:
+            for reading in privacy.readings(tag):
+                yield from privacy.tag_texts(ref, reading)
+            sha = tag.partition(b"\n")[0].decode().removeprefix("object ")
 
 
 def holders(root: str | Path, url: str) -> list[str]:
@@ -272,10 +278,20 @@ def pre_push(args: list[str], refs: str) -> int:
         tips = [sha for _, sha, _, _ in lines if not ZERO.fullmatch(sha)]
         names: list[str] | None = None  # until the scan asks
         reported: list[str] = []
+        whole: list[tuple[str, str, str]] = []  # the tips that are no commit, once the scan asks
 
         def known() -> Iterator[str]:
-            """What the remote holds, as revisions; the scan asks only where it has terms."""
+            """What the remote holds, as revisions; the scan asks only where it has terms,
+            so a pushed object it cannot read refuses the push here."""
             nonlocal names
+            pushed = [(sha, ref) for _, sha, ref, _ in lines if not ZERO.fullmatch(sha)]
+            kinds = object_types(root, [f"{sha}^{{}}" for sha, _ in pushed])
+            for sha, ref in pushed:
+                kind = kinds.get(f"{sha}^{{}}")
+                if kind is None:
+                    raise OSError(f"cannot read {ref}: the clone does not have its object")
+                if kind != "commit":
+                    whole.append((ref, kind, sha))
             names = holders(root, url or remote)
             types = object_types(root, [held for _, _, _, held in lines])
             reported.extend(name for name, kind in types.items() if kind in ("commit", "tag"))
@@ -286,13 +302,14 @@ def pre_push(args: list[str], refs: str) -> int:
             root,
             tips,
             "rewrite that commit without the term, since a later commit does not remove it; "
-            "for a branch or tag, use another name or message",
+            "for a branch or tag, use another name or message; for a tagged file or folder, tag one without it",
             f"then push again; {OVERRIDE}",
             skipped=known(),
             named=ref_texts(root, refs),
             remotes=(),
+            whole=whole,
         )
-        if refusals and names is not None and not reported:
+        if refusals and names is not None and not reported and len(tips) > len(whole):
             tracked = [f"refs/remotes/{name}" for name in names]
             if not tracked or not read_git("for-each-ref", "--count=1", *tracked, cwd=root):
                 refusals.append(fetch_hint(names, url or remote))

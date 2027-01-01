@@ -38,12 +38,15 @@ Where it names none, it is code that handles credentials, keys or permissions, o
 
 ## The loop
 
+If a line of `epc sync`, `epc next` or the autopilot joins commands with "or"
+and no rule here says which to run, ask the user.
+
 Each session:
 
 1. Run `epc sync`, then the fix each line names.
-   If a line offers a choice, ask the user.
 2. Do the first step with a command that `epc next` prints, and repeat until it prints none.
    The line on the autopilot is not such a step; step 3 starts it.
+   Go on past a line that waits for the user.
    For a failed check or a task that can start, follow What to work on;
    for an epic that is over, A feature's end; for a quiet feature, Owners.
 3. Start `epc autopilot` in the background, if the harness can.
@@ -76,9 +79,8 @@ Take the rest to its next step, the first in this list that fits:
   then run `epc task finish <task> -m <message>`.
 - `records of rounds`: `epc review view` names their comments; ask the user to delete all but one.
 - `planned`: What to work on says when to start it.
-- `ready to send`: run `epc feature ready <branch>` before you work on its feature,
-  which takes the item `Send` away.
-- `sent as` an open PR, with no task in progress, blocked or planned:
+- `sent as` an open PR, or `cannot read its upstream PR`,
+  with no task in progress, blocked or planned:
   wait for the watch to report a review or the merge.
 - `sent as` a PR `closed unmerged`: ask the user whether to send the feature again or drop it.
 - No task in progress, blocked or planned: A feature's end,
@@ -198,7 +200,7 @@ One fix review of the feature then covers every fix that needs one.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, mark the PR's title where its style marks a breaking change,
    and write its description as what the feature delivers and what users must edit;
-   keep the Closes and Epic lines.
+   keep the Closes line.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once, while GitHub's checks still run.
@@ -262,6 +264,7 @@ With the agents' login, a feature's Owner line names the orchestrator that owns 
 - If `epc next` names a quiet feature, tell the user, and take it over at their word.
 - Any orchestrator adds a feature or a Decision to an epic, changes its order,
   and removes a Decision once its work has merged and no later work needs it.
+- Any orchestrator corrects the text of a closed feature issue.
 - Act on a request that a person writes on an epic if it names your feature;
   else ask the user who takes it.
 

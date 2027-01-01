@@ -21,6 +21,7 @@ from cases import OTHER
 from cases import DoctorCase
 from cases import DoctorHostCase as HostCase
 from cases import KitTest
+from cases import PilotCase
 from kit import ENV
 from kit import EPC
 from kit import KIT_BIN
@@ -101,6 +102,34 @@ class DoctorTest(KitTest):
                 self.assertEqual(
                     {word[1] for word in words if word}, {"failed", "needs user", "note"}
                 )
+
+    def test_epc_doctor_names_a_list_saved_under_another_name_and_counts_no_term_of_it(
+        self,
+    ) -> None:
+        ws = self.consumer().parent.parent
+        folder = ws / layout.LOCAL
+        folder.mkdir(exist_ok=True)
+        (folder / "private_terms").write_text("acme\n")
+        for left_out in (".DS_Store", "autopilot.since.new"):
+            (folder / left_out).write_text("")
+        found = self.epc(ws, "doctor")
+        self.assertEqual(found.stderr, "")
+        notes = [line for line in found.stdout.splitlines() if layout.LOCAL in line]
+        self.assertEqual(len(notes), 2, found.stdout)
+        self.assertIn("note: 0 private terms", notes[0])
+        self.assertIn("note: .epicycle/private_terms ", notes[1])
+        (folder / "private-terms").write_bytes(b"\xff\n")
+        unread = self.epc(ws, "doctor", ok=False)
+        (line,) = [line for line in unread.stderr.splitlines() if "private-terms" in line]
+        self.assertIn("failed: cannot read ", line)
+
+    def test_epc_doctor_does_not_call_the_list_it_reads_unknown(self) -> None:
+        ws = self.consumer().parent.parent
+        (ws / layout.LOCAL).mkdir(exist_ok=True)
+        (ws / layout.LOCAL / "Private-Terms").write_text("acme\n")
+        found = self.epc(ws, "doctor").stdout
+        # A file system that ignores case reads the file as the list.
+        self.assertEqual("0 private terms" in found, "Private-Terms is not" in found, found)
 
     def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self) -> None:
         path = self.consumer()
@@ -447,6 +476,23 @@ class DoctorTest(KitTest):
                 )
 
 
+class LocalFilesTest(PilotCase):
+    def test_epc_doctor_names_no_file_that_epc_sync_and_epc_autopilot_write(self) -> None:
+        (self.ws / layout.LOCAL / "private-terms").write_text("acme\ninitech\n")
+        self.epc("sync")
+        self.pilot()
+        gone = self.ws / "gone"
+        gone.mkdir()
+        workspace.set_aside(self.ws, gone)
+        written = {path.name for path in (self.ws / layout.LOCAL).iterdir()}
+        expected = {"kit", "shims", "orchestrator", "private-terms"}
+        expected |= {"autopilot.lock", "autopilot.shown", "autopilot.since", "sync.lock", "removed"}
+        self.assertLessEqual(expected, written)
+        found = self.epc("doctor", ok=None)
+        (line,) = [line for line in found.stdout.splitlines() if layout.LOCAL in line]
+        self.assertIn("note: 2 private terms", line)
+
+
 class UserTest(HostCase):
     def test_epc_doctor_names_a_missing_user_and_one_who_cannot_write_to_a_repo(self) -> None:
         path = self.ws / "epicycle.json"
@@ -537,7 +583,7 @@ class AppTest(HostCase):
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: the app's key {key} is missing; restore the key, or ask the user to run `epc agent setup` for a new app\n",
+            f"epc doctor: failed: the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n",
             run.stderr,
         )
 

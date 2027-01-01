@@ -115,19 +115,18 @@ def feature_folders(
         out.setdefault(place.folder, None)
         if entry and entry.branch:
             if entry.branch != place.folder:
-                others.setdefault(place.folder, []).append(
-                    f"{place.root} has {entry.branch} checked out, which belongs in another folder"
-                )
+                primary = layout.path(ws, place.repo)
+                if worktree.has_branch(primary, place.folder):
+                    said = worktree.switched(primary, root, entry.branch, place.folder)
+                else:
+                    said = (
+                        f"{root} has {entry.branch} checked out, which belongs in another folder; "
+                        f"run `epc convert --dry-run {shlex.quote(str(ws.root))}`"
+                    )
+                others.setdefault(place.folder, []).append(said)
         elif not worktree.has_branch(layout.path(ws, place.repo), place.folder):
             out[place.folder] = no_branch(place.folder)
-    out.update(
-        {
-            folder: "; ".join(
-                [*reasons, f"run `epc convert --dry-run {shlex.quote(str(ws.root))}`"]
-            )
-            for folder, reasons in others.items()
-        }
-    )
+    out.update({folder: "; ".join(reasons) for folder, reasons in others.items()})
     return dict(sorted(out.items()))
 
 
@@ -153,7 +152,10 @@ def folder_removals(
 
     def lost(found: worktree.Removal, name: str, removed: str) -> list[Refusal]:
         record = None if found.peer else worktree.gone_at(ws, found.repo, found.target)
-        remove = f"epc worktree remove {shlex.quote(removed)}"
+        merging = removed == worktree.MERGE_TASK
+        remove = (
+            worktree.abort_fix(branch) if merging else f"epc worktree remove {shlex.quote(removed)}"
+        )
         return [(name, worktree.Gone(found.primary, record, remove))] if record else []
 
     for task in task_names(ws, branch, listed):

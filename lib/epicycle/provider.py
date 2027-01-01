@@ -455,9 +455,9 @@ class HostError(Exception):
         return self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
-    def paced(self) -> bool:
-        """Whether the next read of an upstream waits as after a refusal for good.
-        A 401 does too: the user's login stays refused until they log in again."""
+    def standing(self) -> bool:
+        """Whether the refusal stays until someone acts.
+        A 401 does: the user's login stays refused until they log in again."""
         return self.lasting or self.status == 401
 
     def __str__(self) -> str:
@@ -1306,9 +1306,10 @@ class GitHub:
             return Refused(f"{url}: {message}")
         return HostError(f"{url}: {message}", 502, detail)
 
-    def token_fix(self) -> str:
+    def token_fix(self, to_user: bool = False) -> str:
+        """to_user: as in style.ask."""
         ahead = "" if environment.agent_session() else "set GH_TOKEN or "
-        return login_fix(f"{ahead}run `gh auth login`")
+        return login_fix(style.ask(f"{ahead}run `gh auth login`", to_user), to_user=to_user)
 
     def no_token(self) -> str:
         return f"no {self.name} token; {self.token_fix()}"
@@ -1385,7 +1386,7 @@ class GitHub:
         return environment.Secret(
             run.stdout,
             GH_SOURCE,
-            "run `gh auth login`, or correct GITHUB_TOKEN",
+            f"{style.ask('run `gh auth login`')}, or correct GITHUB_TOKEN",
         )
 
     def headers(self, token: environment.Secret | None) -> dict[str, str]:
@@ -2239,7 +2240,12 @@ class Session:
         return self.heads[key]
 
     def edit_body(
-        self, repo: str, number: int, edit: Callable[[str], str], claim: bool = False
+        self,
+        repo: str,
+        number: int,
+        edit: Callable[[str], str],
+        claim: bool = False,
+        correction: bool = False,
     ) -> bool:
         """Writes edit(body), then checks the write against the edit history:
         where another writer's body came in between, edit runs again, on that body,
@@ -2249,9 +2255,11 @@ class Session:
         or the history does not show whether it did, though the host refuses nothing.
         claim: the edit writes an Owner line, so it may change a body
         that another orchestrator owns, for which any other edit raises tracking.Owned.
+        correction: such a body passes also where the issue is closed as this write reads it,
+        unless the edit changes its owner.
         Returns whether it wrote."""
         with item_lock(f"{repo}#{number}"):
-            return self.edit_held(repo, number, edit, claim)
+            return self.edit_held(repo, number, edit, claim, correction=correction)
 
     def edit_held(
         self,
@@ -2260,6 +2268,7 @@ class Session:
         edit: Callable[[str], str],
         claim: bool,
         footer: bool = False,
+        correction: bool = False,
     ) -> bool:
         """edit_body under the item's lock; where footer, a body with a proxy's footer is written
         without it, also where edit changes nothing.
@@ -2271,6 +2280,8 @@ class Session:
         item = self.host.details(repo, data, None)
         before = item.body
         written = edit(before)
+        if correction and item.state == "closed":
+            claim = claim or tracking.owner_of(written) == tracking.owner_of(before)
         footed = footer and before != (data.get("body") or "")
         if normalised(written) == normalised(before) and not footed:
             return False

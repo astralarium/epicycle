@@ -1051,9 +1051,7 @@ class ConvertTest(unittest.TestCase):
                         mock.patch.object(convert.os, "rename", stand_ins["rename"])
                     )
                     if "run" in stand_ins:
-                        stack.enter_context(
-                            mock.patch.object(convert.subprocess, "run", stand_ins["run"])
-                        )
+                        stack.enter_context(mock.patch.object(subprocess, "run", stand_ins["run"]))
                     try:
                         convert.place(plan.moves, plan.linked, "epc convert")
                     except raised as error:

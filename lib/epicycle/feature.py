@@ -31,6 +31,7 @@ from typing import TypeVar
 from . import agent
 from . import config
 from . import environment
+from . import epic
 from . import items
 from . import launcher
 from . import layout
@@ -162,13 +163,12 @@ HELD_ARGV = (PYTHON, "-I", "-c", MAP, PYTHON, "-I", "-B", "-c", HELD)
 
 
 def check_feature_name(branch: str) -> None:
-    """Refuses a name outside `<type>/<rest>`, <type> one of tracking.BRANCH_TYPES.
+    """Refuses a name outside `<type>/<rest>`, <type> one of epic.BRANCH_TYPES.
     check_branch refuses an empty rest."""
     kind, slash, _ = branch.partition("/")
-    if kind not in tracking.BRANCH_TYPES or not slash:
+    if kind not in epic.BRANCH_TYPES or not slash:
         raise Failure(
-            f"{branch} is not a feature name; name it <type>/<slug>, with <type> one of "
-            f"{', '.join(tracking.BRANCH_TYPES)}"
+            f"{branch} is not a feature name; name it <type>/<slug>, with <type> {epic.TYPES}"
         )
 
 
@@ -534,7 +534,7 @@ def start(
     for repo in placed:
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-    failed = add_all(ws, plans + peer_plans)
+    failed = add_all(ws, plans + peer_plans, rerun)
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -1976,13 +1976,12 @@ def merge(
 def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
     """Refuses a merge into feature under way.
     Returns whether a stopped run left something to drop:
-    a merge branch feature holds, its worktree gone or clean with no merge begun, or peers alone.
-    A removal unlocks a peer first, so any detached worktree counts as one."""
+    a merge branch feature holds, its worktree gone or clean with no merge begun, or peers alone."""
     branch, primary = task_branch(feature, MERGE_TASK), layout.path(ws, repo)
     ref, checkout = f"refs/heads/{branch}", layout.path(ws, repo, feature, MERGE_TASK)
     others = {name: layout.path(ws, name, feature, MERGE_TASK) for name in ws.repos if name != repo}
     held = {name: target for name, target in others.items() if (target / ".git").exists()}
-    peers = all(map(is_detached, held.values()))
+    peers = all(map(is_peer, held.values()))
     begun = has_ref(primary, ref)
     if not begun and not (held and peers):
         return False
@@ -2111,7 +2110,7 @@ def merge_base_steps(
             f"`{shlex.join(['epc', 'feature', 'merge', feature, *([base] if base else []), *named])}`"
         )
     check_feature_worktree(ws, repo, feature)
-    failed = add_task(ws, repo, feature, MERGE_TASK)
+    failed = add_task(ws, repo, feature, MERGE_TASK, rerun)
     if failed:
         raise Failure("; ".join(failed))
     author.at_work = functools.partial(at_work, continue_command(feature))

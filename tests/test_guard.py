@@ -1594,10 +1594,10 @@ class RuleTest(unittest.TestCase):
                 (0, command, cwd)
                 for cwd in (*self.checkouts(), WS, PLAIN)
                 for command in (
-                    "epc plan add 33 a.md b.md",
-                    "epc plan add owner/repo#33 --before 12 a.md",
+                    "epc plan add --epic 33 a.md b.md",
+                    "epc plan add --epic owner/repo#33 --before 12 a.md",
                     "epc plan add --backlog a.md",
-                    "epc plan add 33 --pr 40",
+                    "epc plan add --epic 33 --pr 40",
                 )
             ]
         )

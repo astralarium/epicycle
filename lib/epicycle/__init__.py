@@ -92,6 +92,10 @@ def serve(argv: list[str], asks: bool) -> int:
         from . import guard
 
         return guard.main(rest, sys.stdin.buffer)
+    if name == "gh-shim" and rest:
+        from . import shim
+
+        return shim.gh(rest[1:], rest[0])
     from . import launcher
 
     if argv == ["--version"]:
@@ -120,7 +124,8 @@ def report(argv: list[str], error: BaseException) -> bool:
         said = str(error)
     else:
         return False
-    style.error(" ".join(("epc", *argv[:1])), said)
+    command = ["gh shim"] if argv[:1] == ["gh-shim"] else argv[:1]
+    style.error(" ".join(("epc", *command)), said)
     return True
 
 

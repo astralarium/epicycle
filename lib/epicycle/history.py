@@ -89,12 +89,14 @@ class Unread(Failure):
     """The host, an origin or a base went unread; a rerun may succeed.
     cause: what went unread and why.
     error: the host's, None for an origin.
-    rerun: the command to run again; empty where cause says what to do, or nothing does."""
+    rerun: the command to run again; empty where cause says what to do, or nothing does.
+    The message names no rerun where error is lasting."""
 
     def __init__(
         self, cause: str, error: provider.HostError | None = None, rerun: str = ""
     ) -> None:
-        super().__init__(f"{cause}; run `{rerun}` again" if rerun else cause)
+        again = rerun and not (error and error.lasting)
+        super().__init__(f"{cause}; run `{rerun}` again" if again else cause)
         self.cause, self.error, self.rerun = cause, error, rerun
 
 
@@ -449,8 +451,8 @@ def past_sends(ws: layout.Workspace, repo: str, branch: str, pull: provider.Deta
     held = [found for found in refs if has_ref(primary, found)]
     if not held:
         return []
-    brought = [pull.sha] if has_commit(primary, pull.sha) else []
-    args = ("--first-parent", "--reverse", *held, "--not", ref, *brought)
+    fetch_head(ws, repo, pull)
+    args = ("--first-parent", "--reverse", *held, "--not", ref, pull.sha)
     return git("rev-list", *args, cwd=primary).split()
 
 
