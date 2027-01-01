@@ -293,16 +293,10 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         kit = tree(EPC.parent.parent)
         wanted = {
-            path: held
-            for path, held in kit.items()
-            if path.startswith(("skills/", "agents/", "lib/"))
+            path: held for path, held in kit.items() if path.startswith(("skills/", "agents/"))
         }
         wanted["release"] = (False, False, b"v0.9.0\n")
         self.assertEqual(tree(copy), wanted)
-        self.assertEqual(
-            {path.stem for path in (copy / "lib/epicycle").glob("*.py")},
-            {path.name.split(".")[0] for path in (copy / "lib/epicycle/__pycache__").iterdir()},
-        )
         for rel in harness.LINKS:
             for entry in (ws / rel).iterdir():
                 with self.subTest(entry=f"{rel}/{entry.name}"):
@@ -440,13 +434,13 @@ class HarnessTest(unittest.TestCase):
             "an edited file": ("skills/skill-one/SKILL.md", lambda: skill.write_text("# Edited\n")),
             "a missing file": ("skills/skill-one/SKILL.md", skill.unlink),
             "a file the kit lacks": (
-                "lib/epicycle/gone.py",
-                lambda: (copy / "lib/epicycle/gone.py").write_text(""),
+                "skills/skill-one/gone.py",
+                lambda: (copy / "skills/skill-one/gone.py").write_text(""),
             ),
             "an empty folder": ("skills/gone", (copy / "skills/gone").mkdir),
             "another release": ("release", lambda: (copy / "release").write_text("v0.1.0\n")),
             "a linked file": ("skills/skill-one/SKILL.md", lambda: linked(skill)),
-            "a linked folder": ("lib", lambda: linked(copy / "lib")),
+            "a linked folder": ("skills/skill-two", lambda: linked(copy / "skills/skill-two")),
             "a linked copy": (".epicycle/kit", lambda: linked(copy)),
             "a file in its place": (".epicycle/kit", filed),
             "no copy": (".epicycle/kit", lambda: shutil.rmtree(copy)),
@@ -508,61 +502,19 @@ class HarnessTest(unittest.TestCase):
                 elsewhere.rename(path)
         self.epc("sync", cwd=ws)
 
-    def shim(self, ws: Path) -> subprocess.CompletedProcess[str]:
-        """Runs the gh shim of ws ahead of a gh that prints its arguments and exits 7,
-        with another package epicycle on Python's path and a module pathlib beside the shim."""
-        tools, other = self.dir / "tools", self.dir / "other"
-        tools.mkdir(exist_ok=True)
-        (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
-        (tools / "gh").chmod(0o755)
-        (other / "epicycle").mkdir(parents=True, exist_ok=True)
-        (other / "epicycle/__init__.py").write_text("def python_refusal(): return None\n")
-        (other / "epicycle/shim.py").write_text("def gh(args, shim): print('other')\n")
-        path = f"{tools}{os.pathsep}{self.env['PATH']}"
-        env = dict(self.env, PATH=path, PYTHONPATH=str(other))
-        (ws / harness.GH_SHIM).with_name("pathlib.py").write_text("raise SystemExit(3)\n")
-        args = (ws / harness.GH_SHIM, "pr", "list", "--search", "two words")
-        return run(*args, cwd=ws, env=env, check=False)
-
-    def assert_no_gh(self, ws: Path) -> None:
-        result = self.shim(ws)
-        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
-        (line,) = result.stderr.splitlines()
-        self.assertTrue(line.startswith("epc: "), line)
-        self.assertIn("run `epc sync`", line)
-
-    def test_the_gh_shim_runs_from_the_kits_copy_and_without_its_code_runs_no_gh(self) -> None:
+    def test_a_sync_cut_short_leaves_the_former_copy_of_the_kit_whole(self) -> None:
         ws = self.workspace()
         copy = ws / ".epicycle/kit"
-
-        def assert_passed() -> None:
-            result = self.shim(ws)
-            self.assertEqual(
-                (result.returncode, result.stdout), (7, "pr\nlist\n--search\ntwo words\n")
-            )
-
-        assert_passed()
-        with self.subTest("a sync cut short leaves the former copy whole"):
-            (copy / "release").write_text("v0.1.0\n")
-            before = tree(copy)
-            workspace = config.load_workspace(ws)
-            with (
-                mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
-                mock.patch.object(harness, "compile_library", side_effect=KeyboardInterrupt),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                harness.Harness(workspace).write()
-            self.assertEqual(tree(copy), before)
-            assert_passed()
-        for name in ("shim.py", "__init__.py"):
-            with self.subTest(f"a copy without {name}"):
-                (copy / "lib/epicycle" / name).rename(self.dir / name)
-                self.assert_no_gh(ws)
-                (self.dir / name).rename(copy / "lib/epicycle" / name)
-        shutil.rmtree(copy)
-        self.assert_no_gh(ws)
-        self.epc("sync", cwd=ws)
-        assert_passed()
+        (copy / "release").write_text("v0.1.0\n")
+        before = tree(copy)
+        workspace = config.load_workspace(ws)
+        with (
+            mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
+            mock.patch.object(os, "rename", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            harness.Harness(workspace).write()
+        self.assertEqual(tree(copy), before)
 
     def test_a_first_write_that_fails_in_epicycles_folder_leaves_the_guards_hook(self) -> None:
         for mode in (0o555, 0o000):
@@ -587,7 +539,7 @@ class HarnessTest(unittest.TestCase):
         for path in written:
             path.unlink()
         (ws / ".epicycle/kit/release").write_text("v0.1.0\n")
-        with mock.patch.object(harness, "compile_library", side_effect=OSError("full")):
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError("full")):
             (refusal,) = self.written(ws).refused
         self.assertIn("cannot replace", refusal)
         self.assertEqual([path.read_text() for path in written], held)
@@ -659,8 +611,6 @@ class HarnessTest(unittest.TestCase):
                 )
                 self.assertIn("\nThe kit's rules.\n", (ws / "AGENTS.md").read_text())
                 self.assertEqual(self.written(ws, dry=True).stale, [])
-        with self.subTest("the gh shim where the checkout holds no code"):
-            self.assert_no_gh(ws)
         with self.subTest("a release"):
             self.run_kit(release)
             self.write(ws)
@@ -675,7 +625,7 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws, release = self.workspace(), launcher.KIT
         copy, kit = ws / ".epicycle/kit", self.dir / "checkout"
-        for folder in harness.COPIED:
+        for folder in (*harness.COPIED, "lib"):
             shutil.copytree(release / folder, kit / folder)
         # What a copy of the release replaces and removes.
         (kit / "skills/skill-one/SKILL.md").write_text("# Edited\n")
@@ -1663,44 +1613,6 @@ class InstructionsTest(unittest.TestCase):
                 with self.subTest(folder=folder, name=name):
                     path = (root / folder / name).as_posix()
                     self.assertEqual(any(matches(p, path) for p in excludes), excluded)
-
-
-class LibraryTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        self.env = {k: v for k, v in ENV.items() if k != "PYTHONPYCACHEPREFIX"}
-
-    def library(self) -> Path:
-        (self.dir / "lib").mkdir()
-        module = self.dir / "lib" / "module.py"
-        module.write_text("NAME = 'compiled'\n")
-        return module
-
-    def test_a_compiled_library_is_read_under_new_modification_times_and_an_edit_wins_over_it(
-        self,
-    ) -> None:
-        module = self.library()
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            harness.compile_library(self.dir)
-        os.utime(module, (2_000_000_000, 2_000_000_000))
-        command = ("python3", "-B", "-v", "-c", "import module; print(module.NAME)")
-        env = dict(self.env, PYTHONPATH=str(module.parent))
-        first = run(*command, cwd=self.dir, env=env)
-        self.assertEqual(first.stdout, "compiled\n")
-        self.assertRegex(first.stderr, rf"code object from '{module.parent}/__pycache__/module\.")
-        module.write_text("NAME = 'edited'\n")
-        self.assertEqual(run(*command, cwd=self.dir, env=env).stdout, "edited\n")
-
-    def test_a_compile_that_fails_or_finds_no_python3_leaves_the_library_as_it_is(self) -> None:
-        module = self.library()
-        tools = self.dir / "tools"
-        tools.mkdir()
-        for name in ("no python3", "a failing one"):
-            with self.subTest(name), mock.patch.dict(os.environ, PATH=str(tools)):
-                harness.compile_library(self.dir)
-                self.assertEqual(list(module.parent.iterdir()), [module])
-            (tools / "python3").write_text("#!/bin/sh\nexit 1\n")
-            (tools / "python3").chmod(0o755)
 
 
 class ReplaceTest(unittest.TestCase):

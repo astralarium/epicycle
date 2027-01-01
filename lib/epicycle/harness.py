@@ -8,7 +8,6 @@ import os
 import re
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -85,7 +84,7 @@ COMPACTING = (
 # What the harness leads to: the workspace's copy of a release of the kit, or a link to a checkout.
 KIT_COPY = f"{layout.LOCAL}/kit"
 # The parts of the kit that the copy has.
-COPIED = ("skills", "agents", "lib")
+COPIED = ("skills", "agents")
 # The kit's agents whose effort the workspace sets, <name>.md each.
 OWN_AGENTS = f"{layout.LOCAL}/agents"
 # The file of the copy that names its release, or NO_RELEASE for a kit that is none.
@@ -93,32 +92,20 @@ RELEASE = "release"
 # The folders that replace writes in, beside a folder; one older than an hour lost its process.
 PLACING = ".placing-"
 PLACING_SECONDS = 3600
-BYTECODE = "__pycache__"
 GH_SHIM = f"{layout.SHIMS}/gh"
-GH_SHIM_TEXT = f"""#!/usr/bin/env python3
+NO_EPC = f"epc gh shim: epc is missing from PATH; run `{hooks.INSTALL}`"
+GH_SHIM_TEXT = f"""#!/bin/sh
 # Written by epc: runs the next gh on PATH with the token of the agents' login for the command.
-import sys
-
-if not getattr(sys.flags, "safe_path", False):
-    del sys.path[0]  # this folder: no module beside the shim is imported
-from pathlib import Path  # noqa: E402
-
-sys.dont_write_bytecode = True
-lib = Path(__file__).resolve().parent.parent.parent / "{KIT_COPY}/lib"
-# Without __init__.py, Python would take another package of this name.
-if not all((lib / "epicycle" / name).is_file() for name in ("__init__.py", "shim.py")):
-    print("epc: the gh shim cannot find the kit's code in %s; run `epc sync`" % lib, file=sys.stderr)
-    sys.exit(1)
-sys.path.insert(0, str(lib))
-from epicycle import python_refusal  # noqa: E402
-
-refusal = python_refusal()
-if refusal:
-    print(refusal, file=sys.stderr)
-    sys.exit(1)
-from epicycle import shim  # noqa: E402
-
-sys.exit(shim.gh(sys.argv[1:], __file__))
+if ! command -v epc >/dev/null 2>&1; then
+  echo {shlex.quote(NO_EPC)} >&2
+elif [ "$1 $2 $3" != "auth git-credential get" ]; then
+  exec epc gh-shim "$0" "$@"
+elif epc gh-shim "$0" "$@"; then
+  exit 0
+fi
+# git reads this answer: keep it
+[ "$1 $2 $3" != "auth git-credential get" ] || echo quit=1
+exit 1
 """
 # Required Claude permissions: ask before edits to .epicycle/, the workspace's AGENTS.md and
 # CLAUDE.md, which hold the rules, and the agent settings. An Edit rule covers every edit tool.
@@ -454,8 +441,8 @@ def read_json(path: Path) -> tuple[str, dict[str, Any]]:
 
 
 def contents(folder: Path, *parts: str) -> dict[str, tuple[bytes, bool] | None]:
-    """{path in folder: (bytes, whether executable)} of each file in parts of folder,
-    Python's bytecode aside; None for a link, an empty folder and what cannot be read."""
+    """{path in folder: (bytes, whether executable)} of each file in parts of folder;
+    None for a link, an empty folder and what cannot be read."""
     found: dict[str, tuple[bytes, bool] | None] = {}
     for path in [path for part in parts for path in (folder / part, *(folder / part).rglob("*"))]:
         rel = path.relative_to(folder).as_posix()
@@ -463,9 +450,9 @@ def contents(folder: Path, *parts: str) -> dict[str, tuple[bytes, bool] | None]:
             if path.is_symlink():
                 found[rel] = None
             elif path.is_dir():
-                if path.name != BYTECODE and not any(path.iterdir()):
+                if not any(path.iterdir()):
                     found[rel] = None
-            elif path.exists() and (path.parent.name != BYTECODE or path.suffix != ".pyc"):
+            elif path.exists():
                 found[rel] = (path.read_bytes(), os.access(path, os.X_OK))
         except OSError:
             found[rel] = None
@@ -484,17 +471,6 @@ def differing(copy: Path, wanted: dict[str, tuple[bytes, bool]]) -> list[str] | 
         return bool(want and have and want[0] == have[0] and have[1] >= want[1])
 
     return sorted(path for path in {*wanted, *held} if not same(path))
-
-
-def compile_library(tree: Path) -> None:
-    """Writes checked-hash bytecode of tree's lib/ for PATH's python3, which runs tree's scripts.
-    Silent: a missing python3 or a failing compile costs a compile at each run."""
-    python = shutil.which("python3")
-    if not python:
-        return
-    command = [python, "-I", "-m", "compileall", "-q", "--invalidation-mode", "checked-hash"]
-    with contextlib.suppress(OSError):
-        subprocess.run([*command, str(tree / "lib")], capture_output=True)
 
 
 @contextlib.contextmanager
@@ -754,8 +730,6 @@ class Harness:
                 path.write_bytes(data)
                 if executable:
                     path.chmod(0o755)
-            if (target / "lib").is_dir():
-                compile_library(target)
 
         try:
             if wanted:
