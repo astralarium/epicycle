@@ -701,6 +701,13 @@ class MarkTest(unittest.TestCase):
         ):
             with self.subTest(reason=reason):
                 self.assertEqual(layout.read_mark(reason), said)
+        for reason, branch, said in (
+            (None, None, mark(peer=True)),
+            (None, "mine", mark()),
+            ("on a usb disk", None, mark(user=True)),
+        ):
+            with self.subTest("a saved mark", reason=reason, branch=branch):
+                self.assertEqual(layout.read_mark(reason, branch, layout.PEER_LOCK), said)
         for peer in (False, True):
             for start in ("500", ""):
                 with self.subTest(peer=peer, start=start):

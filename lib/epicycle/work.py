@@ -101,7 +101,7 @@ def feature_folders(
     out, others = {}, {}
     for place in layout.checkouts(ws):
         if (
-            place.kind != "feature"
+            place.kind not in ("feature", "peer")
             or place.folder is None
             or place.task is not None
             or place.repo not in listed
@@ -112,6 +112,11 @@ def feature_folders(
         entry = next(
             (item for item in listed[place.repo] if item.path == str(root.resolve())), None
         )
+        if place.kind == "peer":
+            # A killed removal left a peer unlocked: its folder goes even with no feature in it.
+            if entry and not entry.locked:
+                out.setdefault(place.folder, None)
+            continue
         out.setdefault(place.folder, None)
         if entry and entry.branch:
             if entry.branch != place.folder:

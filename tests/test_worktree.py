@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import builtins
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -524,20 +525,239 @@ done; exit 1"""
         self.assertNotIn(branch, self.branches(ws))
         self.assertTrue((other / "late.txt").exists())
 
-    def test_a_finish_killed_once_the_worktrees_git_file_is_gone_names_the_folder_to_delete(
+    def test_a_finish_killed_once_the_worktrees_git_file_is_gone_is_finished_by_a_rerun(
         self,
     ) -> None:
         ws, _, checkout = self.task()
         dotgit = shlex.quote(str(checkout / ".git"))
-        self.kill_at("worktree remove", ws, self.FINISH, first=f"rm {dotgit}")
-        for command in (self.FINISH, ("worktree", "remove", "app#1.1")):
-            with self.subTest(command=command[1]):
-                said = self.refused(*command[2:], cwd=ws, command=command[0], action=command[1])
-                self.assertIn(f"{checkout} has no .git", said)
-        shutil.rmtree(checkout)
-        self.epc(*self.FINISH, cwd=ws)
-        self.assertFalse(checkout.parent.exists())
-        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+        self.finish_killed("worktree remove", ws, checkout, first=f"rm {dotgit}")
+
+    REMOVE = ("worktree", "remove", "feat/x")
+    REMOVE_TASK = ("worktree", "remove", "app#1.1")
+
+    def stopped_removal(
+        self, command: tuple[str, ...], repo: str, gone: tuple[str, ...]
+    ) -> tuple[Path, Path]:
+        """(workspace, the worktree of repo that command was removing when it was killed,
+        with the files of gone already deleted)."""
+        self.setUp()
+        ws = self.workspace("app", "lib")
+        self.epc(*self.ADD, cwd=ws)
+        folder = ws / "feat/x"
+        if command == self.REMOVE_TASK:
+            self.epc(*self.START, cwd=ws)
+            folder = ws / ".tasks" / "feat/x" / "app-1.1"
+        target = folder / repo
+        if command == ("sync",):
+            self.commit(folder / "app")
+            git("push", "-q", "-u", "origin", "feat/x", cwd=folder / "app")
+            self.publish(folder / "app", "HEAD:main")
+        (target / "build.log").write_text("ignored\n")
+        delete = shlex.join(["rm", *(str(target / name) for name in gone)])
+        self.kill_at(f"worktree remove {target}", ws, command, first=delete)
+        return ws, target
+
+    def test_a_removal_killed_inside_git_is_finished_by_the_same_command(self) -> None:
+        for command, repo in (
+            (self.REMOVE, "app"),
+            (self.REMOVE, "lib"),
+            (self.REMOVE_TASK, "app"),
+            (self.REMOVE_TASK, "lib"),
+            (("sync",), "app"),
+            (("sync",), "lib"),
+        ):
+            files = ("README.md", "epicycle.json")
+            # sync judges as work.work does, which puts no .gitignore back.
+            if command != ("sync",):
+                files += (".gitignore",)
+            for gone in (files, (*files, ".git")):
+                with self.subTest(command=command[-1], repo=repo, gone=gone):
+                    ws, target = self.stopped_removal(command, repo, gone)
+                    self.log.write_text("")
+                    self.env["KIT_TEST_TEARDOWN"] = "rm -f README.md"
+                    self.epc(*command, cwd=ws)
+                    self.assertIn(f"teardown {target}", self.log.read_text().splitlines())
+                    self.assertFalse(target.parent.exists())
+                    listed = git("worktree", "list", "--porcelain", cwd=ws / "main" / repo)
+                    self.assertNotIn(str(target), listed)
+
+    def test_a_cancel_takes_the_peer_a_killed_removal_left_as_a_peer(self) -> None:
+        ws, target = self.stopped_removal(self.REMOVE, "lib", ("README.md",))
+        folders, _ = worktree.discarding(worktree.load(ws), "app", "feat/x", "epc x")
+        judged = [(one.target, one.peer) for _, _, removals in folders for one in removals]
+        self.assertEqual(judged, [(Path(os.path.realpath(target)), True)])
+
+    def test_a_merge_killed_in_its_own_removal_is_finished_by_a_rerun(self) -> None:
+        for repo in ("app", "lib"):
+            for gone in (("README.md",), ("README.md", ".git")):
+                with self.subTest(repo=repo, gone=gone):
+                    ws, folder = self.prepared(self.MERGE)
+                    target = folder / repo
+                    delete = shlex.join(["rm", *(str(target / name) for name in gone)])
+                    self.kill_at(f"worktree remove {target}", ws, self.MERGE, first=delete)
+                    again = self.epc(*self.MERGE, cwd=ws, check=False)
+                    if again.returncode:
+                        self.assertIn(" already has main", again.stderr)
+                    self.assertFalse(folder.exists())
+        with self.subTest("a file written since"):
+            ws, folder = self.prepared(self.MERGE)
+            target = folder / "app"
+            delete = shlex.join(["rm", str(target / "README.md"), str(target / ".git")])
+            self.kill_at(f"worktree remove {target}", ws, self.MERGE, first=delete)
+            (target / "notes.txt").write_text("mine\n")
+            self.assertEqual(self.epc(*self.MERGE, cwd=ws, check=False).returncode, 1)
+            self.assertEqual((target / "notes.txt").read_text(), "mine\n")
+
+    def test_a_file_staged_or_moved_then_deleted_goes_with_an_abort_or_a_cancel_at_the_first_run(
+        self,
+    ) -> None:
+        def stage_and_delete(checkout: Path) -> None:
+            (checkout / "tmp.txt").write_text("tmp\n")
+            git("add", "tmp.txt", cwd=checkout)
+            (checkout / "tmp.txt").unlink()
+
+        with self.subTest("abort"):
+            ws, folder = self.prepared(self.MERGE)
+            self.assertIsNotNone(self.stop(self.MERGE, ws, at="setup lib"))
+            stage_and_delete(folder / "app")
+            self.epc("feature", "merge", "--abort", "feat/x", cwd=ws)
+            self.assertFalse(folder.exists())
+
+        def move(checkout: Path) -> None:
+            (checkout / "README.md").rename(checkout / "moved.md")
+            git("add", "-N", "moved.md", cwd=checkout)
+
+        for change in (stage_and_delete, move):
+            with self.subTest("cancel", change=change.__name__):
+                ws, folder = self.prepared(self.START)
+                self.epc(*self.START, cwd=ws)
+                change(folder / "app")
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    loaded = worktree.load(ws)
+                    judged = worktree.discarding(loaded, "app", "feat/x", "epc x", "app#1.1")
+                    self.assertEqual(worktree.discard(loaded, "app", "feat/x", judged, "epc x"), [])
+                self.assertFalse(folder.exists())
+
+    def test_a_removal_in_a_copied_workspace_changes_nothing_in_the_original(self) -> None:
+        self.setUp()
+        ws = self.workspace("app")
+        self.epc(*self.ADD, cwd=ws)
+        copy = self.dir / "copy"
+        shutil.copytree(ws, copy, symlinks=True)
+        self.epc("feature", "start", "feat/y", cwd=copy)
+        (copy / "feat/y" / "app" / ".git").unlink()
+        before = snapshot(ws)
+        said = self.refused("feat/y", cwd=copy, command="worktree", action="remove")
+        self.assertIn(str(ws / "feat/x" / "app"), said)
+        self.assertEqual(snapshot(ws), before)
+
+    def test_a_detached_worktree_of_the_users_stays_at_a_cancel_and_a_sync(self) -> None:
+        self.setUp()
+        ws = self.workspace("app", "lib")
+        self.epc(*self.ADD, "--peers", "none", cwd=ws)
+        feature = ws / "feat/x" / "app"
+        self.commit(feature)
+        git("push", "-q", "-u", "origin", "feat/x", cwd=feature)
+        self.publish(feature, "HEAD:main")
+        mine = ws / "feat/x" / "lib"
+        git("worktree", "add", "-q", "--detach", mine, "main", cwd=ws / "main" / "lib")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            folders, _ = worktree.discarding(worktree.load(ws), "app", "feat/x", "epc x")
+        judged = [one.target.name for _, _, removals in folders for one in removals]
+        self.assertEqual(judged, ["app"])
+        self.epc("sync", cwd=ws)
+        self.assertTrue((mine / ".git").is_file())
+
+    def test_a_lock_that_comes_back_or_a_peer_taken_as_a_feature_drops_the_saved_mark(
+        self,
+    ) -> None:
+        with self.subTest("taken"):
+            ws, target = self.stopped_removal(self.REMOVE, "lib", ("README.md",))
+            primary = ws / "main" / "lib"
+            self.assertEqual(list(layout.kept_marks(primary).values()), [layout.PEER_LOCK])
+            git("restore", "README.md", cwd=target)
+            self.epc("feature", "start", "feat/x", "--repo", "lib", cwd=ws)
+            self.assertEqual(layout.kept_marks(primary), {})
+        with self.subTest("git cannot remove"):
+            self.setUp()
+            ws = self.workspace("app", "lib")
+            self.epc(*self.ADD, cwd=ws)
+            at = f"worktree remove {ws / 'feat/x' / 'lib'}"
+            self.assertIsNotNone(self.stop(self.REMOVE, ws, then="exit 1", at=at))
+            primary = ws / "main" / "lib"
+            self.assertEqual(layout.kept_marks(primary), {})
+            (entry,) = [one for one in worktree.worktrees(primary) if one.peer]
+            self.assertTrue(entry.locked)
+
+    def test_a_peer_left_with_a_commit_and_its_folder_gone_stays(self) -> None:
+        for command, again in (
+            (self.REMOVE, self.REMOVE),
+            (self.REMOVE_TASK, self.START),
+        ):
+            with self.subTest(again=again[:2]):
+                ws, target = self.stopped_removal(command, "lib", ("README.md",))
+                head = self.commit_alone(target)
+                shutil.rmtree(target)
+                said = self.refused(*again[2:], cwd=ws, command=again[0], action=again[1])
+                self.assertIn(f"branch <name> {head[:12]}", said)
+                listed = git("worktree", "list", "--porcelain", cwd=ws / "main" / "lib")
+                self.assertIn(head, listed)
+
+    def test_an_abort_killed_inside_git_once_the_git_file_is_gone_is_finished_by_a_rerun(
+        self,
+    ) -> None:
+        abort = ("feature", "merge", "--abort", "feat/x")
+        ws, folder = self.prepared(self.MERGE)
+        self.assertIsNotNone(self.stop(self.MERGE, ws, at="setup lib"))
+        target = folder / "app"
+        delete = shlex.join(["rm", str(target / "README.md"), str(target / ".git")])
+        self.kill_at(f"worktree remove --force {target}", ws, abort, first=delete)
+        self.epc(*abort, cwd=ws)
+        self.assertFalse(folder.exists())
+
+    def test_work_written_after_a_killed_removal_stays_and_is_named(self) -> None:
+        for command, repo, work in itertools.product(
+            (self.REMOVE, self.REMOVE_TASK),
+            ("app", "lib"),
+            ("commit", "untracked", "changed", "staged deletion", "untracked, no .git"),
+        ):
+            with self.subTest(command=command[-1], repo=repo, work=work):
+                gone = ("README.md", ".git") if work.endswith(".git") else ("README.md",)
+                ws, target = self.stopped_removal(command, repo, gone)
+                head, named = None, "mine.txt"
+                if work == "commit":
+                    head, named = self.commit_alone(target), "commits"
+                elif work == "changed":
+                    named = "README.md"
+                    (target / named).write_text("mine\n")
+                elif work == "staged deletion":
+                    named = "epicycle.json"
+                    git("rm", "-q", named, cwd=target)
+                else:
+                    (target / named).write_text("mine\n")
+                said = self.refused(*command[2:], cwd=ws, command="worktree", action="remove")
+                self.assertIn(named, said)
+                self.assertIn(str(target) if repo == "lib" else repo, said)
+                if head:
+                    self.assertEqual(self.head("HEAD", target), head)
+                elif work == "staged deletion":
+                    self.assertEqual(git("status", "--porcelain", cwd=target)[:2], "D ")
+                else:
+                    self.assertEqual((target / named).read_text(), "mine\n")
+
+    def commit_alone(self, checkout: Path) -> str:
+        """A commit of one new file, the files missing from checkout left out of it."""
+        (checkout / "mine.txt").write_text("mine\n")
+        git("add", "mine.txt", cwd=checkout)
+        git("commit", "-qm", "feat: mine", cwd=checkout)
+        return self.head("HEAD", checkout)
+
+    def test_a_finish_of_a_task_with_a_tracked_file_deleted_is_refused(self) -> None:
+        ws, _, checkout = self.task()
+        (checkout / "README.md").unlink()
+        said = self.refused(*self.FINISH[2:], cwd=ws, command="task", action="finish")
+        self.assertIn("README.md", said)
+        self.assertTrue(checkout.is_dir())
 
     @unittest.skipIf(os.geteuid() == 0, "root deletes from a folder without write permission")
     def test_a_task_folder_git_cannot_delete_is_named_until_it_is_gone_then_its_branch_goes(

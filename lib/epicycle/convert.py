@@ -385,16 +385,22 @@ class Listed:
     path    where git records it, its symlinks resolved
     branch  its branch; None where detached
     lock    its lock reason, "" for a lock without one; None where unlocked
+    kept    the reason saved for it; None for none
     """
 
-    def __init__(self, entry: WorktreeEntry) -> None:
+    def __init__(self, entry: WorktreeEntry, kept: str | None = None) -> None:
+        """kept: as layout.read_mark takes it."""
         self.path = Path(entry.path).resolve()
-        self.branch, self.lock = entry.branch, entry.lock
+        self.branch, self.lock, self.kept = entry.branch, entry.lock, kept
 
 
 def worktree_list(checkout: str | Path) -> list[Listed]:
     """A Listed per linked worktree of the repo of checkout, its primary checkout."""
-    out = [Listed(entry) for entry in worktree_entries(checkout)]
+    kept = layout.kept_marks(checkout)
+    out = [
+        Listed(entry, kept.get(os.path.realpath(entry.path)))
+        for entry in worktree_entries(checkout)
+    ]
     return [found for found in out if found.path != Path(checkout).resolve()]
 
 
@@ -593,9 +599,8 @@ def linked_worktrees(
         if admin and not admin.exists():
             admin = None
         source = place or moved_path(found.path, moves)
-        outside = not layout.read_mark(found.lock, found.branch).peer and not at_place(
-            root, names, move.name, source, found.branch
-        )
+        mark = layout.read_mark(found.lock, found.branch, found.kept)
+        outside = not mark.peer and not at_place(root, names, move.name, source, found.branch)
         out.append(Linked(move.name, found.branch, source, admin, outside))
     return out
 
