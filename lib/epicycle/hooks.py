@@ -175,16 +175,20 @@ def pre_push(args: list[str], refs: str) -> int:
         tips = [sha for _, sha, _, _ in lines if not ZERO.fullmatch(sha)]
         names: list[str] | None = None  # until the scan asks
         reported: list[str] = []
+        whole: list[tuple[str, str, str]] = []  # the tips that are no commit, once the scan asks
 
         def known() -> Iterator[str]:
             """What the remote holds, as revisions; the scan asks only where it has terms,
             so a pushed object it cannot read refuses the push here."""
             nonlocal names
-            pushed = [(f"{sha}^{{}}", ref) for _, sha, ref, _ in lines if not ZERO.fullmatch(sha)]
-            kinds = object_types(root, [peeled for peeled, _ in pushed])
-            for peeled, ref in pushed:
-                if kinds.get(peeled) != "commit":
-                    raise OSError(f"cannot read {ref}: it is not a commit or a tag of one")
+            pushed = [(sha, ref) for _, sha, ref, _ in lines if not ZERO.fullmatch(sha)]
+            kinds = object_types(root, [f"{sha}^{{}}" for sha, _ in pushed])
+            for sha, ref in pushed:
+                kind = kinds.get(f"{sha}^{{}}")
+                if kind is None:
+                    raise OSError(f"cannot read {ref}: the clone does not have its object")
+                if kind != "commit":
+                    whole.append((ref, kind, sha))
             names = holders(root, url or remote)
             types = object_types(root, [held for _, _, _, held in lines])
             reported.extend(name for name, kind in types.items() if kind in ("commit", "tag"))
@@ -195,13 +199,14 @@ def pre_push(args: list[str], refs: str) -> int:
             root,
             tips,
             "rewrite that commit without the term, since a later commit does not remove it; "
-            "for a branch or tag, use another name or message",
+            "for a branch or tag, use another name or message; for a tagged file or folder, tag one without it",
             f"then push again; {OVERRIDE}",
             skipped=known(),
             named=ref_texts(root, refs),
             remotes=(),
+            whole=whole,
         )
-        if refusals and names is not None and not reported:
+        if refusals and names is not None and not reported and len(tips) > len(whole):
             tracked = [f"refs/remotes/{name}" for name in names]
             if not tracked or not read_git("for-each-ref", "--count=1", *tracked, cwd=root):
                 refusals.append(fetch_hint(names, url or remote))

@@ -120,6 +120,7 @@ class ScanTest(unittest.TestCase):
         cases: list[tuple[str, str, dict[str, str], str | None]] = [
             ("a message", "feat: x\n\nfor Acme", {}, "the message of {}"),
             ("an added line", "feat: x", {"new file.txt": "ok\n++ acme\n"}, "new file.txt:2 in {}"),
+            ("a path in braces", "feat: x", {"{id}.txt": "acme\n"}, "{{id}}.txt:1 in {}"),
             ("a removed line", "feat: x", {"old.txt": "keep\n"}, None),
             ("an added path", "feat: x", {"acme.txt": ""}, "the file name 'acme.txt' in {}"),
             (

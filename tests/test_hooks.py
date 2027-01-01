@@ -919,25 +919,70 @@ class HookTest(unittest.TestCase):
                 passed = push(ref)
                 self.assertEqual(passed.returncode, 0, passed.stderr)
 
-    def test_a_tag_of_no_commit_is_refused_where_the_workspace_has_terms(self) -> None:
+    def test_a_tag_of_a_file_or_a_folder_is_searched_for_private_terms(self) -> None:
         work = app(self.dir, config())
         remote = self.remote(work)
-        blob = git("rev-parse", "HEAD:epicycle.json", cwd=work).stdout.strip()
-        git("tag", "blob", blob, cwd=work)
-        git("tag", "-a", "-m", "One", "noted", blob, cwd=work)
-        git("tag", "tree", "HEAD^{tree}", cwd=work)
-        self.list_terms("acme\n")
 
-        def push(*tags: str) -> subprocess.CompletedProcess[str]:
-            return git("push", "-q", "origin", *tags, cwd=work, check=False)
+        def blob(data: str) -> str:
+            (work / ".git" / "made").write_text(data)
+            return git("hash-object", "-w", ".git/made", cwd=work).stdout.strip()
 
-        for tag in ("blob", "noted", "tree"):
-            with self.subTest(tag):
-                refused = push(tag)
+        def folder(name: str, data: str) -> str:
+            """A tree holding the file name in the folder docs."""
+            entry = f"100644 blob {blob(data)}\t{name}\n"
+            sub = run("git", "mktree", cwd=work, env=ENV, input=entry).stdout.strip()
+            entry = f"040000 tree {sub}\tdocs\n"
+            return run("git", "mktree", cwd=work, env=ENV, input=entry).stdout.strip()
+
+        def tags(name: str, made: str) -> list[str]:
+            git("tag", name, made, cwd=work)
+            git("tag", "-a", "-m", "One", f"{name}-noted", made, cwd=work)
+            git("tag", "-a", "-m", "Two", f"{name}-twice", f"{name}-noted", cwd=work)
+            return [name, f"{name}-noted", f"{name}-twice"]
+
+        def push(*names: str) -> subprocess.CompletedProcess[str]:
+            return git("push", "-q", "origin", *names, cwd=work, check=False)
+
+        held = [
+            (name, "line 2 of refs/tags/{}") for name in tags("held", blob("ok\nfor Acme Co\n"))
+        ]
+        held += [
+            (name, "docs/{{id}}.txt:1 in refs/tags/{}")
+            for name in tags("inside", folder("{id}.txt", "for Acme Co\n"))
+        ]
+        held += [
+            (name, "the file name 'docs/acme co' in refs/tags/{}")
+            for name in tags("named", folder("acme co", ""))
+        ]
+        held.append((tags("split", blob("for acme\nco\n"))[0], "line 1 of refs/tags/{}"))
+        clean = tags("clean", blob("fine\n")) + tags("tidy", folder("a.txt", "fine\n"))
+        clean += tags("binary", blob("acme co\0\n"))
+        self.list_terms("acme co\n")
+
+        for name, place in held:
+            with self.subTest(name):
+                refused = push(name)
                 self.assertEqual(refused.returncode, 1, refused.stderr)
-                self.assertIn(f"cannot read refs/tags/{tag}", refused.stderr)
+                self.assertIn(f"{place.format(name)} has the private term", refused.stderr)
                 self.assertNotIn("git fetch", refused.stderr)
+        git("tag", "commit", cwd=work)
+        refused = push("commit", "held")
+        self.assertIn("line 2 of refs/tags/held has", refused.stderr)
         self.assertEqual(git("for-each-ref", "refs/tags", cwd=remote).stdout, "")
+        passed = push("commit", *clean)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        (work / "new.txt").write_text("for Acme Co\n")
+        git("add", "new.txt", cwd=work)
+        git("commit", "-qm", "feat: one", cwd=work)
+        git("tag", "beside", cwd=work)
+        self.assertIn("new.txt:1 in ", push("beside", *tags("fresh", "clean")).stderr)
+
+    def test_a_push_of_an_object_the_clone_lacks_is_refused_and_tags_of_commits_are_read_at_once(
+        self,
+    ) -> None:
+        work = app(self.dir, config())
+        remote = self.remote(work)
+        self.list_terms("acme\n")
         started = []
         for number in (1, 20):
             names = [f"v{number}.{at}" for at in range(number)]
@@ -950,8 +995,6 @@ class HookTest(unittest.TestCase):
             started.append(trace.read_text().count("built-in: git cat-file"))
         self.assertGreater(started[0], 0)
         self.assertEqual(*started)
-        git("tag", "fresh", cwd=work)
-        self.assertIn("cannot read refs/tags/blob", push("fresh", "blob").stderr)
         lost = f"refs/tags/lost {'1' * 40} refs/tags/lost {'0' * 40}\n"
         hook = [
             sys.executable,
@@ -966,11 +1009,6 @@ class HookTest(unittest.TestCase):
             hook, cwd=work, env=ENV, input=lost, capture_output=True, text=True
         )
         self.assertIn("cannot read refs/tags/lost", refused.stderr)
-        (self.dir / "ws" / ".epicycle" / "private-terms").unlink()
-        for tag in ("blob", "noted", "tree"):
-            with self.subTest("without terms", tag=tag):
-                passed = push(tag)
-                self.assertEqual(passed.returncode, 0, passed.stderr)
 
 
 class EntryTest(unittest.TestCase):

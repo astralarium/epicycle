@@ -228,18 +228,11 @@ def chunks(stream: IO[bytes]) -> Iterator[bytes]:
         yield chunk
 
 
-def log(
-    checkout: str | Path,
-    revisions: Sequence[str],
-    read: Callable[[IO[bytes]], Iterator[bytes]],
-    *options: str,
+def output(
+    checkout: str | Path, args: Sequence[str], read: Callable[[IO[bytes]], Iterator[bytes]]
 ) -> Iterator[bytes]:
-    """git log's output as read yields it. Raises OSError after the last where git failed."""
-    command = ["git", "--no-replace-objects"]
-    command += ["-c", "core.quotePath=false", "-c", "advice.graftFileDeprecated=false"]
-    command += ["log", "--no-color", "--no-show-signature"]
-    command += ["--encoding=UTF-8", "--root", "-M", "--no-relative", "--ignore-submodules=none"]
-    command += [*options, *revisions, "--"]
+    """git's output as read yields it. Raises OSError after the last where git failed."""
+    command = ["git", "--no-replace-objects", *args]
     # The scan reads each commit's own parents.
     env = {**config.project_env(), "GIT_GRAFT_FILE": os.devnull}
     with tempfile.TemporaryFile() as errors:
@@ -251,6 +244,20 @@ def log(
         if run.returncode != 0:
             errors.seek(0)
             raise OSError(" ".join(lossy(errors.read()).split()))
+
+
+def log(
+    checkout: str | Path,
+    revisions: Sequence[str],
+    read: Callable[[IO[bytes]], Iterator[bytes]],
+    *options: str,
+    walk: str = "log",
+) -> Iterator[bytes]:
+    """The output of git log, or of the command walk, which takes the same options."""
+    args = ["-c", "core.quotePath=false", "-c", "advice.graftFileDeprecated=false"]
+    args += [walk, "--no-color", "--no-show-signature"]
+    args += ["--encoding=UTF-8", "--root", "-M", "--no-relative", "--ignore-submodules=none"]
+    return output(checkout, [*args, *options, *revisions, "--"], read)
 
 
 def unquoted(path: bytes) -> bytes:
@@ -328,15 +335,19 @@ def scan(
     workspace: Path | None = None,
     named: Iterable[tuple[str, str]] = (),
     remotes: Sequence[str] = ("origin", config.UPSTREAM),
+    whole: Sequence[tuple[str, str, str]] = (),
 ) -> list[str]:
     """One line for each private term in the commits of tips
     that the tracking refs of remotes and the revisions skipped lack.
     skipped and named are read only where the workspace has terms and tips are given.
+    whole: (ref, "blob" or "tree", tip) of each tip that is no commit, whose content is read whole;
+    skipped may fill it.
     workspace: the root whose list holds the terms; None finds it from checkout.
     named: (place, text) of further text to scan."""
     held = listed(workspace or holding(checkout))
     if not tips or not held:
         return []
+    # git log passes over a tip that is no commit.
     revisions = [*tips, "--not", *(f"--remotes={name}" for name in remotes), *skipped]
     out: dict[tuple[str, str], str] = {}
 
@@ -351,6 +362,36 @@ def scan(
 
     for place, text in named:
         read(place, text)
+    # The options of each patch that added_files reads.
+    patched = ["-p", "--text", "--unified=0", "--no-textconv", "--submodule=short"]
+    patched += ["--dst-prefix=b/"]
+
+    def keep_lines(added: list[tuple[int, bytes]], before: str, after: str) -> None:
+        """Keeps the terms of the added lines of a file.
+        before and after stand around the number of a line in its place."""
+        # One pass over the file drops the terms no line of it can hold, which most are.
+        near = found(held, decoded(b"\n".join(text for _, text in added)))
+        if near:
+            # The first line of a file that holds a term stands for the rest.
+            for term, at in first_lines(near, added):
+                keep(term, f"{before}{at}{after}", before + after)
+
+    for ref, kind, tip in whole:
+        name = f"{tip}^{{}}"
+        if kind == "blob":
+            blob = output(checkout, ["cat-file", "blob", name], lines_of)
+            added = list(enumerate(blob, 1))
+            if not any(b"\0" in text for _, text in added):
+                keep_lines(added, "line ", f" of {ref}")
+            continue
+        empty = b"".join(output(checkout, ["hash-object", "-t", "tree", os.devnull], chunks))
+        trees = [empty.decode().strip(), name]
+        paths = log(checkout, trees, chunks, "-r", "-z", "--name-only", walk="diff-tree")
+        for path in filter(None, b"".join(paths).split(b"\0")):
+            read(f"the file name {lossy(path)!r} in {ref}", decoded(path))
+        patch = log(checkout, trees, lines_of, "-r", *patched, walk="diff-tree")
+        for _, file, added in added_files(patch, {}):
+            keep_lines(added, f"{file}:", f" in {ref}")
     # -z ends a path with a NUL, so the names are read whole, which lines_of would cut.
     names = log(
         checkout,
@@ -371,22 +412,12 @@ def scan(
         checkout,
         revisions,
         lines_of,
-        "-p",
+        *patched,
         f"--diff-merges={'separate' if merged else 'off'}",
-        "--text",
-        "--unified=0",
-        "--no-textconv",
-        "--submodule=short",
-        "--dst-prefix=b/",
         "--format=%x00%H %P",
     )
     for commit, path, added in added_files(patch, merged):
-        # One pass over the file drops the terms no line of it can hold, which most are.
-        near = found(held, decoded(b"\n".join(line for _, line in added)))
-        if near:
-            # The first line of a file that holds a term stands for the rest.
-            for term, at in first_lines(near, added):
-                keep(term, f"{path}:{at} in {commit}", f"{path} in {commit}")
+        keep_lines(added, f"{path}:", f" in {commit}")
     # One identity can have two readings, which print the same.
     return list(dict.fromkeys(out.values()))
 
@@ -400,11 +431,12 @@ def refusals(
     workspace: Path | None = None,
     named: Iterable[tuple[str, str]] = (),
     remotes: Sequence[str] = ("origin", config.UPSTREAM),
+    whole: Sequence[tuple[str, str, str]] = (),
 ) -> list[str]:
     """scan's lines and after them one line, fix and then; [] where scan finds nothing.
     A list or commits that fail to read give one line, ending in then."""
     try:
-        found = scan(checkout, tips, skipped, workspace, named, remotes)
+        found = scan(checkout, tips, skipped, workspace, named, remotes, whole)
     except (OSError, layout.LayoutError) as error:
         found, fix = [], f"cannot scan for private terms: {error}; fix that"
     else:
