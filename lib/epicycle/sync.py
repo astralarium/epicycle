@@ -194,6 +194,9 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
         primary = layout.path(ws, place.repo)
         if not has_origin(primary):
             continue
+        if not worktree.is_detached(place.root):
+            print(f"epc: kept the peer {place.root} where it is: it has a branch checked out")
+            continue
         try:
             worktree.check_peer(place.root)
         except Failure as error:
@@ -623,6 +626,7 @@ def sync(cwd: str | Path | None = None) -> int:
         sys.stdout.flush()
     elsewhere: set[tuple[str, str]] = set()
     failed += delete_closed_folders(ws)
+    workspace.delete_removed(ws.root)
     behind: work.Left = {}
     failed += host_steps(ws, features, elsewhere, todo.kept, behind)
     print_kept(ws, todo, elsewhere, behind)

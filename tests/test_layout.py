@@ -678,6 +678,38 @@ class LayoutTest(unittest.TestCase):
                 )
 
 
+class MarkTest(unittest.TestCase):
+    def test_a_locks_reason_reads_as_one_mark(self) -> None:
+        mark = layout.Mark
+        started = "Thu-Dec-31-20:10:28-2026"
+        for reason, said in (
+            (None, mark()),
+            ("epicycle peer", mark(peer=True)),
+            ("epicycle peer\n", mark(peer=True)),
+            (f"epicycle unfinished 12 {started}", mark(unfinished=True, pid=12, start=started)),
+            (
+                "epicycle unfinished peer 12 500",
+                mark(peer=True, unfinished=True, pid=12, start="500"),
+            ),
+            ("epicycle unfinished 12", mark(unfinished=True, pid=12)),
+            ("epicycle unfinished", mark(unfinished=True)),
+            ("epicycle unfinished peer", mark(peer=True, unfinished=True)),
+            ("on a usb disk", mark(user=True)),
+            ("", mark(user=True)),
+            ("epicycle peer on a usb disk", mark(user=True)),
+            ("epicycle unfinished business", mark(user=True)),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(layout.read_mark(reason), said)
+        for peer in (False, True):
+            for start in ("500", ""):
+                with self.subTest(peer=peer, start=start):
+                    said = mark(peer=peer, unfinished=True, pid=12, start=start)
+                    self.assertEqual(
+                        layout.read_mark(layout.unfinished_reason(peer, 12, start)), said
+                    )
+
+
 class WriteWholeTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-layout.")).resolve()

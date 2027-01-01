@@ -721,7 +721,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         kept = next(line for line in out.splitlines() if f"kept {ws / 'feat/x'}:" in line)
         self.assertIn(f"{feature} has feat/z", kept)
-        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", kept)
+        self.assertIn(f"`git -C {feature} switch feat/x`", kept)
         self.assertTrue(feature.is_dir())
 
     def test_epc_sync_adds_no_peer_where_the_repos_worktree_sits_in_another_folder(
@@ -841,11 +841,15 @@ class SyncTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", primary), self.head("origin/main", primary))
         self.assertEqual((primary / "draft.txt").read_text(), "draft\n")
 
-    def test_epc_sync_moves_a_clean_peer_to_origins_default_branch(self) -> None:
+    def test_epc_sync_moves_a_clean_detached_peer_to_origins_default_branch(self) -> None:
         ws = self.workspace("app", "lib")
         self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws)
         peer = ws / "feat/x" / "lib"
+        git("switch", "-q", "-c", "wip", cwd=peer)
         tip = self.push_commit("lib")
+        self.sync()
+        self.assertEqual(git("branch", "--show-current", cwd=peer), "wip")
+        git("switch", "-q", "--detach", cwd=peer)
         out = self.sync().stdout
         self.assertIn(f"epc: moved the peer {peer} to origin/main", out)
         self.assertEqual(self.head("HEAD", peer), tip)

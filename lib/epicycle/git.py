@@ -7,7 +7,9 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 from . import config
 from . import environment
@@ -41,7 +43,9 @@ class Failure(Exception):
 
 
 def one_line(text: str) -> str:
-    return "; ".join(line.strip() for line in text.splitlines() if line.strip())
+    """text without git's hints, its other lines joined."""
+    lines = (line.strip() for line in text.splitlines() if not line.startswith("hint:"))
+    return "; ".join(filter(None, lines))
 
 
 def english(env: dict[str, str]) -> dict[str, str]:
@@ -210,6 +214,46 @@ def uncommitted_lines(checkout: str | Path) -> tuple[str, ...]:
     return tuple(run.stdout.splitlines())
 
 
+class WorktreeEntry(NamedTuple):
+    """A worktree as `git worktree list` gives it.
+
+    path    where git records it
+    branch  its branch; None where detached
+    head    its HEAD commit; None for a bare repo
+    lock    the lock's reason, "" for a lock without one; None where unlocked
+    """
+
+    path: str
+    branch: str | None
+    head: str | None
+    lock: str | None
+
+
+def worktree_entries(checkout: str | Path) -> list[WorktreeEntry]:
+    """Every worktree of the repo of checkout, the primary one and one whose folder is gone too."""
+    run = run_git(["worktree", "list", "--porcelain", "-z"], checkout)
+    if run.returncode != 0:
+        raise Failure(f"cannot list the worktrees of {checkout}: {one_line(run.stderr)}")
+    out, fields = [], {}
+    # An empty field ends each worktree's.
+    for field in run.stdout.split("\0"):
+        if field:
+            key, _, value = field.partition(" ")
+            fields[key] = value
+        elif fields:
+            branch = fields.get("branch")
+            out.append(
+                WorktreeEntry(
+                    fields["worktree"],
+                    None if branch is None else branch.removeprefix("refs/heads/"),
+                    fields.get("HEAD"),
+                    fields.get("locked"),
+                )
+            )
+            fields = {}
+    return out
+
+
 def same_files(primary: Path, checked: str | None, head: str | None) -> bool:
     """Whether checked is head or a commit holding its files; False where git lacks checked."""
     if not checked:
@@ -370,12 +414,17 @@ def merge_tree(
     *,
     base: str | None = None,
     env: dict[str, str] | None = None,
+    off: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
     With base, the merge takes its changes from base, and each of the three may be a tree.
+    off: the git settings that are `false` for this merge.
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     since = [f"--merge-base={base}"] if base else []
-    args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
+    # Unlike -c, --config-env takes a name that holds `=`.
+    config = [f"--config-env={name}=EPICYCLE_OFF" for name in off]
+    env = {**(env or {}), "EPICYCLE_OFF": "false"}
+    args = [*config, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
     run = run_git([*args, *since, ours, theirs], primary, env)
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):
