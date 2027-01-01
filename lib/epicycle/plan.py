@@ -431,7 +431,7 @@ def open_epic(session: provider.Session, place: tuple[str, int]) -> provider.Det
     found = epic.epic_issue(session, *place)
     if found.state != "open":
         raise items.Failure(
-            f"{found.reference} is closed; a feature joins an open epic: "
+            f"{found.reference} is closed; an issue joins an open epic: "
             f"run `{tracking.state_command(found, 'open')}`"
         )
     return found
@@ -1260,7 +1260,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         if failed:
             raise items.Failure("; ".join(failed))
     try:
-        session.close_issue(issue.repo, issue.number, "not_planned")
+        session.change(issue, state="closed", state_reason="not_planned")
     except provider.HostError as error:
         raise items.Failure(
             f"{issue.reference}: cannot close the issue: {error}; run `{shlex.join(rerun)}` again"

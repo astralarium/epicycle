@@ -413,7 +413,7 @@ class ExitTest(PilotCase):
         self.assertEqual(run.ran(), ["epc pr draft 13"])
         self.assertTrue(self.host.pulls[REPO][13]["draft"])
         (left,) = [line for line in self.next() if line.startswith("owner/repo#13: ")]
-        self.assertIn("gh api -X PATCH repos/owner/repo/issues/12 -f state=open", left)
+        self.assertIn("epc issue edit owner/repo#12 --reopen", left)
 
     def test_epc_autopilot_leaves_a_ready_pr_ready_whose_title_the_user_made_close_an_issue(
         self,

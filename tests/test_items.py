@@ -1944,6 +1944,230 @@ class EditTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
 
+class IssueChangeTest(WriteCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+
+    def change(
+        self, item: object, *args: str, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        self.host.writes.clear()
+        return self.epc("issue", "edit", str(item), *args, env={"PATH": self.path, **(env or {})})
+
+    def changed(self, item: object, *args: str) -> str:
+        run = self.change(item, *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def refused(self, item: object, *args: str, env: Mapping[str, str] | None = None) -> str:
+        """The refusal, one line, of a change that writes nothing."""
+        run = self.change(item, *args, env=env)
+        writes = [path for path, _ in self.host.writes if path.startswith("/repos/")]
+        self.assertEqual((run.returncode, writes), (1, []), run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        return run.stderr
+
+    def entry(self, number: int, repo: str = REPO) -> Json:
+        return self.host.answers[f"/repos/{repo}/issues/{number}"]
+
+    def test_close_refuses_an_issue_with_work_left_and_closes_it_once_that_is_settled(
+        self,
+    ) -> None:
+        closed = {"state": "closed"}
+        self.host.feature(REPO, 10, "feat/a")
+        self.host.issue(REPO, 20, "alice", body="## Needs attention\n\n- [ ] **ship.** Ship?\n")
+        # An epic with an open question, one without its review and one with a defect.
+        for epic, feature in ((30, 31), (40, 41), (50, 51)):
+            self.host.issue(REPO, feature, "alice", title=f"`feat/n{feature}`: a part", **closed)
+        self.host.issue(REPO, 32, "alice", title="A question")
+        self.host.epic(REPO, 30, (REPO, 31), (REPO, 32))
+        self.host.epic(REPO, 40, (REPO, 41))
+        # An Owner line makes no feature of an issue with sub-issues.
+        self.host.edit(REPO, 40, body=f"- Owner: `{NAME}`\n")
+        self.host.epic(REPO, 50, (REPO, 51))
+        self.host.review_record(REPO, 30, "a" * 40, review="epic")
+        found = {"kind": "defect", "text": "a slip"}
+        data = {"review": "epic", "rounds": [{"ranges": [], "findings": [found], "size": "xl"}]}
+        self.host.comment(REPO, 50, "alice", f"<!-- epc-review {json.dumps(data)} -->\n", T1)
+        rows = (
+            (10, "`epc plan cancel 10 --reason <text>`"),
+            (20, "`epc issue needs 20 --done ship`"),
+            (30, "#32"),
+            (40, "`epc review view owner/repo#40`"),
+            (50, "`epc review record owner/repo#50 --round 1 --file <rulings>`"),
+        )
+        for number, named in rows:
+            with self.subTest(number):
+                self.assertIn(named, self.refused(number, "--close"))
+        self.host.pull(REPO, 11, "alice", head="feat/a", merged=True, body="- Closes #10")
+        run = self.epc("issue", "needs", "20", "--done", "ship", env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.changed(32, "--close")
+        self.host.review_record(REPO, 40, "a" * 40, review="epic")
+        self.host.review_record(REPO, 50, "a" * 40, review="epic")
+        for number, _ in rows:
+            with self.subTest(number, settled=True):
+                self.changed(number, "--close")
+                self.assertEqual(self.entry(number)["state"], "closed")
+
+    def test_close_keeps_an_item_send_open_but_on_a_feature_that_goes_upstream(self) -> None:
+        asked = "## Needs attention\n\n- [ ] **Send.** Send the report?\n"
+        self.host.issue(REPO, 20, "alice", title="A question", body=asked)
+        self.host.issue(REPO, 21, "alice", title="`feat/s`: a part", body=asked)
+        for number in (20, 21):
+            with self.subTest(number):
+                self.assertIn(
+                    f"`epc issue needs {number} --done Send`", self.refused(number, "--close")
+                )
+
+    def test_close_of_a_feature_with_an_open_pr_waits_for_the_merge(self) -> None:
+        self.host.feature(REPO, 10, "feat/a", pull=11)
+        said = self.refused(10, "--close")
+        self.assertIn("owner/repo#11", said)
+        self.assertNotIn("plan cancel", said)
+
+    def test_a_change_that_cannot_be_read_or_did_not_take_is_refused(self) -> None:
+        closed = {"state": "closed"}
+        self.host.feature(REPO, 10, "feat/a")
+        self.host.issue(REPO, 31, "alice", title="`feat/b`: a part", **closed)
+        self.host.issue(REPO, 30, "alice", title="An epic")
+        self.host.epic(REPO, 30, (REPO, 31))
+        # Each closes once it can be read.
+        self.host.pull(REPO, 11, "alice", head="feat/a", merged=True, body="- Closes #10")
+        self.host.review_record(REPO, 30, "a" * 40, review="epic")
+        for number, path in (
+            (10, f"/repos/{REPO}/pulls"),
+            (30, f"/repos/{REPO}/issues/30/sub_issues"),
+            (30, f"/repos/{REPO}/issues/30/comments"),
+        ):
+            with self.subTest(path):
+                self.host.deny(path)
+                self.refused(number, "--close")
+                self.host.deny(path, None)
+        for number in (10, 30):
+            self.changed(number, "--close")
+        self.host.issue(REPO, 7, "alice", title="A question")
+        self.host.ignore_write(f"/repos/{REPO}/issues/7")
+        run = self.change(7, "--close")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("state", run.stderr)
+        self.assertNotIn("closed\n", run.stdout)
+
+    def test_a_question_closes_and_opens_again_and_a_rerun_writes_nothing(self) -> None:
+        self.host.issue(REPO, 7, "alice", title="A question")
+        for option, state in (("--close", "closed"), ("--reopen", "open")):
+            with self.subTest(option):
+                self.changed(7, option)
+                self.assertEqual(self.entry(7)["state"], state)
+                self.assertIn("already", self.changed(7, option))
+                self.assertEqual(self.host.writes, [])
+
+    def test_title_keeps_the_branch_of_a_feature_that_has_an_owner(self) -> None:
+        owned = f"- Owner: `{NAME}`\n\nThe aim."
+        title = "`feat/x`: a parser"
+        self.host.issue(REPO, 7, "alice", title=title, body=owned)
+        self.assertIn("`epc issue view 7`", self.refused(7, "--title", "`feat/x`: it", title))
+        self.assertIn("feat/x", self.refused(7, "--title", title, "`feat/y`: a parser"))
+        self.assertIn("feat/x", self.refused(7, "--title", title, "A parser"))
+        self.changed(7, "--title", title, "`feat/x`: a reader")
+        self.assertEqual(self.entry(7)["title"], "`feat/x`: a reader")
+        self.host.edit(REPO, 7, title=title, body="The aim.")
+        self.assertIn("feat/x", self.refused(7, "--title", title, "A parser"))
+        self.changed(7, "--title", title, "`feat/y`: a parser")
+        self.assertEqual(self.entry(7)["title"], "`feat/y`: a parser")
+
+    def test_a_feature_whose_title_lost_its_branch_stays_one_and_takes_it_back(self) -> None:
+        tasks = "## Tasks\n\n- [ ] `#7.1` A part: Planned\n"
+        self.host.issue(REPO, 7, "alice", title="A parser", body=tasks)
+        self.assertIn("--title <old>", self.refused(7, "--close"))
+        self.assertIn("<type>/<slug>", self.refused(7, "--title", "A parser", "A reader"))
+        self.assertIn("--title <old>", self.refused(7, "--parent", "33"))
+        # A sub-issue makes no epic of it.
+        self.host.issue(REPO, 32, "alice", title="A question", state="closed")
+        self.host.sub_issues(REPO, 7, (REPO, 32))
+        self.assertIn("--title <old>", self.refused(7, "--close"))
+        self.changed(7, "--title", "A parser", "`feat/x`: a parser")
+
+    def test_title_keeps_a_branch_that_a_base_line_names(self) -> None:
+        title = "`feat/x`: a parser"
+        self.host.issue(REPO, 7, "alice", title=title)
+        self.host.issue(REPO, 9, "alice", title="`feat/z`: on it", body="- Base: `feat/x`\n")
+        said = self.refused(7, "--title", title, "`feat/y`: a parser")
+        self.assertIn("owner/repo#9", said)
+        self.assertIn("- Base: #7", said)
+        self.host.edit(REPO, 9, body="- Base: #7\n")
+        self.changed(7, "--title", title, "`feat/y`: a parser")
+
+    def test_title_and_reopen_give_a_branch_no_second_open_issue(self) -> None:
+        self.host.issue(REPO, 7, "alice", title="A question")
+        self.host.issue(REPO, 8, "alice", title="`feat/x`: a parser")
+        self.host.issue(REPO, 9, "alice", title="`feat/x`: an old parser", state="closed")
+        rows = (
+            (7, "--title", "A question", "`feat/x`: again"),
+            (9, "--reopen"),
+        )
+        for number, *args in rows:
+            with self.subTest(args[0]):
+                self.assertIn("owner/repo#8", self.refused(number, *args))
+        # The list of open issues gives #8, and its own read fails.
+        self.host.deny(f"/repos/{REPO}/issues/8")
+        for number, *args in rows:
+            with self.subTest(args[0], unread=True):
+                self.refused(number, *args)
+
+    def test_parent_puts_an_issue_into_an_epic_of_its_repo_or_another(self) -> None:
+        self.workspace("repo", "second")
+        self.host.permission("owner/second", "alice", "write")
+        self.host.issue(REPO, 7, "alice", title="A question")
+        self.host.issue(REPO, 33, "alice", title="An epic")
+        self.host.issue("owner/second", 5, "alice", title="An epic")
+        for epic, place in (("33", (REPO, 33)), ("owner/second#5", ("owner/second", 5))):
+            with self.subTest(epic):
+                self.changed(7, "--parent", epic, "-R", REPO)
+                self.assertEqual(self.host.subs[place], [(REPO, 7)])
+                self.assertIn("already", self.changed(7, "--parent", epic, "-R", REPO))
+                self.assertEqual(self.host.writes, [])
+
+    def test_parent_refuses_a_feature_and_an_epic_that_takes_no_issue(self) -> None:
+        self.host.issue(REPO, 7, "alice", title="A question")
+        self.host.issue(REPO, 8, "alice", title="`feat/x`: a parser")
+        self.host.issue(REPO, 33, "alice", title="An epic")
+        self.host.issue(REPO, 34, "alice", title="An epic", state="closed")
+        self.host.issue(REPO, 35, "mallory", title="An epic")
+        for item, epic, named in (
+            (8, "33", "`epc plan move 8 --epic owner/repo#33`"),
+            (7, "34", "`epc issue edit owner/repo#34 --reopen`"),
+            (7, "35", "mallory"),
+        ):
+            with self.subTest(item=item, epic=epic):
+                self.assertIn(named, self.refused(item, "--parent", epic))
+
+    def test_a_change_of_anothers_feature_names_take_and_of_an_outsiders_issue_asks_the_user(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        title = "`feat/x`: a parser"
+        owner = "- Owner: `other[bot]/22222222`"
+        self.host.issue(REPO, 7, "alice", title=title, body=owner)
+        self.host.issue(REPO, 8, "mallory", title=title)
+        self.host.issue(REPO, 33, "alice", title="An epic")
+        tasks = f"{owner}\n\n## Tasks\n\n- [ ] `#9.1` A part: Planned\n"
+        self.host.issue(REPO, 9, "alice", title="A parser", body=tasks)
+        env = self.host.app_env()
+        retitle = ("--title", title, "`feat/x`: a reader")
+        for args in (("--title", "A parser", "`feat/z`: mine"), ("--close",)):
+            with self.subTest(args[0], by="another orchestrator, on a title without a branch"):
+                self.assertIn("other[bot]/22222222", self.refused(9, *args, env=env))
+        for args in (retitle, ("--close",), ("--parent", "33")):
+            with self.subTest(args[0], by="another orchestrator"):
+                self.assertIn("epc feature take feat/x", self.refused(7, *args, env=env))
+        for args in (retitle, ("--close",), ("--reopen",), ("--parent", "33")):
+            with self.subTest(args[0], by="an outsider"):
+                self.assertIn("ask the user", self.refused(8, *args, env=env))
+
+
 class PrEditTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()
@@ -2030,14 +2254,15 @@ class PrEditTest(WriteCase):
         self.assertIn(
             "epc issue edit owner/repo#7 --old old --new new", self.refused(*self.passage, item="7")
         )
-        self.assertIn("--title", self.refused(*title, *self.passage))
+        both = self.edit(*title, *self.passage)
+        self.assertEqual((both.returncode, self.host.writes), (2, []), both.stderr)
         self.assertIn("--new", self.refused("--old", "old"))
         self.host.edit(REPO, 8, draft=False)
         for args in (title, self.passage):
             self.assertIn("run `epc pr draft 8`", self.refused(*args))
         self.host.edit(REPO, 8, draft=True)
         self.host.edit(REPO, 7, state="closed")
-        self.assertIn(f"gh api -X PATCH repos/{REPO}/issues/7 -f state=open", self.refused(*title))
+        self.assertIn(f"epc issue edit {REPO}#7 --reopen", self.refused(*title))
         self.host.edit(REPO, 8, merged=True)
         self.assertIn("merged", self.refused(*title))
         self.host.pull(REPO, 9, "mallory", draft=True, title="feat: a parser", body="Intro.")
@@ -2217,7 +2442,7 @@ class ReadyTest(WriteCase):
         title = "`feat/one`: a feature"
         for name, fields, second, fix in (
             ("open", {}, False, None),
-            ("closed", {"state": "closed"}, False, f"gh api -X PATCH repos/{REPO}/issues/108 -f"),
+            ("closed", {"state": "closed"}, False, f"epc issue edit {REPO}#108 --reopen"),
             ("retitled", {"title": "A parser"}, False, "epc feature take feat/one --title"),
             ("two", {}, True, "epc plan cancel <n> --reason <text>"),
         ):
@@ -3882,6 +4107,7 @@ GIVEN = (
     ("issue decide 7 Acme --file file.md", "<name>"),
     ("issue decide 7 name --file acme.md", "--file acme.md"),
     ("issue edit 7 --old file.md --new acme.md", "--new acme.md"),
+    ("issue edit 7 --title Text Acme", "--title"),
     ("pr edit 8 --old file.md --new acme.md", "--new acme.md"),
     ("pr edit 8 --title Text Acme", "--title"),
     ("pr reply 8 1 Acme", "<text>"),

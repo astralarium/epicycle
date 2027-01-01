@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, needs, decide, edit, ready, reply and draft."""
+"""epc pr and issue commands: view, needs, decide, edit, change, ready, reply and draft."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
+from typing import NamedTuple
 from typing import TextIO
 
 from epicycle import body
@@ -17,6 +18,7 @@ from epicycle import config
 from epicycle import environment
 from epicycle import fields
 from epicycle import layout
+from epicycle import lock
 from epicycle import privacy
 from epicycle import provider
 from epicycle.git import Failure as WorkspaceRefusal
@@ -83,13 +85,16 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
 
 
 def resolve(
-    text: str, repo_option: str | None, cwd: str | Path
+    text: str, repo_option: str | None, cwd: str | Path, keeps: bool = False
 ) -> tuple[provider.GitHub, str, int]:
-    """(host, owner/repo, number) of the item text names."""
+    """(host, owner/repo, number) of the item text names.
+    keeps: a text that names its repo keeps it, whatever repo_option names."""
     try:
         host, repo, number = provider.parse_name(text)
     except ValueError as error:
         raise Failure(str(error)) from None
+    if keeps and repo is not None:
+        repo_option = None
     if repo is not None and repo_option is not None and repo.lower() != repo_option.lower():
         raise Failure(f"{text} names {repo} but -R names {repo_option}; drop one")
     if repo is None and repo_option is not None:
@@ -399,20 +404,20 @@ def opened(
     repo: str,
     number: int,
     other: Callable[[provider.Details], Failure] | None = None,
-    usage: str | None = None,
 ) -> provider.Details:
-    """Refuses an item of another kind, as other gives or else naming usage,
+    """Refuses an item of another kind, as other gives or else saying which it is,
     and an item opened by an author outside the core trust level."""
     details = session.details(repo, number)
-    if details.kind != kind and other is not None:
-        raise other(details)
     if details.kind != kind:
-        raise Failure(f"{details.reference} is an issue; run `{usage}`")
+        if other is not None:
+            raise other(details)
+        named = "a PR" if details.kind == "pr" else "an issue"
+        raise Failure(f"{details.reference} is {named}")
     if not session.trusted(repo, details.author):
         shown = "pr (fork)" if details.fork else details.kind
         raise Failure(
             f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-            "outside the core trust level; epc writes nothing there"
+            "outside the core trust level; ask the user to make the change"
         )
     return details
 
@@ -631,58 +636,282 @@ def decide(
 def edit(
     kind: str,
     item: str,
-    old_path: str | Path | None = None,
-    new_path: str | Path | None = None,
-    titles: Sequence[str] | None = None,
+    old_path: str | Path,
+    new_path: str | Path,
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
 ) -> int:
-    """Replaces a passage of the body of an item of kind,
-    or with titles, (old, new), the whole title of a PR.
+    """Replaces a passage of the body of an item of kind.
     Of a PR it takes a draft alone: epc pr ready checks the text, and nothing after it does."""
-    passage = old_path is not None and new_path is not None
-    if passage == bool(titles) or bool(titles) and (old_path or new_path):
-        raise Failure("pass --old <file> --new <file>, or --title <old> <new>")
+    from epicycle import tracking
+
     host, repo, number = resolve(item, repo_option, cwd)
     reference = f"{repo}#{number}"
-    if titles:
-        old, new = (one_line(title, "--title", "<old> <new>") for title in titles)
-        options, moved = ["--title", *titles], "epc pr edit <pr> --title <old> <new>"
-    else:
-        assert old_path is not None and new_path is not None
-        old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
-        new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
-        if body.normalised(old) == body.normalised(new):
-            raise Failure(
-                f"{reference}: --old and --new are the same apart from trailing whitespace; "
-                "change the text of --new"
-            )
-        options = ["--old", str(old_path), "--new", str(new_path)]
-        other = "issue" if kind == "pr" else "pr"
-        moved = f"epc {other} edit {reference} {shlex.join(options)}"
+    old = read_file(old_path, f"{reference}: --old").removesuffix("\n")
+    new = read_file(new_path, f"{reference}: --new").removesuffix("\n")
+    if body.normalised(old) == body.normalised(new):
+        raise Failure(
+            f"{reference}: --old and --new are the same apart from trailing whitespace; "
+            "change the text of --new"
+        )
+    options = ["--old", str(old_path), "--new", str(new_path)]
+    other = "issue" if kind == "pr" else "pr"
+    moved = f"epc {other} edit {reference} {shlex.join(options)}"
+    held = "an issue" if kind == "pr" else "a PR"
     try:
         session = provider.session_of(host, cwd)
         details = opened(
-            session,
-            kind,
-            repo,
-            number,
-            None if kind == "pr" else lambda pull: Failure(f"{reference} is a PR; run `{moved}`"),
-            moved,
+            session, kind, repo, number, lambda _: Failure(f"{reference} is {held}; run `{moved}`")
         )
         if kind == "pr":
+            issues = tracking.Issues(session, [repo])
+            tracking.check_owner(session, details, issues)
             again = ["epc", "pr", "edit", fix_item(details, cwd), *options]
-            check_draft(session, details, cwd, shlex.join(again))
-        if titles:
-            retitle(session, details, old, new, cwd)
-        else:
-            edit = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
-            session.edit_body(repo, number, edit, correction=kind == "issue")
+            check_draft(session, details, cwd, shlex.join(again), issues)
+        edited = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
+        session.edit_body(repo, number, edited, correction=kind == "issue")
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
     return 0
+
+
+class Changed(NamedTuple):
+    """What a function of CHANGES works on: item, which change has read and let through."""
+
+    session: provider.Session
+    item: provider.Details
+    issues: tracking.Issues
+    cwd: str | Path
+    repo_option: str | None
+
+
+def change(
+    kind: str,
+    item: str,
+    options: Sequence[str],
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    """The one way from a command to a change of an item of kind.
+    options: an option of CHANGES as typed, then its values.
+    Refuses an item of the other kind, one opened by an author outside the core trust level
+    and one of another orchestrator. The reopening of an issue asks for no owner:
+    its work has ended, and epc feature take follows it."""
+    from epicycle import tracking
+
+    option, *values = options
+    host, repo, number = resolve(item, repo_option, cwd)
+    try:
+        session = provider.session_of(host, cwd)
+        details = opened(session, kind, repo, number)
+        issues = tracking.Issues(session, [repo])
+        if (kind, option) != ("issue", "--reopen"):
+            tracking.check_owner(session, details, issues)
+        done = CHANGES[option](Changed(session, details, issues, cwd, repo_option), *values)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    print(f"{details.reference} {done}", file=out)
+    return 0
+
+
+def retitle(held: Changed, old: str, new: str) -> str:
+    """Gives the item the title new in place of old. A PR takes it as a draft alone.
+    Reads the title last, right ahead of the write."""
+    session, item = held.session, held.item
+    old, new = (one_line(title, "--title", "<old> <new>") for title in (old, new))
+    name = fix_item(item, held.cwd)
+    if item.kind == "pr":
+        again = shlex.join(["epc", "pr", "edit", name, "--title", old, new])
+        check_draft(session, item, held.cwd, again, held.issues)
+    # The lock of epc plan add, so that no other command takes the branch meanwhile.
+    with lock.alone("repo", item.repo):
+        found = session.details(item.repo, item.number)
+        if found.title != old:
+            raise Failure(
+                f"{item.reference} has another title than <old>; read it with "
+                f"`epc {item.kind} view {name}` and pass it as <old>"
+            )
+        if item.kind == "issue":
+            check_title(held, found, new)
+        session.change(found, title=new)
+    return "edited"
+
+
+def check_title(held: Changed, issue: provider.Details, new: str) -> None:
+    """Refuses the title new for issue where it drops the branch of a feature,
+    moves a feature that has an owner to a branch without a task folder of it here,
+    leaves a Base line naming no branch, or names the branch of another open issue."""
+    from epicycle import tracking
+
+    branch, to = tracking.title_branch(issue.title), tracking.title_branch(new)
+    if to is None:
+        if tracking.is_feature(issue):
+            raise Failure(
+                f"{issue.reference} is a feature; start <new> with `{branch or '<type>/<slug>'}`:"
+            )
+        return
+    if to == branch:
+        return
+    if branch is not None:
+        if tracking.owner_of(issue.body) is not None:
+            place = tracking.repo_of(held.session, issue.repo)
+            tasks = tracking.tasks_here(*place, to) if place else []
+            if not any(task.number == issue.number for task in tasks):
+                raise Failure(
+                    f"{issue.reference} has an owner, so its title keeps the branch {branch}; "
+                    f"start <new> with `{branch}`:"
+                )
+        check_unstacked(held, issue, branch)
+    check_free(held, issue, to, "name another branch in <new>")
+
+
+def check_unstacked(held: Changed, issue: provider.Details, branch: str) -> None:
+    """Refuses to take branch from issue while a feature's Base line names the branch."""
+    from epicycle import plan
+
+    # With another open issue of the branch, those lines still name one.
+    if plan.twin_of(held.issues, issue, branch):
+        return
+    named = [
+        other.reference
+        for other in plan.dependents_of(held.issues, issue, branch)
+        if plan.base_branch(other.body) == branch
+    ]
+    if named:
+        raise Failure(
+            f"{issue.reference} keeps the branch {branch}, which the Base line of "
+            f"{', '.join(named)} names; write that line as {fields.base_line(issue.number)} with "
+            "`epc issue edit <issue> --old <file> --new <file>`, then run "
+            f"`epc issue edit {fix_item(issue, held.cwd)} --title <old> <new>` again"
+        )
+
+
+def check_free(held: Changed, issue: provider.Details, branch: str, fix: str) -> None:
+    """Refuses to give branch to issue while another open issue has it.
+    Raises HostError where an issue cannot be read."""
+    from epicycle import plan
+
+    if found := plan.twin_of(held.issues, issue, branch):
+        raise Failure(
+            f"{issue.reference}: {branch} has the open feature issue {found.reference}; {fix}"
+        )
+
+
+def close(held: Changed) -> str:
+    item = held.item
+    if item.state != "open":
+        return "is already closed"
+    if found := open_work(held.session, item, held.cwd):
+        raise Failure(f"{item.reference} stays open: {'; '.join(found)}")
+    held.session.change(item, state="closed", state_reason="completed")
+    return "closed"
+
+
+def open_work(session: provider.Session, issue: provider.Details, cwd: str | Path) -> list[str]:
+    """What keeps the issue open, each with what settles it:
+    the items under Needs attention, but for SEND on a feature that goes upstream,
+    which the merge of its PR answers;
+    for a feature, that no PR of it merged;
+    for another issue, its open sub-issues
+    and, once the features among them are closed, what the epic's review asks.
+    Raises HostError or Failure where one of these cannot be read."""
+    from epicycle import epic
+    from epicycle import steps
+    from epicycle import tracking
+
+    name = fix_item(issue, cwd)
+    feature = tracking.is_feature(issue)
+    text = issue.body
+    if feature and tracking.goes_upstream(session, issue.repo):
+        text = body.drop_need(text, SEND)
+    out = []
+    for held in unchecked(text):
+        if need := body.name_of(held):
+            out.append(f"run `{shlex.join(['epc', 'issue', 'needs', name, '--done', need])}`")
+        else:
+            out.append(
+                f'give the item "{held}" a name with `epc issue edit {name}`, '
+                f"then run `epc issue needs {name} --done <name>`"
+            )
+    if feature:
+        if tracking.title_branch(issue.title) is None:
+            # Its PR is found by the branch.
+            out.append(f"its title names no branch; run `{tracking.retitle_command(issue)}`")
+        elif tracking.merged_pull(session, issue, needed=True) is None:
+            pulls = tracking.feature_pulls(session, issue, needed=True)
+            if pull := next((pull for pull in pulls if pull.state in tracking.OPEN), None):
+                out.append(
+                    f"{pull.reference}, the PR of the feature, is open; "
+                    "the issue can close once that PR merges"
+                )
+            else:
+                out.append(
+                    "no PR of the feature merged; to drop its work, run "
+                    f"`epc plan cancel {name} --reason <text>`"
+                )
+        return out
+    subs = session.sub_issues(issue.repo, issue.number)
+    if left := [sub for sub in subs if sub.state == "open"]:
+        named = ", ".join(tracking.short(sub.repo, sub.number, issue.repo) for sub in left)
+        out.append(f"open sub-issues: {named}")
+    features = [sub for sub in subs if tracking.title_branch(sub.title)]
+    if features and not any(sub.state == "open" for sub in features):
+        asks_review, gap = steps.epic_review(session, issue, epic.completed(session, features))
+        if asks_review:
+            out.append(f"the epic has no review; run `epc review view {issue.reference}`")
+        if gap:
+            out.append(steps.gap_words(gap))
+    return out
+
+
+def reopen(held: Changed) -> str:
+    from epicycle import tracking
+
+    item = held.item
+    if item.state == "open":
+        return "is already open"
+    with lock.alone("repo", item.repo):
+        if branch := tracking.title_branch(item.title):
+            check_free(held, item, branch, "go on with that one")
+        held.session.change(item, state="open")
+    return "reopened"
+
+
+def adopt(held: Changed, epic_text: str) -> str:
+    """Makes the issue a sub-issue of the epic that epic_text names."""
+    from epicycle import plan
+    from epicycle import tracking
+
+    item = held.item
+    _, repo, number = resolve(epic_text, held.repo_option, held.cwd, keeps=True)
+    if plan.is_at(item, (repo, number)):
+        return f"is already a sub-issue of {repo}#{number}"
+    if tracking.is_feature(item):
+        if tracking.title_branch(item.title) is None:
+            raise Failure(
+                f"the title of {item.reference} names no branch; "
+                f"run `{tracking.retitle_command(item)}`"
+            )
+        raise Failure(
+            f"{item.reference} is a feature; run "
+            f"`epc plan move {fix_item(item, held.cwd)} --epic {repo}#{number}`"
+        )
+    found = plan.open_epic(held.session, (repo, number))
+    held.session.add_sub_issue(found.repo, found.number, item)
+    return f"is a sub-issue of {found.reference}"
+
+
+# The option of `epc issue edit` and `epc pr edit` -> the change it makes,
+# which takes the option's values and returns what to say of the item.
+CHANGES: dict[str, Callable[..., str]] = {
+    "--title": retitle,
+    "--close": close,
+    "--reopen": reopen,
+    "--parent": adopt,
+}
 
 
 def replaced_closed(text: str, old: str, new: str) -> str:
@@ -734,13 +963,15 @@ def through(text: str, passage: str) -> list[str]:
 
 
 def check_draft(
-    session: provider.Session, pull: provider.Details, cwd: str | Path, again: str
+    session: provider.Session,
+    pull: provider.Details,
+    cwd: str | Path,
+    again: str,
+    issues: tracking.Issues,
 ) -> None:
-    """Refuses a PR of another orchestrator's feature, no draft, or without its one open issue."""
+    """Refuses a PR that is no draft or has not its one open issue."""
     from epicycle import tracking
 
-    issues = tracking.Issues(session, [pull.repo])
-    tracking.check_owner(session, pull, issues)
     if pull.state == "open":
         raise Failure(
             f"{pull.reference} is ready; run `epc pr draft {fix_item(pull, cwd)}`, "
@@ -750,19 +981,6 @@ def check_draft(
         raise Failure(f"{pull.reference} is {pull.state}")
     if tracking.pull_feature(session, pull, issues) is None:
         raise Failure(f"{pull.reference} {tracking.no_feature(issues, pull, again)}")
-
-
-def retitle(
-    session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
-) -> None:
-    """Gives pull, which check_draft passed, the title new in place of old.
-    Reads the title last, right ahead of the write."""
-    if session.pull(pull.repo, pull.number).title != old:
-        raise Failure(
-            f"{pull.reference} has another title than <old>; read it with "
-            f"`epc pr view {fix_item(pull, cwd)}` and pass it as <old>"
-        )
-    session.set_title(pull.repo, pull.number, new)
 
 
 def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -1209,9 +1427,7 @@ def ready(
     again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
     try:
         session = provider.session_of(host, cwd)
-        details = opened(
-            session, "pr", repo, number, lambda held: Failure(f"{held.reference} is an issue")
-        )
+        details = opened(session, "pr", repo, number)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}")
         from epicycle import tracking
@@ -1347,7 +1563,13 @@ def reply(
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "pr", repo, number, usage="epc issue view <issue>")
+        details = opened(
+            session,
+            "pr",
+            repo,
+            number,
+            lambda held: Failure(f"{held.reference} is an issue; run `epc issue view <issue>`"),
+        )
         from epicycle import tracking
 
         tracking.check_owner(session, details)
@@ -1389,9 +1611,7 @@ def draft(
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        details = opened(
-            session, "pr", repo, number, lambda held: Failure(f"{held.reference} is an issue")
-        )
+        details = opened(session, "pr", repo, number)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}")
         from epicycle import tracking

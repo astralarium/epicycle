@@ -479,7 +479,7 @@ class PlanMoveTest(InProcessCase):
             ),
             (
                 ("13", "--backlog"),
-                (f"{REPO}#13", f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=open`"),
+                (f"{REPO}#13", f"`epc issue edit {REPO}#13 --reopen`"),
             ),
         ):
             with self.subTest(args=args):
@@ -546,7 +546,7 @@ class PlanMoveTest(InProcessCase):
         self.host.edit(REPO, 34, state="closed")
         run = self.epc("plan", "move", "12", "--epic", "34", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/34 -f state=open`", run.stderr)
+        self.assertIn(f"`epc issue edit {REPO}#34 --reopen`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_plan_move_and_epc_plan_cancel_refuse_an_issue_core_did_not_write_naming_its_author(
@@ -678,13 +678,13 @@ class PlanCancelTest(InProcessCase):
         line = self.refused("plan", "cancel", "13", "--reason", "x")
         self.assertIn(f"{REPO}#40", line)
         self.assertIn("feat/y", line)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`", line)
+        self.assertIn(f"`epc issue edit {REPO}#13 --close`", line)
         self.assertNotIn("epc issue needs", line)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
         run = self.epc("sync", ok=False)
         self.assertIn(
-            f"{REPO}#13 is open and its PR merged; run `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`\n",
+            f"{REPO}#13 is open and its PR merged; run `epc issue edit {REPO}#13 --close`\n",
             run.stdout,
         )
         self.assertEqual(self.entry(13)["state"], "open")
@@ -705,7 +705,7 @@ class PlanCancelTest(InProcessCase):
         self.assertIn(f"{REPO}#40", line)
         self.assertIn("feat/y", line)
         self.assertIn("`epc issue needs 13 --done <name>`", line)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`", line)
+        self.assertIn(f"`epc issue edit {REPO}#13 --close`", line)
         self.assertEqual(self.entry(13)["state"], "open")
 
     def test_epc_plan_cancel_takes_a_feature_whose_merged_pr_belongs_to_another_issue(self) -> None:

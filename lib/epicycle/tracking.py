@@ -60,6 +60,12 @@ def title_branch(title: str) -> str | None:
     return match.group(1) if match else None
 
 
+def is_feature(issue: provider.Details) -> bool:
+    """Whether the title names a branch or the body has task lines,
+    which stay where the title lost the branch."""
+    return title_branch(issue.title) is not None or bool(named_lines(body.lines_of(issue.body)[0]))
+
+
 def task_lines(lines: list[str], repo: str) -> dict[layout.Task, tuple[int, fields.TaskLine]]:
     """named_lines of an issue of repo, by task."""
     return {layout.Task(repo, name): held for name, held in named_lines(lines).items()}
@@ -886,7 +892,9 @@ def owned_after(failed: Iterable[str]) -> None:
 
 
 def owned_body(
-    session: provider.Session, item: provider.Details, issues: Issues | None = None
+    session: provider.Session,
+    item: provider.Details,
+    issues: Issues | None = None,
 ) -> str | None:
     """Returns None unless, where agents have an identity,
     another orchestrator owns the body of item:
@@ -901,11 +909,18 @@ def owned_body(
         return next(
             (owned_issue(session, held, pull.head, issue) for held, issue in found if held), None
         )
-    branch = title_branch(item.title)
-    if branch is None:
+    if not is_feature(item):
         return None
     held = other_owner(session, item.body)
-    return owned_issue(session, held, branch, item) if held else None
+    if held is None:
+        return None
+    if branch := title_branch(item.title):
+        return owned_issue(session, held, branch, item)
+    return (
+        f"{item.reference} is owned by {held}, and its title names no branch; leave the issue, "
+        "or if the user asks, ask them to start its title with `<type>/<slug>`:, "
+        "then run `epc feature take <type>/<slug>`"
+    )
 
 
 def check_owner(
@@ -1075,8 +1090,9 @@ def open_head(session: provider.Session, repo: str, branch: str) -> provider.Det
 
 
 def retitle_command(issue: provider.Details, branch: str = "<type>/<slug>") -> str:
+    """<old> stays a placeholder: epc repeats no title that someone wrote on the host."""
     title = shlex.quote(f"`{branch}`: <summary>")
-    return f"gh api -X PATCH repos/{issue.repo}/issues/{issue.number} -f title={title}"
+    return f"epc issue edit {issue.reference} --title <old> {title}"
 
 
 def work_fix(issue: provider.Details, branch: str) -> str:
@@ -1591,9 +1607,10 @@ def base_command(pull: provider.Details, base: str) -> str:
 
 def state_command(item: provider.Details, state: str) -> str:
     """The command that closes or reopens the issue or PR item: state is closed or open.
-    `gh issue` and `gh pr` need GraphQL."""
-    path = "pulls" if item.kind == "pr" else "issues"
-    return f"gh api -X PATCH repos/{item.repo}/{path}/{item.number} -f state={state}"
+    A PR's goes through `gh api`, since `gh pr` needs GraphQL."""
+    if item.kind == "pr":
+        return f"gh api -X PATCH repos/{item.repo}/pulls/{item.number} -f state={state}"
+    return f"epc issue edit {item.reference} {'--close' if state == 'closed' else '--reopen'}"
 
 
 def write_base(
@@ -1603,7 +1620,7 @@ def write_base(
     prints its reason and the command for the user instead.
     again: the word of that line for a base that pull has already."""
     try:
-        session.set_base(pull.repo, pull.number, base)
+        session.change(pull, base=base)
     except provider.HostError as error:
         # The line names a refused write; the exit status stays sync's.
         if error in agent.REFUSED:

@@ -243,11 +243,11 @@ class TaskAddTest(TaskCase):
             ("13", "`epc task add 12 --title 'Fix x'`"),
             ("16", unnamed),
             ("owner/repo#16", unnamed),
-            ("14", "`gh api -X PATCH repos/owner/repo/issues/14 -f state=open`"),
+            ("14", "`epc issue edit owner/repo#14 --reopen`"),
             ("15", "owner/repo#15 is not a feature issue"),
             (
                 "15",
-                "`gh api -X PATCH repos/owner/repo/issues/15 -f title='`<type>/<slug>`: <summary>'`",
+                "`epc issue edit owner/repo#15 --title <old> '`<type>/<slug>`: <summary>'`",
             ),
         ):
             with self.subTest(item=item):
@@ -697,7 +697,7 @@ class TaskStartTest(TaskStartCase):
         with self.subTest("a closed feature issue"):
             run = self.epc("task", "start", "repo#12.2", ok=False)
             self.assertEqual(run.returncode, 1, run.stdout)
-            self.assertIn("`gh api -X PATCH repos/owner/repo/issues/12 -f state=open`", run.stderr)
+            self.assertIn("`epc issue edit owner/repo#12 --reopen`", run.stderr)
             self.no_task()
         self.unwritten()
 
@@ -1144,7 +1144,7 @@ class TaskFinishTest(TaskStartCase):
         with self.subTest("a closed feature issue"):
             run = self.epc("task", "finish", "repo#12.2", "-m", "feat: x", ok=False)
             self.assertEqual(run.returncode, 1, run.stdout)
-            self.assertIn("`gh api -X PATCH repos/owner/repo/issues/12 -f state=open`", run.stderr)
+            self.assertIn("`epc issue edit owner/repo#12 --reopen`", run.stderr)
             unfinished()
         holding()
         self.host.pull(REPO, 40, "alice", head="feat/x")

@@ -47,7 +47,7 @@ from epicycle import worktree
 from epicycle.body import lines_of
 from epicycle.git import Failure
 
-CLOSE_18 = f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=closed`"
+CLOSE_18 = f"`epc issue edit {REPO}#18 --close`"
 # Another workspace of the agents' app.
 OTHER = "agents[bot]/22222222"
 OPENS = "`epc feature start feat/x --title <title>`"
@@ -1774,7 +1774,7 @@ class FeaturePullTest(HostCase):
         self.host.answers[ISSUE]["state"] = "closed"
         run = self.epc("sync")
         lines = run.stdout.splitlines()
-        self.assertIn("`gh api -X PATCH repos/owner/repo/issues/18 -f state=open`", run.stdout)
+        self.assertIn("`epc issue edit owner/repo#18 --reopen`", run.stdout)
         self.assertIn(f"{REPO}#18, {REPO}#19, which are closed or name another branch", run.stdout)
         self.assertNotIn(OPENS, run.stdout)
         self.assertTrue(
@@ -2692,9 +2692,7 @@ class TitledStartTest(HostCase):
                 run = self.epc("feature", verb, branch, *both, *titled, ok=False)
                 self.assertEqual(run.returncode, 1, run.stdout)
                 reopen, *commands = re.findall(r"`([^`]+)`", run.stderr)
-                self.assertEqual(
-                    reopen, f"gh api -X PATCH repos/{LIB}/issues/{number} -f state=open"
-                )
+                self.assertEqual(reopen, f"epc issue edit {LIB}#{number} --reopen")
                 self.host.edit(LIB, number, state="open")
                 self.assertTrue(commands)
                 for command in commands:
@@ -2793,7 +2791,7 @@ class TitledStartTest(HostCase):
         for args in (("start",), ("start", *self.TITLE), ("take",)):
             with self.subTest(args):
                 run = self.start(*args[1:], verb=args[0], ok=False)
-                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=open`", run.stderr)
+                self.assertIn(f"`epc issue edit {REPO}#18 --reopen`", run.stderr)
                 self.assertIn("`epc feature take feat/x`", run.stderr)
                 self.assertNotIn("--title", run.stderr)
         self.assertEqual(self.host.writes, [])
@@ -2804,7 +2802,7 @@ class TitledStartTest(HostCase):
         for verb in ("start", "take"):
             with self.subTest(verb, worktree=True):
                 run = self.start(*self.TITLE, verb=verb, ok=False)
-                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=open`", run.stderr)
+                self.assertIn(f"`epc issue edit {REPO}#18 --reopen`", run.stderr)
                 self.assertIn(f"`epc feature {verb} feat/x`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
@@ -2880,9 +2878,7 @@ class OwnerLineTest(HostCase):
 
         def named(number: int) -> None:
             run = self.epc("pr", "ready", "30", ok=False, env=env)
-            self.assertIn(
-                f"`gh api -X PATCH repos/{REPO}/issues/{number} -f state=open`", run.stderr
-            )
+            self.assertIn(f"`epc issue edit {REPO}#{number} --reopen`", run.stderr)
 
         close(20, 1, "not_planned")
         close(21, 2, "duplicate")
@@ -2911,7 +2907,7 @@ class OwnerLineTest(HostCase):
                 self.assertIn(OTHER, self.epc(*args, ok=False, env=env).stderr)
         self.host.edit(REPO, 18, body=mine)
         run = self.epc("pr", "ready", "30", ok=False, env=env)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/20 -f state=open`", run.stderr)
+        self.assertIn(f"`epc issue edit {REPO}#20 --reopen`", run.stderr)
         self.assertEqual(self.issue_writes(), [])
 
     def test_the_take_of_a_pr_whose_retitled_issue_another_orchestrator_owns_works_as_printed(
@@ -2929,7 +2925,7 @@ class OwnerLineTest(HostCase):
         (take,) = re.findall(r"`epc ([^`]+)`", run.stderr)
         self.assertEqual(take, "feature take feat/x")
         run = self.epc(*take.split(), ok=False, env=env)
-        self.assertIn(f"gh api -X PATCH repos/{REPO}/issues/18 -f title=", run.stderr)
+        self.assertIn(f"epc issue edit {REPO}#18 --title <old> ", run.stderr)
         self.assertIn(f"`epc {take}`", run.stderr)
         self.host.edit(REPO, 18, title="`feat/x`: A parser")
         self.epc(*take.split(), env=env)
