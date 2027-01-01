@@ -61,6 +61,7 @@ class RunTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
         self.epic(("repo", 12))
         sha = self.advance(fetch=False)
         run = self.pilot()
@@ -78,38 +79,27 @@ class RunTest(PilotCase):
             self.assertEqual((second.ran(), self.said(second)), ([], []))
             self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
-    def test_epc_autopilot_takes_a_clean_base_move_and_no_ready_prs_head_into_the_owned_draft_pr_next_to_merge(
+    def test_epc_autopilot_takes_a_clean_base_move_and_no_ready_prs_head_only_into_a_draft_due_for_it(
         self,
     ) -> None:
         _, ahead = self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15)
-        self.epic(("repo", 12), ("repo", 14))
+        self.make("feat/z", 16)
+        self.epic(("repo", 12), ("repo", 14), ("repo", 16))
         base = self.advance()
+        with self.subTest("no step for a draft or a feature without a PR"):
+            self.assertEqual(self.pilot().ran(), [])
+            self.assertFalse(self.contains("feat/y", base))
+        self.due("feat/y", 14)
         run = self.pilot()
         self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/y"])
         self.assertTrue(self.contains("feat/y", base))
         self.assertFalse(self.contains("feat/y", ahead))
 
-    def test_epc_autopilot_takes_the_clean_moves_into_an_owned_feature_holding_no_pr_and_no_task_branch_and_none_once_the_feature_holds_a_task_branch(
-        self,
-    ) -> None:
-        self.make("feat/x", 12)
-        base = self.advance()
-        run = self.pilot()
-        self.assertEqual(run.ran(), ["epc feature merge --clean-only feat/x"])
-        self.assertTrue(self.contains("feat/x", base))
-        self.make("feat/y", 14)
-        git("branch", "task/feat/y/repo-14.1", cwd=self.primary)
-        moved = self.advance()
-        run = self.pilot()
-        self.assertNotIn("epc feature merge --clean-only feat/y", run.ran())
-        self.assertFalse(self.contains("feat/y", moved))
-
-    def test_epc_autopilot_runs_no_merge_beside_the_conflict_of_a_draft_pr_behind_another(
-        self,
-    ) -> None:
+    def test_epc_autopilot_runs_no_merge_beside_the_conflict_of_a_draft_pr(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15)
+        self.due("feat/x", 12)
         self.epic(("repo", 12), ("repo", 14))
         sha = self.advance(name="feat-y.txt")
         self.assertTrue(any(line.startswith("feat/y: conflicts") for line in self.next()))
@@ -170,6 +160,7 @@ class StartableTaskTest(PilotCase):
         self.make("feat/x", 12, pull=13)
         self.epic(("repo", 12))
         self.lines("Planned")()
+        self.due("feat/x", 12)
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
@@ -204,6 +195,7 @@ class StartableTaskTest(PilotCase):
         self.host.feature(REPO, 14, "feat/y", owner=NAME)
         self.host.edit(REPO, 14, state="closed")
         self.epic(("repo", 14))
+        self.due("feat/x", 12)
 
         run = self.pilot(self.advance)
         self.assertEqual((run.status, run.ran()), (None, ["epc feature merge --clean-only feat/x"]))
@@ -435,6 +427,7 @@ class ExitTest(PilotCase):
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15)
+        self.due("feat/y", 14)
         self.host.issue(REPO, 20, "alice", title="`feat/x`: again")
         base = self.advance()
         run = self.pilot()
@@ -479,7 +472,9 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/y", 14, pull=15)
-        self.make("feat/z", 16)
+        self.make("feat/z", 16, pull=17)
+        self.due("feat/y", 14)
+        self.due("feat/z", 16)
         self.advance()
         marker, release = self.ws / "stepped", self.ws / "released"
         wait = "n=0; while [ ! -e {} ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done"
@@ -524,6 +519,7 @@ class ExitTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
         self.advance()
         self.host.repo(REPO)
         sha = self.default_head()
@@ -929,6 +925,7 @@ class LinesTest(PilotCase):
 
     def test_epc_autopilot_prints_the_failure_of_a_merge_its_next_plan_lacks(self) -> None:
         self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
         sha = self.advance()
         epc = self.stub_epc(
             f'{sys.executable} -B {ROOT / "bin" / "epc"} "$@"\n'
@@ -1066,6 +1063,7 @@ class FailureTest(PilotCase):
     ) -> None:
         self.host.no_access.add("alice")
         self.host.issue(REPO, 5, "alice", body="## Needs attention\n\n- [ ] Pick a name\n")
+        self.due("feat/x", 12)
         bases = [self.advance()]
         run = self.pilot()
         self.assertEqual((run.status, len(run.failed())), (0, 1), run.lines)
@@ -1079,6 +1077,8 @@ class FailureTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/y", 14, pull=15)
+        self.due("feat/x", 12)
+        self.due("feat/y", 14)
         base = self.advance()
         epc = self.stub_epc(
             'case "$*" in *feat/x) echo "epc: refused" >&2; exit 1;; esac\n'
@@ -1117,6 +1117,7 @@ class StateTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
         self.advance(fetch=False)
         self.host.end_tasks(REPO, 12)
         self.epic(("repo", 12))
@@ -1286,6 +1287,7 @@ class StateTest(PilotCase):
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
         sha = []
         run = self.pilot(lambda: sha.append(self.advance(fetch=False)), polls=2)
         self.assertEqual(run.ran(), ["epc sync", "epc feature merge --clean-only feat/x"])
@@ -1813,17 +1815,6 @@ class WaitingTest(WaitingCase):
             self.assertEqual((run.status, run.ran()), (None, ["epc sync"]), run.next)
             self.assertTrue(any("run `epc pr view 15`" in line for line in self.next()))
 
-    def test_a_waiting_pr_does_not_hold_back_the_clean_merges_of_the_drafts_behind_it(
-        self,
-    ) -> None:
-        self.waiting()
-        self.make("feat/c", 16, pull=17)
-        self.epic(("repo", 12), ("repo", 14), ("repo", 16))
-        self.epc("pr", "ready", "15")
-        self.advance()
-        self.epc("sync")
-        self.assertIn("epc feature merge --clean-only feat/c", self.commands())
-
     def test_epc_pr_draft_of_a_waiting_pr_removes_its_waiting_line(self) -> None:
         self.waiting()
         self.epc("pr", "ready", "15")
@@ -2179,9 +2170,6 @@ class MergedParentTest(WaitingCase):
     def test_epc_autopilot_marks_a_waiting_pr_after_it_took_a_squashed_parent(self) -> None:
         self.waiting()
         self.epc("pr", "ready", "15")
-        # An ordinary draft ahead in the merge order holds the taking of the base back no longer.
-        self.make("feat/c", 16, pull=17)
-        self.epic(("repo", 16), ("repo", 12), ("repo", 14))
         self.squash_first()
         run = self.pilot(self.pushed_b)
         self.assertIn("epc feature merge --clean-only feat/b", run.ran(), run.err)
@@ -2373,6 +2361,7 @@ class MergedParentTest(WaitingCase):
     def test_a_squash_merged_branch_is_named_while_the_steps_of_other_features_go_on(self) -> None:
         self.reused()
         self.make("feat/c", 16, pull=17)
+        self.due("feat/c", 16)
         tip = self.advance()
         lines = self.next()
         named = [line for line in lines if line.startswith("feat/a: ")]
@@ -2394,19 +2383,16 @@ class MergedParentTest(WaitingCase):
         self.assertEqual(lines(), [])
 
     def test_a_feature_on_a_squash_merged_base_takes_main_once(self) -> None:
-        for name in ("a PR", "no PR"):
-            with self.subTest(name):
-                self.setUp()
-                self.make("feat/c", 16, pull=17 if name == "a PR" else None)
-                git("config", "branch.feat/c.epicycleBase", "feat/a", cwd=self.primary)
-                self.reused()
-                if name == "a PR":
-                    self.on_reused()
-                self.quiet_after_its_command("feat/c")
-                self.assertEqual(
-                    git("rev-parse", "feat/c^2", cwd=self.primary),
-                    git("rev-parse", "origin/main", cwd=self.primary),
-                )
+        self.make("feat/c", 16, pull=17)
+        git("config", "branch.feat/c.epicycleBase", "feat/a", cwd=self.primary)
+        self.reused()
+        self.on_reused()
+        self.due("feat/c", 16)
+        self.quiet_after_its_command("feat/c")
+        self.assertEqual(
+            git("rev-parse", "feat/c^2", cwd=self.primary),
+            git("rev-parse", "origin/main", cwd=self.primary),
+        )
 
     def test_epc_next_names_no_merge_of_a_ready_prs_squash_merged_branch(self) -> None:
         self.reused()

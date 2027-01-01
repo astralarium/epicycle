@@ -190,21 +190,15 @@ class Feature:
 
 
 class Epic:
-    """An open epic: its issue, its sub-issues in order
-    and pulls, the key of each -> its feature's open PRs,
-    empty for a feature that is closed or in a repo that the workspace does not list."""
+    """An open epic: its issue and its sub-issues in order."""
 
     def __init__(
         self,
         session: provider.Session,
         issue: provider.Details,
         subs: list[provider.Details],
-        pulls: dict[tuple[str, int], list[provider.Details]],
     ) -> None:
-        self.session, self.issue, self.subs, self.pulls = session, issue, subs, pulls
-
-    def contains(self, pull: provider.Details) -> bool:
-        return any(held.key == pull.key for found in self.pulls.values() for held in found)
+        self.session, self.issue, self.subs = session, issue, subs
 
 
 class Move:
@@ -385,16 +379,8 @@ class Reading:
                         continue
                     with unread(host, self.command):
                         subs = epic.subs_of(session, issue)
-                    pulls = {
-                        sub.key: epic.claims(session, sub, self.pulls(session, sub.repo))
-                        if sub.state == "open"
-                        and epic.feature_head(session, sub) is not None
-                        and worktree.origin_repo(self.ws, sub.repo) is not None
-                        else []
-                        for sub in subs
-                    }
                     if subs:
-                        found.append(Epic(session, issue, subs, pulls))
+                        found.append(Epic(session, issue, subs))
         return found
 
 
@@ -541,10 +527,6 @@ def notes(
     return out, ended
 
 
-def epic_of(epics: list[Epic], pull: provider.Details) -> Epic | None:
-    return next((held for held in epics if held.contains(pull)), None)
-
-
 def moves(
     ws: layout.Workspace, feature: Feature, ready: list[provider.Details], left: Container[str] = ()
 ) -> list[Move]:
@@ -601,26 +583,6 @@ def moves(
     return found
 
 
-def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
-    """Whether the feature's draft PR is the first draft of its repo in its epic's merge order,
-    other waiting drafts aside, or outside any epic."""
-    held = epic_of(epics, feature.opened_pull)
-    if held is None:
-        return True
-    waiting = {
-        pull.key for sub in held.subs if items.waits(sub.body) for pull in held.pulls[sub.key]
-    }
-    drafts = [
-        pull
-        for sub in held.subs
-        for pull in held.pulls[sub.key]
-        if pull.state == "draft"
-        and pull.repo.lower() == feature.own.lower()
-        and (pull.key == feature.opened_pull.key or pull.key not in waiting)
-    ]
-    return drafts[0].key == feature.opened_pull.key
-
-
 def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     """Whether a waiting PR's feature takes its base before the mark:
     its head lacks a grafted commit of the base, and it holds no other open PR."""
@@ -631,23 +593,15 @@ def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
         )
 
 
-def takes_clean(feature: Feature, epics: list[Epic], due: bool = False) -> bool:
-    """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
-    no finish is under way, and it is at its start (no PR, no task branch),
-    its draft PR is next to merge, or due, as takes_base judges."""
+def takes_clean(feature: Feature, due: bool = False) -> bool:
+    """Whether the feature takes the clean moves: takes_base judged it due,
+    its feature worktree is clean and on its branch and no finish is under way."""
     root = feature.root
-    if git("branch", "--show-current", cwd=root) != feature.branch or uncommitted_lines(root):
+    if not due or git("branch", "--show-current", cwd=root) != feature.branch:
         return False
-    if any(place.root and worktree.is_detached(place.root) for place in feature.tasks):
+    if uncommitted_lines(root):
         return False
-    if feature.pull is not None:
-        return due or next_to_merge(feature, epics)
-    return not git(
-        "for-each-ref",
-        "--format=%(refname)",
-        f"refs/heads/task/{feature.branch}/",
-        cwd=feature.primary,
-    )
+    return not any(place.root and worktree.is_detached(place.root) for place in feature.tasks)
 
 
 def repo_args(ws: layout.Workspace, feature: Feature, verb: str) -> list[str]:
@@ -855,7 +809,6 @@ def waits(
 def merges(
     ws: layout.Workspace,
     feature: Feature,
-    epics: list[Epic],
     ready: list[provider.Details],
     left: Container[str] = (),
     due: bool = False,
@@ -898,10 +851,9 @@ def merges(
         for move in found
         if move.paths
     ]
-    # Only the base's commits move clean; a ready PR's head moves where it conflicts,
-    # and so does the base of a feature that goes upstream.
-    clean = [] if out or feature.upstream else [move for move in found if move.argument is None]
-    if clean and takes_clean(feature, epics, due):
+    # Only the base's commits move clean; a ready PR's head moves where it conflicts.
+    clean = [] if out else [move for move in found if move.argument is None]
+    if clean and takes_clean(feature, due):
         out += [
             Step(
                 CLEAN,
@@ -1192,26 +1144,19 @@ def plan(
         if not feature.ready() and feature.issue is None and (feature.pull or feature.doubled)
     ]
     steps += filter(None, (untitled(reading, feature) for feature in features))
-    # A waiting PR with no refusal takes no clean move, which would change the checked head,
-    # save the one that takes a grafted parent's commits from its base.
-    kept, behind = set(), set()
+    # A clean move changes a PR's head: only a waiting PR that takes_base names takes one.
+    behind = set()
     for feature, issue in waiting:
         current = feature.repo not in todo.fetch and feature not in rebased
         if current and takes_base(ws, feature):
             behind.add((feature.repo, feature.branch))
             continue
-        found = waits(ws, reading, feature, issue, unpassed_branches) if current else []
-        steps += found
-        if not any(step.for_orchestrator for step in found):
-            kept.add((feature.repo, feature.branch))
+        steps += waits(ws, reading, feature, issue, unpassed_branches) if current else []
     for feature in owned:
         if not feature.ready() and not feature.doubled and feature not in merged:
             key = feature.repo, feature.branch
             left = {branch for repo, branch in named if repo == feature.repo}
-            found = merges(ws, feature, epics, ready[key], left, key in behind)
-            if key in kept:
-                found = [step for step in found if step.kind != CLEAN]
-            steps += found
+            steps += merges(ws, feature, ready[key], left, key in behind)
     if any(step.kind == DRAFT for step in steps):
         steps = [step for step in steps if step.kind != CLEAN]
     first, stuck = startable(ws, reading, epics, ended)
