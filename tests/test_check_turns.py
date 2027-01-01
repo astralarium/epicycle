@@ -967,7 +967,8 @@ class TaskFinishTurnTest(MergeAndFinishCase):
 
         def record(clean: str = "") -> None:
             finding = {"kind": "defect", "size": "md", "at": "a.py:1", "text": "broken"}
-            held = {"ranges": [], "findings": [] if clean else [finding], "change": clean}
+            held = {"size": "md", "ranges": [], "findings": [] if clean else [finding]}
+            held["change"] = clean
             data = {"review": "#1.1", "rounds": [held]}
             text = f"<!-- epc-review {json.dumps(data)} -->\n### Task review\n"
             # A second record would be refused as such.
@@ -985,7 +986,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
 
         for name, change, said in (
             ("another change", another, "changed since round 1"),
-            ("a defect without a ruling", record, "finding 1 unruled"),
+            ("a defect without a ruling", record, "finding 1 has no ruling"),
         ):
             with self.subTest(name):
                 # A round without findings holds the change that the finish begins with.
@@ -1031,7 +1032,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
                     head = self.advance("plain", "feat/x", "theirs.txt")
                 release.touch()
                 self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text())
-                self.assertIn("finding 1 unruled", err.read_text())
+                self.assertIn("finding 1 has no ruling", err.read_text())
                 self.assertEqual(len(records(self.record)), 1)
                 self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "plain.git"), head)
                 self.kept(feature, checkout, "plain#1.1", head)

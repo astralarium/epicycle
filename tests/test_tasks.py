@@ -1018,6 +1018,7 @@ class TaskTakeTest(TaskStartCase):
         )
         rounds = [
             {
+                "size": "md",
                 "ranges": [{"repo": REPO, "from": start, "to": reviewed}],
                 "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}],
             }

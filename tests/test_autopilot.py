@@ -612,9 +612,7 @@ class ExitTest(PilotCase):
         self.host.edit(REPO, 12, state="closed")
         self.epic(("repo", 12))
         (before,) = self.next()
-        record = (
-            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
-        )
+        record = '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": [], "size": "xl"}]} -->'
 
         def reviewed() -> None:
             self.host.comment(REPO, 33, BOT, record, at(1))

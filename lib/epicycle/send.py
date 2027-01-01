@@ -294,10 +294,7 @@ def ready(
                 print(f"{issue.reference}: {gate}", file=out)
             return 0
         if found or unread:
-            raise Failure(
-                f"{issue.reference} stays as it is: {'; '.join(found + unread)}; run `{again}` "
-                "again once these clear"
-            )
+            raise Failure(f"{issue.reference} stays as it is: {'; '.join(found + unread)}")
         edit = items.Edit(issue.reference, put, item(ws, repo, change, host), again)
         written = session.edit_body(own, issue.number, edit)
         print(
