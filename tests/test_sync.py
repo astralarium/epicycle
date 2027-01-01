@@ -262,6 +262,39 @@ class SyncTest(WorktreeTestCase):
         for value in ("mirror", str(primary), "https://example.invalid/mirror.git"):
             self.assertIn(value, kept)
 
+    def test_epc_sync_passes_over_a_remote_that_the_global_config_alone_names_and_adds_a_listed_one(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        self.sync()
+        before = self.sync().stdout
+        personal = self.dir / "gitconfig"
+        personal.write_text('[remote "upstream"]\n\tprune = true\n')
+        self.env["GIT_CONFIG_GLOBAL"] = str(personal)
+        self.assertEqual(self.sync().stdout, before)
+        upstream = self.remote("upstream", own_config=False)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = str(upstream)
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        out = self.sync().stdout
+        self.assertIn(f"epc: added the remote upstream {upstream} to {primary}", out)
+        self.assertEqual(git("config", "remote.upstream.url", cwd=primary), str(upstream))
+
+    def test_epc_sync_names_the_step_for_a_listed_remote_that_the_clone_has_without_a_url(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary, mirror = ws / "main" / "app", str(self.remote("mirror", own_config=False))
+        git("config", "remote.mirror.prune", "true", cwd=primary)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["mirror"] = mirror
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        step = f"git -C {primary} config remote.mirror.url {mirror}"
+        self.assertIn(f"run `{step}`, then `epc sync` again", self.sync(ok=False).stderr)
+        run(*step.split(), cwd=self.dir)
+        self.sync()
+
     def test_epc_sync_keeps_a_remote_whose_url_differs_in_its_user_part_and_prints_nothing_of_it(
         self,
     ) -> None:

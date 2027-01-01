@@ -474,7 +474,7 @@ def send(
                 print("sent nothing", file=out)
                 return 1
             refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
-            args = ("push", "-q", "--atomic", "--no-follow-tags", "origin", *refs)
+            args = ("push", "-q", "--atomic", "origin", *refs)
             git(*args, cwd=primary, limited=False)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:

@@ -36,6 +36,7 @@ from .git import default_branch
 from .git import git
 from .git import has_origin
 from .git import has_ref
+from .git import read_git
 from .git import task_branch
 
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
@@ -109,7 +110,7 @@ def sync_fork(
     if config.upstream(entry) is None:
         return []
     failed = []
-    if config.UPSTREAM in git("remote", cwd=primary).splitlines():
+    if config.UPSTREAM in hooks.remote_urls(primary):
         try:
             history.fetch_upstream(primary)
         except Failure as error:
@@ -260,14 +261,22 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
 def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     listed, failed = ws.repos[repo]["remotes"], []
     held = {
-        name: git("remote", "get-url", name, cwd=primary)
-        for name in git("remote", cwd=primary).splitlines()
+        name: fetched[0] for name, (fetched, _) in hooks.remote_urls(primary).items() if fetched
     }
     for name, url in listed.items():
         if name not in held:
-            git("remote", "add", name, url, cwd=primary)
-            print(f"epc: added the remote {name} {url} to {primary}")
+            # A name in the clone's own config without a URL: git refuses to add it.
+            if read_git(
+                "config", "--local", "--get-regexp", rf"^remote\.{re.escape(name)}\.", cwd=primary
+            ):
+                fix = shlex.join(["git", "-C", str(primary), "config", f"remote.{name}.url", url])
+                failed.append(
+                    f"the remote {name} of {primary} has no URL; run `{fix}`, then `epc sync` again"
+                )
+                continue
             try:
+                git("remote", "add", name, url, cwd=primary)
+                print(f"epc: added the remote {name} {url} to {primary}")
                 fetch_remote(primary, name)
             except Failure as error:
                 failed.append(str(error))

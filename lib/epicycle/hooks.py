@@ -35,12 +35,10 @@ SEND_FIX = (
 )
 
 
-def is_ancestor(old: str, new: str) -> bool:
+def succeeds(*args: str) -> bool:
     return (
         subprocess.run(
-            ["git", "merge-base", "--is-ancestor", old, new],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            ["git", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         ).returncode
         == 0
     )
@@ -62,6 +60,7 @@ def push_refusals(
     a Failure of it refuses the push."""
     lines = [line for line in refs.splitlines() if line.split()]
     sent: tuple[str, ...] = ()
+    remote = layout.bare_url(remote)
     if upstream is not None and lines:
         from .workspace import SENT  # slow to load, and it imports this module
 
@@ -69,14 +68,15 @@ def push_refusals(
         try:
             to_project = upstream()
         except Failure as error:
-            named = layout.bare_url(remote)
             return [
-                f"refusing a push to {named}: cannot read the remote {config.UPSTREAM}: {error}; "
+                f"refusing a push to {remote}: cannot read the remote {config.UPSTREAM}: {error}; "
                 "ask the user to push it"
             ]
         if to_project:
-            named = layout.bare_url(remote)
-            return [f"refusing a push to {named}: it is the upstream project; {SEND_FIX}"]
+            return [
+                f"refusing a push to {remote}: it is the upstream project; only the user pushes "
+                "there; to ask for a feature to be sent, run `epc feature ready <branch>`"
+            ]
     branches = any(
         len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines
     )
@@ -90,9 +90,8 @@ def push_refusals(
         try:
             protected = default()
         except Failure as error:
-            named = layout.bare_url(remote)
             out.append(
-                f"refusing a push to {named}: cannot read its default branch: {error}; "
+                f"refusing a push to {remote}: cannot read its default branch: {error}; "
                 + next_step("ask the user to push it")
             )
     for line in lines:
@@ -101,7 +100,12 @@ def push_refusals(
             out.append(f"cannot read pre-push input: {line}")
             continue
         local_ref, local_sha, remote_ref, remote_sha = fields
-        if protected is not None and remote_ref == f"refs/heads/{protected}":
+        if ZERO.fullmatch(local_sha):
+            out.append(
+                f"refusing to delete {remote_ref} on {remote}; "
+                + next_step("ask the user to delete it")
+            )
+        elif protected is not None and remote_ref == f"refs/heads/{protected}":
             out.append(
                 f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
                 + next_step("push the feature's branch; `epc next` names its next step")
@@ -113,36 +117,56 @@ def push_refusals(
             )
         elif remote_ref.startswith(sent):
             out.append(f"refusing {remote_ref} on {remote}: {SEND_FIX}")
-        elif ZERO.fullmatch(local_sha):
-            out.append(
-                f"refusing to delete {remote_ref} on {remote}; "
-                + next_step("ask the user to delete it")
-            )
         elif upstream is not None and remote_ref.startswith("refs/tags/"):
             tag = remote_ref.removeprefix("refs/tags/")
             out.append(
-                f"refusing {remote_ref} on {remote}: ask the user to push the tag `{tag}`, "
-                "or push without tags with `--no-follow-tags`"
+                f"refusing {remote_ref} on {remote}: ask the user to push the tag `{tag}`, or, "
+                "to push the branch without it, run `git push --no-follow-tags <remote> <branch>`"
             )
-        elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
+        elif ZERO.fullmatch(remote_sha) or succeeds(
+            "merge-base", "--is-ancestor", remote_sha, local_sha
+        ):
+            continue
+        else:
+            # Without the ref, a fetch brings no moved tag, and of a URL its HEAD alone.
+            fetch = shlex.join(["git", "fetch", remote, remote_ref])
             out.append(
-                f"refusing a non-fast-forward update of {remote_ref} on {remote}; "
-                + next_step("ask the user to push it")
+                f"refusing a non-fast-forward update of {remote_ref} on {remote}"
+                + (
+                    "; " + next_step("ask the user to push it")
+                    if succeeds("cat-file", "-e", remote_sha)
+                    else f": the remote has commits this clone lacks; run `{fetch}`"
+                )
             )
+    return out
+
+
+def remote_urls(root: str | Path) -> dict[str, tuple[list[str], list[str]]]:
+    """(fetch URLs, push URLs) of each remote that has a URL, as `git remote -v` prints them:
+    rewritten by insteadOf and pushInsteadOf, here without the user part.
+    Of the fetch URLs git prints the first alone."""
+    out: dict[str, tuple[list[str], list[str]]] = {}
+    for line in git("remote", "-v", cwd=root).splitlines():
+        name, _, rest = line.partition("\t")
+        url, _, kind = rest.rpartition(" (")
+        if url:
+            out.setdefault(name, ([], []))[kind.startswith("push")].append(layout.bare_url(url))
     return out
 
 
 def to_upstream(root: str | Path, url: str) -> bool:
     """Whether url, where git pushes, is among the fetch and push URLs of the remote upstream."""
-    if config.UPSTREAM not in git("remote", cwd=root).splitlines():
+    held = remote_urls(root).get(config.UPSTREAM)
+    if held is None:
         return False
     from .workspace import same_origin  # slow to load, and it imports this module
 
     url = layout.bare_url(url)
+    # The further fetch URLs. git refuses this for a remote that the global config alone names.
+    more = read_git("remote", "get-url", "--all", config.UPSTREAM, cwd=root) or ""
     return any(
-        same_origin(url, layout.bare_url(held), root)
-        for way in ((), ("--push",))
-        for held in git("remote", "get-url", *way, "--all", config.UPSTREAM, cwd=root).splitlines()
+        same_origin(url, layout.bare_url(other), root)
+        for other in (*held[0], *held[1], *more.splitlines())
     )
 
 
@@ -183,20 +207,17 @@ def holders(root: str | Path, url: str) -> list[str]:
     """The remotes whose tracking refs show what the repo at url, where git pushes, holds:
     each whose fetch URL or first push URL is url. origin and upstream count together."""
     url = layout.bare_url(url)
-    fetched: dict[str, str] = {}
-    pushed: dict[str, str] = {}
-    for line in (read_git("remote", "-v", cwd=root) or "").splitlines():
-        name, _, rest = line.partition("\t")
-        held, _, kind = rest.rpartition(" (")
-        urls = pushed if kind.startswith("push") else fetched
-        urls.setdefault(name, layout.bare_url(held))
 
     def same(origin: str) -> bool:
         from .workspace import same_origin  # slow to load, and it imports this module
 
         return same_origin(url, origin, root)
 
-    out = [name for name, held in fetched.items() if url in (held, pushed.get(name)) or same(held)]
+    out = [
+        name
+        for name, (fetched, pushed) in remote_urls(root).items()
+        if fetched and (url in (fetched[0], *pushed[:1]) or same(fetched[0]))
+    ]
     pair = ["origin", config.UPSTREAM]
     return list(dict.fromkeys(out + pair)) if set(out) & set(pair) else out
 
