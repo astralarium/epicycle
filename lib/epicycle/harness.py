@@ -665,9 +665,6 @@ class Harness:
                     found.setdefault(entry.name, []).append((repo, entry))
         for name, holders in sorted(found.items()):
             if len(holders) > 1:
-                # Each repo's agents read their own verify skill.
-                if name == "verify":
-                    continue
                 self.notes.append(
                     f"left out {rel}/{name}, since more than one repo has it: "
                     f"{', '.join(r for r, _ in holders)}"

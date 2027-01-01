@@ -27,19 +27,14 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 def kit_files() -> list[str]:
     """Leaves out files the root .gitignore ignores (`.claude/settings.local.json`)."""
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=ROOT)
-    return sorted(
-        {p for p in listed.split("\0") if p and ((ROOT / p).exists() or (ROOT / p).is_symlink())}
-    )
+    return sorted({p for p in listed.split("\0") if p and (ROOT / p).exists()})
 
 
 def copy_kit(target: Path) -> None:
     for rel in kit_files():
         source, path = ROOT / rel, target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        if source.is_symlink():
-            os.symlink(os.readlink(source), path)
-        else:
-            shutil.copy2(source, path)
+        shutil.copy2(source, path)
     config = json.loads((target / "epicycle.json").read_text())
     config["check"] = "true"
     (target / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -62,11 +57,6 @@ def setUpModule() -> None:
 
 def tearDownModule() -> None:
     shutil.rmtree(TMP)
-
-
-class KitCheckoutTest(unittest.TestCase):
-    def test_the_kits_checkout_links_its_verify_skill_for_claude(self) -> None:
-        self.assertEqual(os.readlink(ROOT / ".claude/skills/verify"), "../../docs/skills/verify")
 
 
 class SelfConsumptionTest(unittest.TestCase):
