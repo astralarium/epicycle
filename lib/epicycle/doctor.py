@@ -1171,10 +1171,8 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         if not (primary / ".git").is_dir():
-            missing = f"the primary checkout of the repo {repo} is missing"
-            entry = workspace.repos[repo]
-            if not kit_config.repo_problems(repo, entry):
-                missing += f"; run `epc repo add {repo}={shlex.quote(kit_config.origin(entry))}`"
+            step = style.ask("run `epc sync`")
+            missing = f"the primary checkout of the repo {repo} is missing; {step}"
             found(style.FAILED, missing, repo=repo)
             continue
         with contextlib.suppress(Failure):

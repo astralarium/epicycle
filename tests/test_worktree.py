@@ -51,7 +51,6 @@ from kit import unannounced
 from epicycle import agent
 from epicycle import environment
 from epicycle import feature
-from epicycle import hooks
 from epicycle import layout
 from epicycle import listing
 from epicycle import lock
@@ -1294,12 +1293,18 @@ class FeatureStartTest(WorktreeTestCase):
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["plain"].update(check="true", checkout={"setup": SETUP})
         (ws / "epicycle.json").write_text(json.dumps(data))
-        self.log.unlink()
         self.epc("feature", "start", "feat/x", "--repo", "app", "--repo", "plain", cwd=ws)
         self.assertEqual(
             self.log.read_text().splitlines(),
             [f"setup {ws / 'feat/x' / 'app'}", f"setup {ws / 'feat/x' / 'plain'}"],
         )
+        with self.subTest("the command is named on one line ahead of its output"):
+            data["repos"]["plain"]["checkout"] = {"setup": "echo ran-setup\n# \x1b[2K"}
+            (ws / "epicycle.json").write_text(json.dumps(data))
+            said = self.epc("feature", "start", "feat/y", "--repo", "plain", cwd=ws).stderr
+            folder = ws / "feat/y" / "plain"
+            named = f"epc: running checkout.setup of {folder}: echo ran-setup\\n# \\x1b[2K\n"
+            self.assertIn(named + "ran-setup\n", said)
 
     def test_epc_task_start_adds_its_worktree_beside_one_git_named_alike(self) -> None:
         ws = self.workspace("app")
@@ -2031,7 +2036,6 @@ class PeerTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app", "lib", "docs")
         tips = {repo: self.push_commit(repo) for repo in ("lib", "docs")}
-        self.log.unlink()
         out = self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws).stdout
         for repo in ("lib", "docs"):
             peer = ws / "feat/x" / repo
@@ -2191,35 +2195,17 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertEqual(sorted(p.name for p in (ws / "feat/y").iterdir()), ["app"])
 
-    def test_epc_repo_add_whose_setup_fails_still_gives_each_open_folder_a_peer_of_the_new_repo(
+    def test_epc_repo_add_whose_peers_setup_fails_keeps_that_peer_unfinished(
         self,
     ) -> None:
         ws = self.workspace("app")
         self.epc("feature", "start", "feat/x", cwd=ws)
         result = self.epc("repo", "add", self.remote("lib", setup="exit 3"), cwd=ws, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
+        self.assertIn(f"checkout.setup exited 3 in {ws / 'feat/x' / 'lib'}", result.stderr)
+        self.assertIn("lib names the setup `exit 3`", result.stdout)
         held = layout.read_mark(self.peer_lock(ws / "feat/x" / "lib"))
         self.assertTrue(held.peer and held.unfinished, held)
-
-    def test_epc_repo_add_writes_the_kits_hooks_of_every_new_repo_when_a_setup_fails(self) -> None:
-        ws = self.workspace("app")
-        result = self.epc(
-            "repo",
-            "add",
-            self.remote("lib", setup="exit 3"),
-            self.remote("zed", setup="exit 4"),
-            cwd=ws,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        for repo, code in (("lib", 3), ("zed", 4)):
-            with self.subTest(repo=repo):
-                self.assertIn(
-                    f"checkout.setup exited {code} in {ws / 'main' / repo}", result.stderr
-                )
-                self.assertEqual(hooks.problems(ws / "main" / repo), [])
-                self.assertIn(f"@main/{repo}/AGENTS.md", (ws / "AGENTS.md").read_text())
 
     def test_epc_worktree_remove_unlocks_and_removes_a_feature_folders_peers_after_their_teardown(
         self,

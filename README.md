@@ -59,7 +59,7 @@ To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
-It makes a workspace and runs the setup command the repo names.
+It makes a workspace and prints the setup command the repo names.
 
 ## Usage
 

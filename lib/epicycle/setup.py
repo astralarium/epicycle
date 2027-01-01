@@ -177,8 +177,9 @@ def clone_questions(root: Path | None, clones: dict[str, tuple[Path, convert.Mov
 
 
 def workspace(root: Path, session: provider.Session) -> None:
-    """The steps that give the workspace its user and its repos;
-    then, in a session whose start hook did not run, the new session as the one step;
+    """The steps that give the workspace its user and its repos,
+    then one for the missing checkouts;
+    then, in a session whose start hook did not run, the new session as the last step;
     else the step of each adoption under way, then a line on the repos without the kit,
     then, where no adoption is under way, the steps of each primary checkout
     on a work branch, what doctor finds and the last step.
@@ -201,11 +202,19 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, f"{rule}run `epc repo add <url>...`")
     if nameless or not held.repos:
         return
+    missing = [name for name in held.repos if not (layout.path(held, name) / ".git").exists()]
+    if missing:
+        step(
+            USER,
+            f"{', '.join(missing)}: the checkout is missing; run `{in_root(root, 'epc sync')}`",
+        )
     if harness.unhooked():
         new_session(root, held)
         return
-    pending, offered, kitless = False, [], []
+    pending, offered, kitless = bool(missing), [], []
     for name in held.repos:
+        if name in missing:
+            continue
         adopted = (layout.path(held, name) / layout.CONFIG).is_file()
         if not adopted:
             kitless.append(name)
@@ -243,8 +252,6 @@ def workspace(root: Path, session: provider.Session) -> None:
         return
     for name in held.repos:
         primary = layout.path(held, name)
-        if not (primary / ".git").exists():
-            continue
         several = name if len(held.repos) > 1 else None
         default = default_branch("origin", cwd=primary)
         if move := work_branch_line(primary, primary, several, default, to_user=True):
@@ -389,12 +396,11 @@ def adoption(
     host, repo = provider.provider(config.origin(held.repos[name]))
     assert host is not None and repo is not None
     primary = layout.path(held, name)
-    cloned = (primary / ".git").exists()
     branch = host.default_branch(session.repo(repo))
     if branch and session.holds(repo, layout.CONFIG, branch):
         several = name if len(held.repos) > 1 else None
         # `epc sync` leaves a primary on a work branch where it is.
-        move = cloned and work_branch_line(primary, primary, several, branch, to_user=True)
+        move = work_branch_line(primary, primary, several, branch, to_user=True)
         if move:
             step(USER, f"{name}: {move}")
         else:
@@ -405,7 +411,7 @@ def adoption(
     pulls = session.head_pulls(repo, FEATURE)
     pull = pulls[-1] if pulls else None
     link = host.pull_page(pull.repo, pull.number) if pull else ""
-    local = cloned and has_ref(primary, f"refs/heads/{FEATURE}")
+    local = has_ref(primary, f"refs/heads/{FEATURE}")
     if pull and pull.state == "open":
         step(USER, f"{name}: read and merge {link}")
     elif local and pull and pull.state == "closed":
