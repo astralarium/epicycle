@@ -716,6 +716,27 @@ class PlanCancelTest(InProcessCase):
         self.epc("plan", "cancel", "13", "--reason", "x")
         self.assertEqual(self.entry(13)["state"], "closed")
 
+    def test_epc_plan_cancel_reads_a_listed_twin_again_before_leaving_it_the_branch(self) -> None:
+        self.feature(15, "feat/y", "")
+        self.host.pull(REPO, 40, "alice", head="feat/y", draft=True, title="feat: y")
+        listed = f"/repos/{REPO}/issues"
+        for since, change in (
+            ("closed", {"state": "closed"}),
+            ("retitled", {"title": "`feat/v`: another"}),
+        ):
+            with self.subTest(since=since):
+                self.host.edit(REPO, 13, state="open")
+                self.host.edit(REPO, 15, state="open", title="`feat/y`: feature 15")
+                self.host.after_read(listed, lambda: self.host.edit(REPO, 15, **change))
+                line = self.refused("plan", "cancel", "13", "--reason", "x")
+                self.assertIn(f"repos/{REPO}/pulls/40 -f state=closed", line)
+                self.assertEqual(self.entry(13)["state"], "open")
+        with self.subTest(since="unchanged"):
+            self.host.edit(REPO, 15, state="open", title="`feat/y`: feature 15")
+            self.epc("plan", "cancel", "13", "--reason", "x")
+            self.assertEqual(self.entry(13)["state"], "closed")
+            self.assertEqual(self.host.pulls[REPO][40]["state"], "open")
+
     def test_epc_plan_cancel_refuses_an_empty_reason(self) -> None:
         self.spawned = True
         for reason in ("", "  ", "two\nlines"):
