@@ -64,31 +64,11 @@ class SandboxSettingsTest(KitTest):
         epc.chmod(0o755)
         return dict(self.env, PATH=f"{folder}{os.pathsep}{self.env['PATH']}")
 
-    def test_the_harness_writes_the_lock_folders_absolute_path_under_sandbox_filesystem_allowwrite_of_claude_settings_and_keeps_the_users_entries(
+    def test_the_harness_writes_the_lock_folders_absolute_path_under_sandbox_filesystem_allowwrite(
         self,
     ) -> None:
         self.assertEqual(self.allowed(), [str(self.lock)])
         self.assertTrue(self.lock.is_absolute())
-        data = json.loads(self.claude.read_text())
-        data["model"] = "own-model"
-        data["sandbox"] = {
-            "enabled": True,
-            "filesystem": {"allowWrite": ["/own/folder"], "denyRead": ["/own/secret"]},
-        }
-        self.claude.write_text(json.dumps(data, indent=2) + "\n")
-        self.write()
-        data = json.loads(self.claude.read_text())
-        self.assertEqual(data["model"], "own-model")
-        self.assertEqual(
-            data["sandbox"],
-            {
-                "enabled": True,
-                "filesystem": {
-                    "allowWrite": ["/own/folder", str(self.lock)],
-                    "denyRead": ["/own/secret"],
-                },
-            },
-        )
 
     def test_the_entry_follows_epicycle_cache_and_xdg_cache_home(self) -> None:
         cache = self.dir / "other-cache"

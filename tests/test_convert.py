@@ -282,7 +282,7 @@ class ConvertTest(unittest.TestCase):
             path.write_text("{}\n")
         out = self.convert("--dry-run", cwd=app).stdout
         (line,) = [t for t in out.splitlines() if "what the workspace needs" in t]
-        for value in ("app's", ".mcp.json", ".claude/settings.json"):
+        for value in ("app's", ".mcp.json", ".claude/settings.json", "settings.local.json"):
             self.assertIn(value, line)
         self.assertNotIn("skills", line)
 
@@ -1051,9 +1051,7 @@ class ConvertTest(unittest.TestCase):
                         mock.patch.object(convert.os, "rename", stand_ins["rename"])
                     )
                     if "run" in stand_ins:
-                        stack.enter_context(
-                            mock.patch.object(convert.subprocess, "run", stand_ins["run"])
-                        )
+                        stack.enter_context(mock.patch.object(subprocess, "run", stand_ins["run"]))
                     try:
                         convert.place(plan.moves, plan.linked, "epc convert")
                     except raised as error:

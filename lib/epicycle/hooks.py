@@ -46,13 +46,22 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
     """A reason per refused line of pre-push's stdin.
     Every ref under refs/heads/task/ is refused: task branches stay local.
     default returns the remote's default branch; called only for a push naming a branch.
-    An unreadable default branch leaves none protected: the first push to an empty remote passes."""
+    A default that raises Failure refuses the push.
+    One that returns None, as for an empty remote, leaves no branch protected."""
     lines = [line for line in refs.splitlines() if line.split()]
     branches = any(
         len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines
     )
-    protected = default() if branches else None
     out = []
+    protected = None
+    if branches:
+        try:
+            protected = default()
+        except Failure as error:
+            named = layout.bare_url(remote)
+            out.append(
+                f"refusing a push to {named}: cannot read its default branch: {error}; {OVERRIDE}"
+            )
     for line in lines:
         fields = line.split()
         if len(fields) != 4:
@@ -150,7 +159,11 @@ def pre_push(args: list[str], refs: str) -> int:
     url = args[1] if len(args) > 1 else None
     refusals = []
     if (root / layout.CONFIG).is_file():
-        refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
+        # git asks a person for the password here, as it does for the push.
+        asks = {"GIT_TERMINAL_PROMPT": config.project_env().get("GIT_TERMINAL_PROMPT", "1")}
+        refusals = push_refusals(
+            remote, refs, lambda: default_branch(remote, url, cwd=root, required=True, env=asks)
+        )
     if not refusals:
         lines = list(filter(None, map(str.split, refs.splitlines())))
         tips = [sha for _, sha, _, _ in lines if not ZERO.fullmatch(sha)]

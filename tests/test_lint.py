@@ -313,16 +313,14 @@ class KitTextTest(unittest.TestCase):
         self,
     ) -> None:
         texts = [ROOT / name for name in ("README.md", "DEVELOPMENT.md", "AGENTS.md")]
-        for folder in ("skills", "agents", "docs", "lib"):
+        for folder in ("skills", "agents", "lib"):
             texts += sorted(p for p in (ROOT / folder).rglob("*") if p.suffix in (".md", ".tmpl"))
         for path in texts:
             name = path.relative_to(ROOT).as_posix()
             text = path.read_text(encoding="utf-8")
             with self.subTest(path=name):
                 self.assertIsNone(MODEL_NAME.search(text))
-                if name.startswith(("agents/", "skills/", "docs/skills/")) and text.startswith(
-                    "---\n"
-                ):
+                if name.startswith(("agents/", "skills/")) and text.startswith("---\n"):
                     front = text.split("\n---\n", 1)[0].splitlines()[1:]
                     self.assertEqual([x for x in front if x.startswith((" ", "\t"))], [])
                     # YAML reads a second ": " in an unquoted value as an error.

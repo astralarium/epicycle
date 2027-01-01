@@ -19,6 +19,10 @@ class Variable:
         """The value in the process's environment now; the default where it is unset or empty."""
         return os.environ.get(self.name) or self.default
 
+    def give(self, value: str) -> None:
+        """Sets the variable for the commands that this process starts from here on."""
+        os.environ[self.name] = value
+
 
 class Secret:
     """A token whose text only reveal() gives; elsewhere it shows as its source.
@@ -81,7 +85,7 @@ MODELS = Variable(
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
     "the user's token, in place of `gh auth token`, which an agent's session always uses; "
-    "also the agents' account's token, where gh has no login for that account",
+    "also the agents' account's token, where gh has no login for that account or fails",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -96,6 +100,9 @@ CLAUDE_CONFIG_DIR = Variable(
 TURN = Variable(
     "EPICYCLE_TURN",
     "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once",
+)
+SYNC = Variable(
+    "EPICYCLE_SYNC", "set by epc in the commands of an `epc sync`: its process number", listed=False
 )
 CHECK_KIND = Variable(
     "EPICYCLE_CHECK_KIND", "set by epc for each check it runs: commit, task or feature"
@@ -137,6 +144,7 @@ VARIABLES = (
     XDG_CONFIG_HOME,
     CLAUDE_CONFIG_DIR,
     TURN,
+    SYNC,
     CHECK_KIND,
     CHECK_BASE,
     CHECK_INDEX,

@@ -983,7 +983,7 @@ def start(
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
     check_at_work(ws, repo, branch, task, [], rerun)
     worktree.check_feature_folder(ws, repo, branch, fix)
-    failed = worktree.add_task(ws, repo, branch, task)
+    failed = worktree.add_task(ws, repo, branch, task, rerun)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
         try:
             tracking.start(session, issue, task)

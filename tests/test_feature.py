@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -17,10 +18,13 @@ from unittest import mock
 
 from cases import HostCase
 from cases import MergedCase
+from cases import SendCase
 from cases import WorktreeTestCase
 from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import HostStub
+from kit import KIT_BIN
+from kit import ROOT
 from kit import git
 from kit import run
 from kit import tmp
@@ -28,6 +32,7 @@ from kit import unannounced
 
 from epicycle import config
 from epicycle import feature
+from epicycle import git as kit_git
 from epicycle import history
 from epicycle import items
 from epicycle import layout
@@ -53,6 +58,33 @@ class FinishingTest(unittest.TestCase):
             pass
         self.assertIn(str(folder), str(caught.exception))
         self.assertNotIn("EPICYCLE_CACHE", str(caught.exception))
+
+
+# epc with the fetch and push limits that its first two arguments give.
+LIMITED = """import sys
+sys.path.insert(0, sys.argv[1])
+import epicycle
+from epicycle import git
+git.SECONDS["fetch"], git.SECONDS["push"] = int(sys.argv[2]), int(sys.argv[3])
+sys.exit(epicycle.main(sys.argv[4:]))"""
+
+
+class HeldTest(unittest.TestCase):
+    def test_the_steps_of_a_finish_that_waited_while_the_kit_moved_on_run(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
+        report = folder / "report.json"
+        payload = {"cwd": os.getcwd(), "report": str(report), "steps": "check_steps", "args": {}}
+
+        def check_steps(ws: object, report: object) -> str:
+            return "done"
+
+        with (
+            mock.patch.object(feature, "ENDING", ()),
+            mock.patch.object(feature, "load"),
+            mock.patch.object(feature, "check_steps", check_steps),
+        ):
+            self.assertEqual(feature.held_main(json.dumps(payload)), 0)
+        self.assertEqual(json.loads(report.read_text())["value"], "done")
 
 
 class TaskFinishWorktreeTest(WorktreeTestCase):
@@ -775,7 +807,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
-                f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
+                f"git -C {primary} worktree remove {checkout}",
                 f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.1 {tip}",
                 f"git -C {primary} config --local --remove-section branch.task/feat/x/app-1.1",
             ],
@@ -798,7 +830,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
-                f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
+                f"git -C {primary} worktree remove {checkout}",
                 f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.2 {tip}",
                 f"git -C {primary} config --local --remove-section branch.task/feat/x/app-1.2",
             ],
@@ -1336,6 +1368,147 @@ exit 1
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(self.head("feat/x", self.dir / "app.git"), self.head("HEAD", feature))
         self.assertFalse((ws / ".tasks").exists())
+
+
+class LimitedFinishTest(WorktreeTestCase):
+    """epc task finish whose fetch or push meets its limit."""
+
+    def published(self) -> tuple[Path, Path, Path, str]:
+        """(workspace, feature, task worktree, head) of a task whose feature is on origin."""
+        ws, feature, checkout = self.task()
+        self.publish(feature)
+        return ws, feature, checkout, self.head("HEAD", feature)
+
+    def hanging(self, path: Path) -> Path:
+        """Makes path a script that records itself and its parent and sleeps; returns the record."""
+        pids = self.dir / "pids"
+        path.write_text(f'#!/bin/sh\necho "$$ $PPID" >>"{pids}"\nsleep 60\n: >"{pids}.slept"\n')
+        path.chmod(0o755)
+        return pids
+
+    def limited(
+        self, ws: Path, fetch: int = 300, push: int = 1800
+    ) -> subprocess.CompletedProcess[str]:
+        args = ("task", "finish", "app#1.1", "feat/x", "-m", "feat: land the work")
+        return run(
+            sys.executable,
+            "-B",
+            "-c",
+            LIMITED,
+            ROOT / "lib",
+            fetch,
+            push,
+            *args,
+            cwd=ws,
+            env=self.env,
+            check=False,
+        )
+
+    def refused_as_before(self, ws: Path, feature: Path, checkout: Path, head: str) -> None:
+        """The feature, origin and the task worktree as they were, and the check turn free."""
+        self.assertEqual(self.head("feat/x", ws / "main" / "app"), head)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+        self.assertEqual(self.head("feat/x", self.dir / "app.git"), head)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+        subprocess.run(
+            [KIT_BIN / "epc", "lock", "--", "true"], env=self.env, check=True, timeout=30
+        )
+
+    def ended(self, pids: Path) -> None:
+        found = [int(pid) for pid in pids.read_text().split()]
+        self.assertTrue(found)
+        self.assertFalse(Path(f"{pids}.slept").exists(), "the script slept to its end")
+        for pid in found:
+            with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
+                for _ in range(100):
+                    os.kill(pid, 0)
+                    time.sleep(0.05)
+
+    def landed(self, ws: Path, feature: Path, head: str) -> None:
+        """One task commit on head, here and on origin, and the task gone."""
+        self.assertEqual(self.head("HEAD~", feature), head)
+        self.assertEqual(self.head("HEAD", feature), self.head("feat/x", self.dir / "app.git"))
+        self.assertFalse((ws / ".tasks").exists())
+
+    def test_a_fetch_past_its_limit_refuses_and_frees_the_check_turn(self) -> None:
+        ws, feature, checkout, head = self.published()
+        primary = ws / "main" / "app"
+        pids = self.hanging(self.dir / "upload-pack")
+        git("config", "remote.origin.uploadpack", self.dir / "upload-pack", cwd=primary)
+        result = self.limited(ws, fetch=3)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("3 seconds", result.stderr)
+        self.assertIn(f"`git -C {shlex.quote(str(primary))} fetch ", result.stderr)
+        self.assertIn(" origin`", result.stderr)
+        self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
+        self.refused_as_before(ws, feature, checkout, head)
+        self.ended(pids)
+        git("config", "--unset", "remote.origin.uploadpack", cwd=primary)
+        self.finish_again(ws)
+        self.landed(ws, feature, head)
+
+    def finish_again(self, ws: Path) -> str:
+        args = ("task", "finish", "app#1.1", "feat/x", "-m", "feat: land the work")
+        return self.epc(*args, cwd=ws).stdout
+
+    def test_a_push_past_its_limit_refuses_and_the_rerun_takes_the_commit_origin_took_later(
+        self,
+    ) -> None:
+        ws, feature, checkout, head = self.published()
+        primary, bare = ws / "main" / "app", self.dir / "app.git"
+        hook = bare / "hooks" / "pre-receive"
+        pids = self.hanging(hook)
+        result = self.limited(ws, push=10)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("10 seconds", result.stderr)
+        self.assertIn("push -q origin ", result.stderr)
+        self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
+        self.refused_as_before(ws, feature, checkout, head)
+        self.ended(pids)
+        hook.unlink()
+        record = f"branch.task/feat/x/app-1.1.{worktree.BUILT_KEY}"
+        commit = git("config", record, cwd=primary).split()[0]
+        git("fetch", "-q", primary, commit, cwd=bare)
+        git("update-ref", "refs/heads/feat/x", commit, cwd=bare)
+        self.assertIn(f"is on feat/x as {commit[:12]} already", self.finish_again(ws))
+        self.assertEqual(self.head("HEAD", feature), commit)
+        self.landed(ws, feature, head)
+
+    def test_a_push_origin_took_and_answers_past_its_limit_ends_the_task(self) -> None:
+        ws, feature, _, head = self.published()
+        pids = self.hanging(self.dir / "app.git" / "hooks" / "post-receive")
+        result = self.limited(ws, push=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.landed(ws, feature, head)
+        self.ended(pids)
+
+    def test_the_push_of_a_task_already_on_its_feature_has_the_limit_too(self) -> None:
+        ws, feature, _, head = self.published()
+        primary, bare = ws / "main" / "app", self.dir / "app.git"
+        url = git("config", "remote.origin.url", cwd=primary)
+        git("config", "--unset", "remote.origin.url", cwd=primary)
+        self.limited(ws)
+        self.assertEqual(self.head("HEAD~", feature), head)
+        git("config", "remote.origin.url", url, cwd=primary)
+        hook = bare / "hooks" / "pre-receive"
+        pids = self.hanging(hook)
+        result = self.limited(ws, push=5)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("5 seconds", result.stderr)
+        self.ended(pids)
+        self.assertEqual(self.head("feat/x", bare), head)
+
+
+class SendPushTest(SendCase):
+    def test_a_push_of_epc_send_has_no_limit(self) -> None:
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nsleep 3\n")
+        hook.chmod(0o755)
+        with mock.patch.dict(kit_git.SECONDS, {"push": 1}):
+            said = self.send()
+        self.assertEqual(self.status, 0, said)
 
 
 class MergeTest(WorktreeTestCase):
