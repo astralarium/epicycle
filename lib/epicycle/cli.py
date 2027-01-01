@@ -62,9 +62,11 @@ becomes the workspace, and the checkout moves to `main/<name>` inside it.
 A folder of several checkouts becomes a workspace too, each checkout moving to `main/<name>`.
 With several paths, or with --dir, the checkouts move into one workspace:
 --dir, by default the folder that they are all in.
-On a folder that is a workspace already, convert changes nothing and prints what is left to do."""
+On a folder that is a workspace already, convert changes nothing:
+it names `epc sync` and the steps left to you."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
-It clones a listed repo whose checkout is missing, and prints the setup that a clone names.
+A listed repo keeps its checkout; where that is missing, `epc sync` restores it.
+It prints the setup that a cloned repo names.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 With --fork, epc also does this, with the user's token:
 it makes the user's fork if there is none, adds both remotes, also to a repo listed already,

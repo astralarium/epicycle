@@ -330,9 +330,11 @@ class SyncTest(WorktreeTestCase):
         ws.mkdir()
         repos = {name: {"remotes": {"origin": str(self.remote(name))}} for name in ("app", "lib")}
         (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
-        self.sync(cwd=ws)
+        out = self.sync(cwd=ws).stdout
         for name in repos:
             self.assertTrue((ws / "main" / name / ".git").is_dir(), name)
+        named = [t.split()[1] for t in out.splitlines() if "names the setup" in t]
+        self.assertEqual(named, list(repos))
         self.assertTrue((ws / ".claude").is_dir())
         self.assertFalse(self.log.exists())
         shutil.rmtree(ws / "main" / "lib")
@@ -347,6 +349,27 @@ class SyncTest(WorktreeTestCase):
         start = ("feature", "start", "feat/x", "--repo", "lib")
         refused = self.epc(*start, cwd=ws, check=False)
         self.assertIn("ask the user to run `epc sync`", refused.stderr)
+
+    def test_a_sync_stopped_in_a_clone_sets_up_the_checkouts_cloned_ahead_of_it(self) -> None:
+        ws = self.workspace("app")
+        data = json.loads((ws / "epicycle.json").read_text())
+        for name in ("lib", "web"):
+            data["repos"][name] = {"remotes": {"origin": str(self.remote(name))}}
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        # The clone of web stops the sync as Ctrl-C does.
+        stub = self.dir / "stub" / "git"
+        stub.parent.mkdir()
+        real = shlex.quote(str(shutil.which("git")))
+        stub.write_text(
+            '#!/bin/sh\ncase " $* " in *" clone "*/web.git*) kill -INT $PPID; sleep 1; exit 1;; esac\n'
+            f'exec {real} "$@"\n'
+        )
+        stub.chmod(0o755)
+        self.env = dict(self.env, PATH=f"{stub.parent}{os.pathsep}{self.env['PATH']}")
+        stopped = self.epc("sync", cwd=ws, check=False)
+        self.assertEqual(stopped.returncode, 130, stopped.stdout + stopped.stderr)
+        self.assertFalse((ws / "main" / "web" / ".git").exists())
+        self.assertEqual(hooks.problems(ws / "main" / "lib"), [])
 
     def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self) -> None:
         ws = self.workspace("app")

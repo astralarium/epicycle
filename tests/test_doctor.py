@@ -113,7 +113,7 @@ class DoctorTest(KitTest):
         self.assertEqual(result.stderr, "")
         self.assertIn("epc doctor: ok: kit v0.9.0", result.stdout)
 
-    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(
+    def test_epc_doctor_names_the_epc_sync_that_restores_a_missing_primary_checkout(
         self,
     ) -> None:
         path = self.consumer()
@@ -126,11 +126,11 @@ class DoctorTest(KitTest):
         shutil.rmtree(ws / "main" / "consumer")
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn(
-            f"epc doctor: failed: main/consumer: the primary checkout of the repo consumer is missing; "
-            f"run `epc repo add consumer={remote}`",
+            "epc doctor: failed: main/consumer: the primary checkout of the repo consumer is missing; "
+            "run `epc sync`",
             result.stderr,
         )
-        self.epc(ws, "repo", "add", f"consumer={remote}")
+        self.epc(ws, "sync")
         self.assertEqual(self.epc(ws, "doctor").stderr, "")
 
     def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(
@@ -145,11 +145,11 @@ class DoctorTest(KitTest):
         result = self.epc(ws, "doctor", ok=False)
         self.assertNotIn("Traceback", result.stderr)
         self.assertIn(
-            "epc doctor: failed: main/app: the primary checkout of the repo app is missing\n",
+            "epc doctor: failed: main/app: the primary checkout of the repo app is missing",
             result.stderr,
         )
         self.assertIn(
-            "epc doctor: failed: main/lib: the primary checkout of the repo lib is missing\n",
+            "epc doctor: failed: main/lib: the primary checkout of the repo lib is missing",
             result.stderr,
         )
 

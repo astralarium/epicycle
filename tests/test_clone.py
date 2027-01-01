@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -26,6 +28,7 @@ from kit import release_epc
 from kit import run
 from kit import snapshot
 
+from epicycle import clone as kit_clone
 from epicycle import config
 from epicycle import hooks
 from epicycle.git import Failure
@@ -225,6 +228,14 @@ class CloneTest(CloneCase):
         said = (result.stdout + result.stderr).splitlines()
         self.assertEqual([t for t in said if t.startswith("user:")], [])
         self.assertFalse(self.log.exists())
+
+    def test_epc_clone_whose_finish_fails_still_names_the_setups(self) -> None:
+        remote, out = self.configured(), io.StringIO()
+        failing = mock.patch.object(kit_clone, "finish", side_effect=Failure("no harness"))
+        with mock.patch.dict(os.environ, self.env, clear=True), failing:
+            with contextlib.redirect_stdout(out), self.assertRaises(Failure):
+                kit_clone.clone([str(remote)], "ws", cwd=self.outside)
+        self.assertIn("names the setup", out.getvalue())
 
     def test_epc_clone_of_a_repo_without_a_setup_names_none(self) -> None:
         out = self.clone(self.remote({"check": "true"})).stdout

@@ -35,6 +35,7 @@ from . import work
 from . import workspace
 from . import worktree
 from .clone import fetch_remote
+from .clone import name_setups
 from .git import Failure
 from .git import default_base
 from .git import default_branch
@@ -261,7 +262,7 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
 
 def clone_missing(ws: layout.Workspace) -> list[str]:
     """Clones each listed repo whose checkout is missing; in an agent's session, names them."""
-    failed, missing = [], []
+    failed, missing, cloned = [], [], []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
         if (primary / ".git").exists():
@@ -280,7 +281,9 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
         except Failure as error:
             failed.append(str(error))
             continue
+        cloned.append(repo)
         print(f"epc: cloned {config.origin(entry)} into {primary}")
+    name_setups(ws.root, cloned)
     if missing:
         what = "the checkout" if len(missing) == 1 else "the checkouts"
         style.say(
@@ -634,8 +637,11 @@ def sync_workspace(root: Path) -> int:
     updated = update_own_code(ws, sessions)
     if line := harness.unhooked_line(ws.root):
         style.say(f"epc: {line}", style.NEEDS)
-    failed = clone_missing(ws)
-    failed += workspace.write_hooks(ws)
+    failed = []
+    try:
+        failed += clone_missing(ws)
+    finally:  # a stopped clone leaves the checkouts ahead of it set up
+        failed += workspace.write_hooks(ws)
     primaries = work.present_primaries(ws)
     unlisted_checkouts(ws)
     for repo in primaries:

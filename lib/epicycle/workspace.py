@@ -252,7 +252,8 @@ def finish(root: str | Path) -> int:
             failed.append(str(error))
     if failed:
         raise Failure("; ".join(failed))
-    print(f"epc: the workspace {root} is ready")
+    if len(primaries) == len(workspace.repos):
+        print(f"epc: the workspace {root} is ready")
     return 0
 
 

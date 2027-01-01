@@ -19,6 +19,7 @@ from . import config
 from . import feature
 from . import harness
 from . import layout
+from . import style
 from . import work
 from . import worktree
 from .clone import finish_with_peers
@@ -1208,7 +1209,8 @@ class Plan:
         return worktree_lines(root, trees, self.moves, self.defaults, several, self.lead())
 
     def lead(self) -> str:
-        """What opens a step that follows the convert: nothing where it moves none."""
+        """What opens a step that follows the convert: nothing where the folder is
+        the workspace already."""
         return "" if self.relay else "after converting, "
 
     def hand_updates(self) -> list[str]:
@@ -1267,13 +1269,11 @@ class Plan:
             out.append(f"list {', '.join(self.remotes)} in {self.root / CONFIG}")
         steps = self.worktrees + self.updates
         held = self.workspace
-        if (
-            self.relay
-            and held
-            and any(layout.moved_worktrees(held, move.name) for move in self.moves)
-        ):
-            first = " first" if steps else ""
-            out.append(f"git records worktrees outside the workspace; run `epc sync`{first}")
+        if self.relay and held:
+            sync = f"run `cd {shlex.quote(str(self.root))} && epc sync`"
+            if len(self.moves) < len(held.repos):  # a checkout is missing: the user's to clone
+                sync = style.ask(sync)
+            out.append(f"{sync} first" if steps else sync)
         out += steps
         return out + [f"refused: {refusal}" for refusal in self.refusals]
 
@@ -1401,7 +1401,8 @@ def convert(paths: Sequence[str] = (), directory: str | None = None, dry_run: bo
             print(f"epc: {line}")
         if plan.refusals:
             raise Failure(f"the dry run changed nothing; {len(plan.refusals)} refused")
-        print("epc: dry run: nothing changed")
+        if dry_run:
+            print("epc: dry run: nothing changed")
         return 0
     if plan.refusals:
         raise Failure("\n".join(map(str, plan.refusals)))

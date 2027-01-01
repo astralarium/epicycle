@@ -1999,7 +1999,7 @@ class ConvertTest(unittest.TestCase):
         renamed = ws.rename(self.outside / "renamed")
         out = self.convert("--dry-run", cwd=renamed).stdout
         self.assertIn(f"to bring in {renamed / 'feat/x' / 'app'}, run ", out)
-        (first,) = [t for t in out.splitlines() if "`epc sync`" in t]
+        (first,) = [t for t in out.splitlines() if "epc sync`" in t]
         self.assertLess(out.index(first), out.index("to bring in "))
         run(sys.executable, "-B", EPC, "sync", cwd=renamed, env=self.env)
         self.follow_steps(out)
@@ -2007,7 +2007,7 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(git("branch", "--show-current", cwd=place), "feat/z")
         # With no worktree in the wrong place, git's records are stale all the same.
         moved = renamed.rename(self.outside / "moved")
-        self.assertIn("`epc sync`", self.convert(cwd=moved).stdout)
+        self.assertIn("epc sync`", self.convert(cwd=moved).stdout)
 
     def test_the_plan_says_that_a_worktree_whose_place_is_not_free_stays(self) -> None:
         folder = self.outside / "project"
@@ -2067,9 +2067,12 @@ class ConvertTest(unittest.TestCase):
         self.convert(cwd=app)
         tree = app / "feat/x" / "app"
         git("worktree", "add", "-q", "-b", "feat/y", tree, cwd=app / "main" / "app")
+        shutil.rmtree(app / ".claude")
         before = snapshot(self.outside)
         out = self.convert(".", cwd=app / "main" / "app").stdout
         self.assertIn(f"epc: {app} is already the workspace", out)
+        self.assertIn(f"cd {app} && epc sync`", out)
+        self.assertNotIn("dry run", out)
         (line,) = [t for t in out.splitlines() if str(tree) in t]
         self.assertIn(f"to bring in {tree}, run ", line)
         self.assertNotIn("after converting", line)
