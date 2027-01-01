@@ -6,6 +6,7 @@ import datetime
 import errno
 import fcntl
 import io
+import itertools
 import json
 import os
 import shlex
@@ -584,9 +585,10 @@ class ExitTest(PilotCase):
             self.advance(fetch=False)
 
         run = self.pilot(merged, polls=3)
-        mismatch = [line for line in run.lines if line.startswith("owner/repo#12 ")]
+        said = [*run.lines, *(run.next or [])]
+        mismatch = [line for line in said if line.startswith("owner/repo#12 is open")]
         self.assertEqual(run.status, 0)
-        self.assertEqual(len(mismatch), 1, run.lines)
+        self.assertEqual(len(mismatch), 1, said)
         self.assertEqual(run.ran()[0], "epc sync")
 
     def test_epc_autopilot_exits_once_an_epic_is_over(self) -> None:
@@ -659,6 +661,18 @@ class ShownTest(PilotCase):
                 self.assertEqual(sum(said in line for line in run.next or []), 1, run.next)
                 again = self.pilot(start=at(60 * hour + 30))
                 self.assertEqual((again.status, again.lines), (None, []))
+
+    def test_the_line_on_an_ended_pr_that_a_sync_prints_too_is_said_once(self) -> None:
+        self.host.feature(REPO, 12, "feat/x", owner=NAME)
+        self.host.pull(REPO, 13, "alice", head="feat/x", merged=True, state="closed",
+                       body="- Closes #12")  # fmt: skip
+        run = self.pilot(seen=False)
+        said = [*run.lines, *(run.next or [])]
+        self.assertEqual((run.status, sum("PR merged" in line for line in said)), (0, 1), said)
+        self.advance(fetch=False)
+        run = self.pilot(start=at(60))
+        self.assertEqual((run.status, run.ran()), (None, ["epc sync"]), run.lines)
+        self.assertEqual([line for line in run.lines if "PR merged" in line], [])
 
     def test_a_failure_in_the_first_steps_ends_the_run_and_not_the_next_one(self) -> None:
         self.advance(fetch=False)
@@ -955,8 +969,10 @@ class FailureTest(PilotCase):
         self.flag = self.ws / "refuse"
         self.flag.write_text("")
         script = self.ws / "failing-epc"
+        self.calls = self.ws / "calls"
         script.write_text(
-            f'#!/bin/sh\nif [ -e {self.flag} ]; then echo "epc: the host refused" >&2; exit 1; fi\n'
+            f'#!/bin/sh\necho "$*" >>{self.calls}\n'
+            f'if [ -e {self.flag} ]; then echo "epc: the host refused" >&2; exit 1; fi\n'
         )
         script.chmod(0o755)
         self.epc_command = [str(script)]
@@ -983,6 +999,67 @@ class FailureTest(PilotCase):
         self.assertEqual(run.failed(), [])
         self.assertEqual(run.ran(), ["epc sync"])
         self.assertEqual(run.status, None)
+
+    def test_epc_autopilot_runs_a_failed_step_again_once_its_wait_is_over_printing_no_line_again(
+        self,
+    ) -> None:
+        self.advance(fetch=False)
+        run = self.pilot(epc=self.epc_command)
+        self.assertEqual(run.failed(), ["failed `epc sync`: epc: the host refused"])
+        self.calls.unlink()
+        ran = []
+
+        def count() -> None:
+            ran.append(len(self.calls.read_text().splitlines()))
+
+        def moved() -> None:
+            count()
+            # A plan in between, which keeps the wait and the sync's reason.
+            git("branch", "task/feat/x/repo-12.2", cwd=self.primary)
+
+        with mock.patch.object(autopilot, "RETRY_SECONDS", 150):
+            run = self.pilot(moved, count, count, count, polls=0, epc=self.epc_command)
+        self.assertEqual((run.status, run.failed()), (None, []), run.err)
+        self.assertEqual(ran, [1, 1, 1, 2])
+
+    def test_epc_autopilot_counts_the_wait_from_the_end_of_a_failed_step(self) -> None:
+        self.advance(fetch=False)
+        self.pilot(epc=self.epc_command)
+        self.calls.unlink()
+        ran = []
+
+        def count() -> None:
+            ran.append(len(self.calls.read_text().splitlines()))
+
+        with (
+            mock.patch.object(autopilot, "RETRY_SECONDS", 150),
+            mock.patch.object(autopilot, "time", monotonic=itertools.count(0, 1000).__next__),
+        ):
+            self.pilot(count, count, count, count, polls=0, epc=self.epc_command)
+        self.assertEqual(ran, [1, 1, 1, 1])
+
+    def test_epc_autopilot_counts_a_failed_steps_wait_from_its_end_after_a_long_step(self) -> None:
+        self.calls.write_text("")
+        script = Path(self.epc_command[0])
+        script.write_text(f'#!/bin/sh\necho "$1" >>{self.calls}\n[ "$1" = sync ]\n')
+        plan = [
+            steps.Step(steps.SYNC, "repo", "behind", ["sync"]),
+            steps.Step(steps.DRAFT, "owner/repo#13", "a gate", ["pr", "draft", "repo#12"]),
+        ]
+
+        def clock() -> int:
+            return 1200 if "sync" in self.calls.read_text() else 0
+
+        with (
+            mock.patch.object(autopilot, "RETRY_SECONDS", 90),
+            mock.patch.object(autopilot, "time", monotonic=clock),
+            mock.patch("epicycle.steps.due", return_value=plan),
+        ):
+            self.pilot(epc=self.epc_command)  # ends at the failure, which the next run keeps
+            self.calls.write_text("")
+            run = self.pilot(polls=4, epc=self.epc_command)
+        self.assertEqual(run.status, None, run.err)
+        self.assertEqual(self.calls.read_text().split(), ["sync", "pr"])
 
     def test_epc_autopilot_merges_beside_an_assignment_the_host_refuses_and_names_it_once(
         self,
@@ -1334,10 +1411,10 @@ class StateTest(PilotCase):
 
         print_held = autopilot.Autopilot.print_held
 
-        def again(pilot: autopilot.Autopilot) -> None:
+        def again(pilot: autopilot.Autopilot, *found: Any) -> None:
             if stepped.exists():
                 os.kill(os.getpid(), signal.SIGINT)
-            print_held(pilot)
+            print_held(pilot, *found)
 
         with (
             mock.patch("epicycle.steps.due", interrupted),
@@ -1412,26 +1489,18 @@ class StateTest(PilotCase):
 class TwoRepoTest(PilotCase):
     repos = ("repo", "lib")
 
-    def test_epc_autopilot_watches_the_other_repos_while_one_answers_404_and_ends_with_the_error(
+    def test_epc_autopilot_ends_with_the_error_where_a_plan_meets_a_404_of_one_repo(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15, repo="lib")
         for listed in ("issues", "pulls"):
             self.host.deny(f"/repos/owner/lib/{listed}", 404)
-
-        def assign() -> None:
-            self.host.edit(REPO, 13, assignees=["alice"])
-            self.host.event(REPO, 13, "assigned", actor="alice", assignee="alice")
-
-        kept: list[autopilot.Autopilot] = []
-        # The steps it prints last need every repo.
-        with self.assertRaisesRegex(Failure, "run `epc next` again"):
-            self.pilot(lambda: None, assign, keep=kept)
-        out, err = kept[0].out, kept[0].err
-        assert isinstance(out, io.StringIO) and isinstance(err, io.StringIO)
-        self.assertEqual(out.getvalue(), "owner/repo#13 pr draft: assignees alice\n")
-        self.assertEqual(err.getvalue().count("retrying:"), 1, err.getvalue())
+        run = self.pilot()
+        self.assertEqual((run.status, run.waits), (0, []), run.err)
+        (line,) = self.said(run)
+        self.assertIn("/repos/owner/lib/", line)
+        self.assertNotIn("again", line)
 
     def test_a_repo_that_refuses_its_reads_is_named_with_its_fix_also_without_a_feature_in_it(
         self,
@@ -1554,13 +1623,31 @@ class WaitingTest(WaitingCase):
             self.assertEqual(git("rev-parse", "feat/b", cwd=self.primary), head)
             self.assertIn(("/repos/owner/repo/pulls/15", {"base": "main"}), self.host.writes)
 
-    def test_epc_autopilot_goes_on_where_a_waiting_line_names_a_missing_issue(self) -> None:
+    def test_a_waiting_line_that_names_a_missing_issue_is_a_step_the_autopilot_goes_on_past(
+        self,
+    ) -> None:
         self.waiting()
         text = self.waiting_body() + "\n\n## Needs attention\n\n- Ready once #999 merges"
         self.host.edit(REPO, 14, body=text)
-        run = self.pilot()
-        self.assertIsNone(run.status, run.lines)
-        self.assertIn("issues/999", run.err)
+        self.host.issue(REPO, 5, "alice", body="- [ ] Unplanned")
+        with self.subTest("epc next"):
+            lines = self.epc("next").stdout.splitlines()
+            (line,) = [line for line in lines if "#999" in line]
+            for said in (f"{REPO}#15", f"{REPO}#14", "Ready once #999 merges", "issue edit"):
+                self.assertIn(said, line)
+            self.assertTrue([other for other in lines if other.startswith("In progress")], lines)
+        with self.subTest("epc next, the issue transferred"):
+            url = f"{self.host.url}/repos/owner/new"
+            moved = {"number": 13, "state": "open", "repository_url": url}
+            with mock.patch.dict(self.host.server.answers, {f"/repos/{REPO}/issues/999": moved}):
+                (named,) = [line for line in self.epc("next").stdout.splitlines() if "#999" in line]
+            for said in (f"{REPO}#15", f"{REPO}#14", "owner/new#13", "issue edit"):
+                self.assertIn(said, named)
+        first = self.pilot(seen=False)
+        self.assertEqual(first.status, 0, first.err)
+        self.assertIn(line, first.next or [])
+        again = self.pilot()
+        self.assertEqual((again.status, self.said(again)), (None, []), again.err)
 
     def test_epc_pr_ready_refused_a_write_keeps_the_waiting_line_and_epc_next_names_it_again(
         self,

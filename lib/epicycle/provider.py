@@ -455,9 +455,9 @@ class HostError(Exception):
         return self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
-    def paced(self) -> bool:
-        """Whether the next read of an upstream waits as after a refusal for good.
-        A 401 does too: the user's login stays refused until they log in again."""
+    def standing(self) -> bool:
+        """Whether the refusal stays until someone acts.
+        A 401 does: the user's login stays refused until they log in again."""
         return self.lasting or self.status == 401
 
     def __str__(self) -> str:

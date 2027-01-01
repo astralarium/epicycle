@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from collections.abc import Generator
     from types import FrameType
+    from typing import TextIO
 
     Handler = Callable[[int, FrameType | None], object] | int | None
 
@@ -117,6 +118,22 @@ def try_lock(fd: int, check: str | Path) -> bool | None:
         if error.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
             return False
         raise Refusal(UNLOCKABLE.format(path=check, error=error.strerror or error))
+
+
+def try_flock(handle: TextIO, kind: int) -> bool:
+    """Whether the lock of kind on a file of a workspace is taken without waiting."""
+    try:
+        fcntl.flock(handle, kind | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        from .git import Failure
+
+        raise Failure(
+            f"cannot lock {handle.name}: {error.strerror}; "
+            "keep the workspace on a local file system"
+        ) from None
+    return True
 
 
 def wait_lock(fd: int, path: str | Path) -> None:

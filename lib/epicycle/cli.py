@@ -245,7 +245,8 @@ AUTOPILOT = """Do the routine steps of `epc next` and wait; end when something n
 It prints `ran <command>: <reason>`, `failed <command>: <error>` and the lines of `epc watch`,
 and at its end what `epc next` prints.
 It ends at a line of the watch, a PR that it returned to draft,
-or a step or failure that its last output did not show.
+a step or failure that its last output did not show,
+or a read that cannot succeed, which ends each run until it is fixed.
 After each exit, do what it printed, then start it again: it goes on where the last run stopped.
 A workspace has one at a time."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
