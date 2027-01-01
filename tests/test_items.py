@@ -2134,14 +2134,17 @@ class ReadyTest(WriteCase):
 
     def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
         started, over = "none so far; workflows ", "none in 10 minutes; workflows "
-        # (minute of the PR's opening, of its reopening, of the read, the verdict, its words)
-        for name, opened, reopened, now, verdict, words in (
-            ("no workflow file", 0, None, 0, "passed", "none; the head has no workflow file"),
-            ("9 minutes", 0, None, 9, "pending", f"{started}.github/workflows/ci.yml"),
-            ("10 minutes", 0, None, 10, "passed", f"{over}.github/workflows/ci.yml"),
-            ("opened later", 20, None, 25, "pending", started),
-            ("reopened later", 20, 30, 35, "pending", started),
-            ("10 minutes after the reopening", 20, 30, 40, "passed", over),
+        # (minute of the PR's opening, of its reopening, of the head's push, of the read,
+        # the verdict, its words)
+        for name, opened, reopened, pushed, now, verdict, words in (
+            ("no workflow file", 0, None, None, 0, "passed", "none; the head has no workflow file"),
+            ("9 minutes", 0, None, None, 9, "pending", f"{started}.github/workflows/ci.yml"),
+            ("10 minutes", 0, None, None, 10, "passed", f"{over}.github/workflows/ci.yml"),
+            ("opened later", 20, None, None, 25, "pending", started),
+            ("reopened later", 20, 30, None, 35, "pending", started),
+            ("10 minutes after the reopening", 20, 30, None, 40, "passed", over),
+            ("pushed this second, its commit older", 0, None, 30, 30, "pending", started),
+            ("10 minutes after the push", 0, None, 30, 40, "passed", over),
         ):
             with self.subTest(name):
                 self.host.now = minutes(opened)
@@ -2150,10 +2153,38 @@ class ReadyTest(WriteCase):
                     self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
                 if reopened:
                     self.host.event(REPO, 8, "reopened", minutes(reopened))
+                self.host.activities.clear()
+                self.host.answers.pop(f"/repos/{REPO}/activity", None)
+                if pushed is not None:
+                    self.host.activity(REPO, "feat/one", self.sha, minutes(pushed))
                 self.host.now = minutes(now)
                 gates, checks = self.judged()
                 self.assertEqual((gates, checks.verdict), ([], verdict))
                 self.assertIn(words, checks.described())
+
+    def test_epc_pr_ready_names_the_missing_check_10_minutes_after_the_push_whatever_is_written(
+        self,
+    ) -> None:
+        workflow = self.primary / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: push\n")
+        git("add", ".github", cwd=self.primary)
+        git("commit", "-q", "-m", "ci: add a workflow", cwd=self.primary)
+        self.sha = git("rev-parse", "HEAD", cwd=self.primary)
+        self.host.now = minutes(0)
+        self.pull(8, draft=True)
+        git("config", "--unset", "branch.feat/one.epc-checked", cwd=self.primary)
+        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
+        self.host.activity(REPO, "feat/one", self.sha, minutes(5))
+        self.host.answers[f"/repos/{REPO}/actions/runs"] = {"total_count": 0, "workflow_runs": []}
+        self.host.now = minutes(20)
+        self.host.comment(REPO, 8, "alice", "A comment.", minutes(19))
+        self.host.edit(REPO, 8, body="An edit.\n\n- Closes #108", time=minutes(19))
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn(
+            f"{self.sha[:12]} (none in 10 minutes; workflows .github/workflows/ci.yml)", run.stderr
+        )
+        self.assertTrue(self.draft())
 
     def test_a_conflict_that_the_host_judges_holds_a_pr(self) -> None:
         # What each read of the PR answers, the last one again and again.
@@ -3065,6 +3096,26 @@ class ReadyRecordsTest(ReviewCase):
                 self.host.edit(REPO, 13, title=head, body=description, draft=draft)
                 self.assert_gates(*named)
 
+    def test_a_renamed_repos_pr_stays_its_features_and_a_forks_stays_a_forks(self) -> None:
+        self.fresh()
+        self.host.rename(REPO, "owner/renamed")
+        self.assert_gates()
+        run = self.epc("next", env={"PATH": self.path})
+        self.assertIn("draft PR #13", run.stdout)
+        ready = ("pr", "ready", f"{REPO}#13")
+        for name, head_repo in (("a fork", "mallory/repo"), ("a fork that is gone", None)):
+            with self.subTest(name):
+                self.fresh()
+                head = self.host.pulls[REPO][13]["head"]
+                head["repo"] = head_repo and self.host.head_of("", "", head_repo)["repo"]
+                run = self.epc(*ready, env={"PATH": self.path}, ok=False)
+                self.assertIn("is from a fork", run.stderr)
+                self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.fresh()
+        self.host.rename(REPO, "owner/renamed")
+        self.epc(*ready, env={"PATH": self.path})
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
     def test_a_pr_needs_a_pass_of_the_check_on_the_files_of_its_head(self) -> None:
         again = "run `epc feature check feat/x`"
         work, start = self.work[:12], self.start[:12]
@@ -3513,14 +3564,14 @@ class AppTest(WriteCase):
         run = self.as_account(
             "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name", ok=False
         )
-        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+        self.refused_alone(run, "ask the user to run `gh auth login` as that account")
 
     def test_a_token_of_the_account_the_host_refuses_names_gh_auth_login(self) -> None:
         self.host.account()
         self.host.issue(REPO, 7, "alice")
         self.host.deny(ISSUE, 401, "Bad credentials")
         run = self.as_account("issue", "view", f"{REPO}#7", ok=False)
-        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+        self.refused_alone(run, "ask the user to run `gh auth login` as that account")
 
     def cloud(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
         env: dict[str, Any] = {**self.host.cloud_env("cse_first"), **options}
@@ -3712,7 +3763,8 @@ class AppTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("ask the user to run `epc agent setup`", run.stderr)
         self.assertTrue(
-            run.stderr.endswith(", or run `gh auth login` to read GitHub\n"), run.stderr
+            run.stderr.endswith(", or ask the user to run `gh auth login` to read GitHub\n"),
+            run.stderr,
         )
 
     def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(
@@ -3724,7 +3776,8 @@ class AppTest(WriteCase):
         run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn(
-            f"install the app at {INSTALL}, or run `gh auth login` to read GitHub\n", run.stderr
+            f"install the app at {INSTALL}, or ask the user to run `gh auth login` to read GitHub\n",
+            run.stderr,
         )
 
     def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(

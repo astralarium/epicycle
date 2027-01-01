@@ -574,7 +574,7 @@ def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
 
     def commits(*args: str) -> list[tuple[str, str]]:
         form = "--format=%H %an <%ae> %at %s"
-        log = git("log", "--no-show-signature", form, *args, cwd=primary)
+        log = git("log", form, *args, cwd=primary)
         rows = [row.partition(" ") for row in log.split("\n") if row]
         return [(sha, kept) for sha, _, kept in rows]
 
@@ -1659,7 +1659,7 @@ def head_checks(
     try:
         return replace(session.checks(pull.repo, pull, whole=True), counted=True, local=local)
     except provider.HostError as error:
-        if error.limited or error.status not in (403, 404):
+        if error.status not in (403, 404):
             raise
         # A refusal of another read repeats here and raises.
         return replace(
@@ -1674,7 +1674,7 @@ def draft_checks(
     try:
         return head_checks(session, pull, cwd)
     except provider.HostError as error:
-        if error.limited or error.status not in (403, 404):
+        if error.status not in (403, 404):
             raise
         return None
 

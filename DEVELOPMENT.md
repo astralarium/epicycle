@@ -19,7 +19,7 @@ Where a system's git is older, get a newer one from Homebrew on macOS
 or from the `git-core` PPA on Ubuntu, as `README.md`, Cloud sessions, does.
 Python 3.11 is the oldest that still gets security fixes: 3.10's support ended in October 2026.
 The oldest Claude Code is 2.1.172, the first that sets `CLAUDE_CODE_CHILD_SESSION`.
-Each `epc` command, hooks and the guard included, and the gh shim refuse an older Python
+Each `epc` command, hooks and the guard included, refuses an older Python
 (`PYTHON_FLOOR` in `lib/epicycle/__init__.py`).
 `GIT_FLOOR` in `lib/epicycle/config.py` sets the floor:
 commands that change a workspace refuse an older git, and `epc doctor` names one.
@@ -103,14 +103,17 @@ The user decides which repos the workspace holds, and each repo's own setup is i
 The workspace links each repo's skills and agents.
 A session in the workspace loads no other agent settings of a repo, such as its `.mcp.json`:
 `epc clone`, `epc repo add` and `epc convert` name those files.
-`.epicycle/kit/` is the workspace's own copy of the kit's skills, agents and `lib/`,
+`.epicycle/kit/` is the workspace's own copy of the kit's skills and agents,
 and its file `release` names the release.
-The harness's links and the `gh` shim, `.epicycle/shims/gh`, lead there.
+The harness's links lead there.
+The `gh` shim, `.epicycle/shims/gh`, runs the `epc` on `PATH`.
 `epc sync` replaces the copy whole where it differs from the kit, and `epc doctor` names it.
 `.epicycle/agents/` holds the kit's file of each agent
 whose effort the workspace's `epicycle.json` sets, with that effort.
 The agent's link in `.claude/agents/` leads there, and `epc sync` replaces that folder whole too.
 A plain file in `.claude/agents/` is the user's, and `epc sync` keeps it.
+`.epicycle/removed/` holds the folders of removed worktrees until they are deleted;
+`epc sync` deletes those that a stopped removal left.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
@@ -131,7 +134,12 @@ It gives no trust, and names another login than the agents' account.
 `epc init`, `epc clone` and `epc convert` write it into a workspace they make,
 where `gh` has the login of a person.
 Whom agents write as: Agents' login, below.
-In the workspace's `.claude/settings.json`, two `claudeMdExcludes` entries keep Claude Code
+`epc` writes the workspace's `.claude/settings.json` whole;
+the user's own settings go in `.claude/settings.local.json`, which `epc` does not write.
+`epc sync` leaves a file with an entry that no `epc` wrote as it is,
+and `epc sync` and `epc doctor` name each such entry.
+An entry that an earlier `epc` wrote is `epc`'s, and `epc sync` replaces it.
+In that file, two `claudeMdExcludes` entries keep Claude Code
 from loading the `CLAUDE.md` and the `AGENTS.md` of a task worktree:
 an agent there works by the primary checkout's instructions.
 A `SessionStart` hook of `compact` runs `epc agent compacted`,
@@ -146,10 +154,6 @@ fails `epc sync`, which writes the rest.
 `epc sync` replaces or removes a link in `.claude/skills/` or `.claude/agents/`
 only where it leads to the entry of that name in `.epicycle/kit/`, in `.epicycle/agents/`
 or in the same folder of a checkout in `main/`; every other entry there is the user's.
-`epc sync` writes each entry of the kit into the settings once and keeps the user's.
-A guard hook in another wording,
-and a command hook of `SessionStart` or `PreCompact` that opens with `epc agent `,
-count as the kit's, and it replaces them.
 `epc doctor` names each key of the settings where `epc sync` would change something.
 The workspace's `AGENTS.md` holds the kit's rules in full.
 `epc sync` writes the text between its two `<!-- epicycle:workspace -->` lines anew:
@@ -194,7 +198,7 @@ These files stay: a deleted one would let two commands in.
 
 An adopted repo has an `epicycle.json` (fields: `epc -h`), and nothing else of the kit's.
 `epc` writes and checks no other file of a repo.
-What a repo may tell the agents in its `AGENTS.md`, its verify skill and its checks:
+What a repo may tell the agents in its `AGENTS.md` and its checks:
 `skills/deliver/project.md`.
 
 A clean base merge runs no `check.task`.
@@ -302,7 +306,7 @@ To give `gh`, 2.40 or later, the account's login beside yours:
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, a push of a branch while the remote's default branch cannot be read, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
 
 `epc doctor` names the problems of each primary checkout's `epicycle.json`,
 and `epc pr ready` refuses a PR for those of its head.
@@ -403,6 +407,7 @@ Other lines on GitHub, none of which fails:
 - Workflows on a branch besides the default one can read Actions secrets:
   the agents push branches, whose workflows run.
   The note has the number of the secrets: those of the repo,
+  those of its organization shared with it,
   and those of each environment that does not deploy from the default branch alone.
 - GitHub's checks are the full check, and the default branch requires none:
   GitHub then lets a PR merge while its checks run or after they fail.
@@ -480,7 +485,6 @@ and ran on the last PR merged into the default branch.
 
 ## Tests
 
-The checks to run on your machine: the `verify` skill (`docs/skills/verify/SKILL.md`).
 The full check of a pull request is GitHub's checks, `check.yml` and `title.yml`.
 
 CI runs on each pull request and each push to `main` (`.github/workflows/check.yml`):
@@ -527,6 +531,15 @@ python3 -m venv <build venv>
 To make that file again after a change to `.github/build-requirements.in`,
 go to `.github/` and run the command that its header names.
 
+The package tests alone, from that venv:
+
+```sh
+PATH="<build venv>/bin:$PATH" KIT_PACKAGE_TESTS=1 tests/run-tests test_bootstrap
+```
+
+Run them after a change to `pyproject.toml`, `.github/release.py`
+or one of `environment.py`, `launcher.py`, `layout.py` and `lock.py` in `lib/epicycle/`.
+
 ## Releases
 
 Before the first run, the repo's owner makes these settings on GitHub:
@@ -554,11 +567,16 @@ Before the first run, the repo's owner makes these settings on GitHub:
 4. Settings, Rules, Rulesets: a tag ruleset on `v*`, its enforcement status Active,
    that restricts creations, updates and deletions, with deploy keys as its one bypass.
 
-Before each release, check the GitHub previews the kit uses:
+Before each release, check the previews and undocumented behaviour the kit uses,
+in `lib/epicycle/provider.py`:
 a preview that reached general availability leaves this list; a changed one is fixed first.
 
 - Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`
-  and `Session.set_status` of `lib/epicycle/provider.py` write.
+  and `Session.set_status` write, with the values of `STATUSES`.
+- The route of a cloud session's proxy that marks a PR ready or a draft:
+  `GitHub.proxy_draft_url`.
+- The proxy's texts: its refusals `GitHub.NO_GRAPHQL` and `GitHub.NO_ACCESS`,
+  and the footer of `GitHub.FOOTERS` that it adds to each text it writes.
 
 Check also the rules of `lib/epicycle/rules.md` that work around a habit of current models:
 

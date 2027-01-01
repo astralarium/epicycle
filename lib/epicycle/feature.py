@@ -43,6 +43,7 @@ from . import tracking
 from . import workspace
 from .config import BASE_KEY
 from .config import START_KEY
+from .git import SECONDS
 from .git import Failure
 from .git import branch_config
 from .git import default_base
@@ -141,7 +142,7 @@ FINISHING_FDS: list[int] = []
 # The user name GitHub takes with an app's installation token.
 TOKEN_USER = "x-access-token"
 # The age at which a push's token folder has lost its process.
-PUSH_SECONDS = 3600
+PUSH_FOLDER_SECONDS = 3600
 # The git options of a base merge and of the merge commands epc prints.
 CONFLICT_STYLE = ("-c", "merge.conflictStyle=zdiff3")
 # A switch of a task worktree that keeps ignored files and a submodule's own files.
@@ -533,7 +534,7 @@ def start(
     for repo in placed:
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
-    failed = add_all(ws, plans + peer_plans)
+    failed = add_all(ws, plans + peer_plans, rerun)
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -719,7 +720,13 @@ def run_held(
     with tempfile.TemporaryDirectory(prefix="epicycle-steps.") as folder:
         path = Path(folder) / "report.json"
         payload = json.dumps(
-            {"cwd": os.getcwd(), "report": str(path), "steps": steps.__name__, "args": args}
+            {
+                "cwd": os.getcwd(),
+                "report": str(path),
+                "steps": steps.__name__,
+                "args": args,
+                "seconds": SECONDS,
+            }
         )
         lib = str(Path(__file__).resolve().parent.parent)
         env = environment.copy(without=config.HOOK_GIT_VARIABLES)
@@ -756,6 +763,8 @@ def held_main(payload: str) -> int:
         if signal.getsignal(signum) is not signal.SIG_IGN:
             signal.signal(signum, await_children)
     data = json.loads(payload)
+    # An epc from before the key may have written the payload.
+    SECONDS.update(data.get("seconds", {}))
     # A directory that went during the wait stays unentered: the steps refuse ahead of a use of cwd.
     with contextlib.suppress(FileNotFoundError):
         os.chdir(data["cwd"])
@@ -916,11 +925,11 @@ def check_feature_worktree(ws: layout.Workspace, repo: str, feature: str) -> Non
 def push_folder() -> Generator[Path]:
     """A private folder for a push's token, gone once the context ends.
     A signal that ends epc removes it first, then does what it did before the context;
-    one that a killed epc left goes at a push after PUSH_SECONDS."""
+    one that a killed epc left goes at a push after PUSH_FOLDER_SECONDS."""
     temporary = Path(tempfile.gettempdir())
     for left in temporary.glob("epicycle-push.*"):
         with contextlib.suppress(OSError):
-            if time.time() - left.lstat().st_mtime > PUSH_SECONDS:
+            if time.time() - left.lstat().st_mtime > PUSH_FOLDER_SECONDS:
                 shutil.rmtree(left)
     # Named ahead of its making, so that the handler knows it at any moment.
     folder = temporary / f"epicycle-push.{secrets.token_hex(8)}"
@@ -1659,9 +1668,7 @@ def finish_squashed(
     """Finishes task of ws's repo, on feature as commit already, committing nothing again."""
     primary = layout.path(ws, repo)
     print(f"epc: task {task} is on {feature} as {commit[:12]} already")
-    title = tracking.summary(
-        git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary)
-    )
+    title = tracking.summary(git("log", "-1", "--format=%B", commit, cwd=primary))
     rerun = tracking.finish_command(task, feature)
     writer, opened = writer_of(ws, repo, rerun), []
     if has_origin(primary) and not writer.waiting:
@@ -1967,13 +1974,12 @@ def merge(
 def check_merging(ws: layout.Workspace, repo: str, feature: str) -> bool:
     """Refuses a merge into feature under way.
     Returns whether a stopped run left something to drop:
-    a merge branch feature holds, its worktree gone or clean with no merge begun, or peers alone.
-    A removal unlocks a peer first, so any detached worktree counts as one."""
+    a merge branch feature holds, its worktree gone or clean with no merge begun, or peers alone."""
     branch, primary = task_branch(feature, MERGE_TASK), layout.path(ws, repo)
     ref, checkout = f"refs/heads/{branch}", layout.path(ws, repo, feature, MERGE_TASK)
     others = {name: layout.path(ws, name, feature, MERGE_TASK) for name in ws.repos if name != repo}
     held = {name: target for name, target in others.items() if (target / ".git").exists()}
-    peers = all(map(is_detached, held.values()))
+    peers = all(map(is_peer, held.values()))
     begun = has_ref(primary, ref)
     if not begun and not (held and peers):
         return False
@@ -2102,7 +2108,7 @@ def merge_base_steps(
             f"`{shlex.join(['epc', 'feature', 'merge', feature, *([base] if base else []), *named])}`"
         )
     check_feature_worktree(ws, repo, feature)
-    failed = add_task(ws, repo, feature, MERGE_TASK)
+    failed = add_task(ws, repo, feature, MERGE_TASK, rerun)
     if failed:
         raise Failure("; ".join(failed))
     author.at_work = functools.partial(at_work, continue_command(feature))

@@ -3464,7 +3464,7 @@ class BodyCheckTest(HostCase):
         self.assertIn(f"edit history of {REPO}#18", run.stderr)
         self.assertFalse((self.ws / ".tasks").exists())
 
-    def test_a_failed_body_write_that_leaves_another_writers_change_overwritten_fails_the_command(
+    def test_a_body_write_made_and_answered_502_fails_the_command_only_where_another_writers_change_stays_overwritten(
         self,
     ) -> None:
         def answered(data: Json) -> Reply:
@@ -3479,11 +3479,11 @@ class BodyCheckTest(HostCase):
             peer()
             self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 422))
 
-        for name, between, patches, lost in (
-            ("took effect over a change", peer, answered, True),
-            ("took effect alone", lambda: None, answered, False),
-            ("its repair refused", refused, None, True),
-            ("its history refused", peer, answered, True),
+        for name, between, patches, lost, said in (
+            ("over a change", peer, answered, False, ()),
+            ("alone", lambda: None, answered, False, ()),
+            ("its repair refused", refused, None, True, ()),
+            ("its history refused", peer, answered, False, ("403", "/graphql")),
         ):
             with self.subTest(name):
                 self.setUp()
@@ -3497,7 +3497,10 @@ class BodyCheckTest(HostCase):
                 run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False)
                 self.assertEqual(run.returncode, int(lost), run.stdout + run.stderr)
                 self.assertEqual(f"edit history of {REPO}#18" in run.stderr, lost, run.stderr)
+                for value in said:
+                    self.assertIn(value, run.stdout)
                 self.assertIn("`#18.1` First: In progress", self.body())
+                self.assertEqual("Theirs" in self.body(), name == "over a change")
 
     def test_the_late_commit_of_a_finished_task_reaches_a_new_task_of_its_issue(self) -> None:
         self.feature_issue()

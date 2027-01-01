@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import fcntl
 import os
 import re
 import shlex
@@ -11,10 +13,13 @@ import stat
 import subprocess
 import sys
 from collections.abc import Container
+from collections.abc import Generator
 from pathlib import Path
+from typing import NoReturn
 
 from . import agent
 from . import config
+from . import environment
 from . import epic
 from . import harness
 from . import history
@@ -22,6 +27,7 @@ from . import hooks
 from . import items
 from . import launcher
 from . import layout
+from . import lock
 from . import provider
 from . import steps
 from . import style
@@ -29,12 +35,13 @@ from . import tracking
 from . import work
 from . import workspace
 from . import worktree
+from .clone import fetch_remote
 from .git import Failure
 from .git import default_base
+from .git import default_branch
 from .git import git
 from .git import has_origin
 from .git import has_ref
-from .git import origin_default
 from .git import task_branch
 
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
@@ -42,6 +49,48 @@ WORK_NUMBER = re.compile(r"[1-9][0-9]*")
 # <ws>/.notes/.closed/<date> holds the working files moved on that day, for this many days.
 CLOSED = ".closed"
 CLOSED_DAYS = 30
+LOCK = "sync.lock"
+
+
+@contextlib.contextmanager
+def one_at_a_time(root: Path) -> Generator[None]:
+    """Holds the workspace's sync lock until the block ends, waiting for another sync.
+    Restarts where the wait brought new code.
+    Refuses in a command of the sync that holds the lock.
+    Holds none where the lock file cannot be opened, and says so."""
+    path = root / layout.LOCAL / LOCK
+    try:
+        path.parent.mkdir(exist_ok=True)
+        # The descriptor is not inheritable: no process that outlives the sync keeps the lock.
+        opened = open(path, "a+", encoding="utf-8")
+    except OSError as error:
+        opened = None
+        lock.say(
+            f"epc sync: cannot open {path}: {error.strerror}; "
+            "start no other sync until this one ends"
+        )
+    if opened is None:
+        yield
+        return
+    with opened as handle:
+        if not lock.try_flock(handle, fcntl.LOCK_EX):
+            handle.seek(0)
+            # A sync that restarted finds its own number until the next holder writes one.
+            holder = handle.read().strip()
+            if holder != str(os.getpid()) and environment.SYNC.read() == holder != "":
+                raise Failure(
+                    "`epc sync` runs this command already; take `epc sync` out of the command"
+                )
+            head = own_head()
+            lock.say("epc: waiting for another `epc sync`")
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            if own_head() != head:
+                restart()
+        handle.truncate(0)
+        handle.write(str(os.getpid()))
+        handle.flush()
+        environment.SYNC.give(str(os.getpid()))
+        yield
 
 
 def refuse_shared(ws: layout.Workspace) -> None:
@@ -193,6 +242,9 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
         primary = layout.path(ws, place.repo)
         if not has_origin(primary):
             continue
+        if not worktree.is_detached(place.root):
+            print(f"epc: kept the peer {place.root} where it is: it has a branch checked out")
+            continue
         try:
             worktree.check_peer(place.root)
         except Failure as error:
@@ -267,7 +319,7 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
             git("remote", "add", name, url, cwd=primary)
             print(f"epc: added the remote {name} {url} to {primary}")
             try:
-                git("fetch", "-q", name, cwd=primary)
+                fetch_remote(primary, name)
             except Failure as error:
                 failed.append(str(error))
         elif held[name] != url:
@@ -521,12 +573,25 @@ def update_primary(
     return failed + found, not found
 
 
+def own_head() -> str:
+    """The commit of the checkout this code runs from; empty where it runs from none."""
+    kit = launcher.KIT
+    return git("rev-parse", "HEAD", cwd=kit) if (kit / ".git").exists() else ""
+
+
+def restart() -> NoReturn:
+    """Replaces the process with the checkout's epc, on the same arguments and environment."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    command = str(launcher.KIT / launcher.COMMAND)
+    os.execv(command, [command, *sys.argv[1:]])
+
+
 def update_own_code(
     ws: layout.Workspace, sessions: dict[str, provider.Session]
 ) -> dict[str, tuple[list[str], bool]]:
     """Updates the primary checkout this code runs from.
-    Where that fast-forwards the checkout, replaces the process with the checkout's epc,
-    on the same arguments and environment.
+    Where that fast-forwards the checkout, restarts on the new code.
     Returns {repo: what update_primary returned} where the checkout stayed,
     {} where no primary holds the code.
     A refused fast-forward goes unnamed here: the caller's own pass meets the refusal again."""
@@ -534,26 +599,30 @@ def update_own_code(
         if primary.resolve() != launcher.KIT:
             continue
         failed, fetched = update_primary(ws, repo, primary, sessions)
-        upstream = work.forwarding(primary, origin_default(primary))[0] if fetched else None
+        upstream = (
+            work.forwarding(primary, default_branch("origin", cwd=primary))[0] if fetched else None
+        )
         if upstream:
             head = git("rev-parse", "HEAD", cwd=primary)
             fast_forward(primary, upstream)
             # git can exit 0 and leave HEAD, as under branch.<name>.mergeoptions --squash.
             if git("rev-parse", "HEAD", cwd=primary) != head:
-                sys.stdout.flush()
-                sys.stderr.flush()
-                command = str(launcher.KIT / launcher.COMMAND)
-                os.execv(command, [command, *sys.argv[1:]])
+                restart()
         return {repo: (failed, fetched)}
     return {}
 
 
 def sync(cwd: str | Path | None = None) -> int:
-    """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run.
-    Refuses as shared_line says, first."""
+    """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.OUTSIDE)
+    with one_at_a_time(root):
+        return sync_workspace(root)
+
+
+def sync_workspace(root: Path) -> int:
+    """The work of sync, under its lock. Refuses as shared_line says, first."""
     ws = config.load_workspace(root)
     refuse_shared(ws)
     sessions = {}
@@ -572,7 +641,7 @@ def sync(cwd: str | Path | None = None) -> int:
         failed += found
         if ran:
             fetched.append(repo)
-    defaults = {repo: origin_default(primary) for repo, primary in primaries.items()}
+    defaults = {repo: default_branch("origin", cwd=primary) for repo, primary in primaries.items()}
     todo = work.work(ws, fetching=False, defaults=defaults)
     for repo in fetched:
         failed += forward_primary(primaries[repo], repo, todo)
@@ -620,6 +689,7 @@ def sync(cwd: str | Path | None = None) -> int:
         sys.stdout.flush()
     elsewhere: set[tuple[str, str]] = set()
     failed += delete_closed_folders(ws)
+    workspace.delete_removed(ws.root)
     behind: work.Left = {}
     failed += host_steps(ws, features, elsewhere, todo.kept, behind)
     print_kept(ws, todo, elsewhere, behind)

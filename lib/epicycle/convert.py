@@ -7,7 +7,6 @@ import json
 import os
 import shlex
 import signal
-import subprocess
 import sys
 from collections.abc import Callable
 from collections.abc import Generator
@@ -26,10 +25,9 @@ from . import worktree
 from .config import START_KEY
 from .git import Failure
 from .git import branch_config
+from .git import default_branch
 from .git import git
 from .git import is_bare
-from .git import one_line
-from .git import origin_default
 from .git import read_git
 from .workspace import CONFIG
 from .workspace import Spec
@@ -228,7 +226,7 @@ def bare_refusal(common: Path, checkout: Path | None) -> Refusal:
     project = common.parent if checkout else common
     trees = []
     with contextlib.suppress(Failure):
-        trees = [str(found.path) for found in worktree_list(common)]
+        trees = [found.path for found in worktree_list(common)]
     held = f" (its worktrees: {', '.join(trees)})" if trees else ""
     reason = f"{common} is a bare repo{held}"
     return Refusal(reason, fresh_fix(common, project))
@@ -379,44 +377,10 @@ def first_into_main(moves: list[Move], main: Path) -> list[Move]:
     return sorted(moves, key=lambda move: move.source != main)
 
 
-class Listed:
-    """A linked worktree as git lists it.
-
-    path    where git records it, its symlinks resolved
-    branch  its branch; None where detached
-    lock    its lock reason, "" for a lock without one; None where unlocked
-    """
-
-    def __init__(self, path: Path) -> None:
-        self.path, self.branch, self.lock = path.resolve(), None, None
-
-
-def worktree_list(checkout: str | Path) -> list[Listed]:
+def worktree_list(checkout: str | Path) -> list[worktree.Listed]:
     """A Listed per linked worktree of the repo of checkout, its primary checkout."""
-    run = subprocess.run(
-        ["git", "worktree", "list", "--porcelain", "-z"],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
-    if run.returncode != 0:
-        raise Failure(f"cannot list the worktrees of {checkout}: {one_line(run.stderr)}")
-    out, entry = [], None
-    for field in run.stdout.split("\0"):
-        if field.startswith("worktree "):
-            entry = Listed(Path(field[len("worktree ") :]))
-        elif not field:
-            if entry is not None:
-                out.append(entry)
-            entry = None
-        else:
-            assert entry is not None
-            if field.startswith("branch refs/heads/"):
-                entry.branch = field[len("branch refs/heads/") :]
-            elif field == "locked" or field.startswith("locked "):
-                entry.lock = field[len("locked ") :]
-    return [found for found in out if found.path != Path(checkout).resolve()]
+    primary = os.path.realpath(checkout)
+    return [found for found in worktree.worktrees(checkout) if found.path != primary]
 
 
 # Files in a worktree's git dir while an operation is under way.
@@ -589,7 +553,7 @@ def linked_worktrees(
     names: set[str],
     move: Move,
     moves: list[Move],
-    listed: list[Listed],
+    listed: list[worktree.Listed],
     stale: dict[Path, Path],
 ) -> list[Linked]:
     """A Linked per Listed of listed, the linked worktrees of the repo of move,
@@ -601,8 +565,9 @@ def linked_worktrees(
     out = []
     admins = (move.source / ".git" / "worktrees").resolve()
     for found in listed:
-        place = stale.get(found.path)
-        named = layout.gitdir_of(place or found.path)
+        path = Path(found.path)
+        place = stale.get(path)
+        named = layout.gitdir_of(place or path)
         admin = None
         if named and same_path(named.parent, admins):
             admin = admins / named.name
@@ -613,10 +578,8 @@ def linked_worktrees(
             admin = admins / named.name
         if admin and not admin.exists():
             admin = None
-        source = place or moved_path(found.path, moves)
-        outside = found.lock != layout.PEER_LOCK and not at_place(
-            root, names, move.name, source, found.branch
-        )
+        source = place or moved_path(path, moves)
+        outside = not found.peer and not at_place(root, names, move.name, source, found.branch)
         out.append(Linked(move.name, found.branch, source, admin, outside))
     return out
 
@@ -838,7 +801,7 @@ def relink(tree: Linked, moves: list[Move], journal: Journal) -> None:
 
 
 SUBMODULE_STATUS = (
-    *("--no-optional-locks", "status", "--porcelain"),
+    *("status", "--porcelain"),
     *("--untracked-files=no", "--ignore-submodules=all"),
 )
 
@@ -1204,7 +1167,7 @@ class Plan:
             Refusal(problem, NAMES_FIX)
             for problem in ([] if shared else config.workspace_problems({"repos": repos}))
         ]
-        self.defaults = {move.name: origin_default(move.source) for move in moves}
+        self.defaults = {move.name: default_branch("origin", cwd=move.source) for move in moves}
         self.linked = self.list_worktrees(root) if root is not None else {}
         self.worktrees = self.lines_on_worktrees(root) if root is not None else []
         self.refusals += submodule_refusals(self.moves, rerun)

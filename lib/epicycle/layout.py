@@ -8,6 +8,7 @@ import re
 import shlex
 import stat
 from pathlib import Path
+from typing import NamedTuple
 
 from . import environment
 
@@ -38,8 +39,10 @@ LOCAL = ".epicycle"
 SHIMS = f"{LOCAL}/shims"
 # The lock reason of a peer.
 PEER_LOCK = "epicycle peer"
-# The lock reason of a worktree epc has yet to finish, its setup included, before epc's pid.
+# Opens the lock reason of a worktree epc has yet to finish, its setup included.
 UNFINISHED = "epicycle unfinished"
+# What unfinished_reason writes, and its forms without the start or the number.
+UNFINISHED_FORM = re.compile(rf"{UNFINISHED}( peer)?(?: ([0-9]+)(?: (\S+))?)?")
 # The scheme of a URL whose user part may hold a password, after a remote helper's `<word>::`.
 SCHEME = r"(?i)((?:\w+::)?(?:https?|ftps?)://)"
 URL_USER = re.compile(SCHEME + r"[^/?#]*@")
@@ -348,18 +351,55 @@ def lock_reason(gitdir: Path) -> str:
         return ""
 
 
-def peer_lock(reason: str, detached: bool) -> bool:
-    """Whether reason locks a peer, finished or not."""
-    return reason == PEER_LOCK or detached and reason.startswith(UNFINISHED)
+class Mark(NamedTuple):
+    """What a worktree's lock says of the worktree.
+
+    peer        it is a peer
+    unfinished  epc has yet to finish it
+    pid, start  the run adding it, where unfinished and the reason names it: else None and ""
+    user        the lock is not epc's
+    """
+
+    peer: bool = False
+    unfinished: bool = False
+    pid: int | None = None
+    start: str = ""
+    user: bool = False
 
 
-def locked_as_peer(gitdir: Path) -> bool:
-    reason = lock_reason(gitdir)
-    try:
-        detached = not (gitdir / "HEAD").read_text(encoding="utf-8").startswith("ref:")
-    except (OSError, ValueError):
-        detached = False
-    return peer_lock(reason, detached)
+def read_mark(reason: str | None, branch: str | None = None) -> Mark:
+    """reason: the reason of git's lock on a worktree; None where it has no lock.
+    branch: the worktree's branch; None where detached.
+    An unfinished worktree on a branch is no peer: a run that stopped as it took a peer
+    leaves the peer's reason behind."""
+    if reason is None:
+        return Mark()
+    reason = reason.strip()
+    if reason == PEER_LOCK:
+        return Mark(peer=True)
+    found = UNFINISHED_FORM.fullmatch(reason)
+    if not found:
+        return Mark(user=True)
+    peer, pid, start = found.groups()
+    return Mark(bool(peer) and branch is None, True, int(pid) if pid else None, start or "")
+
+
+def unfinished_reason(peer: bool, pid: int, start: str) -> str:
+    """start: as lock.started gives it for pid."""
+    return " ".join(filter(None, (UNFINISHED, "peer" if peer else "", str(pid), start)))
+
+
+def mark_of(gitdir: Path) -> Mark:
+    """The Mark of the linked worktree whose git dir is gitdir."""
+    reason = lock_reason(gitdir) if (gitdir / "locked").exists() else None
+    mark = read_mark(reason)
+    if not (mark.peer and mark.unfinished):
+        return mark
+    from .git import read_git  # git imports this module
+
+    # Git alone can read HEAD in a reftable repo.
+    head = read_git(f"--git-dir={gitdir}", "symbolic-ref", "-q", "HEAD", cwd=gitdir)
+    return read_mark(reason, head)
 
 
 def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path | None:
@@ -450,9 +490,7 @@ class Record:
 
     @property
     def user_locked(self) -> bool:
-        return (self.admin / "locked").exists() and not lock_reason(self.admin).startswith(
-            (PEER_LOCK, UNFINISHED)
-        )
+        return mark_of(self.admin).user
 
 
 def moved_to(root: Path, admin: Path, recorded: Path) -> Path:
@@ -528,7 +566,7 @@ def kind(
     if repo is None:
         return None, None
     assert gitdir is not None
-    return ("peer" if locked_as_peer(gitdir) else "task" if in_tasks else "feature"), repo
+    return ("peer" if mark_of(gitdir).peer else "task" if in_tasks else "feature"), repo
 
 
 def place(workspace: Workspace, directory: str | Path) -> Place:
@@ -585,11 +623,30 @@ def gone_worktrees(workspace: Workspace, repo: str) -> list[Record]:
 
 
 def gone_line(primary: str | Path, record: Record, remove: str | None = None) -> str:
-    """The line naming a gone record and the command for a moved and for a deleted folder.
-    remove: the command for a deleted one, in place of git's."""
+    """The line naming a gone record and its next step, by what is at its path:
+    nothing, a folder whose .git file git can write again, or something else.
+    remove: the command for a deleted folder, in place of git's."""
+    from .git import run_git  # git imports this module
+
+    dotgit = record.path / ".git"
+    if record.path.is_dir() and not os.path.lexists(dotgit):
+        return f"the worktree {record.recorded} has no .git file; run `epc sync`"
+    if dotgit.is_file():
+        return f"{dotgit} does not name git's record of the worktree; run `epc sync`"
+    if os.path.lexists(record.recorded):
+        return f"{record.recorded} is not the worktree that git records there; move it away"
     git = f"git -C {shlex.quote(str(primary))} worktree"
     force = "-f -f " if (record.admin / "locked").exists() else ""
     remove = remove or f"{git} remove {force}{shlex.quote(str(record.recorded))}"
+    head = f"worktrees/{record.admin.name}/HEAD"
+    found = run_git(["rev-parse", "-q", "--verify", "--short", f"{head}^{{commit}}"], primary)
+    commit = found.stdout.strip()
+    past = ("--not", "--branches", "--remotes")
+    # A failure, as at a broken remote branch, leaves open whether another branch has the commit.
+    alone = run_git(["rev-list", "-1", head, *past], primary)
+    if commit and (alone.returncode or alone.stdout):
+        keep = f"git -C {shlex.quote(str(primary))} branch <name> {commit}"
+        remove = f"{keep}`, which keeps its commits, then `{remove}"
     return (
         f"git records a worktree at {record.recorded}, whose folder is gone: if it moved, run "
         f"`{git} repair <its new path>`; if it was deleted, run `{remove}`"
@@ -650,7 +707,7 @@ def checkouts(workspace: Workspace) -> Iterator[Place]:
             "primary"
             if admin is None
             else "peer"
-            if locked_as_peer(admin)
+            if mark_of(admin).peer
             else "task"
             if parts[0] == TASKS
             else "feature"

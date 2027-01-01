@@ -13,7 +13,8 @@
 # --task runs the script tests of the change from the commit EPICYCLE_CHECK_BASE:
 # each test module it adds or edits, test_<name> of each lib/epicycle/<name>.py it changes,
 # test_release for .github/release.py or .github/workflows/release.yml,
-# and test_commit_message for .github/commit_message.py.
+# test_commit_message for .github/commit_message.py,
+# and test_command_names for the kit's prose.
 # Without EPICYCLE_CHECK_BASE, or for a change to bin/ or to a file of tests/ that is
 # no test module, it runs them all.
 #
@@ -120,6 +121,7 @@ if [ -n "$task" ] && [ -n "${EPICYCLE_CHECK_BASE-}" ]; then
       lib/epicycle/*.py) module="test_${path#lib/epicycle/}" ;;
       .github/release.py | .github/workflows/release.yml) module=test_release.py ;;
       .github/commit_message.py) module=test_commit_message.py ;;
+      *.md | *.tmpl) module=test_command_names.py ;;
     esac
     if [ -n "$module" ] && [ -f "$ROOT/tests/$module" ]; then
       tests+=("${module%.py}")

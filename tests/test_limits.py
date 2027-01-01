@@ -1479,6 +1479,11 @@ class RemarksTest(LimitsCase):
                 self.assertEqual(line.kind, style.NOTE)
                 self.assertIn(f" {count} Actions secret", line.text)
 
+    def test_a_secret_of_the_organization_shared_with_the_repo_counts(self) -> None:
+        self.host.secret(REPO, "SHARED", organization=True)
+        [line] = self.remarks()
+        self.assertIn(" 1 Actions secret ", line.text)
+
     def test_secrets_that_the_host_does_not_show_give_no_line(self) -> None:
         self.host.secret(REPO, "TOKEN")
         self.host.environment(REPO, "release", [("v*", "tag")])

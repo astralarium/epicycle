@@ -168,7 +168,7 @@ def message_gates(
     out, tip = [], send_tip(primary, change.head)
     if tip and not same_files(primary, tip, change.sha):
         base = history.host_base(primary, change.base)
-        log = ("log", "--no-show-signature", "--format=%s", tip, "--not", base)
+        log = ("log", "--format=%s", tip, "--not", base)
         title = message.strip().split("\n", 1)[0].strip()
         if title in git(*log, cwd=primary).splitlines():
             out.append(f"{name} has the title of an earlier send, `{title}`: {fix}")
@@ -355,9 +355,7 @@ def commit(primary: Path, files: str, parents: Sequence[str], message: str) -> s
 
 def shown(primary: Path, made: str) -> str:
     """The author and the message of the commit made, control characters escaped."""
-    return escaped(
-        git("log", "-1", "--no-show-signature", "--format=%an <%ae>%n%n%B", made, cwd=primary)
-    )
+    return escaped(git("log", "-1", "--format=%an <%ae>%n%n%B", made, cwd=primary))
 
 
 def escaped(text: str) -> str:
@@ -466,14 +464,14 @@ def send(
         pushed = made == tip
         if not pushed:
             # Of a merge, what it holds beyond git's own merge of its parents.
-            stat = ("show", "--remerge-diff", "--stat", "--no-color", "--no-show-signature")
+            stat = ("show", "--remerge-diff", "--stat", "--no-color")
             files_changed = escaped(git(*stat, "--format=", made, cwd=primary))
             print(f"{shown(primary, made)}\n\n {files_changed}\n", file=out, flush=True)
             if not doctor.agreed("Send this? [y/N] "):
                 print("sent nothing", file=out)
                 return 1
             refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
-            git("push", "-q", "--atomic", "origin", *refs, cwd=primary)
+            git("push", "-q", "--atomic", "origin", *refs, cwd=primary, limited=False)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None
