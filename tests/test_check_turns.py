@@ -163,6 +163,9 @@ os.kill(chain[-3], signal.SIGKILL)
 FLOOD = "printf 'FL%s\\n' OOD >&2; yes | head -c 300000 >&2"
 
 
+# A commit hook that stages a file of its own.
+STAGE_HOOKED = "echo hooked >hooked.txt && git add hooked.txt"
+
 # More than all the pipes between a check and its reader hold, and a passing check that writes it.
 FLOODED = b"0123456789\n" * 100000
 FLOODING = f"yes 0123456789 | head -c {len(FLOODED)} >&2"
@@ -665,7 +668,7 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         head = self.head("HEAD", feature)
         (self.dir / "read").unlink(missing_ok=True)
         self.finish("app#1.1")
-        self.assertEqual(self.read(), [f"task {head}", f"commit {head}"])
+        self.assertEqual(self.read(), [f"commit {head}", f"task {head}"])
 
     def paused_finish(self, reads: bool, blocking: bool = True) -> None:
         """Finishes a task whose check floods stderr, unread until the commit is on origin
@@ -853,6 +856,262 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         ).stderr
         self.assertIn("the commit message is empty", stderr)
         self.assertNotIn(WAITING, stderr)
+
+    def message_hook(self, primary: Path, name: str, script: str) -> Path:
+        hook = primary / ".git" / "hooks" / name
+        hook.write_text(f"#!/bin/sh\n{script}\n")
+        hook.chmod(0o755)
+        return hook
+
+    def test_a_finish_refuses_conflicts_while_another_command_holds_the_turn(self) -> None:
+        feature, checkout = self.plain(check="true")
+        bare = self.dir / "plain.git"
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["remotes"]["origin"] = "https://github.com/example/plain.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/plain")
+        host.permission("example/plain", "alice", "write")
+        body = "## Tasks\n\n- [ ] `#1.1` First: Planned"
+        host.issue("example/plain", 1, "alice", title="`feat/x`: a feature", body=body)
+        self.env = dict(self.env, **host.env())
+        release = self.hold()
+
+        def refused(*said: str) -> None:
+            head, origin = self.head("HEAD", feature), git("for-each-ref", cwd=bare)
+            task = self.head("HEAD", checkout)
+            process, out, err = self.start(
+                self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+            )
+            self.until(
+                lambda: process.poll() is not None or WAITING in err.read_text(), "the finish"
+            )
+            self.assertNotIn(WAITING, err.read_text())
+            self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+            for value in said:
+                self.assertIn(value, err.read_text())
+            self.kept(feature, checkout, "plain#1.1", head)
+            self.assertEqual(self.head("HEAD", checkout), task)
+            self.assertEqual(git("for-each-ref", cwd=bare), origin)
+            self.assertEqual(host.writes, [])
+
+        def merge(source: str) -> None:
+            git("merge", "-q", "-X", "ours", "--no-edit", source, cwd=checkout)
+
+        with self.subTest("a conflict with the feature"):
+            self.commit_file(feature, "work.txt", "the feature's\n")
+            refused("conflicts with feat/x in work.txt", "merge feat/x into task/")
+            merge("feat/x")
+        with self.subTest("a conflict with origin's feature alone"):
+            self.publish(feature)
+            theirs = self.scratch("plain")
+            git("checkout", "-q", "feat/x", cwd=theirs)
+            self.commit_file(theirs, "work.txt", "origin's\n")
+            git("push", "-q", "origin", "feat/x", cwd=theirs)
+            refused("conflicts with feat/x in work.txt", "merge origin/feat/x into task/")
+            merge("origin/feat/x")
+        release.touch()
+        self.finish("plain#1.1")
+
+    def commit_file(self, checkout: Path, name: str, content: str) -> None:
+        (checkout / name).write_text(content)
+        git("add", "-A", cwd=checkout)
+        git("commit", "-qm", f"feat: {name}", cwd=checkout)
+
+    def test_a_finish_takes_a_task_that_merged_what_origins_feature_has(self) -> None:
+        feature, checkout = self.plain()
+        self.publish(feature)
+        local = self.head("HEAD", feature)
+        theirs = self.advance("plain", "feat/x", "theirs.txt")
+        git("fetch", "-q", "origin", cwd=checkout)
+        git("merge", "-q", "--no-edit", "origin/feat/x", cwd=checkout)
+        self.assertEqual(self.head("HEAD", feature), local)
+        self.finish("plain#1.1")
+        self.assertEqual(self.head("HEAD~", feature), theirs)
+
+    def test_a_finish_refuses_a_feature_that_moved_into_a_conflict_while_it_waited(self) -> None:
+        feature, checkout = self.plain(check="true")
+        release = self.hold()
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), cwd=self.ws
+        )
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        self.commit_file(feature, "work.txt", "the feature's\n")
+        head = self.head("HEAD", feature)
+        release.touch()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
+        self.assertIn("conflicts with feat/x in work.txt", err.read_text())
+        self.kept(feature, checkout, "plain#1.1", head)
+
+    def test_a_message_that_a_hook_refuses_ends_the_finish_ahead_of_the_check(self) -> None:
+        ran = self.dir / "ran"
+        feature, checkout = self.plain(check=f"touch {shlex.quote(str(ran))}")
+        head, task = self.head("HEAD", feature), self.head("HEAD", checkout)
+        primary = self.ws / "main" / "plain"
+        self.message_hook(
+            primary,
+            "pre-commit",
+            f"{STAGE_HOOKED}; git reset -q -- work.txt; echo formatted >work.txt; git add work.txt",
+        )
+        hook = self.message_hook(primary, "commit-msg", "echo no ticket >&2; exit 1")
+        stderr = self.finish("plain#1.1", ok=False).stderr
+        self.assertIn("no ticket", stderr)
+        self.assertNotIn("merge feat/x", stderr)
+        self.assertNotIn("meanwhile", stderr)
+        self.assertIn("`epc task finish plain#1.1 feat/x -m <message>`", stderr)
+        self.assertFalse(ran.exists())
+        self.kept(feature, checkout, "plain#1.1", head)
+        self.assertEqual(self.head("HEAD", checkout), task)
+        hook.unlink()
+        self.finish("plain#1.1")
+        self.assertTrue(ran.exists())
+
+    def test_a_check_of_the_staged_files_finds_them_and_the_feature_gets_the_judged_commit(
+        self,
+    ) -> None:
+        feature = self.plain(check="! git diff --cached --quiet")[0]
+        judged = self.dir / "judged"
+        record = f"git rev-parse HEAD >>{shlex.quote(str(judged))}"
+        self.message_hook(self.ws / "main" / "plain", "post-commit", record)
+        self.finish("plain#1.1")
+        self.assertEqual(judged.read_text().split(), [self.head("HEAD", feature)])
+
+    def test_a_failed_check_leaves_the_task_and_the_rerun_commits_what_a_hook_staged(
+        self,
+    ) -> None:
+        seen, flag = self.dir / "seen", shlex.quote(str(self.dir / "failed"))
+        check = f"git diff --cached --name-only >>{shlex.quote(str(seen))}; ! mkdir {flag}"
+        feature, checkout = self.plain(check=check)
+        self.message_hook(self.ws / "main" / "plain", "pre-commit", STAGE_HOOKED)
+        head, task = self.head("HEAD", feature), self.head("HEAD", checkout)
+        self.unchanged(
+            feature, checkout, "plain#1.1", head, self.finish("plain#1.1", ok=False).stderr
+        )
+        self.assertEqual(self.head("HEAD", checkout), task)
+        self.assertEqual(seen.read_text().split(), ["hooked.txt", "work.txt"])
+        self.finish("plain#1.1")
+        names = git("show", "--name-only", "--format=", "HEAD", cwd=feature)
+        self.assertEqual(names.split(), ["hooked.txt", "work.txt"])
+
+    def test_a_finish_ended_during_its_check_leaves_a_rerun_that_lands_the_task(self) -> None:
+        for signum in (signal.SIGHUP, signal.SIGKILL):
+            with self.subTest(signum.name):
+                self.setUp()
+                check, started = self.running()
+                feature, checkout = self.plain(check=check)
+                self.message_hook(self.ws / "main" / "plain", "pre-commit", STAGE_HOOKED)
+                head = self.head("HEAD", feature)
+                argv = self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE)
+                process, out, err = self.start(argv, cwd=self.ws, group=True)
+                self.until(started.exists, "the check")
+                os.killpg(process.pid, signum)
+                process.wait(timeout=TIMEOUT)
+                if signum == signal.SIGHUP:
+                    self.assertNotIn("meanwhile", err.read_text())
+                    self.kept(feature, checkout, "plain#1.1", head)
+                (self.dir / "running-release").touch()
+                self.finish("plain#1.1")
+                self.assertEqual(self.head("HEAD~", feature), head)
+
+    def test_a_task_of_a_killed_finish_can_take_the_merge_of_a_feature_that_conflicts_since(
+        self,
+    ) -> None:
+        check, started = self.running()
+        feature, checkout = self.plain(check=check)
+        process, _, _ = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+            cwd=self.ws,
+            group=True,
+        )
+        self.until(started.exists, "the check")
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=TIMEOUT)
+        (self.dir / "running-release").touch()
+        (feature / "work.txt").write_text("another\n")
+        git("add", "work.txt", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: another", cwd=feature)
+        self.assertIn("work.txt", self.finish("plain#1.1", ok=False).stderr)
+        git("-c", "core.hooksPath=/dev/null", "merge", "-q", "-X", "ours", "feat/x", cwd=checkout)
+        self.finish("plain#1.1")
+        self.assertEqual(git("log", "-1", "--format=%s", "HEAD~", cwd=feature), "feat: another")
+
+    def test_a_finish_refuses_files_that_a_commit_hook_left_uncommitted_ahead_of_the_check(
+        self,
+    ) -> None:
+        ran = self.dir / "ran"
+        feature = self.plain(check=f"touch {shlex.quote(str(ran))}")[0]
+        self.message_hook(self.ws / "main" / "plain", "post-commit", STAGE_HOOKED)
+        head = self.head("HEAD", feature)
+        stderr = self.finish("plain#1.1", ok=False).stderr
+        self.assertEqual(stderr.count("hooked.txt"), 1, stderr)
+        self.assertFalse(ran.exists())
+        self.assertEqual(self.head("HEAD", feature), head)
+
+    def test_a_finish_and_a_merge_where_only_check_feature_is_named_wait_for_epc_feature_check(
+        self,
+    ) -> None:
+        check, started, release = self.blocking()
+        self.hooked({"feature": check})
+        self.advance("app", "main")
+        checking = self.start(self.epc_argv("feature", "check", "feat/x"), cwd=self.ws)
+        self.until(started.exists, "the check")
+        waiting = [checking]
+        for argv in (
+            ("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE),
+            ("feature", "merge", "feat/x", "main", "--repo", "app"),
+        ):
+            process, out, err = self.start(self.epc_argv(*argv), cwd=self.ws)
+            self.until(
+                lambda: process.poll() is not None or WAITING in err.read_text(), "the command"
+            )
+            self.assertIn(WAITING, err.read_text())
+            waiting.append((process, out, err))
+        release.touch()
+        for process, out, err in waiting:
+            self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
+
+    def test_a_finish_hung_up_after_its_commit_names_no_commit_as_changed_meanwhile(self) -> None:
+        feature, checkout = self.plain()
+        head = self.head("HEAD", feature)
+        hook, started = self.running()
+        self.message_hook(self.ws / "main" / "plain", "pre-commit", STAGE_HOOKED)
+        self.message_hook(self.ws / "main" / "plain", "post-commit", hook)
+        process, out, err = self.start(
+            self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+            cwd=self.ws,
+            group=True,
+        )
+        self.until(started.exists, "the post-commit hook")
+        os.killpg(process.pid, signal.SIGHUP)
+        self.assertEqual(
+            process.wait(timeout=TIMEOUT), 128 + signal.SIGHUP, out.read_text() + err.read_text()
+        )
+        self.assertNotIn("meanwhile", err.read_text())
+        self.kept(feature, checkout, "plain#1.1", head)
+
+    def test_a_finish_rebuilds_on_a_feature_that_its_check_moved(self) -> None:
+        flag = shlex.quote(str(self.dir / "moved"))
+        feature = self.ws / "feat/x" / "plain"
+        move = shlex.join(
+            ["git", "-C", str(feature), "-c", "core.hooksPath=/dev/null", "commit", "-q"]
+            + ["--allow-empty", "-m", "feat: move"]
+        )
+        self.plain(check=f"if mkdir {flag} 2>/dev/null; then {move}; fi")
+        primary = self.ws / "main" / "plain"
+        for name in ("with origin", "without origin"):
+            with self.subTest(name):
+                if name == "without origin":
+                    git("remote", "remove", "origin", cwd=primary)
+                    os.rmdir(self.dir / "moved")
+                    self.epc("task", "start", "plain#1.2", "feat/x", cwd=self.ws)
+                    self.commit(self.ws / ".tasks" / "feat/x" / "plain-1.2" / "plain", "two.txt")
+                task = "plain#1.1" if name == "with origin" else "plain#1.2"
+                out = self.finish(task).stdout
+                self.assertIn("building the task again onto its new head", out)
+                self.assertEqual(
+                    git("log", "-1", "--format=%s", "HEAD~", cwd=feature), "feat: move"
+                )
 
     def test_a_finish_whose_pr_turns_ready_or_closes_while_it_waits_is_refused_in_the_turn(
         self,
@@ -1079,7 +1338,8 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         head, task = self.head("HEAD", feature), self.head("HEAD", checkout)
         failed = self.finish("app#1.1", ok=False)
         self.assertIn("said-by-the-hook", failed.stderr)
-        self.unchanged(feature, checkout, "app#1.1", head, failed.stderr)
+        self.assertIn("run `epc task finish app#1.1 feat/x -m <message>` again", failed.stderr)
+        self.kept(feature, checkout, "app#1.1", head)
         self.assertEqual(self.head("HEAD", checkout), task)
 
     def test_a_finish_in_a_checkout_holding_no_check_passes_while_another_turn_is_held(

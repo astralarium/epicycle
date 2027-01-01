@@ -204,8 +204,7 @@ It judges its own repo's files, so it stands after another repo of the feature c
 Where the repo's own `epicycle.json` names the check,
 `epc feature check` runs nothing on a head with the files of a recorded pass.
 It records its passes, and where `check.feature` and `check.task` are one command,
-so do `epc task finish`, for a commit holding the files it checked,
-and `epc feature merge --continue`.
+so do `epc task finish` and `epc feature merge --continue`.
 Where a repo names no `check.feature`, has a workflow file in the commit and has no upstream,
 those two record none, and GitHub's checks on a PR's head are its full check:
 they pass once each workflow run, check run and commit status has finished,

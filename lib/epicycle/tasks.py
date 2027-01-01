@@ -1079,7 +1079,7 @@ def finish(
     if commit is None:
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
         if message is None:
-            raise Failure(f"{task} is unfinished; run `{rerun}`")
+            raise Failure(f"{task} is unfinished; give `-m {tracking.MESSAGE}`")
         check_closing(layout.path(ws, repo, branch, task), task, branch, message)
     with finishing(ws, repo, branch, task, rerun):
         if commit is not None:
@@ -1254,5 +1254,5 @@ def checkout_lines(
     if not has_ref(primary, f"refs/heads/{named}"):
         return out, []
     head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
-    start = worktree.task_start(primary, feature, named)
+    start = worktree.task_start(primary, feature, named, worktree.feature_ref(primary, feature))
     return [*out, f"branch: {named}"], [review.Span(own, primary, start, head)]

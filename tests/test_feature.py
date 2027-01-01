@@ -805,6 +805,8 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
+                f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
+                f"git -C {checkout} reset -q --soft {commit}",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
                 f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
@@ -828,6 +830,8 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
+                f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
+                f"git -C {checkout} reset -q --soft {commit}",
                 f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
                 f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
@@ -917,28 +921,12 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertIn(
             'the check `pwd -P >>"$KIT_TEST_LOG"; exit 3` failed (exit 3); feat/x stays at', stderr
         )
-        self.assertIn(
-            f"fix the failure in {checkout}, then run `epc task finish plain#1.1 feat/x -m <message>` again",
-            stderr,
-        )
-        self.assertNotIn("merge feat/x into", stderr)
+        self.assertIn(f"merge feat/x into task/feat/x/plain-1.1 in {checkout}", stderr)
+        self.assertIn("run `epc task finish plain#1.1 feat/x -m <message>` again", stderr)
         self.assertEqual(self.log.read_text().splitlines()[-1], str(checkout))
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
-
-    def test_epc_task_finish_whose_check_fails_behind_the_feature_branch_names_the_merge(
-        self,
-    ) -> None:
-        ws, feature, checkout = self.plain_task(check="exit 3")
-        self.commit(feature, "feature.txt")
-        head = self.head("HEAD", feature)
-        stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn(f"merge feat/x into task/feat/x/plain-1.1 in {checkout}", stderr)
-        self.assertIn(f" in {feature}", stderr)
-        self.assertIn("run `epc task finish plain#1.1 feat/x -m <message>` again", stderr)
-        self.assertEqual(self.head("HEAD", feature), head)
-        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
 
     def test_epc_task_finish_in_a_repo_without_a_check_warns_and_commits_the_task(self) -> None:
         ws, feature, checkout = self.plain_task()
@@ -1008,13 +996,16 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.finish("app#1.3", "feat/x", "-m", "feat: name the full check")
         self.assertEqual(self.branch_config(key, primary), self.head("HEAD", feature))
 
-    def test_a_finish_whose_commit_hook_stages_a_file_records_nothing(self) -> None:
+    def test_a_finish_whose_commit_hook_stages_a_file_records_its_commit(self) -> None:
         ws, feature, checkout = self.task()
         stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
         self.checking(checkout, {"commit": stage, "task": "true"})
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(git("show", "HEAD:gen.txt", cwd=feature), "gen")
-        self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "")
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"),
+            self.head("HEAD", feature),
+        )
 
     def test_a_finish_whose_check_the_workspace_entry_names_records_nothing(self) -> None:
         ws, _, _ = self.plain_task(check="true")
@@ -1303,7 +1294,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 result = self.finish(*args, ok=False)
                 hook.unlink()
                 self.assertIn("loose.txt", result.stderr)
-                self.assertEqual("running the check" in result.stdout, name == "post-commit")
+                self.assertNotIn("running the check", result.stdout)
                 self.assertEqual((checkout / "loose.txt").read_text(), "loose\n")
                 self.assertEqual(
                     git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1"

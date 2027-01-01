@@ -479,7 +479,7 @@ def task_review(
         Span(
             issue.repo,
             primary,
-            worktree.task_start(primary, titled, named),
+            worktree.task_start(primary, titled, named, worktree.feature_ref(primary, titled)),
             rev(primary, f"refs/heads/{named}"),
         )
     ]
@@ -1282,10 +1282,15 @@ def span_change(span: Span) -> str:
     return change_id(span.primary, span.start, span.head)
 
 
-def branch_span(primary: Path, feature: str, task: layout.Task) -> tuple[str, str]:
-    """(the commit the branch of task started from, its head)."""
+def branch_span(
+    primary: Path, feature: str, task: layout.Task, ref: str | None = None
+) -> tuple[str, str]:
+    """(the commit the branch of task started from, its head).
+    ref: the feature's ref; None for worktree.feature_ref."""
     branch = task_branch(feature, task)
-    return worktree.task_start(primary, feature, branch), rev(primary, f"refs/heads/{branch}")
+    ref = ref or worktree.feature_ref(primary, feature)
+    start = worktree.task_start(primary, feature, branch, ref)
+    return start, rev(primary, f"refs/heads/{branch}")
 
 
 def ruled_change(
@@ -1318,11 +1323,12 @@ def ruled_change(
 
 
 def check_finish(
-    ws: layout.Workspace, task: layout.Task, feature: str, rerun: str
+    ws: layout.Workspace, task: layout.Task, feature: str, ref: str, rerun: str
 ) -> tuple[Review, str] | None:
     """Refuses the finish of a task with a review record that task_gap holds against its branch.
     Returns (the review, the patch id its last round holds) of one that passes;
     None for a task without a record.
+    ref: the ref of feature the finish builds on.
     A record left unread lets the finish go on, as None: epc pr ready asks again."""
     try:
         review = task_review(ws, task, ranged=False)
@@ -1335,7 +1341,7 @@ def check_finish(
     if not rounds:
         return None
     primary = layout.path(ws, task.repo)
-    made = change_id(primary, *branch_span(primary, feature, task))
+    made = change_id(primary, *branch_span(primary, feature, task, ref))
     gap = task_gap(task, rounds, made, f"epc review record {task} {flags('task')}")
     if gap:
         raise Failure(f"{task}, {gap.reason}: {gap.fix}; then run `{rerun}` again")

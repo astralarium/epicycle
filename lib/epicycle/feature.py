@@ -640,7 +640,9 @@ def put_back(primary: Path, checkout: Path, feature: str, branch: str, commit: s
     paths, theirs, refusal = [], [], None
     try:
         head = git("rev-parse", "HEAD", cwd=checkout)
-        theirs = past_commits(primary, checkout, feature, branch, commit)
+        past = past_commits(primary, checkout, feature, branch, commit)
+        # A finish ended during its commit leaves that commit past commit.
+        theirs = [c for c in past if not is_own(checkout, feature, branch, c)]
         if head != commit:
             shown("update-ref", "--no-deref", "HEAD", commit, head, cwd=checkout, echo=True)
         paths = uncommitted_paths(checkout)
@@ -662,17 +664,35 @@ def put_back(primary: Path, checkout: Path, feature: str, branch: str, commit: s
     return "; ".join(said)
 
 
+def staged_commit(checkout: Path, built: str) -> str:
+    """The commit for put_back where git commit on built's parent ended early:
+    a commit hook may have staged files, which built lacks.
+    The commit that git made, else a new one of the index;
+    built where HEAD has another commit past it, a hook's own."""
+    now, parent = git("rev-parse", "HEAD", f"{built}^", cwd=checkout).split()
+    if now == parent:
+        return plain_commit(checkout, git("write-tree", cwd=checkout), parent)
+    return now if read_git("rev-parse", f"{now}^", cwd=checkout) == parent else built
+
+
 def take_back(primary: Path, checkout: Path, feature: str, branch: str, rerun: str) -> None:
     """Puts a task worktree that a killed finish left off branch back on it.
-    A finish killed in its check left the task's change staged on the feature's head."""
+    A finish killed in its check left its commit's files staged on the feature's head."""
     if not is_detached(checkout):
         if git("branch", "--show-current", cwd=checkout) != branch:
             shown(*SWITCH, branch, cwd=checkout, echo=True)
         return
     head = git("rev-parse", "HEAD", cwd=checkout)
-    _, _, tree, conflicts = merged_task(checkout, feature, branch, head)
-    own = not conflicts and git("write-tree", cwd=checkout) == tree
-    built = plain_commit(checkout, tree, head) if own else head
+    held = git("write-tree", cwd=checkout)
+    made = (branch_config(checkout, branch, BUILT_KEY) or "").partition(" ")[0]
+    # A commit hook may have staged files, which the merge of the task lacks.
+    if made and read_git("rev-parse", f"{made}^", f"{made}^{{tree}}", cwd=checkout) == (
+        f"{head}\n{held}"
+    ):
+        built = made
+    else:
+        _, _, tree, conflicts = merged_task(checkout, feature, branch, head)
+        built = plain_commit(checkout, tree, head) if not conflicts and held == tree else head
     left = put_back(primary, checkout, feature, branch, built)
     if left:
         raise Failure(f"{left}; then run `{rerun}` again")
@@ -787,6 +807,10 @@ class Disturbed(Failure):
     The message holds the paths and the fix."""
 
 
+class CommitRefused(Failure):
+    """git made no commit of a task: a hook refused it, or git itself."""
+
+
 class Standing(NamedTuple):
     """The files of a checkout, as git reads them.
     tree: the index's.
@@ -836,6 +860,40 @@ def check_standing(ws: layout.Workspace, repo: str, checkout: Path, kind: str = 
     )
 
 
+def judged_merge(
+    primary: Path,
+    checkout: Path,
+    feature: str,
+    branch: str,
+    head: str,
+    way: str = "",
+    ref: str | None = None,
+) -> tuple[str, str, str]:
+    """(where branch forked from feature, its tip, the tree of its change on head).
+    Refuses a conflict, and a change that differs from the task's own, each ending in way.
+    ref: as for task_start."""
+    start, tip, tree, conflicts = merged_task(checkout, feature, branch, head, ref)
+    then = f"; {way}" if way else ""
+    if conflicts:
+        raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}{then}")
+    # The feature may have changed the lines around the task's.
+    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
+        raise Failure(
+            f"the change {branch} makes on {feature} differs from the task's own, "
+            f"{start[:12]}..{branch}{then}"
+        )
+    return start, tip, tree
+
+
+def merge_way(feature: str, source: str, head: str, branch: str, checkout: Path, rerun: str) -> str:
+    """The next step of a finish refused for its task's merge or check.
+    source: the branch of feature to merge; head: the commit feature stays at."""
+    return (
+        f"{feature} stays at {head[:12]}: merge {source} into {branch} in {checkout}, "
+        f"fix the failure there, then run `{rerun}` again"
+    )
+
+
 def build(
     ws: layout.Workspace,
     report: Report,
@@ -847,26 +905,20 @@ def build(
     branch: str,
     paragraphs: list[str],
     writer: Writer,
-) -> tuple[str, str]:
+) -> str:
     """Commits the net change of branch onto head, the feature's, in the task worktree at checkout.
     The merged files become a commit before the worktree changes, noted in report as built,
     with the start and the tip of the change it holds:
     git then refuses a switch to it that would overwrite a file.
-    The check sees the change staged on head.
-    Refuses a conflict, a result whose change differs from the task's, and a failing check;
+    git commit comes ahead of the check, so that a hook's refusal does not cost its run.
+    The check then finds the commit's files staged on head.
+    Refuses a conflict, a result whose change differs from the task's,
+    a refusing commit hook and a failing check;
     raises Disturbed for files that changed meanwhile or that block the switch.
     paragraphs: the commit message's paragraphs.
     writer: the Writer that names the author.
-    Returns the commit and the tree its check ran on."""
-    start, tip, tree, conflicts = merged_task(checkout, feature, branch, head)
-    if conflicts:
-        raise Failure(f"{branch} conflicts with {feature} in {some(conflicts)}")
-    # The feature may have changed the lines around the task's.
-    if change_id(primary, head, tree, around=0) != change_id(primary, start, tip, around=0):
-        raise Failure(
-            f"the change {branch} makes on {feature} differs from the task's own, "
-            f"{start[:12]}..{branch}"
-        )
+    Returns the commit, noted in report and the branch's config ahead of the check."""
+    start, tip, tree = judged_merge(primary, checkout, feature, branch, head)
     built = plain_commit(checkout, tree, head)
     report.note(built=built, start=start, tip=tip)
     try:
@@ -883,19 +935,33 @@ def build(
             f"or merge {feature} into {branch} there"
         )
     shown("reset", "-q", "--soft", head, cwd=checkout, echo=True)
-    check_standing(ws, repo, checkout)
-    shown(
-        "commit",
-        "-q",
-        *(arg for text in paragraphs for arg in ("-m", text)),
-        cwd=checkout,
-        echo=True,
-        env=writer.author_env(),
-    )
+    report.note(committing=True)
+    try:
+        shown(
+            "commit",
+            "-q",
+            *(arg for text in paragraphs for arg in ("-m", text)),
+            cwd=checkout,
+            echo=True,
+            env=writer.author_env(),
+        )
+    except Failure as error:
+        raise CommitRefused(str(error)) from None
     commit, *parents = git("rev-list", "--parents", "-n", "1", "HEAD", cwd=checkout).split()
     if parents != [head]:
         raise Disturbed(f"HEAD of {checkout} moved to {commit[:12]}")
-    return commit, tree
+    report.note(commit=commit)
+    git("config", f"branch.{branch}.{BUILT_KEY}", f"{commit} {tip}", cwd=primary)
+    # put_back names the files.
+    if uncommitted_paths(checkout):
+        raise Disturbed(
+            "a commit hook or an edit left files uncommitted; commit or discard them, "
+            "and have the hook write only files that git ignores"
+        )
+    shown("reset", "-q", "--soft", head, cwd=checkout, echo=True)
+    check_standing(ws, repo, checkout)
+    shown("reset", "-q", "--soft", commit, cwd=checkout, echo=True)
+    return commit
 
 
 def check_stayed(primary: Path, checkout: Path, branch: str, refusal: str) -> None:
@@ -1190,6 +1256,13 @@ def diverged(primary: Path, feature: str, at: Path | None) -> str:
     )
 
 
+def fetch_origin(primary: Path, feature: str, rerun: str) -> None:
+    try:
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+    except Failure as error:
+        raise Failure(f"{error}; {feature} stays as it is: run `{rerun}` again") from None
+
+
 def follow_origin(
     ws: layout.Workspace,
     repo: str,
@@ -1203,10 +1276,7 @@ def follow_origin(
     refuses a feature diverged from origin's.
     A branch origin lacks stays.
     rerun: the command to run again."""
-    try:
-        git("fetch", "-q", "--prune", "origin", cwd=primary)
-    except Failure as error:
-        raise Failure(f"{error}; {feature} stays as it is: run `{rerun}` again") from None
+    fetch_origin(primary, feature, rerun)
     remote = behind_origin(ws, repo, primary, feature, feature_at)
     if remote is not None:
         move_to(primary, feature, feature_at, remote)
@@ -1393,7 +1463,9 @@ def squash_task(
     feature: str,
 ) -> int:
     """Commits task on its feature branch as one commit with the trailer Task: #<n>.<k>.
-    Where the task's checkout names a check.task, one check turn spans finish_steps.
+    Where the task's checkout names a check, one check turn spans finish_steps.
+    Ahead of that turn, refuses a task that conflicts with the feature
+    or whose change the merge alters (judged_merge).
     Refuses a feature another orchestrator owns (check_owner),
     and a task whose review stands against it (review.check_finish).
     Opens the feature's PR where it has none.
@@ -1419,23 +1491,36 @@ def squash_task(
         check_feature_worktree(ws, repo, feature)
     else:
         check_worktrees(ws, repo, feature, checkout)
-    if not git(
-        "diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary
-    ):
-        raise Failure(f"{branch} has no changes to commit onto {feature}")
     pulls = open_pulls(ws, repo, feature, warn=False)
     check_draft(pulls, rerun)
     # review imports this module.
     from . import review
 
-    passed = review.check_finish(ws, task, feature, rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
+    # The head follow_origin gives the feature in finish_steps, which moves no branch here.
+    source = f"refs/heads/{feature}"
+    if remote:
+        fetch_origin(primary, feature, rerun)
+        feature_at = layout.path(ws, repo, feature)
+        source = behind_origin(ws, repo, primary, feature, feature_at) or source
+    start = task_start(primary, feature, branch, source)
+    if not git("diff", "--stat", start, f"refs/heads/{branch}", cwd=primary):
+        raise Failure(f"{branch} has no changes to commit onto {feature}")
+    passed = review.check_finish(ws, task, feature, source, rerun)
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+    # build judges the merge again: the feature can move during the wait.
+    named = source.removeprefix("refs/heads/").removeprefix("refs/remotes/")
+    way = merge_way(feature, named, head, branch, checkout, rerun)
+    onto = git("rev-parse", source, cwd=primary)
+    # A merge in a worktree that a killed finish left detached would not reach the task:
+    # finish_steps takes it back first.
+    if not is_detached(checkout):
+        judged_merge(primary, checkout, feature, branch, onto, way, source)
     report = Report()
     try:
         commit = run_held(
-            commands_at(ws, repo, checkout).check_task,
+            commands_at(ws, repo, checkout).check_feature,
             ws,
             checkout,
             report,
@@ -1451,6 +1536,8 @@ def squash_task(
         built, held = report.values.get("built"), report.values.get("commit")
         left = ""
         if built and not (held and pushed(primary, feature, held)):
+            if not held and report.values.get("committing"):
+                built = staged_commit(checkout, built)
             left = put_back(primary, checkout, feature, branch, held or built)
         then = f"; {left}" if left else ""
         if isinstance(error, TurnRefused):
@@ -1499,7 +1586,8 @@ def finish_steps(
     Refuses a task blocked or cancelled during its check.
     opened: the numbers of the feature's PRs open as the finish began.
     A failure leaves the task worktree as it is, for the caller to put back:
-    report holds built from the switch to that commit on, and commit once the check passed."""
+    report holds built from the switch to that commit on,
+    committing from the start of git commit on, and commit once git made it."""
     # A check turn runs these steps in another process, which gets task as plain JSON text.
     task = layout.Task(task)
     primary = layout.path(ws, repo)
@@ -1521,30 +1609,28 @@ def finish_steps(
         author.at_work()
         head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
         try:
-            commit, tree = build(
-                ws, report, repo, primary, checkout, feature, head, branch, paragraphs, author
+            commit = build(
+                ws,
+                report,
+                repo,
+                primary,
+                checkout,
+                feature,
+                head,
+                branch,
+                paragraphs,
+                author,
             )
         except (TurnRefused, Disturbed) as error:
             raise Failure(f"{error}; {feature} stays at {head[:12]}; run `{rerun}` again") from None
-        except Failure as error:
-            stayed = f"{error}; {feature} stays at {head[:12]}"
-            if is_ancestor(primary, head, f"refs/heads/{branch}"):
-                raise Failure(
-                    f"{stayed}: fix the failure in {checkout}, then run `{rerun}` again"
-                ) from None
+        except CommitRefused as error:
             raise Failure(
-                f"{stayed}: merge {feature} into {branch} in {checkout} and fix the failure there; "
-                "if you resolve a conflict, have a `reviewer` check your resolution and record that "
-                f"round; then run `{rerun}` again; to see whether the failure is the feature's, run "
-                f"what failed in {feature_at}"
+                f"{error}; {feature} stays at {head[:12]}: fix the message, or the files in "
+                f"{checkout}, then run `{rerun}` again"
             ) from None
-        report.note(commit=commit)
-        git(
-            "config",
-            f"branch.{branch}.{BUILT_KEY}",
-            f"{commit} {report.values['tip']}",
-            cwd=primary,
-        )
+        except Failure as error:
+            way = merge_way(feature, feature, head, branch, checkout, rerun)
+            raise Failure(f"{error}; {way}") from None
         check_line(ws, repo, feature, task, rerun)
         try:
             settle(ws, repo, feature, task, head, commit, remote, author, rerun)
@@ -1558,15 +1644,13 @@ def finish_steps(
                     f"{checkout}: run `{rerun}` again"
                 ) from None
             left = put_back(primary, checkout, feature, branch, commit)
-            report.note(built=None, commit=None)
+            report.note(built=None, commit=None, committing=None)
             if left:
                 raise Failure(
                     f"{error}; {feature} stays at {head[:12]}; {left}; then run `{rerun}` again"
                 ) from None
             print(f"epc: {error}; building the task again onto its new head", flush=True)
-    # The commit's hook may stage files the check never read.
-    if git("rev-parse", f"{commit}^{{tree}}", cwd=checkout) == tree:
-        record_passed(ws, repo, feature, checkout, commit)
+    record_passed(ws, repo, feature, checkout, commit)
     print(f"epc: committed task {task} onto {feature} as {commit[:12]}", flush=True)
     return commit
 
@@ -1906,7 +1990,7 @@ def merge(
     the push of a finished merge, redone.
     clean_only refuses, before anything changes, a base whose merges conflict with feature.
     Refuses a missing or unclean feature worktree before the task is cut.
-    Where the feature worktree, or for resume the task worktree, names a check.task,
+    Where the feature worktree names a check, or for resume the task worktree a check.task,
     one check turn spans the steps from the read of the feature's head to its fast-forward,
     and for a new merge to the removal of the task folder."""
     ws = load(cwd)
@@ -1956,7 +2040,7 @@ def merge(
     feature_at = layout.path(ws, repo, feature)
     command, start = None, primary
     if (feature_at / ".git").exists():
-        command, start = commands_at(ws, repo, feature_at).check_task, feature_at
+        command, start = commands_at(ws, repo, feature_at).check_feature, feature_at
     merge_turn(
         command,
         ws,

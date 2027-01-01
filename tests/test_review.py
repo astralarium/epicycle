@@ -2768,6 +2768,32 @@ class ReadyChecksTest(ReadyCase):
                 review.keep_change((held, "a"), self.primary, "b", "c", "d")
                 self.assertIn(command, out.getvalue())
 
+    def test_a_reviewed_task_is_read_from_origins_feature_where_that_is_ahead(self) -> None:
+        checkout = self.task("2", number=12)
+        clean = self.file("f", CLEAN)
+        self.epc("review", "record", "repo#12.2", "--md", clean)
+        feature = self.ws / "feat/x" / "repo"
+        git("push", "-q", "origin", "feat/x", cwd=feature)
+        theirs = self.ws / "theirs"
+        origin = git("remote", "get-url", "origin", cwd=feature)
+        git("clone", "-q", "-b", "feat/x", origin, str(theirs), cwd=self.ws)
+        finish = ("task", "finish", "repo#12.2", "-m", "feat: task 2")
+
+        def pushed(name: str) -> None:
+            (theirs / name).write_text("theirs\n")
+            git("add", name, cwd=theirs)
+            git("commit", "-qm", f"feat: {name}", cwd=theirs)
+            git("push", "-q", "origin", "feat/x", cwd=theirs)
+            git("fetch", "-q", "origin", cwd=checkout)
+            git("merge", "-q", "-X", "ours", "--no-edit", "origin/feat/x", cwd=checkout)
+
+        pushed("other.txt")
+        # The task's own change is as reviewed; one that origin's commit alters needs a round.
+        pushed("repo#12.2.txt")
+        self.assertIn("changed since round 1", self.epc(*finish, ok=False).stderr)
+        self.epc("review", "record", "repo#12.2", "--md", clean)
+        self.epc(*finish)
+
     def test_a_commit_made_while_the_reviewers_read_is_refused_at_the_finish(self) -> None:
         checkout = self.task("2", number=12)
         read = self.head("task/feat/x/repo-12.2")

@@ -2044,12 +2044,23 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
     return found[0]
 
 
-def task_start(primary: Path, feature: str, branch: str) -> str:
+def feature_ref(primary: Path, feature: str) -> str:
+    """The ref of feature that a task branch is read against:
+    origin's, as last fetched, where that is ahead of the local one."""
+    return (
+        f"refs/remotes/origin/{feature}"
+        if origin_holds(primary, feature)
+        else f"refs/heads/{feature}"
+    )
+
+
+def task_start(primary: Path, feature: str, branch: str, ref: str | None = None) -> str:
     """The commit the task branch forked from the feature branch at,
-    as the feature's reflog holds it through a rewrite; else their merge base."""
+    as the feature's reflog holds it through a rewrite; else their merge base.
+    ref: the feature's ref to read; None for the local branch."""
     for how in (["--fork-point"], []):
         run = subprocess.run(
-            ["git", "merge-base", *how, f"refs/heads/{feature}", f"refs/heads/{branch}"],
+            ["git", "merge-base", *how, ref or f"refs/heads/{feature}", f"refs/heads/{branch}"],
             cwd=primary,
             capture_output=True,
             text=True,
@@ -2192,13 +2203,14 @@ def changed_paths(checkout: Path, old: str, new: str) -> list[str]:
 
 
 def merged_task(
-    checkout: Path, feature: str, branch: str, head: str
+    checkout: Path, feature: str, branch: str, head: str, ref: str | None = None
 ) -> tuple[str, str, str, list[str]]:
     """(where branch forked from feature, its tip, the tree of its change on head,
     the paths in conflict).
-    git reads the merge's attributes from the files of checkout, the task's."""
+    git reads the merge's attributes from the files of checkout, the task's.
+    ref: as for task_start."""
     start, tip = (
-        task_start(checkout, feature, branch),
+        task_start(checkout, feature, branch, ref),
         git("rev-parse", f"refs/heads/{branch}", cwd=checkout),
     )
     # The task's start as the base serves a feature rewritten under the task too.

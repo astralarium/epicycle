@@ -187,7 +187,7 @@ as one checked commit with `Task: #<n>.<k>`.
 Finish pushes the commit, writes it into the task's line, opens the feature's draft PR
 if there is none, and removes the task folder and branch.
 In a repo with an upstream it opens no PR: after the last task, run `epc feature ready`.
-Where the task's checkout names a check.task,
+Where the task's checkout names check.task or check.feature,
 finish holds the machine's check turn until it has pushed.
 On a finished task it only does the steps left undone.
 With the agents' login, the commit's author is that login.

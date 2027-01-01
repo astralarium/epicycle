@@ -668,8 +668,7 @@ class TrackingTest(HostCase):
         run = self.epc("task", "finish", "repo#18.1", ok=False)
         self.assertEqual(
             run.stderr,
-            "epc task finish: repo#18.1 is unfinished; run "
-            "`epc task finish repo#18.1 feat/x -m <message>`\n",
+            "epc task finish: repo#18.1 is unfinished; give `-m <message>`\n",
         )
 
     def test_epc_sync_reports_a_finished_task_the_issue_has_no_line_for_and_writes_none(
