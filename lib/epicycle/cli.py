@@ -1417,6 +1417,16 @@ def opens_issue(branch: str, title: str | None) -> bool:
     return title is not None and item_of(branch) is None
 
 
+def read_once(word: str | tuple[str, str]) -> str | tuple[str, str]:
+    """word, what a file option took, with its name a privacy.Given."""
+    from . import privacy
+
+    # A reviewer output comes with the size its option names.
+    if isinstance(word, tuple):
+        return word[0], privacy.Given(word[1])
+    return privacy.Given(word)
+
+
 def private_refusal(args: argparse.Namespace) -> str | None:
     """Why the text the command is given may not reach the host: the private terms it holds."""
     if not args.given:
@@ -1427,13 +1437,22 @@ def private_refusal(args: argparse.Namespace) -> str | None:
     out = []
     for dest, (name, kind) in args.given.items() if terms else ():
         value = getattr(args, dest)
+        text = kind in ("text", "titles", "branch")
+        if not text and value is not None:
+            value = [*map(read_once, value)] if isinstance(value, list) else read_once(value)
+            setattr(args, dest, value)
         for word in value if isinstance(value, list) else filter(None, [value]):
             # A reviewer output comes with the size its option names.
             option, word = (f"--{word[0]}", word[1]) if isinstance(word, tuple) else (name, word)
             if kind == "branch" and not opens_issue(word, args.title):
                 continue
-            text = kind in ("text", "titles", "branch")
-            found = privacy.found(terms, word if text else privacy.file_text(word))
+            if text:
+                scanned = word
+            else:
+                assert isinstance(word, privacy.Given)
+                # A read that failed gave no text, and fails the command where it reads.
+                scanned = privacy.decoded(word.held if isinstance(word.held, bytes) else b"")
+            found = privacy.found(terms, scanned)
             if kind == "held" or kind == "titles" and word is value[0]:
                 terms = [term for term in terms if term not in found]
             elif found:

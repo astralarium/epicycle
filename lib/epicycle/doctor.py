@@ -22,10 +22,12 @@ from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
+from . import privacy
 from . import style
 from . import sync
 from . import work
 from .launcher import KIT
+from .workspace import REMOVED
 from .workspace import gh_default_problem
 
 if TYPE_CHECKING:
@@ -1096,6 +1098,45 @@ def user_lines(workspace: layout.Workspace) -> list[style.Finding]:
     return findings
 
 
+def term_lines(root: Path) -> list[style.Finding]:
+    """A note with the number of private terms, and one on each file of .epicycle/
+    that is neither epc's nor the list: the list under another name."""
+    from . import autopilot
+    from . import orchestrator
+
+    folder, listing = root / layout.LOCAL, root / privacy.LIST
+    paths = (harness.KIT_COPY, harness.OWN_AGENTS, layout.SHIMS, orchestrator.FILE, REMOVED)
+    # What epc writes in the folder.
+    written = [Path(path).name for path in paths]
+    written += [autopilot.LOCK, autopilot.SHOWN, autopilot.SINCE, sync.LOCK]
+
+    def is_list(path: Path) -> bool:
+        # Where the file system ignores case, the list may show under another spelling.
+        try:
+            return path.samefile(listing)
+        except OSError:
+            return path.name == listing.name
+
+    try:
+        count = len(privacy.listed(root))
+        files = sorted(os.listdir(folder)) if folder.exists() else []
+    except layout.LayoutError as error:
+        return [style.Finding(style.FAILED, str(error))]
+    except OSError as error:
+        return [style.Finding(style.FAILED, f"cannot read {folder}: {error.strerror}")]
+    lines = [f"{count} private term{'' if count == 1 else 's'} in {privacy.LIST}"]
+    lines += [
+        f"{layout.LOCAL}/{style.escaped(name)} is not a file of epc's; "
+        f"private terms are read from {privacy.LIST} alone"
+        for name in files
+        if name not in written
+        and not is_list(folder / name)
+        and not name.startswith(".")
+        and not name.endswith(".new")
+    ]
+    return [style.Finding(style.NOTE, line) for line in lines]
+
+
 def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[style.Finding]:
     from epicycle import provider
 
@@ -1121,6 +1162,7 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     # An unhooked session's line names the file that turns the hooks off.
     line = harness.unhooked_line(workspace.root) or off
     found(style.FAILED if off else style.NEEDS, *filter(None, [line]))
+    findings += term_lines(workspace.root)
     sessions, advice = {}, []
     identity = app_lines(workspace)
     # A login that fails is named alone.

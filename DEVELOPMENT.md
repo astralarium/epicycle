@@ -306,7 +306,7 @@ To give `gh`, 2.40 or later, the account's login beside yours:
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, a push of a branch while the remote's default branch cannot be read, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, a push of a branch while the remote's default branch cannot be read, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks, or in a tagged file or folder |
 
 `epc doctor` names the problems of each primary checkout's `epicycle.json`,
 and `epc pr ready` refuses a PR for those of its head.
