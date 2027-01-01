@@ -3042,6 +3042,12 @@ class ReadyRecordsTest(ReviewCase):
         self.host.end_tasks(REPO, 12)
         return self.epc("pr", "ready", "13", env={"PATH": self.path})
 
+    def ready_refused(self) -> subprocess.CompletedProcess[str]:
+        self.host.end_tasks(REPO, 12)
+        run = self.epc("pr", "ready", "13", env={"PATH": self.path}, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        return run
+
     def own_check(self) -> str:
         """Gives the feature an epicycle.json naming its check."""
         (self.feature / "epicycle.json").write_text('{"check": "true"}')
@@ -3053,6 +3059,23 @@ class ReadyRecordsTest(ReviewCase):
         head = self.commit(self.primary, "chore: main moves", name=name)
         git("push", "-q", "origin", "main", cwd=self.primary)
         return head
+
+    def test_epc_pr_ready_holds_a_conflict_that_only_the_drafts_own_attributes_settle(
+        self,
+    ) -> None:
+        (self.feature / ".gitattributes").write_text("log.txt merge=union\n")
+        self.commit(self.feature, "feat: log", name="log.txt")
+        self.rounds_at(self.commit(self.feature, "feat: more"))
+        self.moved()
+        self.main_moves("log.txt")
+        run = self.ready_refused()
+        self.assertIn("log.txt", run.stderr)
+        self.assertIn("`epc feature merge feat/x`", run.stderr)
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.epc("feature", "merge", "feat/x")
+        self.moved()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
     def test_epc_pr_ready_names_a_task_line_it_cannot_read_and_the_pr_stays_a_draft(self) -> None:
         self.finished(2, [])
