@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from cases import TRACKING_ISSUE
+from cases import HostCase as FeatureCase
 from cases import ReviewCase
 from hoststub import FOOTER
 from hoststub import NAME
@@ -125,6 +127,8 @@ class ItemsTest(HostCase):
                 "Bob's comment.",
             ],
         )
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.assertIn(f"epic: {REPO}#33", self.view("issue", f"{REPO}#7").splitlines())
 
     def test_epc_pr_view_prints_a_collaborators_comment_labelled_team(self) -> None:
         self.host.association(REPO, "tess", "COLLABORATOR")
@@ -1635,6 +1639,102 @@ def record(*rounds: object) -> str:
 
 def span(start: str, end: str) -> list[dict[str, str]]:
     return [{"repo": REPO, "from": start * 40, "to": end * 40}]
+
+
+class ClosedFeatureTest(WriteCase):
+    def test_epc_issue_decide_and_edit_write_on_anothers_feature_only_while_it_is_closed(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        for name, text in (("old", "The aim."), ("new", "Another aim."), ("add", "An outcome.")):
+            (self.scratch / name).write_text(text)
+        env = {"PATH": self.path, **self.host.app_env()}
+        path = f"/repos/{REPO}/issues/18"
+        owned = "- Owner: `other[bot]`\n\nThe aim."
+        for command, args in (
+            ("decide", ("one", "--file", "add")),
+            ("edit", ("--old", "old", "--new", "new")),
+        ):
+            for row, state, reopened, passes in (
+                ("closed", "closed", False, True),
+                ("open", "open", False, False),
+                ("reopened after the first read", "closed", True, False),
+            ):
+                with self.subTest(command, row=row):
+                    self.host.issue(
+                        REPO, 18, "alice", title="`feat/x`: a feature", body=owned, state=state
+                    )
+                    if reopened:
+                        self.host.after_read(path, lambda: self.host.edit(REPO, 18, state="open"))
+                    del self.host.writes[:]
+                    run = self.epc("issue", command, f"{REPO}#18", *args, env=env)
+                    if passes:
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertNotEqual(self.body(path), owned)
+                    else:
+                        self.assertEqual(run.returncode, 1, run.stdout)
+                        self.assertIn("owned by other[bot]", run.stderr)
+                        self.assertEqual(self.body(path), owned)
+
+    def test_epc_issue_edit_keeps_the_owner_of_anothers_closed_feature(self) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        owner = "- Owner: `other[bot]`"
+        (self.scratch / "old").write_text(owner)
+        (self.scratch / "new").write_text("- Owner: `third[bot]`")
+        body = f"{owner}\n\nThe aim."
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body, state="closed")
+        env = {"PATH": self.path, **self.host.app_env()}
+        run = self.epc("issue", "edit", f"{REPO}#18", "--old", "old", "--new", "new", env=env)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("owned by other[bot]", run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/18"), body)
+
+
+class ClosedFeatureCancelTest(FeatureCase):
+    def test_epc_task_block_is_refused_where_another_takes_and_closes_the_feature_meanwhile(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.host.app(installed=True)
+        self.feature_issue()
+        env = self.host.app_env()
+        self.epc("feature", "start", "18", env=env)
+        taken = re.sub(r"(?m)^- Owner: .*$", "- Owner: `other[bot]`", self.body())
+        self.host.after_read(
+            TRACKING_ISSUE, lambda: self.host.edit(REPO, 18, body=taken, state="closed")
+        )
+        run = self.epc("task", "block", "repo#18.1", "#99", ok=False, env=env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("owned by other[bot]", run.stderr)
+        self.assertEqual(self.body(TRACKING_ISSUE), taken)
+
+    def test_epc_task_cancel_of_anothers_closed_feature_names_the_owner_and_keeps_the_task(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.host.app(installed=True)
+        self.feature_issue()
+        env = self.host.app_env()
+        self.epc("feature", "start", "18", env=env)
+        self.epc("task", "start", "repo#18.1", env=env)
+        body = re.sub(r"(?m)^- Owner: .*$", "- Owner: `other[bot]`", self.body())
+        self.host.edit(REPO, 18, body=body, state="closed")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18")
+        self.host.edit(REPO, 40, merged=True)
+        del self.host.writes[:]
+        run = self.epc("task", "cancel", "repo#18.1", "--reason", "covered", ok=False, env=env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("owned by other[bot]", run.stderr)
+        self.assertTrue((self.ws / ".tasks/feat/x/repo-18.1/repo/.git").exists())
+        branch = "task/feat/x/repo-18.1"
+        self.assertIn(branch, git("branch", "--list", branch, cwd=self.ws / "main/repo"))
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(self.body(TRACKING_ISSUE), body)
+        self.assertEqual(self.host.answers[TRACKING_ISSUE]["state"], "closed")
 
 
 class EditTest(WriteCase):
@@ -3752,8 +3852,8 @@ GIVEN = (
     ("pr reply 8 1 --file acme.md", "--file acme.md"),
     ("review record 8 --md file.md --xl acme.md --commit x", "--xl acme.md"),
     ("review record 8 --round 1 --file acme.md", "--file acme.md"),
-    ("plan add 33 file.md acme.md", "<file> acme.md"),
-    ("plan add --backlog acme.md", "<epic> acme.md"),
+    ("plan add --epic 33 file.md acme.md", "<file> acme.md"),
+    ("plan add --backlog acme.md", "<file> acme.md"),
     ("plan cancel 7 --reason Acme", "--reason"),
     ("feature start feat/acme --title x", "<branch>"),
     ("feature take feat/acme --title x", "<branch>"),

@@ -51,17 +51,30 @@ if TYPE_CHECKING:
 
 
 TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
+# The name a section file's heading gives a task that has no number so far.
+NEW_TASK = rf"(?:{layout.OWNER_REPO})?#N\.[0-9]+"
 
 
 def title_of(title: str) -> str:
     return items.one_line(title, "--title", "the task's title")
 
 
-def section_text(path: str | Path) -> list[str]:
-    """Refuses an unreadable or empty file, and, outside a fenced block, a section opening
+def section_text(path: str | Path, own: str, title: str | None = None) -> list[str]:
+    """The file's lines, without a first line that is the task's own `##` heading.
+    own: a pattern of the task's name as that heading opens; title: of a new task,
+    which the heading may repeat instead.
+    Refuses an unreadable or empty file, and, outside a fenced block, a section opening
     or a Waits for entry that is no task id."""
     text = items.file_text(path, "the task's section")
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
+    headed = re.fullmatch(r"##\s+((\S+).*?)\s*", lines[0])
+    # A heading alone stays, to be refused: it would leave the section empty.
+    if (
+        len(lines) > 1
+        and headed
+        and (headed[1] == title or re.fullmatch(own, headed[2].strip("`")))
+    ):
+        lines = body.trimmed(lines[1:])
     for index in body.unfenced(lines):
         if body.HEADING.match(lines[index]):
             raise Failure(
@@ -319,7 +332,7 @@ def add(
     ws = worktree.load(cwd)
     after = None if after is None else task_named(ws, after, cwd)
     title = title_of(title)
-    section = section_text(path) if path is not None else None
+    section = section_text(path, NEW_TASK, title) if path is not None else None
     named = item_of(feature)
     again = add_command(feature, title, path, after)
     # The one fix run from another folder, where a relative --file path does not resolve.
@@ -370,9 +383,12 @@ def edit(
     if title is None and path is None:
         raise Failure("pass --title <title>, --file <section> or both")
     title = title_of(title) if title is not None else None
-    section = section_text(path) if path is not None else None
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
+    section = None
+    if path is not None:
+        own = re.escape(tracking.served(ws, task.repo)[1])
+        section = section_text(path, rf"(?i:{own})?{re.escape(task.name)}")
     again = "epc task edit " + shlex.join(
         [
             task,
@@ -1209,7 +1225,7 @@ def feature_view(
         out.append(f"commit: {line.status}")
     elif line.rank != fields.CANCELLED:
         missing = (
-            f"once it clears, run `epc task unblock {task}`"
+            f"once {line.blocker} clears, run `epc task unblock {task}`"
             if line.blocked
             else f"run `epc task start {task}`"
         )
