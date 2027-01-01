@@ -137,11 +137,9 @@ exec "$real" "$@"
 
     def rerun(self, command: tuple[str, ...], ws: Path) -> str:
         """Runs command, and where it refuses, the last command it names and command again.
-        A merge that was made has nothing left to run.
         Returns the refusal."""
         result = self.epc(*command, cwd=ws, check=False)
-        made = re.compile(" already has (?!the base )")
-        if result.returncode and not made.search(result.stderr):
+        if result.returncode:
             self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
             named = re.findall("`([^`]+)`", result.stderr)[-1]
             argv = shlex.split(named)
@@ -149,9 +147,7 @@ exec "$real" "$@"
                 self.epc(*argv[1:], cwd=ws)
             else:
                 run(*argv, cwd=ws, env=self.env)
-            result = self.epc(*command, cwd=ws, check=False)
-            if not made.search(result.stderr):
-                self.assertEqual(result.returncode, 0, result.stderr)
+            self.epc(*command, cwd=ws)
         return result.stderr
 
     def assert_done(self, command: tuple[str, ...], ws: Path, folder: Path) -> None:
@@ -2654,7 +2650,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         lines = "".join(f"{number}\n" for number in range(20))
         ours = lines.replace("3\n", "feature\n", 1)
         theirs = lines.replace("3\n", "task\n", 1)
-        # (the task's files, the feature's, what it renames, the attribute in the default branch,
+        # (the task's files, the feature's, what it renames, the attribute the feature commits,
         # config, whether the feature has the task's change)
         changed = {"d/a": theirs}, {"d/a": ours}
         cases = {
@@ -2747,7 +2743,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
                 if renamed:
                     git("mv", *renamed, cwd=feature)
                 commit(feature, own_files)
-                commit(primary, {".gitattributes": f"{driven}\n"})
+                commit(feature, {".gitattributes": f"{driven}\n"})
                 shutil.rmtree(task.parent)
                 # Without git's record of the folder, the task's branch alone tells what is left.
                 git("worktree", "prune", cwd=primary)

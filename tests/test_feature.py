@@ -1759,6 +1759,19 @@ class MergeTest(WorktreeTestCase):
                 self.assertEqual(self.state(feature), before)
                 self.assertFalse((ws / ".tasks").exists())
 
+    def test_epc_feature_merge_clean_only_reads_no_attribute_the_feature_lacks(self) -> None:
+        ws, feature = self.conflicting_feature()
+        primary = ws / "main" / "app"
+        git("pull", "-q", "--ff-only", cwd=primary)
+        (primary / ".gitattributes").write_text("README.md merge=union\n")
+        git("add", ".gitattributes", cwd=primary)
+        git(*HOOKLESS, "commit", "-qm", "chore: attributes", cwd=primary)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=primary)
+        before = self.state(feature)
+        stderr = self.merge("--clean-only", "feat/x", ok=False).stderr
+        self.assertIn("feat/x: conflicts with main in README.md", stderr)
+        self.assertEqual(self.state(feature), before)
+
     def test_epc_feature_merge_clean_only_refusal_names_the_repo_in_a_workspace_of_several_repos(
         self,
     ) -> None:
@@ -1775,7 +1788,7 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--clean-only", "feat/x", "--repo", "app", ok=False).stderr
         self.assertIn("run `epc feature merge feat/x --repo app`", stderr)
 
-    def test_a_feature_holding_its_base_refuses_a_merge_an_abort_and_a_task_named_merge(
+    def test_a_feature_holding_its_base_takes_no_merge_and_refuses_an_abort_and_a_task_named_merge(
         self,
     ) -> None:
         ws, feature = self.feature()
@@ -1786,16 +1799,12 @@ class MergeTest(WorktreeTestCase):
             self.assertFalse((ws / ".tasks").exists())
             self.assertTrue(feature.is_dir())
 
-        for shown, args, said in (
-            ("a merge", ("feat/x",), "feat/x of app already has main"),
-            (
-                "a clean-only merge",
-                ("--clean-only", "feat/x"),
-                "feat/x of app already has main",
-            ),
+        for shown, args in (
+            ("a merge", ("feat/x",)),
+            ("a clean-only merge", ("--clean-only", "feat/x")),
         ):
             with self.subTest(shown):
-                self.assertIn(said, self.merge(*args, ok=False).stderr)
+                self.assertIn("feat/x of app already has main", self.merge(*args).stdout)
                 kept()
         with self.subTest("an abort with no merge under way"):
             stderr = self.merge("--abort", "feat/x", ok=False).stderr
@@ -1809,6 +1818,54 @@ class MergeTest(WorktreeTestCase):
                     f"epc task {action}: {refusal}",
                 )
                 kept()
+
+    def conflicted_beside(self, *names: str, peers: str = "none") -> Path:
+        """Stops a merge on a conflict in app, in a feature of app and names; returns its folder."""
+        ws = self.workspace("app", *names)
+        repos = ",".join(("app", *names))
+        self.epc("feature", "start", "feat/x", "--repo", repos, "--peers", peers, cwd=ws)
+        feature = ws / "feat/x" / "app"
+        (feature / "README.md").write_text("feature\n")
+        git("commit", "-qam", "feat: change the readme", cwd=feature)
+        self.push_commit("app", path="README.md")
+        self.merge("feat/x", "--repo", "app", ok=False)
+        return ws / ".tasks" / "feat/x" / "merge"
+
+    def test_a_merge_refuses_while_one_of_the_feature_is_under_way_in_another_repo(self) -> None:
+        self.conflicted_beside("lib")
+        self.push_commit("lib")
+        primary = self.ws / "main" / "lib"
+        before = git("worktree", "list", "--porcelain", cwd=primary)
+        stderr = self.merge("feat/x", "--repo", "lib", ok=False).stderr
+        for value in (
+            "app has task/feat/x/merge",
+            "`epc feature merge --continue feat/x`",
+            "`epc feature merge --abort feat/x`",
+        ):
+            self.assertIn(value, stderr)
+        self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
+        self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), before)
+
+    def test_epc_feature_merge_abort_drops_the_merges_of_two_repos_in_one_folder_naming_each_once(
+        self,
+    ) -> None:
+        folder = self.conflicted_beside("lib", "web", peers="lib,web")
+        # lib's peer becomes a second merge worktree.
+        git("worktree", "unlock", folder / "lib", cwd=self.ws / "main" / "lib")
+        git("switch", "-qc", "task/feat/x/merge", cwd=folder / "lib")
+        self.assertIn(
+            "`epc feature merge --abort feat/x`",
+            self.merge("--continue", "feat/x", ok=False).stderr,
+        )
+        # web's worktree has left its merge branch.
+        git("branch", "task/feat/x/merge", cwd=self.ws / "main" / "web")
+        lines = self.merge("--abort", "feat/x").stdout.splitlines()
+        self.assertEqual(sorted(lines), sorted(set(lines)))
+        for name in ("app", "lib", "web"):
+            primary = self.ws / "main" / name
+            self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
+            self.assertNotIn(".tasks", git("worktree", "list", "--porcelain", cwd=primary))
+        self.assertFalse((self.ws / ".tasks").exists())
 
     def test_epc_worktree_remove_of_a_feature_with_a_merge_under_way_names_epc_feature_merge_abort(
         self,
@@ -2282,7 +2339,7 @@ class MergeTest(WorktreeTestCase):
         )
         self.assertIn(
             "feat/x of app already has main",
-            self.merge("feat/x", ok=False).stderr,
+            self.merge("feat/x").stdout,
         )
         self.assertEqual(
             run(

@@ -68,6 +68,7 @@ from epicycle import autopilot
 from epicycle import body
 from epicycle import config
 from epicycle import history
+from epicycle import layout
 from epicycle import provider
 from epicycle import review
 from epicycle import send
@@ -1856,6 +1857,27 @@ class StepsCase(HostCase):
         self.workspace(*self.repos)
         self.primary = self.ws / "main" / "repo"
         self.count = 0
+        self.taking: set[tuple[str, str]] = set()
+
+    def due(self, branch: str, number: int, repo: str = "repo") -> None:
+        """Makes the draft PR of branch, of the feature issue number, one that takes its base:
+        the issue waits for a PR, and takes_base holds for it in this process."""
+        own = f"owner/{repo}"
+        text = self.host.issues[own][number]["body"]
+        waiting = "\n\n## Needs attention\n\n- Ready once #99 merges"
+        self.host.edit(
+            own, number, body=text + waiting, editor=self.host.issues[own][number]["user"]["login"]
+        )
+        if not self.taking:
+            real = steps.takes_base
+
+            def takes_base(ws: layout.Workspace, feature: steps.Feature) -> bool:
+                return (feature.repo, feature.branch) in self.taking or real(ws, feature)
+
+            patch = mock.patch.object(steps, "takes_base", takes_base)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.taking.add((repo, branch))
 
     def origin(self, repo: str = "repo") -> Path:
         return self.ws / ".remotes" / f"{repo}.git"
