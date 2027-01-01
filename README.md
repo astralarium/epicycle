@@ -10,7 +10,7 @@ Agentic development with the human outside the loop.
 
 ## Install
 
-Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl.
+Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl, Claude Code 2.1.172+.
 Commit and push with the git that `epc` uses:
 another git older than 2.54, or a client without git, runs none of the hooks.
 
@@ -52,6 +52,8 @@ The folder becomes a workspace.
 Its `epicycle.json` names you, as `"user": "<your GitHub login>"`, with the login that `gh` has:
 `epc` assigns you what needs you and requests your review.
 Commit messages and pull request titles follow each repo's own style.
+The workspace's `.claude/settings.json` is `epc`'s:
+put your own settings in `.claude/settings.local.json`.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.

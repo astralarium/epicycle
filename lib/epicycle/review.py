@@ -545,7 +545,7 @@ def first_landed(primary: Path, pull: provider.Details, last: str) -> str:
 
     def commits(*args: str) -> list[tuple[str, str]]:
         form = "--format=%H %an <%ae> %at %s"
-        log = git("log", "--no-show-signature", form, *args, cwd=primary)
+        log = git("log", form, *args, cwd=primary)
         rows = [row.partition(" ") for row in log.split("\n") if row]
         return [(sha, kept) for sha, _, kept in rows]
 
@@ -688,8 +688,9 @@ def item_review(
         spans = epic_spans(ws, session, held) if ranged else []
         return Review(session, held, "epic", item, spans)
     raise Failure(
-        f'{held.reference} is neither a feature issue, titled "`<branch>`: <summary>", nor an epic '
-        f"with a feature among its sub-issues; run `epc review {command} (<issue> | <epic>)`"
+        f"{held.reference} is neither a feature issue nor an epic with a feature among its "
+        f"sub-issues; run `epc review {command} (<issue> | <epic>)`. The title of a feature issue "
+        f'is "`<type>/<slug>`: <summary>", the type {epic.TYPES}'
     )
 
 
@@ -1538,7 +1539,7 @@ def head_checks(
     try:
         return replace(session.checks(pull.repo, pull, whole=True), counted=True, local=local)
     except provider.HostError as error:
-        if error.limited or error.status not in (403, 404):
+        if error.status not in (403, 404):
             raise
         # A refusal of another read repeats here and raises.
         return replace(
@@ -1553,7 +1554,7 @@ def draft_checks(
     try:
         return head_checks(session, pull, cwd)
     except provider.HostError as error:
-        if error.limited or error.status not in (403, 404):
+        if error.status not in (403, 404):
             raise
         return None
 

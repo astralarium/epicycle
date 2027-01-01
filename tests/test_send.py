@@ -597,13 +597,16 @@ class SendTest(SendCase):
         git("remote", "remove", "upstream", cwd=self.primary)
         self.assert_unsent("run `epc sync`")
 
-    def test_an_agents_session_refuses_with_the_users_command(self) -> None:
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+    def test_an_agents_session_alone_refuses_with_the_users_command(self) -> None:
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 run = self.epc("feature", "send", "feat/x", ok=False, env={name: "1"})
                 self.assertEqual(run.returncode, 1)
                 self.assertIn("ask the user to run `epc feature send feat/x`", run.stderr)
                 self.assertEqual(self.pushed(), "")
+        # A terminal of an editor has CLAUDECODE alone, and a person types there.
+        self.send(env={"CLAUDECODE": "1"})
+        self.assertNotEqual(self.pushed(), "")
 
     def test_a_private_term_in_the_message_the_second_block_or_a_file_pushes_nothing(self) -> None:
         (self.ws / ".epicycle").mkdir(exist_ok=True)

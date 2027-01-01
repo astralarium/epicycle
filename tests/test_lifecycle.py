@@ -61,7 +61,7 @@ class LifecycleTest(HostCase):
         self.host.issue(REPO, 33, "alice", title="An epic")
         feature = self.ws / "feat/x" / "repo"
 
-        self.epc("plan", "add", "33", self.write("x.md", PLAN))
+        self.epc("plan", "add", "--epic", "33", self.write("x.md", PLAN))
         issue = max(self.host.issues[REPO])
         task = f"repo#{issue}.1"
         self.epc("feature", "start", str(issue))
@@ -83,9 +83,7 @@ class LifecycleTest(HostCase):
         old, new = self.write("old.md", closes), self.write("new.md", f"It parses.\n\n{closes}")
         self.epc("pr", "edit", str(pull), "--old", old, "--new", new)
         described = self.body(f"/repos/{REPO}/pulls/{pull}")
-        self.assertEqual(
-            described.removesuffix(FOOTER).strip(), f"It parses.\n\n{closes}\n- Epic: #33"
-        )
+        self.assertEqual(described.removesuffix(FOOTER).strip(), f"It parses.\n\n{closes}")
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
         self.epc("feature", "check", "feat/x")

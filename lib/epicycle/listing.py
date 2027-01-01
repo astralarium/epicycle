@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from . import worktree
 from .git import Failure
 from .git import branch_config
 from .git import git
+from .git import is_ancestor
 from .git import task_branch
 from .layout import folder_task
 
@@ -131,6 +133,9 @@ def folder_rows(
         entry = entry_of(listed.get(place.repo, ()), place.root)
         detached = ["detached"] if entry is not None and entry.branch is None else []
         assert branch
+        if detached and not worktree.has_branch(primary, branch):
+            rows.append(Row(path, detached))
+            continue
         rows.append(
             Row(
                 path,
@@ -253,7 +258,78 @@ def folder_feature(ws: layout.Workspace, folder: str, places: list[layout.Place]
     return None if held else work.no_branch(folder)
 
 
-def gone_path(root: Path, record: layout.Record) -> str:
+def finish_step(ws: layout.Workspace, place: layout.Place, peer: bool) -> str:
+    """The step that finishes the unfinished worktree at place, or drops a merge's.
+    epc sync leaves out the peers of a feature started with --peers:
+    the command of the folder's own worktree finishes those."""
+    folder, repo = place.folder, repo_of(place)
+    assert folder is not None
+    if peer:
+        held = [
+            primary.name for primary, _ in worktree.held_configs(ws, folder, worktree.PEERS_KEY)
+        ]
+        if not held:
+            return "run `epc sync`"
+        # A start in a repo whose worktree is finished leaves the peers as they are.
+        admins = {name: layout.gitdir_of(layout.path(ws, name, folder)) for name in held}
+        repo = next(
+            (name for name, admin in admins.items() if admin and layout.mark_of(admin).unfinished),
+            held[0],
+        )
+    if place.task == worktree.MERGE_TASK:
+        return f"run `{worktree.abort_fix(folder)}`, which deletes the files there"
+    if place.task is not None:
+        return f"run `epc task start {folder_task(place.task)} {shlex.quote(folder)}`"
+    return f"run `epc feature start {shlex.quote(folder)} --repo {repo}`"
+
+
+def trouble_of(ws: layout.Workspace, place: layout.Place, entry: worktree.Listed) -> str | None:
+    """What is wrong with the linked worktree at place, with the command that ends it:
+    a run, now ended, left it unfinished."""
+    assert place.root is not None and place.folder is not None
+    primary = layout.path(ws, repo_of(place))
+    admin = layout.gitdir_of(place.root)
+    if admin is None or worktree.adding(place.root) is not None:
+        return None
+    mark = layout.mark_of(admin)
+    if not mark.unfinished:
+        return None
+    branch = task_branch(place.folder, place.task) if place.task else place.folder
+    if not mark.peer and entry.branch != branch:
+        return None
+    # A run killed in git merge leaves its mark on a merge that a person can finish.
+    if place.task == worktree.MERGE_TASK and not mark.peer:
+        merged = not is_ancestor(primary, f"refs/heads/{branch}", f"refs/heads/{place.folder}")
+        if merged or (admin / "MERGE_HEAD").exists():
+            return None
+    removal = worktree.unwritten_fix(primary, place.root)
+    if removal:
+        return f"git did not finish writing its files; {removal}"
+    return f"epc did not finish adding it; {finish_step(ws, place, mark.peer)}"
+
+
+def moved_rows(ws: layout.Workspace, listed: dict[str, list[worktree.Listed]]) -> list[Row]:
+    """A row for each feature `epc` started that sits in a worktree outside the layout."""
+    root, rows = ws.root.resolve(), []
+    for repo, entries in listed.items():
+        primary = layout.path(ws, repo)
+        for record in layout.records(ws, repo):
+            entry = entry_of(entries, record.recorded)
+            if record.gone or entry is None or entry.branch is None:
+                continue
+            inside = root in record.path.parents
+            if inside and layout.laid_out(ws, record.path.relative_to(root).parts)[0] == repo:
+                continue
+            if branch_config(primary, entry.branch, worktree.START_KEY) is None:
+                continue
+            try:
+                worktree.check_moved(ws, repo, entry.branch)
+            except Failure as error:
+                rows.append(Row(record_path(root, record), [str(error)]))
+    return rows
+
+
+def record_path(root: Path, record: layout.Record) -> str:
     """The path git records, relative to root where it is inside."""
     inside = root in record.path.parents
     return os.path.relpath(record.path, root) if inside else str(record.path)
@@ -263,20 +339,32 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
     """Prints the orchestrator's name, primary checkouts, feature folders,
     then "checkouts in trouble" and "other orchestrators".
     Paths are relative to the workspace root; a worktree outside the layout stays out
-    unless its folder is gone."""
+    unless its folder is gone or it holds a feature `epc` started."""
     ws = worktree.load(cwd)
     rel = ws.root.resolve()
     primaries = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()]
     listed = {repo: worktree.worktrees(layout.path(ws, repo)) for repo in primaries}
-    held = {}
-    for place in layout.checkouts(ws):
-        if place.kind != "primary" and place.folder:
+    held, troubled = {}, []
+    places = [p for p in layout.checkouts(ws) if p.kind != "primary" and p.folder]
+    for place in places:
+        assert place.root is not None
+        entry = entry_of(listed.get(repo_of(place), ()), place.root)
+        trouble = trouble_of(ws, place, entry) if entry else None
+        if trouble:
+            troubled.append(("  ", Row(os.path.relpath(place.root, rel), [trouble])))
+        else:
             held.setdefault(place.folder, []).append(place)
+    troubled += [("  ", row) for row in moved_rows(ws, listed)]
     resolved = work.feature_folders(ws, listed)
     features, unresolved, apart = [], [], []
     for folder in sorted(held):
         if folder in resolved:
             reason = resolved[folder]
+            # Where a repo has the folder's branch, another's detached worktree there is the user's.
+            if reason == work.no_branch(folder) and any(
+                worktree.has_branch(layout.path(ws, repo), folder) for repo in primaries
+            ):
+                reason = None
         elif any(place.task is not None and place.kind == "task" for place in held[folder]):
             reason = folder_feature(ws, folder, held[folder])
         else:
@@ -285,7 +373,7 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
             rows, _ = folder_rows(
                 ws, None, [place for place in held[folder] if place.task is not None], listed
             )
-            unresolved.append(("  ", Row(folder, [reason.replace(str(rel) + os.sep, "")])))
+            unresolved.append(("  ", Row(folder, [reason])))
             unresolved += [("    ", row) for row in rows]
             continue
         rows, aside = folder_rows(ws, folder, held[folder], listed)
@@ -293,8 +381,9 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
         if not rows:
             continue
         features.append((folder, rows))
+    lost = "git records it, but no worktree is there; run `epc doctor`"
     gone = [
-        ("  ", Row(gone_path(rel, record), ["its folder is gone; run `epc doctor`"]))
+        ("  ", Row(record_path(rel, record), [lost]))
         for repo in primaries
         for record in layout.missed_worktrees(ws, repo)
     ]
@@ -310,8 +399,8 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
     ]
     for branch, rows in sorted(features, key=lambda found: found[0]):
         lines += [branch] + [("  ", row) for row in rows]
-    if unresolved or apart or gone:
-        lines += [TROUBLE] + unresolved + apart + gone
+    if unresolved or apart or troubled or gone:
+        lines += [TROUBLE] + unresolved + apart + troubled + gone
     others = other_rows(ws)
     if others:
         lines += [OTHERS] + [("  ", row) for row in others]

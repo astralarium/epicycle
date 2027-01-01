@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+from cases import TRACKING_ISSUE
+from cases import HostCase as FeatureCase
 from cases import ReviewCase
 from hoststub import FOOTER
 from hoststub import NAME
@@ -125,6 +127,8 @@ class ItemsTest(HostCase):
                 "Bob's comment.",
             ],
         )
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.assertIn(f"epic: {REPO}#33", self.view("issue", f"{REPO}#7").splitlines())
 
     def test_epc_pr_view_prints_a_collaborators_comment_labelled_team(self) -> None:
         self.host.association(REPO, "tess", "COLLABORATOR")
@@ -1637,6 +1641,102 @@ def span(start: str, end: str) -> list[dict[str, str]]:
     return [{"repo": REPO, "from": start * 40, "to": end * 40}]
 
 
+class ClosedFeatureTest(WriteCase):
+    def test_epc_issue_decide_and_edit_write_on_anothers_feature_only_while_it_is_closed(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        for name, text in (("old", "The aim."), ("new", "Another aim."), ("add", "An outcome.")):
+            (self.scratch / name).write_text(text)
+        env = {"PATH": self.path, **self.host.app_env()}
+        path = f"/repos/{REPO}/issues/18"
+        owned = "- Owner: `other[bot]`\n\nThe aim."
+        for command, args in (
+            ("decide", ("one", "--file", "add")),
+            ("edit", ("--old", "old", "--new", "new")),
+        ):
+            for row, state, reopened, passes in (
+                ("closed", "closed", False, True),
+                ("open", "open", False, False),
+                ("reopened after the first read", "closed", True, False),
+            ):
+                with self.subTest(command, row=row):
+                    self.host.issue(
+                        REPO, 18, "alice", title="`feat/x`: a feature", body=owned, state=state
+                    )
+                    if reopened:
+                        self.host.after_read(path, lambda: self.host.edit(REPO, 18, state="open"))
+                    del self.host.writes[:]
+                    run = self.epc("issue", command, f"{REPO}#18", *args, env=env)
+                    if passes:
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        self.assertNotEqual(self.body(path), owned)
+                    else:
+                        self.assertEqual(run.returncode, 1, run.stdout)
+                        self.assertIn("owned by other[bot]", run.stderr)
+                        self.assertEqual(self.body(path), owned)
+
+    def test_epc_issue_edit_keeps_the_owner_of_anothers_closed_feature(self) -> None:
+        self.host.app(installed=[REPO])
+        self.workspace("repo")
+        orchestrator(self.scratch)
+        owner = "- Owner: `other[bot]`"
+        (self.scratch / "old").write_text(owner)
+        (self.scratch / "new").write_text("- Owner: `third[bot]`")
+        body = f"{owner}\n\nThe aim."
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body=body, state="closed")
+        env = {"PATH": self.path, **self.host.app_env()}
+        run = self.epc("issue", "edit", f"{REPO}#18", "--old", "old", "--new", "new", env=env)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("owned by other[bot]", run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/18"), body)
+
+
+class ClosedFeatureCancelTest(FeatureCase):
+    def test_epc_task_block_is_refused_where_another_takes_and_closes_the_feature_meanwhile(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.host.app(installed=True)
+        self.feature_issue()
+        env = self.host.app_env()
+        self.epc("feature", "start", "18", env=env)
+        taken = re.sub(r"(?m)^- Owner: .*$", "- Owner: `other[bot]`", self.body())
+        self.host.after_read(
+            TRACKING_ISSUE, lambda: self.host.edit(REPO, 18, body=taken, state="closed")
+        )
+        run = self.epc("task", "block", "repo#18.1", "#99", ok=False, env=env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("owned by other[bot]", run.stderr)
+        self.assertEqual(self.body(TRACKING_ISSUE), taken)
+
+    def test_epc_task_cancel_of_anothers_closed_feature_names_the_owner_and_keeps_the_task(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.host.app(installed=True)
+        self.feature_issue()
+        env = self.host.app_env()
+        self.epc("feature", "start", "18", env=env)
+        self.epc("task", "start", "repo#18.1", env=env)
+        body = re.sub(r"(?m)^- Owner: .*$", "- Owner: `other[bot]`", self.body())
+        self.host.edit(REPO, 18, body=body, state="closed")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18")
+        self.host.edit(REPO, 40, merged=True)
+        del self.host.writes[:]
+        run = self.epc("task", "cancel", "repo#18.1", "--reason", "covered", ok=False, env=env)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("owned by other[bot]", run.stderr)
+        self.assertTrue((self.ws / ".tasks/feat/x/repo-18.1/repo/.git").exists())
+        branch = "task/feat/x/repo-18.1"
+        self.assertIn(branch, git("branch", "--list", branch, cwd=self.ws / "main/repo"))
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(self.body(TRACKING_ISSUE), body)
+        self.assertEqual(self.host.answers[TRACKING_ISSUE]["state"], "closed")
+
+
 class EditTest(WriteCase):
     def edit(
         self, old: str | None, new: str | None, item: str = f"{REPO}#7", ok: bool = True
@@ -2040,14 +2140,17 @@ class ReadyTest(WriteCase):
 
     def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
         started, over = "none so far; workflows ", "none in 10 minutes; workflows "
-        # (minute of the PR's opening, of its reopening, of the read, the verdict, its words)
-        for name, opened, reopened, now, verdict, words in (
-            ("no workflow file", 0, None, 0, "passed", "none; the head has no workflow file"),
-            ("9 minutes", 0, None, 9, "pending", f"{started}.github/workflows/ci.yml"),
-            ("10 minutes", 0, None, 10, "passed", f"{over}.github/workflows/ci.yml"),
-            ("opened later", 20, None, 25, "pending", started),
-            ("reopened later", 20, 30, 35, "pending", started),
-            ("10 minutes after the reopening", 20, 30, 40, "passed", over),
+        # (minute of the PR's opening, of its reopening, of the head's push, of the read,
+        # the verdict, its words)
+        for name, opened, reopened, pushed, now, verdict, words in (
+            ("no workflow file", 0, None, None, 0, "passed", "none; the head has no workflow file"),
+            ("9 minutes", 0, None, None, 9, "pending", f"{started}.github/workflows/ci.yml"),
+            ("10 minutes", 0, None, None, 10, "passed", f"{over}.github/workflows/ci.yml"),
+            ("opened later", 20, None, None, 25, "pending", started),
+            ("reopened later", 20, 30, None, 35, "pending", started),
+            ("10 minutes after the reopening", 20, 30, None, 40, "passed", over),
+            ("pushed this second, its commit older", 0, None, 30, 30, "pending", started),
+            ("10 minutes after the push", 0, None, 30, 40, "passed", over),
         ):
             with self.subTest(name):
                 self.host.now = minutes(opened)
@@ -2056,10 +2159,38 @@ class ReadyTest(WriteCase):
                     self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
                 if reopened:
                     self.host.event(REPO, 8, "reopened", minutes(reopened))
+                self.host.activities.clear()
+                self.host.answers.pop(f"/repos/{REPO}/activity", None)
+                if pushed is not None:
+                    self.host.activity(REPO, "feat/one", self.sha, minutes(pushed))
                 self.host.now = minutes(now)
                 gates, checks = self.judged()
                 self.assertEqual((gates, checks.verdict), ([], verdict))
                 self.assertIn(words, checks.described())
+
+    def test_epc_pr_ready_names_the_missing_check_10_minutes_after_the_push_whatever_is_written(
+        self,
+    ) -> None:
+        workflow = self.primary / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: push\n")
+        git("add", ".github", cwd=self.primary)
+        git("commit", "-q", "-m", "ci: add a workflow", cwd=self.primary)
+        self.sha = git("rev-parse", "HEAD", cwd=self.primary)
+        self.host.now = minutes(0)
+        self.pull(8, draft=True)
+        git("config", "--unset", "branch.feat/one.epc-checked", cwd=self.primary)
+        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
+        self.host.activity(REPO, "feat/one", self.sha, minutes(5))
+        self.host.answers[f"/repos/{REPO}/actions/runs"] = {"total_count": 0, "workflow_runs": []}
+        self.host.now = minutes(20)
+        self.host.comment(REPO, 8, "alice", "A comment.", minutes(19))
+        self.host.edit(REPO, 8, body="An edit.\n\n- Closes #108", time=minutes(19))
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn(
+            f"{self.sha[:12]} (none in 10 minutes; workflows .github/workflows/ci.yml)", run.stderr
+        )
+        self.assertTrue(self.draft())
 
     def test_a_conflict_that_the_host_judges_holds_a_pr(self) -> None:
         # What each read of the PR answers, the last one again and again.
@@ -2958,6 +3089,26 @@ class ReadyRecordsTest(ReviewCase):
                 self.host.edit(REPO, 13, title=head, body=description, draft=draft)
                 self.assert_gates(*named)
 
+    def test_a_renamed_repos_pr_stays_its_features_and_a_forks_stays_a_forks(self) -> None:
+        self.fresh()
+        self.host.rename(REPO, "owner/renamed")
+        self.assert_gates()
+        run = self.epc("next", env={"PATH": self.path})
+        self.assertIn("draft PR #13", run.stdout)
+        ready = ("pr", "ready", f"{REPO}#13")
+        for name, head_repo in (("a fork", "mallory/repo"), ("a fork that is gone", None)):
+            with self.subTest(name):
+                self.fresh()
+                head = self.host.pulls[REPO][13]["head"]
+                head["repo"] = head_repo and self.host.head_of("", "", head_repo)["repo"]
+                run = self.epc(*ready, env={"PATH": self.path}, ok=False)
+                self.assertIn("is from a fork", run.stderr)
+                self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.fresh()
+        self.host.rename(REPO, "owner/renamed")
+        self.epc(*ready, env={"PATH": self.path})
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
     def test_a_pr_needs_a_pass_of_the_check_on_the_files_of_its_head(self) -> None:
         again = "run `epc feature check feat/x`"
         work, start = self.work[:12], self.start[:12]
@@ -3406,14 +3557,14 @@ class AppTest(WriteCase):
         run = self.as_account(
             "issue", "needs", f"{REPO}#7", "--ask", "name", "Choose the name", ok=False
         )
-        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+        self.refused_alone(run, "ask the user to run `gh auth login` as that account")
 
     def test_a_token_of_the_account_the_host_refuses_names_gh_auth_login(self) -> None:
         self.host.account()
         self.host.issue(REPO, 7, "alice")
         self.host.deny(ISSUE, 401, "Bad credentials")
         run = self.as_account("issue", "view", f"{REPO}#7", ok=False)
-        self.refused_alone(run, "octo-agent; run `gh auth login` as that account")
+        self.refused_alone(run, "ask the user to run `gh auth login` as that account")
 
     def cloud(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
         env: dict[str, Any] = {**self.host.cloud_env("cse_first"), **options}
@@ -3605,7 +3756,8 @@ class AppTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("ask the user to run `epc agent setup`", run.stderr)
         self.assertTrue(
-            run.stderr.endswith(", or run `gh auth login` to read GitHub\n"), run.stderr
+            run.stderr.endswith(", or ask the user to run `gh auth login` to read GitHub\n"),
+            run.stderr,
         )
 
     def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(
@@ -3617,7 +3769,8 @@ class AppTest(WriteCase):
         run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn(
-            f"install the app at {INSTALL}, or run `gh auth login` to read GitHub\n", run.stderr
+            f"install the app at {INSTALL}, or ask the user to run `gh auth login` to read GitHub\n",
+            run.stderr,
         )
 
     def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(
@@ -3699,8 +3852,8 @@ GIVEN = (
     ("pr reply 8 1 --file acme.md", "--file acme.md"),
     ("review record 8 --md file.md --xl acme.md --commit x", "--xl acme.md"),
     ("review record 8 --round 1 --file acme.md", "--file acme.md"),
-    ("plan add 33 file.md acme.md", "<file> acme.md"),
-    ("plan add --backlog acme.md", "<epic> acme.md"),
+    ("plan add --epic 33 file.md acme.md", "<file> acme.md"),
+    ("plan add --backlog acme.md", "<file> acme.md"),
     ("plan cancel 7 --reason Acme", "--reason"),
     ("feature start feat/acme --title x", "<branch>"),
     ("feature take feat/acme --title x", "<branch>"),

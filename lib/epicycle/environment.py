@@ -19,6 +19,10 @@ class Variable:
         """The value in the process's environment now; the default where it is unset or empty."""
         return os.environ.get(self.name) or self.default
 
+    def give(self, value: str) -> None:
+        """Sets the variable for the commands that this process starts from here on."""
+        os.environ[self.name] = value
+
 
 class Secret:
     """A token whose text only reveal() gives; elsewhere it shows as its source.
@@ -81,7 +85,7 @@ MODELS = Variable(
 GH_TOKEN = TokenVariable(
     "GH_TOKEN",
     "the user's token, in place of `gh auth token`, which an agent's session always uses; "
-    "also the agents' account's token, where gh has no login for that account",
+    "also the agents' account's token, where gh has no login for that account or fails",
 )
 GH_REPO = Variable("GH_REPO", "the repo a gh command acts on", listed=False)
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
@@ -97,6 +101,9 @@ TURN = Variable(
     "EPICYCLE_TURN",
     "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once",
 )
+SYNC = Variable(
+    "EPICYCLE_SYNC", "set by epc in the commands of an `epc sync`: its process number", listed=False
+)
 CHECK_KIND = Variable(
     "EPICYCLE_CHECK_KIND", "set by epc for each check it runs: commit, task or feature"
 )
@@ -109,7 +116,10 @@ CHECK_INDEX = Variable(
     "EPICYCLE_CHECK_INDEX",
     "set by epc for a commit's check: the absolute path of the commit's index",
 )
-CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code; marks the session as an agent's")
+CHILD_SESSION = Variable(
+    "CLAUDE_CODE_CHILD_SESSION",
+    "set by Claude Code in an agent's shell, monitor and hooks; marks the session as an agent's",
+)
 REMOTE_SESSION = Variable(
     "CLAUDE_CODE_REMOTE_SESSION_ID",
     "set by Claude Code in a cloud session: the session's ID, whose hash names the orchestrator",
@@ -134,10 +144,11 @@ VARIABLES = (
     XDG_CONFIG_HOME,
     CLAUDE_CONFIG_DIR,
     TURN,
+    SYNC,
     CHECK_KIND,
     CHECK_BASE,
     CHECK_INDEX,
-    CLAUDECODE,
+    CHILD_SESSION,
     REMOTE_SESSION,
     GIT_CEILING_DIRECTORIES,
     GIT_INDEX_FILE,
@@ -148,7 +159,7 @@ VARIABLES = (
 
 
 def session_harness() -> str | None:
-    return "claude" if CLAUDECODE.read() == "1" else None
+    return "claude" if CHILD_SESSION.read() == "1" else None
 
 
 def agent_session() -> bool:

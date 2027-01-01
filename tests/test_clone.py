@@ -474,7 +474,9 @@ class CloneTest(CloneCase):
         self.addCleanup(ws.chmod, 0o755)
         result = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertRegex(result.stderr, rf"\Aepc sync: Permission denied: {ws}/[^\n]+\n\Z")
+        (line,) = result.stderr.splitlines()
+        self.assertIn(f"{ws}/", line)
+        self.assertIn("Permission denied", line)
 
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self) -> None:
         remote = self.remote(name=".dotfiles")
@@ -559,7 +561,7 @@ class ForkCloneTest(CloneCase):
 
     def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
         upstream, env = "https://github.com/up/lib.git", self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(
@@ -570,7 +572,7 @@ class ForkCloneTest(CloneCase):
                 self.assertFalse((self.outside / "ws").exists())
         self.env = env
         self.clone("https://github.com/alice/lib.git", "--dir", "held")
-        self.env = {**env, "CLAUDECODE": "1"}
+        self.env = {**env, "CLAUDE_CODE_CHILD_SESSION": "1"}
         self.assertIn(
             f"run `epc repo add --fork {upstream}`",
             self.refused("--fork", upstream, cwd=self.outside / "held"),

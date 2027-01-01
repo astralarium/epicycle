@@ -11,13 +11,13 @@ from . import config
 from . import convert
 from . import doctor
 from . import environment
+from . import harness
 from . import layout
 from . import provider
 from . import style
-from . import sync
 from .git import Failure as GitFailure
+from .git import default_branch
 from .git import has_ref
-from .git import origin_default
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.
@@ -26,6 +26,8 @@ GH_INSTALL = "https://cli.github.com"
 AGAIN = ", then run `epc setup` again"
 NOT_FOUND = "not found on GitHub"
 OFF_HOST = "its origin is not on GitHub"
+# What opens unfit's reason for a repo that GitHub refuses to show.
+UNREAD = "cannot read it on GitHub: "
 USER, AGENT = "user", "agent"
 # What opens the step that follows questions.
 ASK_FIRST = "ask in one message what the user has not said, then act: "
@@ -85,7 +87,7 @@ def login(cwd: Path) -> provider.Session | None:
                 raise
             session = None
     if session is None:
-        step(USER, provider.login_fix(host.token_fix(), to_user=True))
+        step(USER, host.token_fix(to_user=True))
         return None
     if problem:
         step(USER, problem)
@@ -199,8 +201,7 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, f"{rule}run `epc repo add <url>...`")
     if nameless or not held.repos:
         return
-    # A harness without EPICYCLE_AGENT: its session ran no start hook of the workspace.
-    if environment.session_harness() and not environment.AGENT.read().strip():
+    if harness.unhooked():
         new_session(root, held)
         return
     pending, offered, kitless = False, [], []
@@ -208,9 +209,17 @@ def workspace(root: Path, session: provider.Session) -> None:
         adopted = (layout.path(held, name) / layout.CONFIG).is_file()
         if not adopted:
             kitless.append(name)
-        # Read for an adopted repo too: a host that leaves it unread ends the run.
-        reason = unfit(session, config.origin(held.repos[name]))
-        if reason == NOT_FOUND:
+        # Read for an adopted repo too: one that GitHub leaves unread is never set up.
+        try:
+            reason = unfit(session, config.origin(held.repos[name]))
+        except provider.HostError as error:
+            # A note is the fix, such as a cloud session opened with the repo too.
+            if error.status != 403 or not error.note:
+                raise
+            pending = True
+            step(AGENT, f"{name}: {UNREAD}{error}")
+            continue
+        if reason and (reason == NOT_FOUND or reason.startswith(UNREAD)):
             pending = True
             step(
                 USER,
@@ -237,7 +246,7 @@ def workspace(root: Path, session: provider.Session) -> None:
         if not (primary / ".git").exists():
             continue
         several = name if len(held.repos) > 1 else None
-        default = origin_default(primary)
+        default = default_branch("origin", cwd=primary)
         if move := work_branch_line(primary, primary, several, default, to_user=True):
             step(USER, f"{name}: {move}", again=False)
     findings = doctor.doctor(root)[0]
@@ -280,8 +289,12 @@ def new_session(root: Path, held: layout.Workspace) -> None:
             assert repo is not None
             repos.append(repo)
     app_step(root, repos)
+    # The new session would run no hook either.
+    off, unread = harness.settings_faults(root)
+    if problem := off or unread.get(root / harness.CLAUDE_SETTINGS):
+        step(USER, problem, again=False)
     if environment.REMOTE_SESSION.read():
-        step(AGENT, sync.NO_HOOKS.removeprefix("epc: "), again=False)
+        step(AGENT, harness.NO_HOOKS, again=False)
         return
     step(
         AGENT,
@@ -357,9 +370,9 @@ def unfit(session: provider.Session, url: str) -> str | None:
     try:
         data = session.repo(repo)
     except provider.HostError as error:
-        if error.status != 404:
+        if error.status not in (403, 404) or error.note:
             raise
-        return NOT_FOUND
+        return NOT_FOUND if error.status == 404 else f"{UNREAD}{error}"
     if host.fork(data):
         return "a fork"
     return None if host.pushes(data) else "no write access"

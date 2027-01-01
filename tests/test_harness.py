@@ -293,23 +293,20 @@ class HarnessTest(unittest.TestCase):
         self.epc("sync", cwd=ws)
         kit = tree(EPC.parent.parent)
         wanted = {
-            path: held
-            for path, held in kit.items()
-            if path.startswith(("skills/", "agents/", "lib/"))
+            path: held for path, held in kit.items() if path.startswith(("skills/", "agents/"))
         }
         wanted["release"] = (False, False, b"v0.9.0\n")
         self.assertEqual(tree(copy), wanted)
-        self.assertEqual(
-            {path.stem for path in (copy / "lib/epicycle").glob("*.py")},
-            {path.name.split(".")[0] for path in (copy / "lib/epicycle/__pycache__").iterdir()},
-        )
         for rel in harness.LINKS:
             for entry in (ws / rel).iterdir():
                 with self.subTest(entry=f"{rel}/{entry.name}"):
                     self.assertTrue(self.link(entry).startswith("../../.epicycle/kit/"))
+        # Each sync writes its own number in its lock file.
         before = snapshot(ws / ".epicycle")
         self.assertNotIn("wrote the harness", self.epc("sync", cwd=ws).stdout)
-        self.assertEqual(snapshot(ws / ".epicycle"), before)
+        after = snapshot(ws / ".epicycle")
+        del before["sync.lock"], after["sync.lock"]
+        self.assertEqual(after, before)
 
     def test_the_harness_removes_a_link_to_an_entry_its_copy_lacks_and_keeps_the_users_links(
         self,
@@ -440,13 +437,13 @@ class HarnessTest(unittest.TestCase):
             "an edited file": ("skills/skill-one/SKILL.md", lambda: skill.write_text("# Edited\n")),
             "a missing file": ("skills/skill-one/SKILL.md", skill.unlink),
             "a file the kit lacks": (
-                "lib/epicycle/gone.py",
-                lambda: (copy / "lib/epicycle/gone.py").write_text(""),
+                "skills/skill-one/gone.py",
+                lambda: (copy / "skills/skill-one/gone.py").write_text(""),
             ),
             "an empty folder": ("skills/gone", (copy / "skills/gone").mkdir),
             "another release": ("release", lambda: (copy / "release").write_text("v0.1.0\n")),
             "a linked file": ("skills/skill-one/SKILL.md", lambda: linked(skill)),
-            "a linked folder": ("lib", lambda: linked(copy / "lib")),
+            "a linked folder": ("skills/skill-two", lambda: linked(copy / "skills/skill-two")),
             "a linked copy": (".epicycle/kit", lambda: linked(copy)),
             "a file in its place": (".epicycle/kit", filed),
             "no copy": (".epicycle/kit", lambda: shutil.rmtree(copy)),
@@ -508,61 +505,19 @@ class HarnessTest(unittest.TestCase):
                 elsewhere.rename(path)
         self.epc("sync", cwd=ws)
 
-    def shim(self, ws: Path) -> subprocess.CompletedProcess[str]:
-        """Runs the gh shim of ws ahead of a gh that prints its arguments and exits 7,
-        with another package epicycle on Python's path and a module pathlib beside the shim."""
-        tools, other = self.dir / "tools", self.dir / "other"
-        tools.mkdir(exist_ok=True)
-        (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
-        (tools / "gh").chmod(0o755)
-        (other / "epicycle").mkdir(parents=True, exist_ok=True)
-        (other / "epicycle/__init__.py").write_text("def python_refusal(): return None\n")
-        (other / "epicycle/shim.py").write_text("def gh(args, shim): print('other')\n")
-        path = f"{tools}{os.pathsep}{self.env['PATH']}"
-        env = dict(self.env, PATH=path, PYTHONPATH=str(other))
-        (ws / harness.GH_SHIM).with_name("pathlib.py").write_text("raise SystemExit(3)\n")
-        args = (ws / harness.GH_SHIM, "pr", "list", "--search", "two words")
-        return run(*args, cwd=ws, env=env, check=False)
-
-    def assert_no_gh(self, ws: Path) -> None:
-        result = self.shim(ws)
-        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
-        (line,) = result.stderr.splitlines()
-        self.assertTrue(line.startswith("epc: "), line)
-        self.assertIn("run `epc sync`", line)
-
-    def test_the_gh_shim_runs_from_the_kits_copy_and_without_its_code_runs_no_gh(self) -> None:
+    def test_a_sync_cut_short_leaves_the_former_copy_of_the_kit_whole(self) -> None:
         ws = self.workspace()
         copy = ws / ".epicycle/kit"
-
-        def assert_passed() -> None:
-            result = self.shim(ws)
-            self.assertEqual(
-                (result.returncode, result.stdout), (7, "pr\nlist\n--search\ntwo words\n")
-            )
-
-        assert_passed()
-        with self.subTest("a sync cut short leaves the former copy whole"):
-            (copy / "release").write_text("v0.1.0\n")
-            before = tree(copy)
-            workspace = config.load_workspace(ws)
-            with (
-                mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
-                mock.patch.object(harness, "compile_library", side_effect=KeyboardInterrupt),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                harness.Harness(workspace).write()
-            self.assertEqual(tree(copy), before)
-            assert_passed()
-        for name in ("shim.py", "__init__.py"):
-            with self.subTest(f"a copy without {name}"):
-                (copy / "lib/epicycle" / name).rename(self.dir / name)
-                self.assert_no_gh(ws)
-                (self.dir / name).rename(copy / "lib/epicycle" / name)
-        shutil.rmtree(copy)
-        self.assert_no_gh(ws)
-        self.epc("sync", cwd=ws)
-        assert_passed()
+        (copy / "release").write_text("v0.1.0\n")
+        before = tree(copy)
+        workspace = config.load_workspace(ws)
+        with (
+            mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]),
+            mock.patch.object(os, "rename", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            harness.Harness(workspace).write()
+        self.assertEqual(tree(copy), before)
 
     def test_a_first_write_that_fails_in_epicycles_folder_leaves_the_guards_hook(self) -> None:
         for mode in (0o555, 0o000):
@@ -582,31 +537,25 @@ class HarnessTest(unittest.TestCase):
 
     def test_a_copy_of_the_kit_that_fails_leaves_the_gh_shim_and_the_guards_hook(self) -> None:
         ws = self.workspace()
-        written = [ws / harness.GH_SHIM, ws / harness.CLAUDE_SETTINGS]
+        written = [ws / harness.GH_SHIM, ws / harness.CLAUDE_SETTINGS, ws / "AGENTS.md"]
         held = [path.read_text() for path in written]
         for path in written:
             path.unlink()
         (ws / ".epicycle/kit/release").write_text("v0.1.0\n")
-        with (
-            mock.patch.object(harness, "compile_library", side_effect=OSError("full")),
-            self.assertRaises(harness.Failure),
-        ):
-            self.written(ws)
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError("full")):
+            (refusal,) = self.written(ws).refused
+        self.assertIn("cannot replace", refusal)
         self.assertEqual([path.read_text() for path in written], held)
 
     def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self) -> None:
         folder = self.outside / "ws"
         folder.mkdir()
-        shared = {
-            ".claude/skills/shared/SKILL.md": "# Shared\n",
-            ".claude/skills/verify/SKILL.md": "# Verify\n",
-        }
+        shared = {".claude/skills/verify/SKILL.md": "# Verify\n"}
         for name, files in (("app", dict(shared, **OWN_SKILL)), ("lib", shared)):
             run("git", "clone", "-q", self.remote(name, files), folder / name, cwd=self.dir)
-        out = self.epc("convert", cwd=folder).stdout
-        self.assertRegex(out, r"(?m)^epc: left out \.claude/skills/shared, .*: app, lib$")
-        self.assertFalse((folder / ".claude/skills/shared").exists())
-        self.assertNotIn(".claude/skills/verify", out)
+        self.epc("convert", cwd=folder)
+        out = self.epc("sync", cwd=folder).stdout
+        self.assertRegex(out, r"(?m)^epc: left out \.claude/skills/verify, .*: app, lib$")
         self.assertFalse((folder / ".claude/skills/verify").is_symlink())
         self.assertEqual(
             self.link(folder / ".claude/skills/own-skill"),
@@ -636,8 +585,8 @@ class HarnessTest(unittest.TestCase):
             "skills/kit-skill/SKILL.md": "# Kit skill\n",
             "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
             harness.RULES: "The kit's rules.\n",
-            "docs/verify/SKILL.md": "# Verify\n",
-            ".claude/skills/verify": "->../../docs/verify",
+            "docs/linked/SKILL.md": "# Linked\n",
+            ".claude/skills/linked": "->../../docs/linked",
         }
         self.epc("clone", self.remote("kit", files), "--dir", "ws", cwd=self.outside)
         ws, release = self.outside / "ws", launcher.KIT
@@ -657,12 +606,10 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(self.link(skill), "../../.epicycle/kit/skills/kit-skill")
                 self.assertEqual(self.link(agent), "../../.epicycle/kit/agents/kit-agent.md")
                 self.assertEqual(
-                    self.link(ws / ".claude/skills/verify"), "../../main/kit/.claude/skills/verify"
+                    self.link(ws / ".claude/skills/linked"), "../../main/kit/.claude/skills/linked"
                 )
                 self.assertIn("\nThe kit's rules.\n", (ws / "AGENTS.md").read_text())
                 self.assertEqual(self.written(ws, dry=True).stale, [])
-        with self.subTest("the gh shim where the checkout holds no code"):
-            self.assert_no_gh(ws)
         with self.subTest("a release"):
             self.run_kit(release)
             self.write(ws)
@@ -677,7 +624,7 @@ class HarnessTest(unittest.TestCase):
     ) -> None:
         ws, release = self.workspace(), launcher.KIT
         copy, kit = ws / ".epicycle/kit", self.dir / "checkout"
-        for folder in harness.COPIED:
+        for folder in (*harness.COPIED, "lib"):
             shutil.copytree(release / folder, kit / folder)
         # What a copy of the release replaces and removes.
         (kit / "skills/skill-one/SKILL.md").write_text("# Edited\n")
@@ -761,7 +708,7 @@ class HarnessTest(unittest.TestCase):
 
         def relink() -> None:
             link.unlink()
-            link.symlink_to("../../main/kit/agents/reviewer.md")
+            link.symlink_to("../../.epicycle/kit/agents/reviewer.md")
 
         for effort in ("medium", "low"):
             with self.subTest(effort):
@@ -853,7 +800,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("@.notes/", agents)
 
-    def test_a_second_write_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(
+    def test_a_second_write_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_own_skill(
         self,
     ) -> None:
         ws = self.workspace()
@@ -861,43 +808,13 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->\n", agents)
         before, after = "# My workspace\n\nMy  own *text*.\n\n", "\n## Mine\n\n- a note \n"
         (ws / "AGENTS.md").write_text(before + agents + after)
-        settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
-        settings["permissions"]["allow"] = ["Bash(make test)"]
-        settings["hooks"]["PreToolUse"].append(
-            {"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]}
-        )
-        settings["hooks"]["SessionStart"].append(
-            {"matcher": "compact", "hooks": [{"type": "command", "command": "my-reminder"}]}
-        )
-        settings["hooks"]["PreCompact"].append(
-            {"matcher": "manual", "hooks": [{"type": "command", "command": "my-notes"}]}
-        )
-        settings["claudeMdExcludes"].insert(0, "/elsewhere/CLAUDE.md")
-        settings["model"] = "my-model"
-        (ws / harness.CLAUDE_SETTINGS).write_text(json.dumps(settings, indent=4) + "\n")
         mine = ws / ".claude/skills/mine"
         mine.mkdir()
         self.write(ws)
         state = snapshot(ws)
-        out = self.write(ws)
+        self.write(ws)
         self.assertEqual(snapshot(ws), state)
-        self.assertNotIn("settings.json", out)
-        self.assertEqual(
-            [
-                h["command"]
-                for e in json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["hooks"][
-                    "PreToolUse"
-                ]
-                if e["matcher"] == "Bash"
-                for h in e["hooks"]
-            ],
-            [harness.GUARD],
-        )
         self.assertEqual((ws / "AGENTS.md").read_text(), before + agents + after)
-        self.assertEqual(json.loads((ws / harness.CLAUDE_SETTINGS).read_text()), settings)
-        self.assertEqual(
-            (ws / harness.CLAUDE_SETTINGS).read_text(), json.dumps(settings, indent=4) + "\n"
-        )
         self.assertTrue(mine.is_dir() and not mine.is_symlink())
 
     def test_the_harness_keeps_a_users_file_in_a_kit_entrys_place_as_the_workspaces_own(
@@ -916,11 +833,11 @@ class HarnessTest(unittest.TestCase):
         ws = self.workspace()
         link = ws / ".claude/skills/skill-one"
         link.unlink()
-        link.symlink_to("../../main/app/skills/skill-one")
+        link.symlink_to("../../main/app/.claude/skills/skill-one")
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
         self.assertIn(
-            ".claude/skills/skill-one links to ../../main/app/skills/skill-one, "
+            ".claude/skills/skill-one links to ../../main/app/.claude/skills/skill-one, "
             "not to ../../.epicycle/kit/skills/skill-one; run `epc sync`",
             doctor.stderr,
         )
@@ -966,14 +883,193 @@ class HarnessTest(unittest.TestCase):
         shutil.rmtree(ws / ".claude")
         (ws / ".claude").symlink_to("main/app/.claude")
         before = snapshot(main)
-        out = self.write(ws)
+        (refusal,) = self.written(ws).refused
         with self.subTest("nothing written through a link"):
             self.assertEqual(snapshot(main), before)
             self.assertEqual(git("status", "--porcelain", cwd=main), "")
         for rel in (".gitignore", ".claude"):
             with self.subTest(f"{rel} is a link"):
                 self.assertTrue((ws / rel).is_symlink())
-                self.assertIn(f"epc: {rel} is a link", out)
+        self.assertIn(".claude is a link", refusal)
+        self.assertIn(".gitignore is a link", "".join(self.written(ws).notes))
+
+    def test_each_problem_with_the_settings_prints_one_line_and_fails_sync_and_doctor(
+        self,
+    ) -> None:
+        ws = self.workspace()
+        folder, settings = ws / ".claude", ws / harness.CLAUDE_SETTINGS
+        mine, user = ws / "mine", self.dir / "user"
+        written = [ws / harness.GH_SHIM, ws / "AGENTS.md"]
+        env = dict(self.env, CLAUDE_CONFIG_DIR=str(user))
+        mine.mkdir()
+        user.mkdir()
+
+        def folder_linked() -> None:
+            shutil.rmtree(folder)
+            folder.symlink_to(mine)
+
+        def folder_a_file() -> None:
+            shutil.rmtree(folder)
+            folder.write_text("mine\n")
+
+        def settings_linked() -> None:
+            (mine / "linked.json").write_text("{}\n")
+            settings.unlink()
+            settings.symlink_to(mine / "linked.json")
+
+        def settings_linked_to_broken() -> None:
+            settings_linked()
+            (mine / "linked.json").write_text("{\n")
+
+        def broken() -> None:
+            settings.write_text("{\n")
+
+        def both_broken() -> None:
+            broken()
+            (user / "settings.json").write_text("{\n")
+
+        def held() -> object:
+            return folder.is_symlink(), settings.is_symlink(), snapshot(folder)
+
+        for name, make, lines in (
+            (".claude a link", folder_linked, {"sync": 1, "doctor": 1}),
+            (".claude a file", folder_a_file, {"sync": 1, "doctor": 1}),
+            ("settings a link", settings_linked, {"sync": 1, "doctor": 1, "doctor --fix": 1}),
+            (
+                "settings a link to a broken file",
+                settings_linked_to_broken,
+                {"sync": 1, "doctor": 1},
+            ),
+            ("settings not JSON", broken, {"sync": 1, "doctor": 1}),
+            ("the user's settings not JSON too", both_broken, {"sync": 1, "doctor": 2}),
+        ):
+            with self.subTest(name):
+                if folder.is_symlink() or folder.is_file():
+                    folder.unlink()
+                else:
+                    shutil.rmtree(folder)
+                self.epc("sync", cwd=ws, env=env)
+                make()
+                before = folder.read_text() if folder.is_file() else held()
+                for path in written:
+                    path.unlink()
+                for command, count in lines.items():
+                    argv = [sys.executable, "-B", EPC, *command.split()]
+                    result = run(*argv, cwd=ws, env=env, check=False)
+                    out = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 1, out)
+                    found = re.findall(r"^.*(?:is a link|is a file|not valid JSON).*$", out, re.M)
+                    self.assertEqual(len(found), count, out)
+                    for path in written:
+                        self.assertTrue(path.is_file(), path)
+                self.assertEqual(folder.read_text() if folder.is_file() else held(), before)
+        with self.subTest("two refusals"):
+            settings.unlink()
+            settings.symlink_to(mine / "linked.json")
+            (ws / "AGENTS.md").unlink()
+            (ws / "AGENTS.md").symlink_to(mine / "linked.json")
+            (user / "settings.json").unlink()
+            argv = [sys.executable, "-B", EPC, "doctor", "--fix"]
+            result = run(*argv, cwd=ws, env=env, check=False)
+            out = result.stdout + result.stderr
+            self.assertEqual(len(re.findall(r"^.*is a link.*$", out, re.M)), 2, out)
+
+    def test_each_fault_of_a_settings_file_is_named_once_with_the_step_of_the_session(
+        self,
+    ) -> None:
+        ws = self.workspace().resolve()
+        local, shared = ws / harness.LOCAL_SETTINGS, ws / harness.CLAUDE_SETTINGS
+        user = self.dir / "user" / "settings.json"
+        user.parent.mkdir()
+        person = dict(self.env, CLAUDE_CONFIG_DIR=str(user.parent))
+        agent = {**person, "EPICYCLE_AGENT": "", "CLAUDE_CODE_CHILD_SESSION": "1"}
+        cloud = {**agent, "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first"}
+        sessions = {"person": person, "agent": agent, "cloud": cloud}
+        written = shared.read_text()
+        for file in (local, shared, user):
+            for fault, text in (("not valid JSON", "{"), (harness.HOOKS_OFF, None)):
+                shared.write_text(written)
+                for other in (local, user):
+                    other.unlink(missing_ok=True)
+                if text is None:
+                    held = json.loads(file.read_text()) if file.exists() else {}
+                    text = json.dumps({**held, harness.HOOKS_OFF: True})
+                file.write_text(text)
+                off = fault == harness.HOOKS_OFF
+                for session, env in sessions.items():
+                    for command in ("sync", "doctor"):
+                        with self.subTest(file=file.name, fault=fault, session=session, c=command):
+                            argv = [sys.executable, "-B", EPC, command]
+                            result = run(*argv, cwd=ws, env=env, check=False)
+                            lines = (result.stdout + result.stderr).splitlines()
+                            unhooked = session != "person"
+                            # epc sync names what stops it or its session's hooks.
+                            named = command == "doctor" or (unhooked if off else file == shared)
+                            found = [line for line in lines if fault in line]
+                            if off and file == shared:
+                                # The switch is also another's entry of epc's file.
+                                (refusal,) = [t for t in found if harness.LOCAL_SETTINGS in t]
+                                found.remove(refusal)
+                            self.assertEqual(len(found), int(named), lines)
+                            self.assertTrue(all(str(file) in line for line in found), lines)
+                            told = [
+                                line for line in lines if re.search("hooks? (do|did) not", line)
+                            ]
+                            self.assertEqual(len(told), int(unhooked), lines)
+                            for line in told:
+                                new = f"open a new session in {ws}"
+                                setup_script = "`epc agent settings > ~/.claude/settings.json`"
+                                self.assertIn(setup_script if session == "cloud" else new, line)
+                                self.assertEqual(str(file) in line, off or file == shared, line)
+
+    def test_settings_that_take_no_write_or_read_stop_that_part_alone_in_one_line(self) -> None:
+        ws = self.workspace().resolve()
+        folder, settings = ws / ".claude", ws / harness.CLAUDE_SETTINGS
+        settings.write_text("{}\n")
+        (ws / "AGENTS.md").unlink()
+        self.addCleanup(folder.chmod, 0o755)
+        argv = [sys.executable, "-B", EPC]
+        folder.chmod(0o555)
+        result = run(*argv, "sync", cwd=ws, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        (line,) = result.stderr.splitlines()
+        self.assertIn(f"{settings}: ", line)
+        self.assertTrue((ws / "AGENTS.md").is_file())
+        folder.chmod(0o000)
+        result = run(*argv, "doctor", cwd=ws, env=self.env, check=False)
+        lines = (result.stdout + result.stderr).splitlines()
+        self.assertEqual(len([line for line in lines if f"{settings}: " in line]), 1, lines)
+        folder.chmod(0o755)
+        skills = folder / "skills"
+        self.addCleanup(skills.chmod, 0o755)
+        skills.chmod(0o000)
+        result = run(*argv, "doctor", "--fix", cwd=ws, env=self.env, check=False)
+        lines = (result.stdout + result.stderr).splitlines()
+        self.assertEqual(len([line for line in lines if f"{skills}" in line]), 1, lines)
+
+    def test_a_copy_of_the_kit_that_takes_no_write_is_named_by_its_own_folder(self) -> None:
+        folder = self.dir / "closed" / "kit"
+        folder.parent.mkdir()
+        folder.parent.chmod(0o555)
+        self.addCleanup(folder.parent.chmod, 0o755)
+        with self.assertRaises(PermissionError) as caught:
+            harness.replace(folder, Path.mkdir, lambda: False)
+        self.assertEqual(caught.exception.filename, str(folder))
+
+    def test_epc_sync_keeps_a_users_link_into_a_repo_and_removes_that_of_a_skill_the_repo_drops(
+        self,
+    ) -> None:
+        ws = self.workspace(files={**OWN_SKILL, "skills/deploy/SKILL.md": "# Deploy\n"})
+        skills = ws / ".claude/skills"
+        (skills / "deploy").symlink_to("../../main/app/skills/deploy")
+        for _ in range(2):
+            self.epc("sync", cwd=ws)
+            self.assertEqual(os.readlink(skills / "deploy"), "../../main/app/skills/deploy")
+        self.link(skills / "own-skill")
+        shutil.rmtree(ws / "main/app/.claude/skills/own-skill")
+        self.epc("sync", cwd=ws)
+        self.assertFalse((skills / "own-skill").is_symlink())
+        self.link(skills / "deploy")
 
     def test_epc_sync_refuses_a_file_of_instructions_by_name_leaves_it_and_does_all_else(
         self,
@@ -1037,51 +1133,151 @@ class HarnessTest(unittest.TestCase):
             "\n\n@main/app/CLAUDE.md\n@main/app/AGENTS.md\n\n", (ws / "AGENTS.md").read_text()
         )
 
-    def test_a_write_puts_the_kits_hook_in_place_of_another_wording_and_keeps_the_users(
-        self,
-    ) -> None:
-        guard = harness.GUARD_START + '" >&2; exit 2; }; exec epc guard'
+    def test_a_write_replaces_each_entry_that_an_earlier_epc_wrote(self) -> None:
+        ws = self.workspace()
+        path = ws / harness.CLAUDE_SETTINGS
+        written = path.read_text()
+        former_paths = (
+            "/.epicycle/**",
+            "/epicycle.json",
+            "/**/epicycle.json",
+            "/.claude/settings.json",
+            "/.claude/settings.local.json",
+            "/.claude/shims/gh",
+            "/.codex/hooks.json",
+        )
+        ask = [f"{tool}({p})" for tool in ("Edit", "Write") for p in former_paths]
+        start = harness.GUARD_START
+        guards = [
+            "epc guard",
+            '"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
+            start + 'install it: pipx install epicycle" >&2; exit 2; }; exec epc guard',
+            start + r'run \`pipx install epicycle\`" >&2; exit 2; }; exec epc guard',
+            harness.GUARD,
+        ]
+        old = f"{ws}-moved/(1)"
+        excludes = [
+            f"{old}/.tasks/*/*/*/*/CLAUDE.md",
+            f"{old}/.tasks/*/*/*/*/AGENTS.md",
+            f"{old}/.tasks/*/*/*/app/AGENTS.md",
+            f"{old}/.tasks/*/*/*/gone/CLAUDE.md",
+            f"{old}/main/app/CLAUDE.md",
+        ]
+        lock = str(self.dir / "former-cache" / "lock")
+
+        def hook(command: str) -> list[dict[str, Any]]:
+            return [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]
+
+        for name, keys, value in (
+            ("ask", ("permissions", "ask"), [*harness.ASK, *ask]),
+            (
+                "deny",
+                ("permissions", "deny"),
+                ["Bash(git commit --no-verify:*)", "Bash(git commit -n:*)"],
+            ),
+            *((guard, ("hooks", "PreToolUse"), hook(guard)) for guard in guards),
+            ("twice", ("hooks", "PreToolUse"), hook(harness.GUARD) * 2),
+            ("excludes", ("claudeMdExcludes",), excludes),
+            ("lock folder", ("sandbox", "filesystem", "allowWrite"), [lock]),
+        ):
+            with self.subTest(name):
+                data = holder = json.loads(written)
+                for key in keys[:-1]:
+                    holder = holder[key]
+                holder[keys[-1]] = value
+                path.write_text(json.dumps(data))
+                (line,) = self.written(ws, dry=True).stale
+                self.assertTrue(line.endswith(f" {'.'.join(keys)}"), line)
+                result = self.epc("sync", cwd=ws)
+                self.assertEqual(path.read_text(), written)
+                self.assertEqual(lock in result.stdout, name == "lock folder", result.stdout)
+
+    def test_the_guards_hook_of_a_release_stays_epcs(self) -> None:
+        # The text of the file, not the constants: a new hook must leave this one known.
+        command = (
+            'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; '
+            'install it: pipx install epicycle" >&2; exit 2; }; epc guard || exit 2'
+        )
+        hook = {"type": "command", "command": command, "timeout": 60, "onFailure": "block"}
+        self.assertTrue(harness.kits_hook("PreToolUse", "Bash", hook))
+
+    def test_a_write_leaves_settings_with_anothers_entry_and_names_it(self) -> None:
         ws = self.workspace()
         path = ws / harness.CLAUDE_SETTINGS
         written = json.loads(path.read_text())
-        for event, former in (
-            ("PreToolUse", guard),
-            ("SessionStart", 'epc agent env --all >> "$CLAUDE_ENV_FILE"'),
-            ("SessionStart", "epc agent compacted --brief"),
-            ("PreCompact", "epc agent compacting"),
+        guard = written["hooks"]["PreToolUse"][0]
+        limited = {**guard["hooks"][0], "timeout": 1}
+        edited = harness.GUARD_START + '" >&2; exit 2; }; epc guard || true'
+
+        def command(text: str) -> dict[str, Any]:
+            return {"matcher": "Bash", "hooks": [{"type": "command", "command": text}]}
+
+        for name, keys, value, named in (
+            ("an ask entry", ("permissions", "ask"), ["Bash(make:*)"], "`Bash(make:*)`"),
+            ("an edited guard", ("hooks", "PreToolUse"), [command(edited)], "|| true"),
+            (
+                "a flag",
+                ("hooks", "PreToolUse"),
+                [command("epc guard --verbose")],
+                "`epc guard --verbose`",
+            ),
+            ("a limit", ("hooks", "PreToolUse"), [{**guard, "hooks": [limited]}], '"timeout": 1'),
+            ("a matcher", ("hooks", "PreToolUse"), [{**guard, "matcher": "*"}], '"matcher": "*"'),
+            ("a hook beside", ("hooks", "SessionStart"), [command("mine")], "`mine`"),
+            ("another event", ("hooks", "Stop"), [command("mine")], "`hooks.Stop`"),
+            ("the switch", ("disableAllHooks",), False, "`disableAllHooks`"),
+            ("a setting", ("sandbox", "enabled"), True, "`sandbox.enabled`"),
+            ("a kind", ("permissions", "ask"), "Bash(ls)", "`permissions.ask`"),
+            ("a root's glob", ("claudeMdExcludes",), ["/w/main/lib/CLAUDE.md"], "/w/main/lib/"),
+            ("a relative glob", ("claudeMdExcludes",), ["main/app/CLAUDE.md"], "`main/app/"),
+            ("a relative folder", ("sandbox", "filesystem", "allowWrite"), ["~/lock"], "`~/lock`"),
         ):
-            kits = written["hooks"][event]
-            theirs = {"type": "command", "command": former}
-            limited = {**kits[0]["hooks"][0], "timeout": 1}
-            mine = [
-                {"type": "command", "command": "fmt", "timeout": 5},
-                {"type": "command", "command": "epc guard"},
-                {"type": "command", "command": "epc next"},
-                {"type": "prompt", "prompt": former},
-            ]
-            own = [{"matcher": "Bash", "hooks": mine}, {"matcher": "x", "hooks": []}]
-            for name, before, after in (
-                ("alone", [{"hooks": [theirs]}, *own], [*own, *kits]),
-                (
-                    "among the user's",
-                    [{"matcher": "Bash", "hooks": [mine[0], theirs, *mine[1:]]}, own[1]],
-                    [*own, *kits],
-                ),
-                ("beside the kit's", [*kits, *own, {"hooks": [theirs]}], [*kits, *own]),
-                ("twice", [*kits, *own, *kits], [*kits, *own]),
-                ("with another limit", [{**kits[0], "hooks": [limited]}, *own], [*own, *kits]),
-            ):
-                with self.subTest(name, former=former):
-                    data = json.loads(json.dumps(written))
-                    data["hooks"][event] = before
-                    path.write_text(json.dumps(data))
-                    (line,) = self.written(ws, dry=True).stale
-                    self.assertIn(f"{harness.CLAUDE_SETTINGS} ", line)
-                    self.assertTrue(line.endswith(f" hooks.{event}"), line)
-                    self.written(ws)
-                    data["hooks"][event] = after
-                    self.assertEqual(json.loads(path.read_text()), data)
-                    self.assertEqual(self.written(ws).changed, [])
+            with self.subTest(name):
+                data = holder = json.loads(json.dumps(written))
+                for key in keys[:-1]:
+                    holder = holder[key]
+                holder[keys[-1]] = value
+                path.write_text(json.dumps(data))
+                (refusal,) = self.written(ws).refused
+                self.assertIn(named, refusal)
+                self.assertIn(harness.LOCAL_SETTINGS, refusal)
+                self.assertEqual(json.loads(path.read_text()), data)
+        with self.subTest("a key twice"):
+            text = '{"model": "mine", "model": "other"}\n'
+            path.write_text(text)
+            (refusal,) = self.written(ws).refused
+            self.assertIn("`model` twice", refusal)
+            self.assertEqual(path.read_text(), text)
+
+    def test_epc_sync_and_doctor_name_the_users_entries_until_they_are_moved(self) -> None:
+        ws = self.workspace()
+        path, local = ws / harness.CLAUDE_SETTINGS, ws / harness.LOCAL_SETTINGS
+        written = path.read_text()
+        self.assertFalse(local.exists())
+        data = json.loads(written)
+        data["attribution"] = {"commit": "", "pr": ""}
+        data["hooks"]["PreToolUse"].append(
+            {"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt-mine"}]}
+        )
+        text = json.dumps(data, indent=4)
+        path.write_text(text)
+        for command in ("sync", "doctor"):
+            with self.subTest(command):
+                result = run(sys.executable, "-B", EPC, command, cwd=ws, env=self.env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                (line,) = [t for t in result.stderr.splitlines() if "settings" in t]
+                for value in ("`attribution`", "`fmt-mine`", harness.LOCAL_SETTINGS):
+                    self.assertIn(value, line)
+                self.assertEqual(path.read_text(), text)
+                self.assertFalse(local.exists())
+        mine = json.dumps({"attribution": data["attribution"]})
+        local.write_text(mine)
+        data = json.loads(written)
+        data["hooks"]["PreToolUse"] = []
+        path.write_text(json.dumps(data))
+        self.epc("sync", cwd=ws)
+        self.assertEqual(json.loads(path.read_text()), json.loads(written))
+        self.assertEqual(local.read_text(), mine)
 
     def test_epc_sync_sets_the_workspace_block_off_from_its_markers_by_blank_lines(self) -> None:
         ws = self.workspace()
@@ -1185,10 +1381,7 @@ class HarnessTest(unittest.TestCase):
                 ("PreCompact", None, harness.COMPACTING_HOOK),
             ],
         )
-        self.assertEqual(
-            settings["claudeMdExcludes"],
-            harness.task_excludes(ws),
-        )
+        self.assertEqual(settings["claudeMdExcludes"], list(harness.EXCLUDES))
         exports = self.dir / "session.env"
         config = self.dir / "app-config"
         (config / "epicycle").mkdir(parents=True)
@@ -1292,11 +1485,10 @@ class HarnessTest(unittest.TestCase):
 
 
 def matches(pattern: str, path: str) -> bool:
-    """Whether the glob pattern names path: `*` stays within a folder name, `\\x` is literal."""
-    tokens = re.findall(r"\\.|.", pattern)
-    regex = "".join(
-        "[^/]*" if token == "*" else re.escape(token.removeprefix("\\")) for token in tokens
-    )
+    """Whether the glob pattern names path: `*` stays within a folder name, `**/` spans any."""
+    wild = {"**/": "(?:[^/]*/)*", "*": "[^/]*"}
+    tokens = re.findall(r"\*\*/|.", pattern)
+    regex = "".join(wild.get(token) or re.escape(token) for token in tokens)
     return re.fullmatch(regex, path) is not None
 
 
@@ -1359,7 +1551,15 @@ class InstructionsTest(unittest.TestCase):
         claude = self.root / "CLAUDE.md"
         for name, before, after in (
             ("no file", None, "@AGENTS.md\n"),
-            ("an import", "# Mine\n@./AGENTS.md\n", "# Mine\n@./AGENTS.md\n"),
+            ("the line", "# Mine\n@AGENTS.md\n", "# Mine\n@AGENTS.md\n"),
+            ("another form", "# Mine\n@./AGENTS.md\n", "@AGENTS.md\n\n# Mine\n@./AGENTS.md\n"),
+            ("a fenced line", "```\n@AGENTS.md\n```\n", "@AGENTS.md\n\n```\n@AGENTS.md\n```\n"),
+            (
+                "a commented line",
+                "<!--\n@AGENTS.md\n-->\n",
+                "@AGENTS.md\n\n<!--\n@AGENTS.md\n-->\n",
+            ),
+            ("an indented line", "    @AGENTS.md\n", "@AGENTS.md\n\n    @AGENTS.md\n"),
             ("an open code block", "# Mine\n```\nx", "@AGENTS.md\n\n# Mine\n```\nx"),
             ("CRLF", "# Mine\r\n", "@AGENTS.md\r\n\r\n# Mine\r\n"),
             ("a code span", "`cat @AGENTS.md x`\n", "@AGENTS.md\n\n`cat @AGENTS.md x`\n"),
@@ -1372,75 +1572,33 @@ class InstructionsTest(unittest.TestCase):
                     harness.Harness(layout.Workspace(self.root, {})).claude_md()
                     self.assertEqual(claude.read_bytes().decode(), after)
 
-    def test_a_repos_instructions_are_imported_once_each(self) -> None:
-        own, imports = "# Own\n", "Read this.\n@AGENTS.md\n"
+    def test_the_block_imports_each_file_of_a_repos_instructions_once(self) -> None:
+        primary = self.root / "main" / "app"
+        own, both = "# Own\n", ["CLAUDE.md", "AGENTS.md"]
         for name, files, wanted in (
             ("only CLAUDE.md", {"CLAUDE.md": own}, ["CLAUDE.md"]),
             ("only AGENTS.md", {"AGENTS.md": own}, ["AGENTS.md"]),
-            ("both", {"CLAUDE.md": own, "AGENTS.md": own}, ["CLAUDE.md", "AGENTS.md"]),
-            ("an import", {"CLAUDE.md": imports, "AGENTS.md": own}, ["CLAUDE.md"]),
-            (
-                "an import within a sentence",
-                {"CLAUDE.md": "See @AGENTS.md for the rules.\n", "AGENTS.md": own},
-                ["CLAUDE.md"],
-            ),
-            (
-                "an import in a list item, after a code span",
-                {"CLAUDE.md": "- `rules`: @./AGENTS.md\n", "AGENTS.md": own},
-                ["CLAUDE.md"],
-            ),
-            (
-                "an import in a code block",
-                {"CLAUDE.md": f"```\n{imports}```\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "a mention in a code span",
-                {"CLAUDE.md": "No `cat @AGENTS.md now`.\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import commented out",
-                {"CLAUDE.md": "<!-- @AGENTS.md -->\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import in a comment of several lines",
-                {"CLAUDE.md": "<!-- old:\nSee @AGENTS.md now.\n-->\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import in an indented code block",
-                {"CLAUDE.md": "Example:\n\n    @AGENTS.md\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import in a code block of a list item",
-                {"CLAUDE.md": "- ```sh\n  cat @AGENTS.md\n  ```\n", "AGENTS.md": own},
-                ["CLAUDE.md", "AGENTS.md"],
-            ),
-            (
-                "an import after a comment",
-                {"CLAUDE.md": "<!-- the\nrules -->\n@AGENTS.md\n", "AGENTS.md": own},
-                ["CLAUDE.md"],
-            ),
+            ("both", {"CLAUDE.md": own, "AGENTS.md": own}, both),
+            ("one imports the other", {"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": own}, both),
             ("CLAUDE.md a link", {"CLAUDE.md": "->AGENTS.md", "AGENTS.md": own}, ["CLAUDE.md"]),
             ("AGENTS.md a link", {"CLAUDE.md": own, "AGENTS.md": "->CLAUDE.md"}, ["CLAUDE.md"]),
             ("neither", {}, ["AGENTS.md"]),
         ):
             with self.subTest(name):
-                primary = Path(tempfile.mkdtemp(dir=TMP))
+                shutil.rmtree(primary, ignore_errors=True)
+                primary.mkdir(parents=True)
                 for rel, text in files.items():
                     if text.startswith("->"):
                         (primary / rel).symlink_to(text[2:])
                     else:
                         (primary / rel).write_text(text)
-                self.assertEqual(harness.guides(primary), [primary / rel for rel in wanted])
-        self.assertEqual(harness.guides(self.root / "gone"), [self.root / "gone/AGENTS.md"])
+                self.sync()
+                imported = re.findall(r"^@main/app/(.*)$", self.agents.read_text(), re.MULTILINE)
+                self.assertEqual(imported, wanted)
 
     def test_the_excludes_match_both_files_at_the_root_of_a_task_worktree_alone(self) -> None:
         root = Path("/work/ws (1) [a]*.{b}?")
-        excludes = harness.task_excludes(root)
+        excludes = harness.EXCLUDES
         for folder, excluded in (
             (".tasks/feat/topic/app-7.2/app", True),
             (".tasks/feat/topic/app-7.2/peer", True),
@@ -1454,44 +1612,6 @@ class InstructionsTest(unittest.TestCase):
                 with self.subTest(folder=folder, name=name):
                     path = (root / folder / name).as_posix()
                     self.assertEqual(any(matches(p, path) for p in excludes), excluded)
-
-
-class LibraryTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
-        self.env = {k: v for k, v in ENV.items() if k != "PYTHONPYCACHEPREFIX"}
-
-    def library(self) -> Path:
-        (self.dir / "lib").mkdir()
-        module = self.dir / "lib" / "module.py"
-        module.write_text("NAME = 'compiled'\n")
-        return module
-
-    def test_a_compiled_library_is_read_under_new_modification_times_and_an_edit_wins_over_it(
-        self,
-    ) -> None:
-        module = self.library()
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            harness.compile_library(self.dir)
-        os.utime(module, (2_000_000_000, 2_000_000_000))
-        command = ("python3", "-B", "-v", "-c", "import module; print(module.NAME)")
-        env = dict(self.env, PYTHONPATH=str(module.parent))
-        first = run(*command, cwd=self.dir, env=env)
-        self.assertEqual(first.stdout, "compiled\n")
-        self.assertRegex(first.stderr, rf"code object from '{module.parent}/__pycache__/module\.")
-        module.write_text("NAME = 'edited'\n")
-        self.assertEqual(run(*command, cwd=self.dir, env=env).stdout, "edited\n")
-
-    def test_a_compile_that_fails_or_finds_no_python3_leaves_the_library_as_it_is(self) -> None:
-        module = self.library()
-        tools = self.dir / "tools"
-        tools.mkdir()
-        for name in ("no python3", "a failing one"):
-            with self.subTest(name), mock.patch.dict(os.environ, PATH=str(tools)):
-                harness.compile_library(self.dir)
-                self.assertEqual(list(module.parent.iterdir()), [module])
-            (tools / "python3").write_text("#!/bin/sh\nexit 1\n")
-            (tools / "python3").chmod(0o755)
 
 
 class ReplaceTest(unittest.TestCase):

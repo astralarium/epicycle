@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
@@ -9,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
@@ -158,6 +161,9 @@ def teardown(workspace: layout.Workspace, repo: str, root: str | Path) -> None:
         return
     run_command(commands, root, "teardown")
 
+
+# Under a workspace's root: the folders of removed worktrees until they are deleted.
+REMOVED = f"{layout.LOCAL}/removed"
 
 # gh's default repo: the remote whose remote.<name>.gh-resolved is set;
 # `gh repo set-default` writes base,
@@ -484,6 +490,31 @@ def drop_folder(folder: Path) -> bool:
     return True
 
 
+def set_aside(root: Path, folder: Path) -> None:
+    """Takes folder, of a removed worktree, out of its place in one step,
+    for delete_removed to delete. A folder that is gone is no error."""
+    if not os.path.lexists(folder):
+        return  # Linux says of a missing folder on another disk that it cannot be moved
+    removed = root / REMOVED
+    removed.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        folder.rename(tempfile.mkdtemp(dir=removed))
+
+
+def delete_removed(root: Path) -> None:
+    """Deletes each folder that set_aside took, those of a run that was killed too."""
+    for folder in layout.subfolders(root / REMOVED):
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            report_stuck(folder)
+
+
+@functools.lru_cache(maxsize=None)
+def report_stuck(folder: Path) -> None:
+    """Prints once for each folder: a run sweeps after each of its removals."""
+    print(f"epc: cannot delete {folder}, a removed worktree; ask the user to delete it")
+
+
 def keep_sends(primary: str | Path) -> None:
     """Has every fetch of origin and every push to it keep the records of the sends (SENT)
     in primary, and fetches those there are. For a repo with an upstream."""
@@ -586,8 +617,14 @@ def own_settings_line(name: str, checkout: Path, root: Path | None) -> str | Non
         ]
     if not found:
         return None
-    named = " and ".join([", ".join(found[:-1]), found[-1]] if found[1:] else found)
+    moves = []
+    if rest := [entry for entry in found if entry != harness.CLAUDE_SETTINGS]:
+        named = " and ".join([", ".join(rest[:-1]), rest[-1]] if rest[1:] else rest)
+        moves.append(f"{named} to {root}")
+    if harness.CLAUDE_SETTINGS in found:
+        # The workspace's settings.json is epc's.
+        moves.append(f"{harness.CLAUDE_SETTINGS} to {root}/{harness.LOCAL_SETTINGS}")
     return (
-        f"move what the workspace needs from {name}'s {named} to {root}: "
+        f"move what the workspace needs from {name}'s {', and '.join(moves)}: "
         f"sessions in the workspace do not load {'them' if found[1:] else 'it'}"
     )
