@@ -65,13 +65,20 @@ class HostCase(unittest.TestCase):
         self.workspace("repo", "second")
 
     def epc(
-        self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        input: str | None = None,
+        pass_fds: Sequence[int] = (),
     ) -> subprocess.CompletedProcess[str]:
         env = {**ENV, **self.host.env(), **(env or {})}
         return subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
             cwd=cwd or self.scratch,
             env=epc_env(env),
+            input=input,
+            pass_fds=pass_fds,
             capture_output=True,
             text=True,
             timeout=60,
@@ -3771,14 +3778,104 @@ class PrivateTermTest(WriteCase):
     def files(self) -> dict[Path, bytes]:
         return {path: path.read_bytes() for path in self.scratch.rglob("*") if path.is_file()}
 
-    def refused(self, *args: str) -> str:
+    def refused(self, *args: str, **options: Any) -> str:
         """The refusal, one line, of a command that reached no host and left each file."""
         before = self.files()
-        run = self.epc(*args, env={"PATH": self.path})
+        run = self.epc(*args, env={"PATH": self.path}, **options)
         self.assertEqual((run.returncode, run.stdout, self.host.requests), (1, "", []), run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertEqual(self.files(), before)
         return run.stderr
+
+    @contextlib.contextmanager
+    def sources(self, source: str, *texts: str) -> Generator[tuple[list[str], dict[str, Any]]]:
+        """A name of source, a file, a pipe or stdin, for each of texts, and what the run of epc
+        that reads them takes."""
+        if source == "stdin":
+            [text] = texts
+            yield ["/dev/stdin"], {"input": text}
+        elif source == "file":
+            names = [f"given{at}.md" for at in range(len(texts))]
+            for name, text in zip(names, texts):
+                (self.scratch / name).write_bytes(text.encode())
+            yield names, {}
+        else:
+            ends = []
+            for text in texts:
+                read, write = os.pipe()
+                ends.append(read)
+                os.write(write, text.encode())
+                os.close(write)
+            try:
+                yield [f"/dev/fd/{end}" for end in ends], {"pass_fds": ends}
+            finally:
+                for end in ends:
+                    os.close(end)
+
+    def test_a_text_from_a_file_a_pipe_or_stdin_is_posted_whole(self) -> None:
+        for listed, prose in ((True, "Caf\u00e9."), (False, "For acme.")):
+            if not listed:
+                (self.scratch / privacy.LIST).unlink()
+            for source in ("file", "pipe", "stdin"):
+                name = f"{source}-{'listed' if listed else 'unlisted'}"
+                feature = (
+                    f"`feat/{name}`: one\r\n\r\n- Base: `main`\r\n\r\n{prose}\rMore.\r\n\r\n"
+                    "## #N.1 The first\r\n"
+                )
+                with self.subTest(name):
+                    with self.sources(source, f"{prose}\r\nMore.\r\n") as ([path], options):
+                        run = self.epc(
+                            *("issue", "decide", f"{REPO}#7", name, "--file", path),
+                            env={"PATH": self.path},
+                            **options,
+                        )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn(f"{prose}\n  More.", self.body(ISSUE))
+                    with self.sources(source, feature) as ([path], options):
+                        run = self.epc(
+                            "plan", "add", "--backlog", path, env={"PATH": self.path}, **options
+                        )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    posted = self.host.issues[REPO][max(self.host.issues[REPO])]
+                    self.assertIn(f"{prose}\nMore.\n", posted["body"])
+
+    def test_a_private_term_from_a_file_a_pipe_or_stdin_is_refused(self) -> None:
+        term, clean = "For acme.\n", "Text.\n"
+        # (command, each @ a source of the next text; texts; the option of the refused one)
+        cases: list[tuple[str, str, tuple[str, ...], str]] = [
+            (source, command, (term,), option)
+            for source in ("file", "pipe", "stdin")
+            for command, option in (
+                ("issue decide 7 name --file @", "--file"),
+                ("plan add --backlog @", "<epic>"),
+            )
+        ]
+        cases += [
+            ("pipe", "plan add 33 @ @", (clean, term), "<file>"),
+            ("pipe", "review record 8 --md @ --xl @ --commit x", (clean, term), "--xl"),
+            ("pipe", "review record 8 --round 1 --file @", (term,), "--file"),
+            ("pipe", "issue edit 7 --old file.md --new @", (term,), "--new"),
+            ("pipe", "task add feat/x --title x --file @", (term,), "--file"),
+        ]
+        for source, command, texts, option in cases:
+            with self.subTest(f"{command} from a {source}"), self.sources(source, *texts) as given:
+                names, options = given
+                words = iter(names)
+                args = [next(words) if word == "@" else word for word in command.split()]
+                said = self.refused(*args, **options)
+                self.assertIn(f": {option} {names[-1]} has ", said)
+                self.assertIn("'acme'", said)
+
+    def test_a_missing_or_non_utf_8_file_gets_the_commands_own_message(self) -> None:
+        (self.scratch / "bytes.md").write_bytes(b"\xff\n")
+        for command, said in (
+            ("issue decide 7 name --file missing.md", "--file missing.md: cannot read the file: "),
+            ("issue decide 7 name --file bytes.md", "--file bytes.md: cannot read the file: "),
+            ("plan add --backlog missing.md", "missing.md: No such file or directory; "),
+            ("plan add --backlog bytes.md", "bytes.md: it is not UTF-8"),
+        ):
+            with self.subTest(command):
+                self.assertIn(said, self.refused(*command.split()))
 
     def test_each_command_is_refused_for_a_private_term_in_the_text_it_is_given(self) -> None:
         for command, place in GIVEN:

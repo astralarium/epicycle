@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import itertools
 import os
 import re
@@ -94,6 +95,28 @@ def file_text(name: str) -> str:
         return path.read_text("utf-8", "replace")
     except (OSError, ValueError):
         return ""
+
+
+class Given(str):
+    """The name of a file a command was given, holding what its one read gave, bytes or error,
+    so that the scan and the command share it: a pipe reads once, and a file can change."""
+
+    def __init__(self, name: str) -> None:
+        self.held: bytes | OSError | ValueError
+        try:
+            self.held = Path(name).read_bytes()
+        except (OSError, ValueError) as error:
+            self.held = error
+
+
+def read_given(name: str | Path) -> str:
+    """The text of the file name, UTF-8 with each newline as \n.
+    Raises what Path.read_text raises, for a Given from its one read."""
+    if not isinstance(name, Given):
+        return Path(name).read_text(encoding="utf-8")
+    if not isinstance(name.held, bytes):
+        raise name.held
+    return io.TextIOWrapper(io.BytesIO(name.held), encoding="utf-8").read()
 
 
 def decoded(data: bytes) -> str:

@@ -20,6 +20,7 @@ from epicycle import items
 from epicycle import layout
 from epicycle import lock
 from epicycle import membership
+from epicycle import privacy
 from epicycle import provider
 from epicycle import tasks
 from epicycle import tracking
@@ -188,7 +189,7 @@ def read_file(path: str | Path) -> Plan:
     The body holds a Base line, Decisions and task sections; the plan's body gains
     the sections epc writes."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = privacy.read_given(path)
     except OSError as error:
         raise items.Failure(f"{path}: {error.strerror}; name a feature file") from None
     except UnicodeDecodeError:

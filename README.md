@@ -284,6 +284,7 @@ A push from any clone of the workspace is refused for a term in a commit,
 a new branch or tag name, or a tag's message;
 the names and emails of author, committer and tagger count.
 Binary and UTF-16 files are not read.
+A submodule's own pushes are not read.
 A title, body or comment given to `epc`,
 or by an agent to `gh issue`, `gh pr`, `gh release` or `gh discussion`,
 in an argument or in a file it names, is refused for a term;
