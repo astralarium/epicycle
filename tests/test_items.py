@@ -3765,6 +3765,22 @@ GIVEN = (
 )
 
 
+@contextlib.contextmanager
+def piped(*texts: str) -> Generator[tuple[list[str], list[int]]]:
+    """A name of a pipe for each of texts, and the descriptors the reading run takes."""
+    ends = []
+    for text in texts:
+        read, write = os.pipe()
+        ends.append(read)
+        os.write(write, text.encode())
+        os.close(write)
+    try:
+        yield [f"/dev/fd/{end}" for end in ends], ends
+    finally:
+        for end in ends:
+            os.close(end)
+
+
 class PrivateTermTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()
@@ -3800,17 +3816,8 @@ class PrivateTermTest(WriteCase):
                 (self.scratch / name).write_bytes(text.encode())
             yield names, {}
         else:
-            ends = []
-            for text in texts:
-                read, write = os.pipe()
-                ends.append(read)
-                os.write(write, text.encode())
-                os.close(write)
-            try:
-                yield [f"/dev/fd/{end}" for end in ends], {"pass_fds": ends}
-            finally:
-                for end in ends:
-                    os.close(end)
+            with piped(*texts) as (names, ends):
+                yield names, {"pass_fds": ends}
 
     def test_a_text_from_a_file_a_pipe_or_stdin_is_posted_whole(self) -> None:
         for listed, prose in ((True, "Caf\u00e9."), (False, "For acme.")):
@@ -3865,6 +3872,44 @@ class PrivateTermTest(WriteCase):
                 said = self.refused(*args, **options)
                 self.assertIn(f": {option} {names[-1]} has ", said)
                 self.assertIn("'acme'", said)
+
+    def test_a_term_of_two_words_is_found_across_any_white_space(self) -> None:
+        (self.scratch / privacy.LIST).write_text("eternal moon\n")
+        patch = mock.patch.dict(os.environ, ENV, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        repo = self.scratch / "main" / "repo"
+        repo.mkdir(parents=True)
+        git("init", "-q", "-b", "main", cwd=repo)
+        (repo / "doc.md").write_text("keep\n")
+        git("add", "-A", cwd=repo)
+        git("commit", "-q", "-m", "chore: start", cwd=repo)
+        git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=repo)
+        # (gap, text of the message, the file and the command's file, whether the term is in it)
+        rows = (
+            ("two spaces", "ok\nEternal  Moon\n", True),
+            ("a tab", "ok\nEternal\tMoon\n", True),
+            ("a line break", "ok\nEternal\nMoon\n", True),
+            ("reversed words", "ok\nMoon Eternal\n", False),
+            # The file's added lines are apart, with a line of before between them.
+            ("a line between", "Eternal\nkeep\nMoon\n", False),
+        )
+        decide = ("issue", "decide", f"{REPO}#7", "name", "--file", "given.md")
+        for name, text, held in rows:
+            with self.subTest(name):
+                (repo / "doc.md").write_text(text)
+                git("commit", "-q", "-a", "-m", f"feat: x\n\n{text}", cwd=repo)
+                commit = git("rev-parse", "--short=12", "HEAD", cwd=repo)
+                (self.scratch / "given.md").write_text(text)
+                found = [line.partition(" has ")[0] for line in privacy.scan(repo, ["HEAD"])]
+                places = [f"the message of {commit}", f"doc.md:2 in {commit}"]
+                self.assertEqual(found, places if held else [])
+                if held:
+                    self.assertIn("'eternal moon'", self.refused(*decide))
+                else:
+                    run = self.epc(*decide, env={"PATH": self.path})
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                git("reset", "-q", "--hard", "refs/remotes/origin/main", cwd=repo)
 
     def test_a_missing_or_non_utf_8_file_gets_the_commands_own_message(self) -> None:
         (self.scratch / "bytes.md").write_bytes(b"\xff\n")
@@ -3924,6 +3969,47 @@ class PrivateTermTest(WriteCase):
         listed.unlink()
         run = self.epc(*decide, env={"PATH": self.path})
         self.assertEqual(run.returncode, 0, run.stderr)
+
+
+class PipedTextTest(ReviewCase):
+    def test_each_reader_of_a_file_posts_the_text_of_a_pipe_whole(self) -> None:
+        self.feature_pull()
+        (self.ws / privacy.LIST).parent.mkdir(exist_ok=True)
+        (self.ws / privacy.LIST).write_text("acme\n")
+        comment = self.host.review_comment(REPO, 13, "bob", "Why this?", T1)
+
+        def posted(command: str, *texts: str) -> str:
+            """Runs command, each @ a pipe of the next of texts; returns what it wrote."""
+            before = len(self.host.writes)
+            with piped(*texts) as (names, ends):
+                words = iter(names)
+                run = subprocess.run(
+                    [sys.executable, "-B", str(ROOT / "bin" / "epc")]
+                    + [next(words) if word == "@" else word for word in command.split()],
+                    cwd=self.ws,
+                    env=epc_env({**ENV, **self.host.env()}),
+                    capture_output=True,
+                    text=True,
+                    pass_fds=ends,
+                    timeout=120,
+                )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return json.dumps(self.host.writes[before:])
+
+        head = self.head("feat/x")
+        for command, texts, wanted in (
+            (f"pr reply {REPO}#13 {comment} --file @", ["Replied."], "Replied."),
+            (
+                f"issue edit {REPO}#12 --old @ --new @",
+                ["The feature decides.", "The feature chooses."],
+                "The feature chooses.",
+            ),
+            ("task add feat/x --title More --file @", ["The section."], "The section."),
+            (f"review record 12 --md @ --commit {head}", [FINDINGS], "lib/x.py"),
+            ("review record 12 --round 1 --file @", ["1. refuted: as planned"], "as planned"),
+        ):
+            with self.subTest(command):
+                self.assertIn(wanted, posted(command, *texts))
 
 
 class FooterTest(unittest.TestCase):

@@ -111,11 +111,16 @@ def ref_texts(root: str | Path, refs: str) -> Iterator[tuple[str, str]]:
         yield ref, text
         if types.get(sha) != "tag":
             continue
-        # A tag can be in another encoding than UTF-8. git fails on an object of another type.
-        read = ("--no-replace-objects", "cat-file", "tag")
-        while tag := run_git([*read, sha], root, errors="replace").stdout:
-            yield from privacy.tag_texts(ref, tag)
-            sha = tag.partition("\n")[0].removeprefix("object ")
+        # git fails on an object of another type, which ends a chain of tags.
+        while tag := subprocess.run(
+            ["git", "--no-replace-objects", "cat-file", "tag", sha],
+            cwd=root,
+            env=config.project_env(),
+            capture_output=True,
+        ).stdout:
+            for reading in privacy.readings(tag):
+                yield from privacy.tag_texts(ref, reading)
+            sha = tag.partition(b"\n")[0].decode().removeprefix("object ")
 
 
 def holders(root: str | Path, url: str) -> list[str]:
@@ -171,8 +176,13 @@ def pre_push(args: list[str], refs: str) -> int:
         reported: list[str] = []
 
         def known() -> Iterator[str]:
-            """What the remote holds, as revisions; the scan asks only where it has terms."""
+            """What the remote holds, as revisions; the scan asks only where it has terms,
+            so a pushed object it cannot read refuses the push here."""
             nonlocal names
+            for _, sha, ref, _ in lines:
+                peeled = [] if ZERO.fullmatch(sha) else [f"{sha}^{{}}"]
+                if peeled and "commit" not in object_types(root, peeled).values():
+                    raise OSError(f"cannot read {ref}: it is not a commit or a tag of one")
             names = holders(root, url or remote)
             types = object_types(root, [held for _, _, _, held in lines])
             reported.extend(name for name, kind in types.items() if kind in ("commit", "tag"))

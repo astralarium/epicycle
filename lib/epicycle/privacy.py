@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import io
 import itertools
@@ -13,6 +14,7 @@ import unicodedata
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
+from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
 from typing import IO
@@ -30,6 +32,10 @@ IDENTITY = " (from `git config user.name` and `user.email`)"
 NAMES_FORMAT = "--format=%x01%H%n%an <%ae>%n%cn <%ce>%n%B"
 
 
+# (commit, path, numbered added lines) of one file of a commit.
+Added = tuple[str, str, list[tuple[int, bytes]]]
+
+
 class Term(NamedTuple):
     text: str
     pattern: re.Pattern[str]  # to search composed text
@@ -40,13 +46,15 @@ def composed(text: str) -> str:
 
 
 def term(text: str) -> Term:
+    """The matcher of text, whose white space matches any run of white space, line breaks too."""
     name = composed(text)
-    literal = re.escape(name)
+    head, *words = map(re.escape, name.split())
     # A term's end that is a letter or digit must not run on into another.
     # The literal leads the pattern, which lets re skip through the text to it.
-    before = rf"(?<![^\W_]{literal})" if name[0].isalnum() else ""
+    before = rf"(?<![^\W_]{head})" if name[0].isalnum() else ""
     after = r"(?![^\W_])" if name[-1].isalnum() else ""
-    return Term(text, re.compile(literal + before + after, re.IGNORECASE))
+    rest = r"\s+".join(["", *words])
+    return Term(text, re.compile(head + before + rest + after, re.IGNORECASE))
 
 
 def found(terms: Sequence[Term], text: str) -> list[Term]:
@@ -68,9 +76,10 @@ def listed(root: Path | None) -> list[Term]:
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as error:
-        # Only a list that is not there counts as none.
-        dangles = path.is_symlink() or (path.parent.is_symlink() and not path.parent.exists())
-        if isinstance(error, FileNotFoundError) and not dangles:
+        # Only a list that is not there counts as none, and a link to nothing is there.
+        if isinstance(error, FileNotFoundError) and not (
+            path.is_symlink() or (path.parent.is_symlink() and not path.parent.exists())
+        ):
             return []
         reason = error.strerror if isinstance(error, OSError) else "it is not UTF-8 text"
         raise layout.LayoutError(f"cannot read {root}/{LIST}: {reason}") from None
@@ -119,8 +128,24 @@ def read_given(name: str | Path) -> str:
     return io.TextIOWrapper(io.BytesIO(name.held), encoding="utf-8").read()
 
 
-def decoded(data: bytes) -> str:
+def lossy(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+def readings(data: bytes) -> list[str]:
+    """The texts of data to search for terms: a second one where data is not UTF-8,
+    which reads each such line as Latin-1. Each has the lines of data."""
+    text = lossy(data)
+    if "\ufffd" not in text:
+        return [text]
+    lines = ((lossy(line), line) for line in data.split(b"\n"))
+    latin = (line.decode("latin-1") if "\ufffd" in read else read for read, line in lines)
+    return [text, "\n".join(latin)]
+
+
+def decoded(data: bytes) -> str:
+    """The readings of data as one text."""
+    return "\0".join(readings(data))
 
 
 def maker(role: str, made: str) -> str:
@@ -142,11 +167,11 @@ def raw_texts(out: bytes) -> Iterator[tuple[str, str]]:
     holds whole, and of each commit that names an encoding, read as UTF-8 and in that encoding."""
     commits = []
     for data in out.split(b"\0"):
-        commits.append(decoded(data))
+        commits += readings(data)
         if encoding := re.search(rb"^encoding (.+)", data.partition(b"\n\n")[0], re.MULTILINE):
             # A name that python does not know leaves the reading as UTF-8.
             with contextlib.suppress(LookupError, ValueError):
-                commits.append(data.decode(decoded(encoding[1]), "replace"))
+                commits.append(data.decode(lossy(encoding[1]), "replace"))
     for commit in commits:
         head, _, message = commit.partition("\n\n")
         made = commit[7:19]
@@ -158,9 +183,10 @@ def raw_texts(out: bytes) -> Iterator[tuple[str, str]]:
             yield f"the message of {made}", message
 
 
-def messages_and_paths(out: bytes) -> Iterator[tuple[str, str]]:
+def messages_and_paths(out: bytes, paths: dict[str, set[bytes]]) -> Iterator[tuple[str, str]]:
     """(place, text) of each author, committer, message and added path in `log -z --name-status`
-    with NAMES_FORMAT; a combined status adds a path where no parent held it."""
+    with NAMES_FORMAT; a combined status adds a path where no parent held it.
+    Fills paths with the paths of each commit, which for a merge differ from each parent."""
     fields = iter(out.split(b"\0"))
     commit = ""
     for field in fields:
@@ -171,14 +197,15 @@ def messages_and_paths(out: bytes) -> Iterator[tuple[str, str]]:
             yield maker("committer", commit), decoded(committer)
             yield f"the message of {commit}", decoded(message)
             continue
-        status = decoded(field.lstrip(b"\n"))
+        status = lossy(field.lstrip(b"\n"))
         if not status:
             continue
-        path = decoded(next(fields))
+        path = next(fields)
         if status[1:].isdigit() and status[0] in "RC":
-            path = decoded(next(fields))
+            path = next(fields)
+        paths.setdefault(commit, set()).add(path)
         if set(status.rstrip("0123456789")) <= set("ARC"):
-            yield f"the file name {path!r} in {commit}", path
+            yield f"the file name {lossy(path)!r} in {commit}", decoded(path)
 
 
 def lines_of(stream: IO[bytes]) -> Iterator[bytes]:
@@ -222,22 +249,34 @@ def log(
             yield from read(run.stdout)
         if run.returncode != 0:
             errors.seek(0)
-            raise OSError(" ".join(decoded(errors.read()).split()))
+            raise OSError(" ".join(lossy(errors.read()).split()))
 
 
-def added_files(lines: Iterable[bytes]) -> Iterator[tuple[str, str, list[tuple[int, bytes]]]]:
+def unquoted(path: bytes) -> bytes:
+    """The path of a patch's header, which git quotes where it has a quote or a control."""
+    return codecs.escape_decode(path[1:-1])[0] if path.startswith(b'"') else path
+
+
+def added_files(lines: Iterable[bytes], merged: Mapping[str, set[bytes]]) -> Iterator[Added]:
     """(commit, path, numbered added lines) of each file in
     `log -p --diff-merges=separate --unified=0 --format=%x00%H %P`.
-    A merge adds the lines that its diff with each parent adds.
+    A merge adds the lines that its diff with each parent adds, in the paths of merged alone.
     A file whose added lines hold a NUL is binary and left out."""
     commit, path = "", b""
-    parents, number, hunks = 1, 0, False
+    parents, number, hunks, wanted = 1, 0, False, True
     added: dict[int, bytes] = {}
-    # For each path of the commit: its diffs that add lines, and the lines that all of them add.
+    # For each path of a merge: its diffs that add lines, and the lines that all of them add.
     files: dict[bytes, tuple[int, dict[int, bytes]]] = {}
+
+    def whole(name: bytes, held: dict[int, bytes]) -> Iterator[Added]:
+        if held and not any(b"\0" in text for text in held.values()):
+            yield commit, lossy(name), list(held.items())
+
     for line in itertools.chain(lines, [b"\0"]):
         if line.startswith((b"\0", b"diff ")):
-            if added:
+            if added and parents == 1:
+                yield from whole(path, added)
+            elif added:
                 diffs, common = files.get(path, (0, added))
                 files[path] = diffs + 1, {at: text for at, text in common.items() if at in added}
             added, hunks = {}, False
@@ -245,19 +284,36 @@ def added_files(lines: Iterable[bytes]) -> Iterator[tuple[str, str, list[tuple[i
                 made, *above = line[1:].decode().split() or [""]
                 if made[:12] != commit:
                     for name, (diffs, common) in files.items():
-                        if diffs == parents and not any(b"\0" in text for text in common.values()):
-                            yield commit, decoded(name), list(common.items())
+                        if diffs == parents:
+                            yield from whole(name, common)
                     commit, parents, files = made[:12], max(len(above), 1), {}
         elif line.startswith(b"@@"):
             number = int(re.findall(rb"\+(\d+)", line)[0])
             hunks = True
         elif not hunks:
             if line.startswith(b"+++ "):
-                path = line[4:].rstrip(b"\t").replace(b"b/", b"", 1)
+                path = line[4:].rstrip(b"\t")
+                wanted = parents == 1 or unquoted(path)[2:] in merged.get(commit, ())
+                path = path.replace(b"b/", b"", 1)
         elif not line.startswith((b"-", b"\\")):
-            if line.startswith(b"+"):
+            if line.startswith(b"+") and wanted:
                 added[number] = line[1:]
             number += 1
+
+
+def first_lines(terms: Sequence[Term], added: list[tuple[int, bytes]]) -> list[tuple[Term, int]]:
+    """(term, number) of the first added line at which each term of terms begins,
+    the added lines that follow each other in the file read as one text."""
+    first: dict[Term, int] = {}
+    for _, group in itertools.groupby(enumerate(added), lambda pair: pair[1][0] - pair[0]):
+        run = [line for _, line in group]
+        texts = [*map(composed, readings(b"\n".join(text for _, text in run)))]
+        for term in terms:
+            if term not in first:
+                found = [(text, term.pattern.search(text)) for text in texts]
+                if starts := [text.count("\n", 0, at.start()) for text, at in found if at]:
+                    first[term] = run[0][0] + min(starts)
+    return sorted(first.items(), key=lambda pair: pair[1])
 
 
 def scan(
@@ -279,19 +335,17 @@ def scan(
     revisions = [*tips, "--not", *(f"--remotes={name}" for name in remotes), *skipped]
     out: dict[tuple[str, str], str] = {}
 
-    def keep(near: Sequence[Term], place: str, text: str) -> None:
-        for term in found(near, text):
-            # The first line of a file that holds a term stands for the rest,
-            # and so does the first commit or tag of an identity in its role.
-            if place.endswith(IDENTITY):
-                same = f"{place.partition(' of ')[0]} {text}"
-            else:
-                same = re.sub(r":\d+ in ", " in ", place)
-            key = (same, term.text)
-            out.setdefault(key, f"{place} has the private term {term.text!r}")
+    def keep(term: Term, place: str, same: str) -> None:
+        out.setdefault((same, term.text), f"{place} has the private term {term.text!r}")
+
+    def read(place: str, text: str) -> None:
+        for term in found(held, text):
+            # The first commit or tag of an identity in its role stands for the rest.
+            identity = place.endswith(IDENTITY)
+            keep(term, place, f"{place.partition(' of ')[0]} {text}" if identity else place)
 
     for place, text in named:
-        keep(held, place, text)
+        read(place, text)
     # -z ends a path with a NUL, so the names are read whole, which lines_of would cut.
     names = log(
         checkout,
@@ -303,9 +357,11 @@ def scan(
         NAMES_FORMAT,
     )
     raw = log(checkout, revisions, chunks, "-z", "--format=raw", "--encoding=none")
-    texts = itertools.chain(messages_and_paths(b"".join(names)), raw_texts(b"".join(raw)))
+    # Read whole ahead of the patch, which takes the paths of each merge from them.
+    merged: dict[str, set[bytes]] = {}
+    texts = itertools.chain(messages_and_paths(b"".join(names), merged), raw_texts(b"".join(raw)))
     for place, text in texts:
-        keep(held, place, text)
+        read(place, text)
     patch = log(
         checkout,
         revisions,
@@ -319,12 +375,13 @@ def scan(
         "--dst-prefix=b/",
         "--format=%x00%H %P",
     )
-    for commit, path, added in added_files(patch):
+    for commit, path, added in added_files(patch, merged):
         # One pass over the file drops the terms no line of it can hold, which most are.
         near = found(held, decoded(b"\n".join(line for _, line in added)))
         if near:
-            for at, line in added:
-                keep(near, f"{path}:{at} in {commit}", decoded(line))
+            # The first line of a file that holds a term stands for the rest.
+            for term, at in first_lines(near, added):
+                keep(term, f"{path}:{at} in {commit}", f"{path} in {commit}")
     # One identity can have two readings, which print the same.
     return list(dict.fromkeys(out.values()))
 

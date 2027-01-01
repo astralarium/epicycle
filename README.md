@@ -279,11 +279,13 @@ and its source control view shows only the repos and feature worktrees:
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
-A line matches exactly what it says, as a whole word, ignoring capitals.
+A line matches what it says, as a whole word, ignoring capitals;
+white space in it matches any run of white space, line breaks too.
 A push from any clone of the workspace is refused for a term in a commit,
 a new branch or tag name, or a tag's message;
 the names and emails of author, committer and tagger count.
 Binary and UTF-16 files are not read.
+A file in Git LFS is judged by its pointer: its content, which the push uploads, is not read.
 A submodule's own pushes are not read.
 A title, body or comment given to `epc`,
 or by an agent to `gh issue`, `gh pr`, `gh release` or `gh discussion`,

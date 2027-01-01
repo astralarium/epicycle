@@ -869,12 +869,18 @@ class HookTest(unittest.TestCase):
         remote = self.remote(work)
         git("push", "-q", "origin", "main:refs/heads/feat/acme-old", cwd=work)
         (self.dir / "ws" / ".epicycle").mkdir()
-        (self.dir / "ws" / ".epicycle" / "private-terms").write_text("acme\nheads\n")
+        listed = self.dir / "ws" / ".epicycle" / "private-terms"
+        listed.write_text("acme\nheads\nz\u00f6rblatt\n", encoding="utf-8")
         for name, message in (("v1", "One"), ("v2", "For\n\nAcme."), ("acme-3", "Three")):
             git("tag", "-a", "-m", message, name, cwd=work)
         git("tag", "acme-4", cwd=work)
         (work / "latin").write_bytes(b"Caf\xe9 acme\n")
         git("tag", "-a", "-F", "latin", "v6", cwd=work)
+        (work / "latin").write_bytes(b"Z\xf6rblatt\n")
+        git("tag", "-a", "-F", "latin", "v10", cwd=work)
+        (work / "latin").write_bytes(b"One\0\nfor acme\n")
+        git("tag", "-a", "-F", "latin", "v11", cwd=work)
+        git("tag", "-a", "-m", "Z\u00f6rblatt", "v12", cwd=work)
         tagger = dict(ENV, GIT_COMMITTER_EMAIL="jo@acme.example")
         git("tag", "-a", "-m", "Seven", "v7", cwd=work, env=tagger)
 
@@ -890,6 +896,7 @@ class HookTest(unittest.TestCase):
             ("acme-3", "refs/tags/acme-3"),
             ("acme-4", "refs/tags/acme-4"),
             ("v6", "refs/tags/v6"),
+            ("v11", "refs/tags/v11"),
             ("v7", "the tagger of refs/tags/v7"),
             ("acme-3^{tag}:refs/tags/v8", "refs/tags/v8"),
             ("v9", "refs/tags/v9"),
@@ -900,11 +907,41 @@ class HookTest(unittest.TestCase):
                 self.assertEqual(refused.returncode, 1, refused.stderr)
                 self.assertIn(place, refused.stderr)
                 self.assertEqual(refused.stderr.count("'acme'"), 1, refused.stderr)
+        latin = dict(ENV, LC_ALL="en_US.ISO8859-1", PYTHONIOENCODING="utf-8")
+        for env in (ENV, latin):
+            stderr = git("push", "-q", "origin", "v12", cwd=work, env=env, check=False).stderr
+            self.assertIn("refs/tags/v12 has the private term", stderr)
+        self.assertIn("refs/tags/v10 has the private term 'z\u00f6rblatt'", push("v10").stderr)
         self.assertEqual(git("for-each-ref", cwd=remote).stdout, before)
         git("commit", "-q", "--allow-empty", "-m", "feat: more", cwd=work)
         for ref in ("v1", "main:refs/heads/feat/acme-old", "main:refs/heads/feat/new"):
             with self.subTest(ref):
                 passed = push(ref)
+                self.assertEqual(passed.returncode, 0, passed.stderr)
+
+    def test_a_tag_of_no_commit_is_refused_where_the_workspace_has_terms(self) -> None:
+        work = app(self.dir, config())
+        remote = self.remote(work)
+        blob = git("rev-parse", "HEAD:epicycle.json", cwd=work).stdout.strip()
+        git("tag", "blob", blob, cwd=work)
+        git("tag", "-a", "-m", "One", "noted", blob, cwd=work)
+        git("tag", "tree", "HEAD^{tree}", cwd=work)
+        self.list_terms("acme\n")
+
+        def push(tag: str) -> subprocess.CompletedProcess[str]:
+            return git("push", "-q", "origin", tag, cwd=work, check=False)
+
+        for tag in ("blob", "noted", "tree"):
+            with self.subTest(tag):
+                refused = push(tag)
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn(f"cannot read refs/tags/{tag}", refused.stderr)
+                self.assertNotIn("git fetch", refused.stderr)
+        self.assertEqual(git("for-each-ref", "refs/tags", cwd=remote).stdout, "")
+        (self.dir / "ws" / ".epicycle" / "private-terms").unlink()
+        for tag in ("blob", "noted", "tree"):
+            with self.subTest("without terms", tag=tag):
+                passed = push(tag)
                 self.assertEqual(passed.returncode, 0, passed.stderr)
 
 

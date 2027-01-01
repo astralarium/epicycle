@@ -12,6 +12,7 @@ from unittest import mock
 
 from kit import ENV
 
+from epicycle import layout
 from epicycle import privacy
 
 # (term of the list, texts it is found in, texts it is not)
@@ -322,11 +323,45 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self.scan(), [])
         self.git("reset", "-q", "--hard", "HEAD~")
         subprocess.run(["git", "merge", "-q", "side"], cwd=self.repo, capture_output=True)
-        commit = self.commit("merge", {"both.txt": "main\nacme\n", "own-acme": ""})
+        files = {"both.txt": "main\nacme\n", "own-acme": "", 'say "hi".txt': "acme\n"}
+        commit = self.commit("merge", files)
         found = self.scan()
-        self.assertEqual(len(found), 2, found)
+        self.assertEqual(len(found), 3, found)
+        # git quotes this name in the patch's header.
+        self.assertIn(f'"say \\"hi\\".txt":1 in {commit}', "\n".join(found))
         self.assertTrue(found[0].startswith(f"the file name 'own-acme' in {commit}"), found)
         self.assertTrue(found[1].startswith(f"both.txt:2 in {commit}"), found)
+
+    def test_a_scan_reads_as_latin_1_too_what_is_not_utf_8(self) -> None:
+        self.list.write_text("z\u00f6rblatt\nqu\u00fcx\n", encoding="utf-8")
+        latin = "Z\u00f6rblatt\n".encode("latin-1")
+        (self.repo / "doc.txt").write_bytes(latin)
+        (self.repo / "mixed.txt").write_bytes("Qu\u00fcx\n".encode() + latin)
+        (self.repo / ".git" / "made").write_bytes(b"feat: x\n\n" + latin)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-F", ".git/made")
+        commit = self.git("rev-parse", "--short=12", "HEAD")
+        found = sorted(line.replace(" has the private term ", " ") for line in self.scan())
+        wanted = [
+            f"doc.txt:1 in {commit} 'z\u00f6rblatt'",
+            f"mixed.txt:1 in {commit} 'qu\u00fcx'",
+            f"mixed.txt:2 in {commit} 'z\u00f6rblatt'",
+            f"the message of {commit} 'z\u00f6rblatt'",
+        ]
+        self.assertEqual(found, wanted)
+
+    def test_a_commit_of_one_parent_yields_each_file_at_the_end_of_its_diff(self) -> None:
+        patch = [b"\x00a b", b"diff 1", b"+++ b/one", b"@@ -0,0 +1 @@", b"+x", b"diff 2", b"more"]
+        lines = iter(patch)
+        self.assertEqual(next(privacy.added_files(lines, {})), ("a", "one", [(1, b"x")]))
+        self.assertEqual(list(lines), [b"more"])
+
+    def test_a_merge_yields_only_the_paths_that_differ_from_each_parent(self) -> None:
+        diff = [b"diff 1", b"+++ b/one", b"@@ -0,0 +1 @@", b"+x"]
+        diff += [b"diff 2", b'+++ "b/t\\tw"', b"@@ -0,0 +1 @@", b"+y"]
+        patch = [b"\x00a b c", *diff, b"\x00a b c", *diff]
+        added = [*privacy.added_files(patch, {"a": {b"t\tw"}})]
+        self.assertEqual([lines for _, _, lines in added], [[(1, b"y")]])
 
     def test_a_scan_leaves_out_the_commits_a_branch_of_upstream_holds(self) -> None:
         self.commit("feat: for Acme", {})
@@ -415,7 +450,10 @@ class ScanTest(unittest.TestCase):
         self.assertIn(commit, found)
 
     def test_a_list_or_commits_that_fail_to_read_refuse(self) -> None:
-        self.assertIn("cannot scan", privacy.refusals(self.repo, ["0" * 39 + "1"], "fix")[0])
+        line = privacy.refusals(self.repo, ["0" * 39 + "1"], "fix")[0]
+        self.assertIn("cannot scan", line)
+        # git's advice is no part of the reason.
+        self.assertNotIn("hint:", line)
         self.list.write_bytes(b"\xff\n")
         self.assertIn(privacy.LIST, privacy.refusals(self.repo, ["HEAD"], "fix")[0])
         ws = self.list.parents[1]
@@ -425,6 +463,13 @@ class ScanTest(unittest.TestCase):
                 link.symlink_to(ws / "missing")
                 (line,) = privacy.refusals(self.repo, ["HEAD"], "fix")
                 self.assertIn(f"cannot read {self.list}", line)
+                link.unlink()
+                (ws / f"moved-{link.name}").rename(link)
+        if os.geteuid() != 0:  # root searches any folder
+            self.list.parent.chmod(0)
+            self.addCleanup(self.list.parent.chmod, 0o755)
+            with self.assertRaisesRegex(layout.LayoutError, privacy.LIST):
+                privacy.listed(ws)
 
     def test_a_folder_of_a_worktree_outside_the_workspace_is_held_by_the_workspace(self) -> None:
         outside = self.list.parents[2] / "outside"
