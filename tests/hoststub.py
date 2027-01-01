@@ -182,6 +182,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if path in self.server.redirects:
+            self.send_response(302)
+            self.send_header("Location", self.server.redirects[path])
+            self.end_headers()
+            return
+        if path in self.server.texts:
+            body = self.server.texts[path].encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.send_body(body)
+            return
         if path not in self.server.answers:
             self.send_response(404)
             self.end_headers()
@@ -332,8 +345,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def answer(self, status: int, data: object, headers: dict[str, str] | None = None) -> None:
         """Answers status and data as JSON, with headers.
-        204 has an empty body, as on GitHub."""
-        body = b"" if status == 204 else json.dumps(data).encode()
+        204 has an empty body, as on GitHub, and so has data of b""."""
+        body = b"" if status == 204 or data == b"" else json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -378,6 +391,9 @@ class Server(HTTPServer):
     # path -> the media type a GET needs for an answer with a body.
     media: dict[str, str]
     unanswered: set[str]
+    # path -> the URL a GET of it is redirected to; path -> the text a GET of it gives.
+    redirects: dict[str, str]
+    texts: dict[str, str]
 
 
 class HostStub:
@@ -400,6 +416,7 @@ class HostStub:
         self.server.status_refused, self.server.between = set(), {}
         self.server.failing, self.server.unanswered = None, set()
         self.server.unserved, self.server.media = {}, {}
+        self.server.redirects, self.server.texts = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
         self.answers, self.requests, self.writes = (
@@ -463,6 +480,8 @@ class HostStub:
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
         self.workflow_runs: list[Json] = []
+        # The id of the last check run made.
+        self.jobs = 0
         # owner/repo -> its activity list, newest first.
         self.activities: dict[str, list[Json]] = {}
         # owner/repo of a fork -> (its bare repo, its upstream's),
@@ -1327,12 +1346,14 @@ sys.exit(answer["status"])
     ) -> None:
         """Updates the run of name in the check suite, else adds one.
         app: the slug of the app that ran it.
-        started: by default before a merged PR's merge."""
+        started: by default before a merged PR's merge.
+        The run's id, which is its job's, counts up from 1 over the stub."""
         runs = self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["check_runs"]
         held: Json = {"name": name, "check_suite": {"id": suite}}
         run: Json | None = next((run for run in runs if held.items() <= run.items()), None)
         if run is None:
-            run = held
+            self.jobs += 1
+            run = dict(held, id=self.jobs)
             runs.append(run)
             self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["total_count"] = len(runs)
         run.update(
@@ -1354,7 +1375,8 @@ sys.exit(answer["status"])
         event: str,
         branch: str,
     ) -> None:
-        """A run of workflow on sha, the head of branch of repo, whose check runs stand in suite."""
+        """A run of workflow on sha, the head of branch of repo, whose check runs stand in suite.
+        Its id is 500 and the suite."""
 
         def listed(params: dict[str, str]) -> Json:
             sought = (repo, params.get("head_sha"))
@@ -1364,6 +1386,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/actions/runs"] = listed
         self.workflow_runs.append(
             {
+                "id": 500 + suite,
                 "repo": repo,
                 "head_sha": sha,
                 "check_suite_id": suite,
@@ -1374,6 +1397,18 @@ sys.exit(answer["status"])
                 "head_repository": {"id": 1},
             }
         )
+
+    def log(self, repo: str, job: int, text: str) -> None:
+        """The job's log, served as text on another origin, where GitHub redirects to."""
+        path = f"/logs/{job}"
+        elsewhere = f"http://localhost:{self.server.server_port}{path}"
+        self.server.redirects[f"/repos/{repo}/actions/jobs/{job}/logs"] = elsewhere
+        self.server.texts[path] = text
+
+    def rerun(self, repo: str, run: int, answer: Reply = (201, {})) -> None:
+        """GitHub's answer to a rerun of the failed jobs of the workflow run."""
+        path = f"/repos/{repo}/actions/runs/{run}/rerun-failed-jobs"
+        self.server.posts[path] = lambda data: answer
 
     def status(
         self,

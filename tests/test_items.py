@@ -2832,6 +2832,236 @@ class ChecksTest(HostCase):
                 )
 
 
+def stamped(*lines: str) -> str:
+    """A job's log as GitHub gives it, each line behind its time."""
+    return "\ufeff" + "".join(f"2026-12-01T00:00:00.1234567Z {line}\n" for line in lines)
+
+
+FAILING = stamped(
+    "##[group]Run actions/checkout@v4",
+    "checked out",
+    "##[endgroup]",
+    "##[group]Run make test",
+    "\x1b[36;1mmake test\x1b[0m",
+    "##[endgroup]",
+    "##[error]one test failed",
+    "\x1b[31m2 != 3\x1b[0m",
+    "##[error]Process completed with exit code 1.",
+    "Post job cleanup.",
+)
+EXCERPT = [
+    "[4 lines of the log left out]",
+    "##[group]Run make test",
+    "make test",
+    "##[endgroup]",
+    "##[error]one test failed",
+    "2 != 3",
+    "##[error]Process completed with exit code 1.",
+]
+
+
+class CheckLogTest(HostCase):
+    SHA = "ab12" * 10
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.commit(REPO, self.SHA, T1)
+        self.link = f"https://github.com/{REPO}/runs/1"
+
+    def failed(self, name: str, link: str = "", app: str = "github-actions") -> None:
+        self.host.check_run(REPO, self.SHA, name, conclusion="failure", link=link, app=app)
+
+    def checks(self, *args: str) -> list[str]:
+        run = self.epc("pr", "checks", *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.splitlines()
+
+    def test_log_gives_the_failed_step_of_each_failed_check(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("test")
+        self.failed("lint")
+        self.host.check_run(REPO, self.SHA, "docs")
+        self.failed("build")
+        self.host.log(REPO, 1, FAILING)
+        self.host.log(REPO, 2, stamped(*(f"line {n}" for n in range(310))))
+        long = [f"line {n}" for n in range(310)]
+        self.host.log(
+            REPO, 4, stamped("##[group]Run make", *long, "##[error]exit 1", "Post job cleanup.")
+        )
+        step = ["[13 lines of the log left out]", *long[11:], "##[error]exit 1"]
+        end = ["[10 lines of the log left out]", *(f"line {n}" for n in range(10, 310))]
+        self.assertEqual(
+            self.checks(f"{REPO}#8", "--log"),
+            [
+                "owner/repo#8 checks failed",
+                "failed test (failure)",
+                "failed lint (failure)",
+                "passed docs (success)",
+                "failed build (failure)",
+                "",
+                "failed test (failure)",
+                *EXCERPT,
+                "",
+                "failed lint (failure)",
+                *end,
+                "",
+                "failed build (failure)",
+                *step,
+            ],
+        )
+        (printed,) = self.checks(f"{REPO}#8", "--log", "--json")
+        found = json.loads(printed)["checks"]
+        self.assertEqual(
+            [check.get("log") for check in found],
+            ["\n".join(EXCERPT), "\n".join(end), None, "\n".join(step)],
+        )
+        # The log is on another origin, which gets no token.
+        sent = {path: token for _, path, token in self.host.authorizations}
+        self.assertIsNotNone(sent[f"/repos/{REPO}/actions/jobs/1/logs"])
+        self.assertIsNone(sent["/logs/1"])
+
+    def test_the_log_of_an_outsiders_pr_and_of_a_commit_is_in_a_fence_it_does_not_end(
+        self,
+    ) -> None:
+        self.failed("test")
+        lines = ("````", "##[error]printed by the job", "\x1b]0;title\x07a\rb\tc" + "x" * 3_000_000)
+        self.host.log(REPO, 1, stamped(*lines, "##[error]exit 1", "Post job cleanup."))
+        self.host.pull(REPO, 8, "mallory", sha=self.SHA)
+        self.host.pull(REPO, 9, "alice", sha=self.SHA, head_repo="alice/repo")
+        block = [
+            "`````",
+            "failed test (failure)",
+            "[1 line of the log left out]",
+            "````",
+            "##[error]printed by the job",
+            f"ab\tc{'x' * 1996} [{3_000_000 - 1996} characters left out]",
+            "##[error]exit 1",
+            "`````",
+        ]
+        for args in ((f"{REPO}#8",), (f"{REPO}#9",), ("--commit", self.SHA)):
+            with self.subTest(args):
+                self.assertEqual(self.checks(*args, "--log")[-len(block) :], block)
+
+    def test_a_log_that_epc_cannot_give_leaves_the_next_one_printed(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("gone", link=self.link)
+        self.failed("deploy", link=self.link, app="other")
+        self.failed("test")
+        self.host.deny(f"/repos/{REPO}/actions/jobs/1/logs", 410, "Server Error")
+        self.host.log(REPO, 3, FAILING)
+        lines = self.checks(f"{REPO}#8", "--log")
+        gone, deploy = (
+            lines[lines.index(f"failed {name} (failure) {self.link}", 4) + 1]
+            for name in ("gone", "deploy")
+        )
+        self.assertIn("410", gone)
+        self.assertIn(self.link, gone)
+        self.assertIn("not of GitHub Actions", deploy)
+        self.assertIn(self.link, deploy)
+        self.assertEqual(lines[-len(EXCERPT) :], EXCERPT)
+
+
+class RerunTest(WriteCase):
+    SHA = "ab12" * 10
+    RUNS = f"/repos/{REPO}/actions/runs"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.commit(REPO, self.SHA, T1)
+
+    def failed(self, name: str, suite: int, conclusion: str = "failure") -> None:
+        """A check of the workflow run of the suite, which is run 500 and the suite."""
+        self.host.check_run(REPO, self.SHA, name, conclusion=conclusion, suite=suite)
+        if not any(run["check_suite_id"] == suite for run in self.host.workflow_runs):
+            self.host.workflow_run(REPO, self.SHA, suite, suite, 1, "pull_request", "feature")
+
+    def rerun(
+        self, number: int = 8, ok: bool = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        run = self.epc("pr", "rerun", f"{REPO}#{number}", env={"PATH": self.path, **(env or {})})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        return run
+
+    def asked(self) -> list[str]:
+        return [path for path, _ in self.host.writes if "/actions/runs/" in path]
+
+    def test_rerun_asks_once_for_each_workflow_run_with_a_failed_or_cancelled_check(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.assertIn("no failed or cancelled check", self.rerun().stdout)
+        self.host.status(REPO, self.SHA, "deploy", "failure", T1)
+        self.assertIn("deploy failure", self.rerun().stdout)
+        self.assertEqual(self.asked(), [])
+        self.failed("test", 1)
+        self.failed("lint", 1, "cancelled")
+        self.failed("docs", 2, "success")
+        # GitHub's answer can have no body.
+        self.host.rerun(REPO, 501, (201, b""))
+        out = self.rerun().stdout
+        self.assertEqual(self.asked(), [f"{self.RUNS}/501/rerun-failed-jobs"])
+        self.assertIn("runs again: test failure, lint cancelled", out)
+        self.assertIn("deploy failure", out)
+
+    def test_a_rerun_that_github_refuses_gives_the_users_command_only_for_the_missing_right(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("test", 1)
+        self.failed("lint", 2)
+        message = "Resource not accessible by integration"
+        self.host.rerun(REPO, 501, (403, {"message": message}))
+        self.host.rerun(REPO, 502, (403, {"message": "This workflow is already running"}))
+        missing, other = self.rerun(ok=False).stderr.splitlines()
+        self.assertIn(f"`gh run rerun 501 --failed -R {REPO}`", missing)
+        self.assertIn("This workflow is already running", other)
+        self.assertNotIn("gh run", other)
+
+    def test_rerun_of_a_pr_of_an_outsider_or_of_another_orchestrator_asks_for_nothing(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        self.failed("test", 1)
+        self.host.rerun(REPO, 501)
+        self.host.pull(REPO, 8, "mallory", sha=self.SHA)
+        self.host.feature(REPO, 18, "feat/x", pull=9, draft=False, sha=self.SHA, owner="other[bot]")
+        env = self.host.app_env()
+        self.assertIn("outside the core trust level", self.rerun(8, False, env).stderr)
+        self.assertIn("owned by other[bot]", self.rerun(9, False, env).stderr)
+        self.assertEqual(self.asked(), [])
+
+    def test_rerun_of_a_closed_pr_or_of_a_check_without_a_listed_run_asks_for_nothing(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.host.pull(REPO, 9, "alice", sha=self.SHA, state="closed")
+        self.failed("docs", 1, "success")
+        self.host.check_run(REPO, self.SHA, "test", conclusion="failure", suite=2)
+        self.assertIn("closed", self.rerun(9, False).stderr)
+        self.assertIn("no workflow run for the check test", self.rerun(ok=False).stderr)
+        self.assertEqual(self.asked(), [])
+
+    def test_rerun_refuses_where_the_workflow_runs_of_counted_checks_cannot_be_read(
+        self,
+    ) -> None:
+        # The host's checks count for a head with a workflow in a repo without check.feature.
+        self.sync_workspace()
+        primary = self.scratch / "main" / "repo"
+        (primary / ".github" / "workflows").mkdir(parents=True)
+        (primary / ".github" / "workflows" / "ci.yml").write_text("on: pull_request\n")
+        git("add", ".github", cwd=primary)
+        git("commit", "-q", "-m", "ci: add a workflow", cwd=primary)
+        sha = git("rev-parse", "HEAD", cwd=primary)
+        self.host.commit(REPO, sha, T1, workflows=["ci.yml"])
+        self.host.pull(REPO, 8, "alice", sha=sha)
+        self.host.check_run(REPO, sha, "test", suite=1)
+        self.host.deny(self.RUNS)
+        run = self.rerun(ok=False)
+        self.assertIn(f"cannot read the workflow runs of {sha}", run.stderr)
+        self.assertEqual((run.stdout, self.asked()), ("", []))
+
+
 class ReplyTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()

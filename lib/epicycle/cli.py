@@ -260,7 +260,12 @@ Team and community text is fenced.{more}"""
 CHECKS = """Print each check of a PR, or of a commit that GitHub has, and the verdict on them:
 for a PR, the checks and the verdict that `epc pr ready` goes by.
 A check is pending, passed, failed, skipped or cancelled,
-with GitHub's word where it differs, and its page."""
+with GitHub's word where it differs, and its page.
+--log adds the log of each failed check of GitHub Actions:
+the failed step up to its error, in at most 300 lines."""
+RERUN = """Ask GitHub to run again the failed jobs of each workflow run of an open PR
+that has a failed or a cancelled check.
+The PR's author must be core, and the PR this orchestrator's to change."""
 NEEDS = """Raise an item on an issue for the user, or check one off.
 --ask <name> with <text> adds `- [ ] **<name>.** <text>` under Needs attention,
 further lines of the text as sub-bullets, and assigns the user.
@@ -1116,18 +1121,28 @@ def parser() -> Root:
         "checks",
         "View the checks of a PR or a commit",
         CHECKS,
-        run=lambda a: epicycle.items.show_checks(a.item, a.commit, a.json, a.repo),
+        run=lambda a: epicycle.items.show_checks(a.item, a.commit, a.json, a.repo, log=a.log),
         writes=False,
     )
     command.usage_of(
-        lambda: "epc pr checks (<pr> | --commit <sha>) [--json] [-R <repo>|<owner>/<repo>]"
+        lambda: "epc pr checks (<pr> | --commit <sha>) [--log] [--json] [-R <repo>|<owner>/<repo>]"
     )
     command.argument(
         "item", nargs="?", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}"
     )
     command.argument("--commit", metavar="<sha>", help="a commit, whole or short, in place of a PR")
+    command.argument("--log", action="store_true", help="add the log of each failed check")
     command.argument("--json", action="store_true", help="print one JSON object")
     repo_option(command, "the repo of the PR or the commit")
+    command = add_command(
+        pr,
+        "rerun",
+        "Run the failed checks of a PR again",
+        RERUN,
+        run=lambda a: epicycle.items.rerun(a.item, a.repo),
+    )
+    command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
+    repo_option(command, "the PR's repo")
     command = add_command(
         issue,
         "needs",

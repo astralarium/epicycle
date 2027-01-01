@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, checks, needs, decide, edit, ready, reply and draft."""
+"""epc pr and issue commands: view, checks, rerun, needs, decide, edit, ready, reply and draft."""
 
 from __future__ import annotations
 
@@ -281,6 +281,24 @@ def check_line(run: provider.Check) -> str:
     return style.escaped(" ".join(filter(None, (run.state, run.name, word, run.link))))
 
 
+def job_log(session: provider.Session, repo: str, run: provider.Check) -> str:
+    """The failing part of run's log, or why there is none, with the check's page."""
+    if run.job:
+        try:
+            log = session.read_text(session.host.log_url(repo, run.job))
+        except provider.HostError as error:
+            why = f"cannot read the log: {error}"
+        else:
+            left, lines = session.host.log_excerpt(log)
+            note = [f"[{plural(left, 'line')} of the log left out]"] if left else []
+            return "\n".join(note + lines)
+    elif run.run:
+        why = "no log: the workflow run has no job of this check"
+    else:
+        why = "no log: the check is not of GitHub Actions"
+    return f"{why}; see {style.escaped(run.link)}" if run.link else why
+
+
 def show_checks(
     item: str | None = None,
     commit: str | None = None,
@@ -288,8 +306,10 @@ def show_checks(
     repo_option: str | None = None,
     cwd: str | Path = ".",
     out: TextIO = sys.stdout,
+    log: bool = False,
 ) -> int:
     """Prints the checks of the PR that item names, or of commit, with their verdict.
+    log: also the job_log of each failed check.
     The checks of a PR are those review.head_checks gives."""
     from epicycle import review
 
@@ -324,13 +344,15 @@ def show_checks(
             named, sha = ref, details.sha
             fenced = details.fork or not session.trusted(repo, details.author)
             checks = review.head_checks(session, details, cwd)
+        logs = {
+            at: job_log(session, repo, run)
+            for at, run in enumerate(checks.runs)
+            if log and run.state == provider.State.FAILED
+        }
     except provider.HostError as error:
         raise Failure(str(error)) from None
     if checks.unread:
-        print(
-            f"cannot read the workflow runs of {sha}: {style.escaped(checks.unread)}",
-            file=sys.stderr,
-        )
+        print(unread_runs(checks, sha), file=sys.stderr)
     if as_json:
         held = {
             "ref": ref,
@@ -343,8 +365,9 @@ def show_checks(
                     "word": run.result,
                     "link": run.link,
                     "finished": run.time,
+                    **({"log": logs[at]} if at in logs else {}),
                 }
-                for run in checks.runs
+                for at, run in enumerate(checks.runs)
             ],
         }
         print_objects([held], out)
@@ -354,7 +377,67 @@ def show_checks(
     )
     print(f"{named} {verdict}", file=out)
     lines = [check_line(run) for run in checks.runs] or [checks.described()]
-    print("\n".join(fence("\n".join(lines)) if fenced else lines), file=out)
+    blocks = [
+        lines,
+        *([check_line(checks.runs[at]), *text.split("\n")] for at, text in logs.items()),
+    ]
+    print("\n\n".join("\n".join(fence("\n".join(b)) if fenced else b) for b in blocks), file=out)
+    return 0
+
+
+def unread_runs(checks: provider.Checks, sha: str) -> str:
+    return f"cannot read the workflow runs of {sha}: {style.escaped(checks.unread)}"
+
+
+def rerun(
+    item: str,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    """Asks GitHub to run again the failed jobs of each workflow run of the PR's head
+    that has a failed or a cancelled check.
+    Refuses, after it asked for each run, with a line for each that GitHub refused."""
+    from epicycle import review
+    from epicycle import tracking
+
+    host, repo, number = resolve(item, repo_option, cwd)
+    refusals = []
+    try:
+        session = provider.session_of(host, cwd)
+        pull = opened(session, "pr", repo, number, usage=f"epc issue view {repo}#{number}")
+        ref = str(provider.Ref(pull.repo, pull.number))
+        if pull.state not in ("open", "draft"):
+            raise Failure(f"{ref} is {pull.state}; only the checks of an open PR run again")
+        tracking.check_owner(session, pull)
+        checks = review.head_checks(session, pull, cwd)
+        if checks.unread:
+            raise Failure(unread_runs(checks, pull.sha))
+        held = [run for run in checks.runs if run.holds]
+        runs = session.runs_of(pull.repo, pull.sha, held)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    others = [run for run in held if not (run.job or run.run)]
+    if not held:
+        print(f"{ref} has no failed or cancelled check; nothing runs again", file=out)
+    if others:
+        print(
+            f"{ref} checks not of GitHub Actions, which do not run again: {provider.listed(others)}",
+            file=out,
+        )
+    for run_id, found in runs.items():
+        try:
+            session.rerun_failed(pull.repo, run_id)
+        except provider.HostError as error:
+            if session.host.lacks_right(error):
+                step = style.ask(f"run `gh run rerun {run_id} --failed -R {pull.repo}`")
+                refusals.append(f"this login has no right to rerun run {run_id}; {step}")
+            else:
+                refusals.append(f"cannot rerun run {run_id} of {ref}: {error}")
+        else:
+            print(f"{ref} runs again: {provider.listed(found)}", file=out)
+    if refusals:
+        raise Failure("\n".join(refusals))
     return 0
 
 

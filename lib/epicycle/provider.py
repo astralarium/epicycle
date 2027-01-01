@@ -58,6 +58,8 @@ LOOKUPS = 8
 # Seconds a head with no checks and a workflow file stays pending, from the latest of its commit,
 # the PR's creation, each reopening and the push of the head.
 QUIET = 600
+# The most lines of a job's log that epc gives, and the most characters of one of them.
+LOG_LINES, LOG_WIDTH = 300, 2000
 # The variables that give gh a github.com token in place of its stored login.
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -187,6 +189,8 @@ class Check:
     app: int = 0  # the app of GitHub Actions, for a check run of it; else 0
     started: str = ""  # when a check run started
     link: str = ""  # the page of the check; empty where GitHub gives none
+    job: int = 0  # the job of a check run of GitHub Actions, which has the log; else 0
+    run: int = 0  # the id of the workflow run that the Check stands for; else 0
 
     @property
     def holds(self) -> bool:
@@ -632,6 +636,8 @@ class GitHub:
         "cancelled": State.CANCELLED,
     }
 
+    # The time that GitHub puts ahead of each line of a job's log.
+    LOG_TIME = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
     ITEM_URL = re.compile(
         r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
     )
@@ -771,6 +777,41 @@ class GitHub:
 
     def events_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
+
+    def log_url(self, repo: str, job: int) -> str:
+        return f"{self.api(repo)}/actions/jobs/{job}/logs"
+
+    def rerun_url(self, repo: str, run: int) -> str:
+        return f"{self.api(repo)}/actions/runs/{run}/rerun-failed-jobs"
+
+    def log_excerpt(self, log: str) -> tuple[int, list[str]]:
+        """(how many lines of the job's log are left out, the lines that show its failure):
+        the failed step up to its last error, else the end of the log.
+        The lines are without their times and escape sequences."""
+        lines = [
+            style.ESCAPES.sub("", self.LOG_TIME.sub("", line, count=1))
+            for line in log.removesuffix("\n").split("\n")
+        ]
+        end, start = len(lines), 0
+        errors = [at for at, line in enumerate(lines) if line.startswith("##[error]")]
+        if errors:
+            end = errors[-1] + 1
+            steps = (at for at in reversed(range(end)) if lines[at].startswith("##[group]Run"))
+            start = next(steps, 0)
+        shown = lines[max(start, end - LOG_LINES) : end]
+        return len(lines) - len(shown), [self.log_line(line) for line in shown]
+
+    def log_line(self, line: str) -> str:
+        """line cut to LOG_WIDTH, its characters that do not print as escapes, tabs aside."""
+        cut = len(line) - LOG_WIDTH
+        held = "\t".join(style.escaped(part) for part in line[:LOG_WIDTH].split("\t"))
+        return f"{held} [{cut} characters left out]" if cut > 0 else held
+
+    def lacks_right(self, error: HostError) -> bool:
+        """Whether GitHub refused a request since the login has no right to make it."""
+        return error.status == 403 and error.reason.startswith(
+            ("Resource not accessible by", "Must have admin rights")
+        )
 
     def check_runs_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
@@ -1606,22 +1647,24 @@ class GitHub:
         by = data.get("app") or {}
         app = by.get("id", 0) if by.get("slug") == "github-actions" else 0
         started, link = data.get("started_at") or "", data.get("html_url") or ""
+        job = data.get("id", 0) if app else 0
         if data.get("status") != "completed":
             word = data.get("status") or "queued"
-            return Check(name, word, State.PENDING, "", suite, app, started, link)
+            return Check(name, word, State.PENDING, "", suite, app, started, link, job)
         word, time = data.get("conclusion") or "", data.get("completed_at") or ""
         state = self.CHECK_STATES.get(word, State.FAILED)
-        return Check(name, word, state, time, suite, app, started, link)
+        return Check(name, word, state, time, suite, app, started, link, job)
 
     def workflow_check(self, data: dict[str, Any]) -> Check:
         """A workflow run as a Check, its suite the one that holds its check runs."""
-        return self.check_run(
+        check = self.check_run(
             dict(
                 data,
                 check_suite={"id": data["check_suite_id"]},
                 completed_at=data.get("updated_at"),
             )
         )
+        return replace(check, run=data.get("id", 0))
 
     def workflow_runs(self, data: list[Any]) -> Placed:
         return {
@@ -1774,9 +1817,10 @@ class Session:
         token: environment.Secret | None = None,
         accept: str | None = None,
         secret: str | None = None,
+        read: Callable[[bytes], Any] = json.loads,
     ) -> tuple[Any, Mapping[str, str] | Message[str, str], list[str]]:  # ty: ignore[invalid-implicit-return]
-        """(the decoded answer, its headers, what hide leaves out of an error's text:
-        the token and secret).
+        """(the answer as read decodes it, its headers,
+        what hide leaves out of an error's text: the token and secret).
         Raises outside each except, so that the error holds no exception with the answer's text."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import email.message
@@ -1802,7 +1846,7 @@ class Session:
                     method=method,
                     data=None if data is None else json.dumps(data).encode(),
                 )
-                return *self.exchange(request, not writes), secrets
+                return *self.exchange(request, not writes, read), secrets
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -1864,10 +1908,17 @@ class Session:
                 failure = HostError(hide(f"{url}: the request could not be made", secrets))
             raise failure
 
+    def read_text(self, url: str) -> str:
+        """The answer of a GET of url as text, such as a job's log."""
+        read = partial(bytes.decode, errors="replace")
+        return self.request(url, "GET", None, None, read=read)[0] or ""
+
     def exchange(
-        self, request: Request, again: bool
+        self, request: Request, again: bool, read: Callable[[bytes], Any]
     ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
-        """(the decoded answer, its headers); where again, a request with no answer
+        """(the answer as read decodes it, None for a 204; its headers).
+        read raises ValueError for a malformed answer.
+        Where again, a request with no answer
         or a malformed one, or a server error naming no wait, is sent once more, a second later."""
         import http.client
         import urllib.error
@@ -1875,7 +1926,7 @@ class Session:
         try:
             with opener(self.follow).open(request, timeout=TIMEOUT) as response:
                 self.clock(response.headers)
-                body = b"null" if response.status == 204 else response.read()
+                body = None if response.status == 204 else response.read()
         except (OSError, http.client.HTTPException) as error:
             if isinstance(error, urllib.error.HTTPError):
                 again = again and error.code >= 500 and waited(error.headers) is None
@@ -1883,11 +1934,11 @@ class Session:
                 raise
         else:
             with contextlib.suppress(ValueError):
-                return json.loads(body), response.headers
+                return None if body is None else read(body), response.headers
             if not again:
                 raise HostError(f"{request.full_url}: malformed answer")
         time.sleep(1)
-        return self.exchange(request, False)
+        return self.exchange(request, False, read)
 
     def graphql(
         self, repo: str, request: tuple[str, dict[str, Any]], again: bool = True
@@ -2290,6 +2341,28 @@ class Session:
                 raise
             return {}
         return self.host.workflow_runs(found)
+
+    def runs_of(self, repo: str, sha: str, checks: Sequence[Check]) -> dict[int, list[Check]]:
+        """{workflow run: those of checks that are its own}, checks being of sha;
+        a check that GitHub Actions does not run is in none.
+        Refuses where GitHub does not list the workflow run of a job."""
+        ids: dict[int, int] = {}
+        if any(check.job for check in checks):
+            url = self.host.workflow_runs_url(repo, sha)
+            ids = {data["check_suite_id"]: data["id"] for data in self.pages(url, "workflow_runs")}
+        out: dict[int, list[Check]] = {}
+        for check in checks:
+            if check.job and check.suite not in ids:
+                name = style.escaped(check.name)
+                raise Refused(f"GitHub lists no workflow run for the check {name} of {sha}")
+            if run := ids[check.suite] if check.job else check.run:
+                out.setdefault(run, []).append(check)
+        return out
+
+    def rerun_failed(self, repo: str, run: int) -> None:
+        """Asks GitHub to run the failed jobs of the workflow run again."""
+        # The body of the 201 is empty or an empty object.
+        self.request(self.host.rerun_url(repo, run), "POST", {}, None, read=lambda body: None)
 
     def head(self, repo: str, sha: str) -> tuple[str, tuple[str, ...]]:
         """(the commit's time, its workflow files), each read once."""
