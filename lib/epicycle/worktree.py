@@ -1,4 +1,4 @@
-"""Feature and task worktrees: adding, listing and removing them."""
+"""Feature and task worktrees: adding and removing them, and what of a task reached its feature."""
 
 from __future__ import annotations
 
@@ -342,6 +342,11 @@ def existing(ws: layout.Workspace, repo: str, branch: str, target: Path) -> Plan
             default = default_branch("origin", cwd=primary)
             steps = workspace.work_branch_line(primary, primary, several, default)
         raise Failure(steps or f"{branch} of {repo} is checked out in {held}")
+    if not held and target.is_dir():
+        at = os.path.realpath(target)
+        for one in worktree_entries(primary):
+            if one.branch and workspace.same_path(one.path, at):
+                raise Failure(switched(primary, target, one.branch, branch))
     return plan
 
 
@@ -735,6 +740,17 @@ def switch_by_user(at: str | Path, branch: str) -> str:
     return f"ask the user to run `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
 
 
+def switched(primary: Path, at: str | Path, held: str, branch: str) -> str:
+    """The folder at has held checked out in place of branch."""
+    fact = f"{at} has {held} checked out in place of {branch}"
+    if not Path(at).is_dir() or not has_branch(primary, branch):
+        return fact
+    step = switch_by_user(at, branch)
+    other = checked_out(primary, branch)
+    first = f"{other} has {branch}: switch it to another branch first, then " if other else ""
+    return f"{fact}; {first}{step}"
+
+
 def move_commands(primary: Path, held: str | Path, at: Path) -> list[str]:
     """The commands that move the linked worktree of primary at held to at, which is free
     once held has moved: git moves no folder into itself, so one around at first makes way."""
@@ -783,9 +799,7 @@ def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
     laid, folder, task = layout.laid_out(ws, parts)
     if laid == repo and folder is not None and task is not None:
         back = task_branch(folder, task)
-        raise Failure(
-            f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
-        )
+        raise Failure(switched(layout.path(ws, repo), held, feature, back))
     has = f"{feature} of {repo} has its worktree at {held}, not {at}"
     admin = layout.gitdir_of(real)
     trees = [r.path for name in ws.repos for r in layout.records(ws, name) if not r.gone]
@@ -816,7 +830,7 @@ def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: st
         raise Failure(f"the feature worktree {at} is detached; {switch}")
     held = git("branch", "--show-current", cwd=at)
     if held != feature:
-        raise Failure(f"{at} has {held} checked out in place of {feature}; {switch}")
+        raise Failure(switched(layout.path(ws, repo), at, held, feature))
 
 
 def has_branch(primary: str | Path, branch: str) -> bool:
@@ -1131,7 +1145,9 @@ def check_removable(
         step = f"; ask the user to run `git -C {shlex.quote(str(target))} switch --detach`"
         raise Failure(f"the peer {target} has {found.branch} checked out{fix or step}")
     if found.branch not in (None, branch):
-        raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
+        if fix:
+            raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
+        raise Failure(switched(layout.path(ws, repo), target, found.branch, branch))
     if found.path != os.path.realpath(target):
         raise Failure(f"git records the worktree {target} as {found.path}; use that spelling")
     check_whole(target)
@@ -1874,11 +1890,35 @@ def removes_task(ws: layout.Workspace, name: str) -> bool:
     return "#" in name and bool(layout.TYPED_TASK.fullmatch(name)) and not branch_held(ws, name)
 
 
+def named_step(ws: layout.Workspace, name: str) -> str | None:
+    """The refusal of a task's branch or a listed path given for a branch; None for others."""
+    parts = tuple(name.split("/"))
+    if parts[0] == "task" and len(parts) > 2:
+        what, feature, folder = "branch", "/".join(parts[1:-1]), parts[-1]
+    else:
+        _, feature, folder = layout.laid_out(ws, parts)
+        listed = feature not in (None, layout.PRIMARY) and "" not in parts
+        # fix/app is the folder of a feature too, whose branch may be gone.
+        at = ws.root / name / ("" if folder else ".git")
+        if not listed or branch_held(ws, name) or not at.exists():
+            return None
+        what = "folder"
+    assert feature is not None
+    if folder == MERGE_TASK:
+        return f"{name} is the {what} of a merge; run `{abort_fix(feature)}`"
+    task = None if folder is None else folder_task(folder)
+    if folder is not None and task is None:
+        return None
+    of = "a feature worktree" if task is None else "a task"
+    return f"{name} is the {what} of {of}; run `epc worktree remove {task or shlex.quote(feature)}`"
+
+
 def remove(names: list[str], cwd: str | Path | None = None) -> int:
     """Every refusal, of every branch, comes before any worktree is removed;
     a failing teardown keeps its worktree and exits 1.
     A task not yet finished has its line set back to Planned (replan)."""
     ws = load(cwd)
+    names = [name.removesuffix("/") for name in names]
     task = task_named(ws, names[0], cwd) if removes_task(ws, names[0]) else None
     if any(removes_task(ws, name) for name in names[1:]) or task is not None and len(names) > 1:
         raise Failure(
@@ -1892,6 +1932,8 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
                     f"{name} is not a branch; to remove the task's folder, run "
                     f"`epc worktree remove {task_named(ws, name, cwd)}`"
                 )
+            if step := named_step(ws, name):
+                raise Failure(step)
         return remove_folders(ws, names, ended=("merged", "closed"))
     repo = task.repo
     rerun = shlex.join(["epc", "worktree", "remove", *names])

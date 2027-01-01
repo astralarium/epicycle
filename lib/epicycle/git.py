@@ -42,7 +42,9 @@ class Failure(Exception):
 
 
 def one_line(text: str) -> str:
-    return "; ".join(line.strip() for line in text.splitlines() if line.strip())
+    """text without git's hints, its other lines joined."""
+    lines = (line.strip() for line in text.splitlines() if not line.startswith("hint:"))
+    return "; ".join(filter(None, lines))
 
 
 def english(env: dict[str, str]) -> dict[str, str]:

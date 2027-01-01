@@ -721,7 +721,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         kept = next(line for line in out.splitlines() if f"kept {ws / 'feat/x'}:" in line)
         self.assertIn(f"{feature} has feat/z", kept)
-        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", kept)
+        self.assertIn(f"`git -C {feature} switch feat/x`", kept)
         self.assertTrue(feature.is_dir())
 
     def test_epc_sync_adds_no_peer_where_the_repos_worktree_sits_in_another_folder(

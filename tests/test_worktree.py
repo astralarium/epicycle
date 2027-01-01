@@ -2339,6 +2339,73 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
         self.assertTrue(feature.is_dir())
 
+    def test_epc_worktree_remove_names_the_command_for_a_task_branch_or_a_listed_path(
+        self,
+    ) -> None:
+        ws, feature, task = self.task()
+        (ws / ".tasks" / "feat/x" / "merge" / "app").mkdir(parents=True)
+        for name, step in (
+            ("task/feat/x/app-1.1", "epc worktree remove app#1.1"),
+            (".tasks/feat/x/app-1.1/app", "epc worktree remove app#1.1"),
+            ("feat/x/app/", "epc worktree remove feat/x"),
+            ("task/feat/x/merge", "epc feature merge --abort feat/x"),
+            (".tasks/feat/x/merge/app", "epc feature merge --abort feat/x"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(f"run `{step}`", self.refused(name, cwd=ws, action="remove"))
+        for name in ("feat/none/app", "main/app", str(feature)):
+            with self.subTest(name=name):
+                self.assertNotIn("run `epc", self.refused(name, cwd=ws, action="remove"))
+        self.assertTrue(task.is_dir() and feature.is_dir())
+        shutil.rmtree(ws / ".tasks" / "feat/x" / "merge")
+        self.take_pushed(ws, "feat/y/app")
+        self.epc("worktree", "remove", "feat/y/app", cwd=ws)
+        self.assertFalse((ws / "feat/y").exists())
+        git("merge", "-q", "--ff-only", self.head("HEAD", task), cwd=feature)
+        git(*HOOKLESS, "push", "-q", "origin", "HEAD:main", cwd=feature)
+        self.epc("worktree", "remove", "app#1.1", cwd=ws)
+        self.epc("worktree", "remove", "feat/x/", cwd=ws)
+        self.assertFalse((ws / "feat/x").exists())
+
+    def test_a_switched_feature_folder_gets_one_step_from_list_remove_and_start(self) -> None:
+        ws, feature = self.feature()
+        git("switch", "-q", "-c", "feat/other", cwd=feature)
+        step = f"ask the user to run `git -C {feature} switch feat/x`"
+        self.assertIn(step, self.epc("worktree", "list", cwd=ws).stdout)
+        self.assertIn(step, self.refused("feat/x", cwd=ws, action="remove"))
+        self.assertIn(step, self.refused("feat/x", "--repo", "app", cwd=ws))
+        primary = ws / "main" / "app"
+        git("switch", "-q", "feat/x", cwd=primary)
+        for said in (
+            self.epc("worktree", "list", cwd=ws).stdout,
+            self.refused("feat/x", cwd=ws, action="remove"),
+        ):
+            self.assertIn(f"{primary} has feat/x: ", said)
+        git("switch", "-q", "main", cwd=primary)
+        shutil.rmtree(feature)
+        said = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn("feat/other", said)
+        self.assertNotIn(" switch ", said)
+        said = self.refused("feat/x", "--repo", "app", cwd=ws)
+        self.assertIn(f"worktree remove {feature}", said)
+
+    def test_epc_worktree_remove_removes_a_feature_named_as_its_repo_whose_branch_is_gone(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        self.epc("feature", "start", "fix/app", cwd=ws)
+        git("switch", "-q", "--detach", cwd=ws / "fix/app" / "app")
+        git("branch", "-D", "fix/app", cwd=ws / "main" / "app")
+        self.epc("worktree", "remove", "fix/app", cwd=ws)
+        self.assertFalse((ws / "fix/app").exists())
+
+    def test_epc_worktree_remove_names_no_switch_to_a_branch_that_is_gone(self) -> None:
+        ws, feature = self.feature()
+        git("branch", "-m", "feat/x", "feat/renamed", cwd=feature)
+        said = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn("feat/renamed", said)
+        self.assertNotIn(" switch ", said)
+
     def test_epc_worktree_remove_keeps_a_worktree_whose_teardown_fails(self) -> None:
         self.epc("clone", self.remote("app", teardown="exit 3"), "--dir", "ws", cwd=self.outside)
         ws, feature = self.feature()
@@ -3979,7 +4046,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
         row = self.row(out, "feat/y")
         self.assertIn("feat/y/app has feat/other", row)
-        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", row)
+        self.assertIn(f"`git -C {ws / 'feat/y' / 'app'} switch feat/y`", row)
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
     def test_epc_worktree_list_shows_no_task_for_a_signed_commit_under_log_show_signature(
@@ -4034,6 +4101,35 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((ws / "feat/x" / "docs" / ".git").is_file())
+
+    def test_epc_worktree_list_names_the_repair_of_a_worktree_that_lost_its_git_file(
+        self,
+    ) -> None:
+        ws, feature = self.feature()
+        primary = ws / "main" / "app"
+        (feature / "notes.txt").write_text("mine\n")
+        before = dict(contents(feature))
+        (feature / ".git").unlink()
+        row = self.trouble(self.list(), ws)[str(feature)]
+        command = f"git -C {primary} worktree repair"
+        self.assertIn(f"run `{command}`", row)
+        run(*shlex.split(command), cwd=ws, env=self.env)
+        self.assertNotIn("checkouts in trouble", self.list())
+        self.assertEqual(dict(contents(feature)), before)
+
+        (feature / ".git").write_text("gitdir: /nowhere\n")
+        self.assertNotIn("is gone", self.trouble(self.list(), ws)[str(feature)])
+        shutil.rmtree(feature)
+        self.assertIn("folder is gone", self.trouble(self.list(), ws)[str(feature)])
+
+        self.epc("feature", "start", "feat/z", cwd=ws)
+        copy = self.dir / "copy"
+        shutil.copytree(ws, copy, symlinks=True)
+        self.epc("feature", "start", "feat/y", cwd=copy)
+        (copy / "feat/y" / "app" / ".git").unlink()
+        row = self.trouble(self.list(cwd=copy), copy)[str(copy / "feat/y" / "app")]
+        self.assertNotIn("worktree repair", row)
+        self.assertIn("epc clone", row)
 
     def test_epc_worktree_list_counts_a_feature_against_the_default_branch_once_its_base_is_gone(
         self,
@@ -4201,6 +4297,7 @@ class WorktreeListTest(WorktreeTestCase):
         folder, reason = rows[0].split(None, 1)
         self.assertEqual(folder, "feat/x")
         self.assertIn("feat/x/app has feat/renamed", reason)
+        self.assertIn("epc convert --dry-run", reason)
         self.assertEqual(rows[1].split(), [".tasks/feat/x/app-1.1/app", "task/feat/x/app-1.1"])
 
         git("switch", "-q", "--detach", cwd=feature)

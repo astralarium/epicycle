@@ -352,6 +352,19 @@ def moved_rows(ws: layout.Workspace, listed: dict[str, list[worktree.Listed]]) -
     return rows
 
 
+def lost_text(ws: layout.Workspace, repo: str, record: layout.Record) -> str:
+    """What is wrong with a worktree whose folder does not name git's record of it."""
+    if not record.path.is_dir():
+        return "its folder is gone; run `epc doctor`"
+    if os.path.lexists(record.path / ".git"):
+        return "its .git file does not name git's record of it; run `epc doctor`"
+    git = f"git -C {shlex.quote(str(layout.path(ws, repo)))} worktree repair"
+    # The repair takes each recorded folder, another repository's too.
+    # Given the folder that lost its file, git repairs it and still exits 1.
+    step = work.shared_line(ws) or f"run `{git}`"
+    return f"its .git file is gone; {step}"
+
+
 def record_path(root: Path, record: layout.Record) -> str:
     """The path git records, relative to root where it is inside."""
     inside = root in record.path.parents
@@ -396,7 +409,7 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
             rows, _ = folder_rows(
                 ws, None, [place for place in held[folder] if place.task is not None], listed
             )
-            unresolved.append(("  ", Row(folder, [reason.replace(str(rel) + os.sep, "")])))
+            unresolved.append(("  ", Row(folder, [reason])))
             unresolved += [("    ", row) for row in rows]
             continue
         rows, aside = folder_rows(ws, folder, held[folder], listed)
@@ -405,7 +418,7 @@ def list_worktrees(cwd: str | Path | None = None) -> int:
             continue
         features.append((folder, rows))
     gone = [
-        ("  ", Row(record_path(rel, record), ["its folder is gone; run `epc doctor`"]))
+        ("  ", Row(record_path(rel, record), [lost_text(ws, repo, record)]))
         for repo in primaries
         for record in layout.missed_worktrees(ws, repo)
     ]
