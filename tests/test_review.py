@@ -144,7 +144,6 @@ class FindingsTest(unittest.TestCase):
                 (f"1. {ruling}\n", ("line 1", f"`1. {ruling}: <reason>`"))
                 for ruling in ("refuted", "documented", "answered")
             ),
-            ("1. declined\n", ("line 1", "`1. declined: <trigger and harm>`")),
             ("1. confirmed\n", ("line 1", "`1. confirmed: <test or command>`")),
             ("1. fixed\n1. refuted: no\n", ("line 2", "finding 1")),
         ):
@@ -2219,15 +2218,15 @@ class SizesKindsAndRulingsTest(ReviewCase):
         self,
     ) -> None:
         self.feature_pull()
-        six = "".join(f"{at}. defect\nx\n" for at in range(1, 7))
+        words = review.RULINGS
+        defects = "".join(f"{at}. defect\nx\n" for at, _ in enumerate(words, 1))
         self.epc(
             "review",
             "record",
             "12",
             "--md",
-            self.file("f", six + "\nDefects: 6, suggestions: 0\n"),
+            self.file("f", f"{defects}\nDefects: {len(words)}, suggestions: 0\n"),
         )
-        words = review.RULINGS
         self.epc(
             "review",
             "record",
@@ -2472,7 +2471,7 @@ class ReadyRoundTest(ReadyCase):
         for k in (2, 3):
             self.task(k, number=12)
             self.epc("review", "record", f"repo#12.{k}", "--md", self.file("f", FINDINGS))
-            self.rule(f"repo#12.{k}", "1. declined: a rare input repeats a message\n")
+            self.rule(f"repo#12.{k}", "1. documented: README, Limits\n")
             self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         self.round()
         self.checked()
@@ -2515,19 +2514,19 @@ class OneTaskTest(ReadyCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_a_declined_defect_passes_both_gates_and_a_fixed_ruling_waits_for_the_draft(
+    def test_a_documented_defect_passes_both_gates_and_a_fixed_ruling_waits_for_the_draft(
         self,
     ) -> None:
         self.task("2", number=12)
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
-        self.rule("repo#12.2", "1. declined: a rare input repeats a message\n")
+        self.rule("repo#12.2", "1. documented: README, Limits\n")
         self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
         self.checked()
         self.ready()
         view = self.epc("review", "view", "12").stdout
         for part in (
             "task review of repo#12.2: 1 round",
-            "declined: a rare input repeats a message",
+            "documented: README, Limits",
         ):
             self.assertIn(part, view)
         self.host.writes.clear()

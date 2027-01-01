@@ -297,8 +297,7 @@ A reviewer output is a numbered list of findings, each `<n>. defect <place> <tex
 or `<n>. suggestion <place> <text>`, and ends `Defects: n, suggestions: m`.
 --round <n> --file <rulings> rules on a round with lines `<n>. <ruling>[: <reason>]`,
 numbered as its findings. A ruling is {rulings}.
-Each but fixed takes a reason; declined takes the trigger and the harm,
-and confirmed the test or command that confirms the fix.
+Each but fixed takes a reason; confirmed takes the test or command that confirms the fix.
 A ruling on a task says that you have read the task's change as it is now.
 A defect passes when ruled {passing}.
 Review committed fixes in a new round on their commit.

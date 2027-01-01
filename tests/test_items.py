@@ -3191,7 +3191,6 @@ class ReadyRecordsTest(ReviewCase):
             "refuted": ([[defect("refuted")]], ()),
             "documented": ([[defect("documented")]], ()),
             "answered": ([[defect("answered")]], ()),
-            "declined": ([[defect("declined")]], ()),
             "confirmed": ([[defect("confirmed")]], ()),
         }
         for name, (rounds, named) in cases.items():
