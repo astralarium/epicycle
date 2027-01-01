@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import config
+from . import environment
 from . import layout
 from . import privacy
 from . import style
@@ -29,6 +30,9 @@ INSTALL = "pipx install epicycle"
 EVENTS = ("pre-commit", "pre-push")
 ZERO = re.compile(r"0+")
 OVERRIDE = "only the user may push anyway, with `--no-verify`"
+SEND_FIX = (
+    "only the user sends a feature upstream; to ask for that, run `epc feature ready <branch>`"
+)
 
 
 def is_ancestor(old: str, new: str) -> bool:
@@ -42,13 +46,37 @@ def is_ancestor(old: str, new: str) -> bool:
     )
 
 
-def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> list[str]:
+def push_refusals(
+    remote: str,
+    refs: str,
+    default: Callable[[], str | None],
+    upstream: Callable[[], bool] | None = None,
+) -> list[str]:
     """A reason per refused line of pre-push's stdin.
     Every ref under refs/heads/task/ is refused: task branches stay local.
     default returns the remote's default branch; called only for a push naming a branch.
     A default that raises Failure refuses the push.
-    One that returns None, as for an empty remote, leaves no branch protected."""
+    One that returns None, as for an empty remote, leaves no branch protected.
+    upstream: given for an agent's push alone, which also keeps off the refs of a send
+    and off each tag. It returns whether the push goes to the upstream;
+    a Failure of it refuses the push."""
     lines = [line for line in refs.splitlines() if line.split()]
+    sent: tuple[str, ...] = ()
+    if upstream is not None and lines:
+        from .workspace import SENT  # slow to load, and it imports this module
+
+        sent = ("refs/heads/send/", SENT)
+        try:
+            to_project = upstream()
+        except Failure as error:
+            named = layout.bare_url(remote)
+            return [
+                f"refusing a push to {named}: cannot read the remote {config.UPSTREAM}: {error}; "
+                f"{OVERRIDE}"
+            ]
+        if to_project:
+            named = layout.bare_url(remote)
+            return [f"refusing a push to {named}: it is the upstream project; {SEND_FIX}"]
     branches = any(
         len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines
     )
@@ -78,11 +106,33 @@ def push_refusals(remote: str, refs: str, default: Callable[[], str | None]) -> 
                 f"refusing {remote_ref} on {remote}: task branches stay local; to put the "
                 "task on its feature, run `epc task finish <task> -m <message>`"
             )
+        elif remote_ref.startswith(sent):
+            out.append(f"refusing {remote_ref} on {remote}: {SEND_FIX}")
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
+        elif upstream is not None and remote_ref.startswith("refs/tags/"):
+            tag = remote_ref.removeprefix("refs/tags/")
+            out.append(
+                f"refusing {remote_ref} on {remote}: ask the user to push the tag `{tag}`, "
+                "or push without tags with `--no-follow-tags`"
+            )
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
             out.append(f"refusing a non-fast-forward update of {remote_ref} on {remote}")
     return out
+
+
+def to_upstream(root: str | Path, url: str) -> bool:
+    """Whether url, where git pushes, is among the fetch and push URLs of the remote upstream."""
+    if config.UPSTREAM not in git("remote", cwd=root).splitlines():
+        return False
+    from .workspace import same_origin  # slow to load, and it imports this module
+
+    url = layout.bare_url(url)
+    return any(
+        same_origin(url, layout.bare_url(held), root)
+        for way in ((), ("--push",))
+        for held in git("remote", "get-url", *way, "--all", config.UPSTREAM, cwd=root).splitlines()
+    )
 
 
 def object_types(root: str | Path, hashes: list[str]) -> dict[str, str]:
@@ -151,18 +201,22 @@ def fetch_hint(names: list[str], url: str) -> str:
 
 
 def pre_push(args: list[str], refs: str) -> int:
-    """The rules of push_refusals hold where the checkout has epicycle.json,
-    the private terms always.
+    """The rules of push_refusals hold for an agent's push,
+    and for each push where the checkout has epicycle.json; the private terms always.
     Reads no field of that file, so a broken one leaves the push judged."""
     root = config.checkout_root()
     remote = args[0] if args else "the remote"
     url = args[1] if len(args) > 1 else None
     refusals = []
-    if (root / layout.CONFIG).is_file():
+    agent = environment.agent_session()
+    if agent or (root / layout.CONFIG).is_file():
         # git asks a person for the password here, as it does for the push.
         asks = {"GIT_TERMINAL_PROMPT": config.project_env().get("GIT_TERMINAL_PROMPT", "1")}
         refusals = push_refusals(
-            remote, refs, lambda: default_branch(remote, url, cwd=root, required=True, env=asks)
+            remote,
+            refs,
+            lambda: default_branch(remote, url, cwd=root, required=True, env=asks),
+            (lambda: to_upstream(root, url or remote)) if agent else None,
         )
     if not refusals:
         lines = list(filter(None, map(str.split, refs.splitlines())))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from typing import Optional
 from unittest import mock
 
 import kit
+from cases import WorktreeTestCase
 from hoststub import HOOKLESS
 from kit import ROOT
 from kit import on_terminal
@@ -33,6 +35,7 @@ from kit import restricted_path
 from epicycle import config as kit_config
 from epicycle import hooks as kit_hooks
 from epicycle import workspace
+from epicycle.git import Failure
 
 ENV = dict(kit.ENV)
 
@@ -462,6 +465,14 @@ class PushRefusalTest(unittest.TestCase):
                 self.assertEqual(len(refusals), 1, refusals)
                 for value in named:
                     self.assertIn(value, refusals[0])
+
+    def test_an_agents_push_is_refused_where_the_upstream_cannot_be_read(self) -> None:
+        line = f"refs/heads/feat/x {'1' * 40} refs/heads/feat/x {'0' * 40}\n"
+        unread = mock.Mock(side_effect=Failure("git remote: broken"))
+        refusals = kit_hooks.push_refusals("origin", line, lambda: "main", unread)
+        self.assertEqual(len(refusals), 1, refusals)
+        for value in ("origin", "git remote: broken", "`--no-verify`"):
+            self.assertIn(value, refusals[0])
 
 
 class ConfigTest(unittest.TestCase):
@@ -906,6 +917,100 @@ class HookTest(unittest.TestCase):
             with self.subTest(ref):
                 passed = push(ref)
                 self.assertEqual(passed.returncode, 0, passed.stderr)
+
+
+class PushRulesTest(unittest.TestCase):
+    def test_the_push_rules_bind_an_agent_in_every_repo_and_a_person_in_an_adopted_one(
+        self,
+    ) -> None:
+        for adopted in (True, False):
+            with self.subTest(adopted=adopted):
+                self.push_rows(Path(tempfile.mkdtemp(dir=TMP)), adopted)
+
+    def push_rows(self, base: Path, adopted: bool) -> None:
+        checkout = app(base, config() if adopted else None)
+        origin, project = base / "origin.git", base / "project.git"
+        for remote in (origin, project, base / "project-push.git"):
+            git("init", "-q", "--bare", "-b", "main", remote, cwd=base)
+        git("remote", "add", "origin", origin, cwd=checkout)
+        git("remote", "add", "upstream", project, cwd=checkout)
+        git("config", "remote.upstream.pushurl", base / "project-push.git", cwd=checkout)
+        git("commit", "-q", "--allow-empty", "-m", "feat: other", cwd=checkout)
+        seeded = ("main~:refs/heads/main", "main:refs/heads/feat/old", "main:refs/heads/feat/back")
+        seeded += ("main~:refs/tags/v2",)
+        git(*HOOKLESS, "push", "-q", "origin", *seeded, cwd=checkout)
+        # HEAD goes past main on origin, beside feat/back, and holds the term.
+        git("reset", "-q", "--hard", "HEAD~", cwd=checkout)
+        git("commit", "-q", "--allow-empty", "-m", "feat: for Acme", cwd=checkout)
+        for name in ("v1", "v2"):
+            git("tag", name, cwd=checkout)
+        terms = base / "ws" / ".epicycle" / "private-terms"
+        terms.parent.mkdir()
+
+        default = ("update of main", "`--no-verify`")
+        delete = ("delete refs/heads/feat/old",)
+        force = ("non-fast-forward", "refs/heads/feat/back")
+        task = ("refs/heads/task/x", "`epc task finish <task> -m <message>`")
+        upstream = ("`epc feature ready <branch>`",)
+        send = ("refs/heads/send/x", *upstream)
+        record = ("refs/epicycle/sent/0123abc", *upstream)
+        tag = ("ask the user to push the tag `v1`",)
+        moved = ("ask the user to push the tag `v2`",)
+        # (the push, what refuses an agent, what refuses a person in an adopted repo)
+        rows: tuple[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...] = (
+            (("origin", "HEAD:feat/new"), (), ()),
+            ((str(origin), "HEAD:feat/new"), (), ()),
+            (("origin", "HEAD:feat/send/x"), (), ()),
+            (("origin", "HEAD:main"), default, default),
+            (("origin", ":feat/old"), delete, delete),
+            (("origin", "+HEAD:feat/back"), force, force),
+            (("origin", "HEAD:task/x"), task, task),
+            (("upstream", "HEAD:feat/new"), upstream, ()),
+            ((str(project), "HEAD:feat/new"), upstream, ()),
+            (("origin", "HEAD:send/x"), send, ()),
+            (("origin", "HEAD:refs/epicycle/sent/0123abc"), record, ()),
+            (("origin", "v1"), tag, ()),
+            (("--follow-tags", "origin", "v1"), tag, ()),
+            (("origin", "+v2"), moved, ()),
+        )
+        before = git("for-each-ref", cwd=origin).stdout
+        for (args, agent, person), who in itertools.product(rows, ("agent", "person")):
+            with self.subTest(who=who, push=args):
+                env = dict(ENV, EPICYCLE_AGENT="1") if who == "agent" else ENV
+                refusal = agent if who == "agent" else person if adopted else ()
+                if refusal:
+                    refused = git("push", "-q", *args, cwd=checkout, env=env, check=False)
+                    self.assertEqual(refused.returncode, 1, refused.stderr)
+                    for value in refusal:
+                        self.assertIn(value, refused.stderr)
+                    continue
+                # A dry run runs the hook and leaves the remote for the next row.
+                dry = ("push", "-q", "--dry-run", *args)
+                git(*dry, cwd=checkout, env=env)
+                if args[-1].startswith(":"):
+                    continue  # A deletion sends nothing to scan.
+                terms.write_text("acme\n")
+                held = git(*dry, cwd=checkout, env=env, check=False)
+                terms.unlink()
+                self.assertEqual(held.returncode, 1, held.stderr)
+                self.assertIn("'acme'", held.stderr)
+        self.assertEqual(git("for-each-ref", cwd=origin).stdout, before)
+        for remote in (project, base / "project-push.git"):
+            self.assertEqual(git("for-each-ref", cwd=remote).stdout, "")
+
+
+class AdoptionFinishTest(WorktreeTestCase):
+    def test_epc_task_finish_pushes_an_agents_feature_in_a_repo_without_epicycle_json(
+        self,
+    ) -> None:
+        ws, _, _ = self.plain_task(check="true")
+        self.env["EPICYCLE_AGENT"] = "1"
+        primary = ws / "main" / "plain"
+        git("tag", "-a", "-m", "One", "v1", cwd=primary)
+        git("config", "push.followTags", "true", cwd=primary)
+        self.epc("task", "finish", "plain#1.1", "feat/x", "-m", "feat: land", cwd=ws)
+        landed = git("log", "-1", "--format=%s", "feat/x", cwd=self.dir / "plain.git")
+        self.assertEqual(landed.stdout.strip(), "feat: land")
 
 
 class EntryTest(unittest.TestCase):

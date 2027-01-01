@@ -1138,7 +1138,9 @@ def push_commit(
     ref = f"{commit}:refs/heads/{feature}"
     try:
         with writer.push_env(cwd) if writer.url is not None else contextlib.nullcontext() as env:
-            shown("push", "-q", writer.url or "origin", ref, cwd=cwd, echo=True, env=env)
+            # A tag that the user's config adds would be one more push to judge.
+            args = ("push", "-q", "--no-follow-tags", writer.url or "origin", ref)
+            shown(*args, cwd=cwd, echo=True, env=env)
         if writer.url is not None:
             shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
     except Unpushed as error:

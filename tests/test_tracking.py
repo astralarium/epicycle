@@ -856,7 +856,9 @@ class TrackingTest(HostCase):
         head = self.task_commit()
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] `#18.1` First: In progress")
         run = self.epc("task", "finish", "repo#18.1", "feat/x")
-        self.assertRegex(run.stdout, r" push -q origin [0-9a-f]{40}:refs/heads/feat/x\n")
+        self.assertRegex(
+            run.stdout, r" push -q --no-follow-tags origin [0-9a-f]{40}:refs/heads/feat/x\n"
+        )
         self.assertEqual(
             git("rev-parse", "refs/heads/feat/x", cwd=self.ws / ".remotes" / "repo.git")[:12], head
         )
@@ -1273,7 +1275,7 @@ class FeaturePullTest(HostCase):
         self.assertLess(
             run.stdout.index(":refs/heads/feat/x\n"), run.stdout.index("owner/repo#19 opened")
         )
-        self.assertIn(" push -q origin ", run.stdout)
+        self.assertIn(" push -q --no-follow-tags origin ", run.stdout)
 
     def test_the_prs_base_is_the_branch_of_the_issue_the_feature_issues_base_line_names_with_no_base_in_the_branchs_local_config(
         self,

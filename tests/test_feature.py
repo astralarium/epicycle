@@ -805,7 +805,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
-                f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
+                f"git -C {feature} push -q --no-follow-tags origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
                 f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
                 f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.1 {tip}",
@@ -828,7 +828,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
-                f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
+                f"git -C {feature} push -q --no-follow-tags origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
                 f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
                 f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.2 {tip}",
@@ -1463,7 +1463,7 @@ class LimitedFinishTest(WorktreeTestCase):
         result = self.limited(ws, push=10)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("10 seconds", result.stderr)
-        self.assertIn("push -q origin ", result.stderr)
+        self.assertIn("push -q --no-follow-tags origin ", result.stderr)
         self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
         self.refused_as_before(ws, feature, checkout, head)
         self.ended(pids)
