@@ -1509,7 +1509,7 @@ def squash_task(
     start = task_start(primary, feature, branch, source)
     if not git("diff", "--stat", start, f"refs/heads/{branch}", cwd=primary):
         raise Failure(f"{branch} has no changes to commit onto {feature}")
-    passed = review.check_finish(ws, task, feature, source, rerun, going, noted)
+    reviewed, judged = review.check_finish(ws, task, feature, source, rerun, going, noted)
     head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
     # build judges the merge again: the feature can move during the wait.
     named = source.removeprefix("refs/heads/").removeprefix("refs/remotes/")
@@ -1533,6 +1533,8 @@ def squash_task(
             paragraphs=paragraphs,
             rerun=rerun,
             opened=[pull.number for pull in pulls],
+            judged=judged,
+            noted=noted,
         )
     except BaseException as error:
         built, held = report.values.get("built"), report.values.get("commit")
@@ -1556,9 +1558,9 @@ def squash_task(
         if left:
             print(f"epc: {left}", file=sys.stderr, flush=True)
         raise
-    if passed and not author.waiting:
+    if reviewed and not author.waiting:
         start, tip, built = (report.values[name] for name in ("start", "tip", "built"))
-        review.keep_change(passed, primary, start, tip, built)
+        review.keep_change((reviewed, judged), primary, start, tip, built)
     return after_squash(
         ws,
         repo,
@@ -1580,13 +1582,18 @@ def finish_steps(
     paragraphs: list[str],
     rerun: str,
     opened: list[int],
+    judged: str,
+    noted: bool,
 ) -> str:
     """Builds the task commit on the feature's head, checks it,
     pushes it and fast-forwards the feature worktree; returns the commit.
     A feature that moves during the build, locally or on origin,
     takes one rebuild onto its new head.
+    Refuses, ahead of each build and again once its check passed, what review.check_finish refuses;
+    ahead of a build, also a task whose change is not judged, its patch id as the finish began.
     Refuses a task blocked or cancelled during its check.
     opened: the numbers of the feature's PRs open as the finish began.
+    noted: as for squash_task.
     A failure leaves the task worktree as it is, for the caller to put back:
     report holds built from the switch to that commit on,
     committing from the start of git commit on, and commit once git made it."""
@@ -1606,11 +1613,19 @@ def finish_steps(
     remote = has_origin(primary) and not author.waiting
     going = f"the finish of {task} on {feature} goes on" if author.waiting else None
     author.at_work = functools.partial(check_at_work, ws, repo, feature, task, opened, rerun, going)
+    # review imports this module.
+    from . import review
+
     for rebuild in (False, True):
         if remote:
             follow_origin(ws, repo, primary, feature, feature_at, rerun)
         author.at_work()
         head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+        ref = f"refs/heads/{feature}"
+        if review.check_finish(ws, task, feature, ref, rerun, going, noted)[1] != judged:
+            raise Failure(
+                f"the change of {task} is not the one this finish began with; run `{rerun}` again"
+            )
         try:
             commit = build(
                 ws,
@@ -1635,6 +1650,8 @@ def finish_steps(
             way = merge_way(feature, feature, head, branch, checkout, rerun)
             raise Failure(f"{error}; {way}") from None
         check_line(ws, repo, feature, task, rerun, going)
+        # The record can change during the check; the commit holds the change judged above.
+        review.check_finish(ws, task, feature, ref, rerun, going, noted, judged)
         try:
             settle(ws, repo, feature, task, head, commit, remote, author, rerun)
             break
@@ -1753,7 +1770,9 @@ def check_private(
 def finish_squashed(
     ws: layout.Workspace, repo: str, task: layout.Task, feature: str, commit: str
 ) -> int:
-    """Finishes task of ws's repo, on feature as commit already, committing nothing again."""
+    """Finishes task of ws's repo, on feature as commit already, committing nothing again.
+    Where origin lacks commit and the push goes ahead,
+    refuses first as check_line and review.check_finish do."""
     primary = layout.path(ws, repo)
     print(f"epc: task {task} is on {feature} as {commit[:12]} already")
     title = tracking.summary(git("log", "-1", "--format=%B", commit, cwd=primary))
@@ -1763,6 +1782,12 @@ def finish_squashed(
         follow_origin(ws, repo, primary, feature, layout.path(ws, repo, feature), rerun)
         if unpushed(primary, feature):
             opened = check_at_work(ws, repo, feature, task, opened, rerun)
+        if not pushed(primary, feature, commit):
+            # review imports this module.
+            from . import review
+
+            check_line(ws, repo, feature, task, rerun)
+            review.check_finish(ws, task, feature, None, rerun)
     writer.at_work = functools.partial(check_at_work, ws, repo, feature, task, opened, rerun)
     pushing = unpushed(primary, feature)
     return after_squash(ws, repo, feature, task, commit, title, pushing, writer)

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -943,6 +944,85 @@ class TaskFinishTurnTest(MergeAndFinishCase):
         self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
         self.assertIn("conflicts with feat/x in work.txt", err.read_text())
         self.kept(feature, checkout, "plain#1.1", head)
+
+    def reviewed(self, check: str) -> tuple[Path, Path, Callable[[], None]]:
+        """(the feature worktree, the task worktree, what records a round with an unruled defect)
+        of plain#1.1, whose feature issue is on the host stub."""
+        feature, checkout = self.plain(check=check)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["remotes"]["origin"] = "https://github.com/example/plain.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/plain")
+        host.permission("example/plain", "alice", "write")
+        body = "## Tasks\n\n- [ ] `#1.1` First: Planned"
+        host.issue("example/plain", 1, "alice", title="`feat/x`: a feature", body=body)
+        self.env = dict(self.env, **host.env())
+
+        def record() -> None:
+            finding = {"kind": "defect", "size": "md", "at": "a.py:1", "text": "broken"}
+            held = {"ranges": [], "findings": [finding]}
+            data = {"review": "#1.1", "rounds": [held]}
+            text = f"<!-- epc-review {json.dumps(data)} -->\n### Task review\n"
+            host.comment("example/plain", 1, "alice", text, "2026-01-01T00:00:00Z")
+
+        return feature, checkout, record
+
+    def test_a_finish_refuses_ahead_of_its_check_what_changed_while_it_waited(self) -> None:
+        feature, checkout, record = self.reviewed(self.probe())
+        head = self.head("HEAD", feature)
+
+        for name, change, said in (
+            ("another change", lambda: self.commit(checkout, "later.txt"), "plain#1.1"),
+            ("a defect without a ruling", record, "finding 1 unruled"),
+        ):
+            with self.subTest(name):
+                release = self.hold()
+                process, out, err = self.start(
+                    self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+                    cwd=self.ws,
+                )
+                self.until(lambda: WAITING in err.read_text(), "the waiting line")
+                change()
+                release.touch()
+                self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text())
+                self.assertIn(said, err.read_text())
+                self.assertIn("`epc task finish plain#1.1 feat/x -m <message>`", err.read_text())
+                self.assertEqual(records(self.record), [])
+                self.kept(feature, checkout, "plain#1.1", head)
+
+    def test_a_finish_judges_the_review_again_once_its_check_passed_and_ahead_of_a_rebuild(
+        self,
+    ) -> None:
+        for at in ("the check", "a push that origin's moved feature refuses"):
+            with self.subTest(at):
+                self.stop_all()
+                self.setUp()
+                stop, started, release = self.blocking()
+                pushing = at != "the check"
+                check = self.probe() if pushing else f"{self.probe()} && {stop}"
+                feature, checkout, record = self.reviewed(check)
+                self.publish(feature)
+                if pushing:
+                    hook = self.dir / "plain.git" / "hooks" / "pre-receive"
+                    hook.write_text(f"#!/bin/sh\n{stop}\n")
+                    hook.chmod(0o755)
+                head = self.head("HEAD", feature)
+                process, out, err = self.start(
+                    self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE),
+                    cwd=self.ws,
+                )
+                self.until(started.exists, at)
+                record()
+                if pushing:
+                    head = self.advance("plain", "feat/x", "theirs.txt")
+                release.touch()
+                self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text())
+                self.assertIn("finding 1 unruled", err.read_text())
+                self.assertEqual(len(records(self.record)), 1)
+                self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "plain.git"), head)
+                self.kept(feature, checkout, "plain#1.1", head)
 
     def test_a_message_that_a_hook_refuses_ends_the_finish_ahead_of_the_check(self) -> None:
         ran = self.dir / "ran"

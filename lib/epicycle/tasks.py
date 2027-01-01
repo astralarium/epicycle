@@ -1239,10 +1239,10 @@ def checkout_lines(
     repo: str,
     own: str,
     feature: str,
-    task: str,
+    task: layout.Task,
     missing: Callable[[], str],
 ) -> tuple[list[str], list[review.Span]]:
-    """(the lines of task's worktree and branch, its span; none without a branch).
+    """(the lines of task's worktree and branch, the span of its change; none without a change).
     own: the owner/repo of repo.
     missing() returns the fix for a missing worktree git holds no record of."""
     from . import review
@@ -1254,8 +1254,7 @@ def checkout_lines(
     else:
         record = worktree.gone_at(ws, repo, place)
         out = [f"worktree: none; {layout.gone_line(primary, record) if record else missing()}"]
-    if not has_ref(primary, f"refs/heads/{named}"):
-        return out, []
-    head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
-    start = worktree.task_start(primary, feature, named, worktree.feature_ref(primary, feature))
-    return [*out, f"branch: {named}"], [review.Span(own, primary, start, head)]
+    if has_ref(primary, f"refs/heads/{named}"):
+        out.append(f"branch: {named}")
+    span = review.task_span(ws, task, feature)
+    return out, [review.Span(own, primary, *span)] if span else []

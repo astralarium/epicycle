@@ -2278,12 +2278,15 @@ def unlock_step(primary: str | Path, target: str | Path, admin: Path | None) -> 
     )
 
 
-def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> str | None:
+def task_commit(
+    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, local: bool = False
+) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
     past the branch it merges into and its base (holding_refs), holding task's Task: trailer.
     Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
     (is_own): this workspace's task commit whose local move failed.
-    None where none is found or the repo lacks the branch."""
+    None where none is found or the repo lacks the branch.
+    local: the local feature alone, without the fetch."""
     primary = layout.path(ws, repo)
     if not has_ref(primary, f"refs/heads/{feature}"):
         return None
@@ -2294,8 +2297,8 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
         return [commit for _, commit, _ in commits]
 
     found = held()
-    if found:
-        return found[-1]
+    if found or local:
+        return found[-1] if found else None
     branch, remote = task_branch(feature, task), f"refs/remotes/origin/{feature}"
     if not has_origin(primary) or not has_ref(primary, f"refs/heads/{branch}"):
         return None

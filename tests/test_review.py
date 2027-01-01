@@ -2364,12 +2364,14 @@ class ReadyCase(ReviewCase):
 
     def finish_unread(self, k: int | str) -> None:
         """Finishes a task whose record goes unchecked: an agent without an identity commits it
-        while the host refuses the comments, and a second finish pushes it and writes its line."""
+        while the host refuses the comments, its commit is pushed outside epc,
+        and a second finish writes its line."""
         path = f"/repos/{REPO}/issues/12/comments"
         finish = ("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         self.host.deny(path, 500)
         self.epc(*finish, ok=False, env={"EPICYCLE_AGENT": "1"})
         self.host.deny(path, None)
+        git("push", "-q", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
         self.epc(*finish)
 
     def prune(self) -> None:
@@ -2849,6 +2851,61 @@ class ReadyChecksTest(ReadyCase):
         self.assertEqual((run.returncode, self.head("feat/x")), (1, before))
         for part in ("finding 1", "`epc review record repo#12.2 --round 1 --file <rulings>`"):
             self.assertIn(part, run.stderr)
+
+    def test_a_finish_run_again_judges_a_commit_that_waits_for_its_push(self) -> None:
+        checkout = self.task("2", number=12)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. confirmed: test_x\n")
+        self.commit(checkout, "feat: later", name="later.txt")
+        comments, agent = f"/repos/{REPO}/issues/12/comments", {"EPICYCLE_AGENT": "1"}
+        finish = ("task", "finish", "repo#12.2", "-m", "feat: task 2")
+        self.host.deny(comments, 500)
+        self.epc(*finish, ok=False, env=agent)
+        self.host.deny(comments, None)
+        commit = self.head("feat/x")
+
+        def published() -> str:
+            return git("ls-remote", "origin", "refs/heads/feat/x", cwd=self.primary)
+
+        before, body = published(), self.host.issues[REPO][12]["body"]
+
+        def refused(said: str) -> None:
+            run = self.epc("task", "finish", "repo#12.2", ok=False)
+            self.assertEqual((run.returncode, published()), (1, before), run.stdout)
+            self.assertIn(said, run.stderr)
+
+        with self.subTest("a task blocked since"):
+            blocked = re.sub("(`#12.2` Second: ).*", r"\1Blocked by #900", body)
+            self.host.edit(REPO, 12, body=blocked)
+            refused("#900")
+            self.host.edit(REPO, 12, body=body)
+        with self.subTest("a change that no round read, then the ruling it names"):
+            refused("`epc review record repo#12.2 --round 1 --file <rulings>`")
+            # The finish removed the task branch; `start` adds one without the change.
+            shown = rf"range: \w+\.\.{commit[:12]}\n"
+            self.assertRegex(self.epc("review", "view", "repo#12.2").stdout, shown)
+            self.epc("task", "start", "repo#12.2")
+            self.assertRegex(self.epc("review", "view", "repo#12.2").stdout, shown)
+            self.rule("repo#12.2", "1. confirmed: test_x\n")
+            held = self.record(12, "#12.2")[1]["rounds"]
+            self.assertEqual(held[-1]["change"], review.commit_change(self.primary, commit))
+        with self.subTest("a defect without a ruling, then a round on the commit"):
+            found = self.file("g", FINDINGS)
+            self.epc("review", "record", "repo#12.2", "--commit", commit, "--md", found)
+            refused("finding 1 unruled")
+            path = self.file("r", "1. confirmed: test_x\n")
+            self.epc("review", "record", "repo#12.2", "--round", "2", "--file", path)
+        self.epc("task", "finish", "repo#12.2")
+        self.assertIn(commit, published())
+        with self.subTest("the task started again, its commit on origin"):
+            body = self.host.issues[REPO][12]["body"]
+            reopened = re.sub("(`#12.2` Second: ).*", r"\1In progress", body)
+            self.host.edit(REPO, 12, body=reopened)
+            self.epc("task", "start", "repo#12.2")
+            head = self.commit(checkout, "feat: more", name="more.txt")
+            self.assertRegex(
+                self.epc("review", "view", "repo#12.2").stdout, rf"range: \w+\.\.{head[:12]}\n"
+            )
 
     def test_a_round_is_refused_until_the_last_rounds_defect_is_ruled(self) -> None:
         self.round(("lg", FINDINGS))
