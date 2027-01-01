@@ -257,6 +257,10 @@ team (the repo's other members and collaborators) or community (everyone else).
 In a repo that the workspace does not list, core is only the agents' login and the owner
 of its app; for a machine account, the user's own login, where gh has it, replaces the owner.
 Team and community text is fenced.{more}"""
+CHECKS = """Print each check of a PR, or of a commit that GitHub has, and the verdict on them:
+for a PR, the checks and the verdict that `epc pr ready` goes by.
+A check is pending, passed, failed, skipped or cancelled,
+with GitHub's word where it differs, and its page."""
 NEEDS = """Raise an item on an issue for the user, or check one off.
 --ask <name> with <text> adds `- [ ] **<name>.** <text>` under Needs attention,
 further lines of the text as sub-bullets, and assigns the user.
@@ -1107,6 +1111,23 @@ def parser() -> Root:
             help=f"the {kind}, {ITEM_FORMS}",
         )
         repo_option(command, f"the {kind}'s repo")
+    command = add_command(
+        pr,
+        "checks",
+        "View the checks of a PR or a commit",
+        CHECKS,
+        run=lambda a: epicycle.items.show_checks(a.item, a.commit, a.json, a.repo),
+        writes=False,
+    )
+    command.usage_of(
+        lambda: "epc pr checks (<pr> | --commit <sha>) [--json] [-R <repo>|<owner>/<repo>]"
+    )
+    command.argument(
+        "item", nargs="?", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}"
+    )
+    command.argument("--commit", metavar="<sha>", help="a commit, whole or short, in place of a PR")
+    command.argument("--json", action="store_true", help="print one JSON object")
+    repo_option(command, "the repo of the PR or the commit")
     command = add_command(
         issue,
         "needs",

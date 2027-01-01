@@ -1323,6 +1323,7 @@ sys.exit(answer["status"])
         suite: int = 0,
         app: str = "github-actions",
         started: str = "2026-01-01T00:00:00Z",
+        link: str = "",
     ) -> None:
         """Updates the run of name in the check suite, else adds one.
         app: the slug of the app that ran it.
@@ -1337,6 +1338,7 @@ sys.exit(answer["status"])
         run.update(
             app={"id": 15368 if app == "github-actions" else 99, "slug": app},
             started_at=started,
+            html_url=link,
             status=status,
             conclusion=conclusion if status == "completed" else None,
             completed_at=(time or self.now) if status == "completed" else None,
@@ -1374,11 +1376,24 @@ sys.exit(answer["status"])
         )
 
     def status(
-        self, repo: str, sha: str, context: str, state: str, time: str | None = None
+        self,
+        repo: str,
+        sha: str,
+        context: str,
+        state: str,
+        time: str | None = None,
+        link: str = "",
     ) -> None:
         statuses = self.answers[f"/repos/{repo}/commits/{sha}/status"]["statuses"]
         statuses[:] = [status for status in statuses if status["context"] != context]
-        statuses.append({"context": context, "state": state, "updated_at": time or self.now})
+        statuses.append(
+            {
+                "context": context,
+                "state": state,
+                "updated_at": time or self.now,
+                "target_url": link,
+            }
+        )
 
     def settings(
         self,

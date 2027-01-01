@@ -1,8 +1,9 @@
-"""epc pr and issue commands: view, needs, decide, edit, ready, reply and draft."""
+"""epc pr and issue commands: view, checks, needs, decide, edit, ready, reply and draft."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import shlex
 import sys
@@ -19,6 +20,7 @@ from epicycle import fields
 from epicycle import layout
 from epicycle import privacy
 from epicycle import provider
+from epicycle import style
 from epicycle.git import Failure as WorkspaceRefusal
 from epicycle.git import git
 from epicycle.git import has_commit
@@ -28,12 +30,15 @@ from epicycle.git import merge_tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
 
     from epicycle import tracking
 
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# A commit's SHA, whole or short.
+COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
 # The Needs attention line of a feature whose draft waits for another PR,
 # which epc autopilot reads.
 WAITS = "- Ready once #{} merges"
@@ -46,25 +51,22 @@ class Failure(WorkspaceRefusal):
     """A refusal or host failure; the command exits 1."""
 
 
-def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
-    """(host, owner/repo) of a bare number: the checkout's origin, else the workspace's one repo."""
+def default_repo(
+    cwd: str | Path, fix: str = "name the issue or PR as <owner>/<repo>#<n>"
+) -> tuple[provider.GitHub, str]:
+    """(host, owner/repo) where a command names none: the checkout's origin,
+    else the workspace's one repo. fix: the step a refusal gives."""
     root = layout.checkout_root(Path(cwd))
     if root is not None:
         url = provider.origin_url(root)
         host, repo = provider.provider(url)
         if host is None:
-            raise Failure(
-                f"the origin of {root}, {url or 'unset'}, is not on GitHub; "
-                "name the issue or PR as <owner>/<repo>#<n>"
-            )
+            raise Failure(f"the origin of {root}, {url or 'unset'}, is not on GitHub; {fix}")
         assert repo is not None
         return host, repo
     held = layout.find_workspace(Path(cwd))
     if held is None:
-        raise Failure(
-            "this folder is not in a checkout or workspace; "
-            "name the issue or PR as <owner>/<repo>#<n>"
-        )
+        raise Failure(f"this folder is not in a checkout or workspace; {fix}")
     origins = [
         (name, provider.provider(config.origin(entry)))
         for name, entry in config.load_workspace(held).repos.items()
@@ -72,14 +74,12 @@ def default_repo(cwd: str | Path) -> tuple[provider.GitHub, str]:
     if len(origins) == 1:
         name, (host, repo) = origins[0]
         if host is None:
-            raise Failure(
-                f"the origin of {name} is not on GitHub; name the issue or PR as <owner>/<repo>#<n>"
-            )
+            raise Failure(f"the origin of {name} is not on GitHub; {fix}")
         assert repo is not None
         return host, repo
     listed = ", ".join(repo or name for name, (_, repo) in origins)
     several = f"several repos, {listed}" if origins else "no repos"
-    raise Failure(f"the workspace has {several}; name the issue or PR as <owner>/<repo>#<n>")
+    raise Failure(f"the workspace has {several}; {fix}")
 
 
 def resolve(
@@ -93,12 +93,17 @@ def resolve(
     if repo is not None and repo_option is not None and repo.lower() != repo_option.lower():
         raise Failure(f"{text} names {repo} but -R names {repo_option}; drop one")
     if repo is None and repo_option is not None:
-        if not REPO.fullmatch(repo_option):
-            raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
-        host, repo = provider.PROVIDERS[0], repo_option
+        host, repo = provider.PROVIDERS[0], option_repo(repo_option)
     elif repo is None:
         host, repo = default_repo(cwd)
     return host or provider.PROVIDERS[0], repo, number
+
+
+def option_repo(repo_option: str) -> str:
+    """Refuses a -R that is not <owner>/<repo>."""
+    if not REPO.fullmatch(repo_option):
+        raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
+    return repo_option
 
 
 def fence(text: str) -> list[str]:
@@ -261,6 +266,95 @@ def view(
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print("\n".join(lines), file=out)
+    return 0
+
+
+def print_objects(objects: Iterable[Mapping[str, object]], out: TextIO) -> None:
+    """Prints one JSON object a line, as --json of a read does."""
+    for held in objects:
+        print(json.dumps(held), file=out)
+
+
+def check_line(run: provider.Check) -> str:
+    """One check on one line: state, name, GitHub's word where it differs, link."""
+    word = f"({run.shown})" if run.shown != run.state else ""
+    return style.escaped(" ".join(filter(None, (run.state, run.name, word, run.link))))
+
+
+def show_checks(
+    item: str | None = None,
+    commit: str | None = None,
+    as_json: bool = False,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    """Prints the checks of the PR that item names, or of commit, with their verdict.
+    The checks of a PR are those review.head_checks gives."""
+    from epicycle import review
+
+    if (item is None) == (commit is None):
+        raise Failure("pass <pr> or --commit <sha>")
+    if commit is not None and not COMMIT.fullmatch(commit):
+        raise Failure(f"--commit takes a commit's SHA, not {commit!r}")
+    if item is not None:
+        host, repo, number = resolve(item, repo_option, cwd)
+    elif repo_option is not None:
+        host, repo = provider.PROVIDERS[0], option_repo(repo_option)
+    else:
+        host, repo = default_repo(cwd, "pass -R <owner>/<repo>")
+    try:
+        session = provider.session_of(host, cwd)
+        if item is None:
+            assert commit is not None
+            try:
+                sha = session.commit_sha(repo, commit)
+            except provider.HostError as error:
+                if error.status != 422:
+                    raise
+                raise Failure(f"GitHub has no commit {commit} in {repo}; push it") from None
+            ref, fenced = None, True
+            named = f"{repo} commit {sha}"
+            checks = session.commit_verdict(repo, sha)
+        else:
+            details = session.details(repo, number)
+            ref = str(provider.Ref(details.repo, details.number))
+            if details.kind != "pr":
+                raise Failure(f"{ref} is an issue; run `epc issue view {ref}`")
+            named, sha = ref, details.sha
+            fenced = details.fork or not session.trusted(repo, details.author)
+            checks = review.head_checks(session, details, cwd)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    if checks.unread:
+        print(
+            f"cannot read the workflow runs of {sha}: {style.escaped(checks.unread)}",
+            file=sys.stderr,
+        )
+    if as_json:
+        held = {
+            "ref": ref,
+            "sha": sha,
+            "verdict": checks.verdict,
+            "checks": [
+                {
+                    "name": run.name,
+                    "state": run.state,
+                    "word": run.result,
+                    "link": run.link,
+                    "finished": run.time,
+                }
+                for run in checks.runs
+            ],
+        }
+        print_objects([held], out)
+        return 0
+    verdict = (
+        "conflicts with its base" if checks.verdict == "conflicting" else f"checks {checks.verdict}"
+    )
+    print(f"{named} {verdict}", file=out)
+    lines = [check_line(run) for run in checks.runs] or [checks.described()]
+    print("\n".join(fence("\n".join(lines)) if fenced else lines), file=out)
     return 0
 
 
@@ -1112,7 +1206,7 @@ def gates(
         out.append(
             f"unchecked under {body.NEEDS_ATTENTION} of {issue.reference}: {'; '.join(found)}"
         )
-    failed = [run for run in checks.runs if run.result in provider.FAILED] if checks else []
+    failed = [run for run in checks.runs if run.holds] if checks else []
     if failed:
         out.append(f"checks failed: {provider.listed(failed)}")
     judged = bool(pull.conflicts) or (checks is not None and checks.verdict == "conflicting")
@@ -1253,7 +1347,7 @@ def ready(
                 file=out,
             )
         if checks.verdict == "pending":
-            running = [run for run in checks.runs if run.result in provider.PENDING]
+            running = [run for run in checks.runs if run.state == provider.State.PENDING]
             print(
                 f"{details.reference} checks pending ({provider.listed(running) if running else checks.described()})",
                 file=out,

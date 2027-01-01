@@ -2128,6 +2128,11 @@ class ReadyTest(WriteCase):
             "passed": ({"build": passed}, {"deploy": "success"}, None),
             "failed": ({"build": running, "lint": ("completed", "failure")}, {}, "lint failure"),
             "cancelled": ({"build": ("completed", "cancelled")}, {}, "build cancelled"),
+            "neutral and skipped": (
+                {"build": ("completed", "neutral"), "lint": ("completed", "skipped")},
+                {},
+                None,
+            ),
             "a failed status": ({"build": passed}, {"deploy": "failure"}, "deploy failure"),
         }
         for name, (runs, statuses, failed) in cases.items():
@@ -2138,6 +2143,54 @@ class ReadyTest(WriteCase):
                 for context, state in statuses.items():
                     self.host.status(REPO, self.sha, context, state, T1)
                 self.assertEqual(self.judged()[0], [f"checks failed: {failed}"] if failed else [])
+
+    def full_check_head(self) -> None:
+        """Gives the head a workflow file, so that GitHub's checks are the full check."""
+        workflow = self.primary / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.primary)
+        git("commit", "-q", "-m", "ci: add a workflow", cwd=self.primary)
+        self.sha = git("rev-parse", "HEAD", cwd=self.primary)
+
+    def test_a_check_with_a_result_epc_does_not_know_keeps_a_pr_a_draft(self) -> None:
+        for name in ("beside a local check", "GitHub's checks as the full check"):
+            with self.subTest(name):
+                if name != "beside a local check":
+                    self.full_check_head()
+                self.fresh()
+                self.host.check_run(REPO, self.sha, "build", conclusion="stale", time=T1)
+                run = self.ready(f"{REPO}#8", ok=False)
+                self.assertIn("checks failed: build stale", run.stderr)
+                self.assertTrue(self.draft())
+
+    def test_epc_pr_checks_lists_a_failed_workflow_run_without_a_check(self) -> None:
+        self.full_check_head()
+        self.fresh()
+        self.host.commit(REPO, self.sha, T1)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        self.host.workflow_run(REPO, self.sha, 2, 7, 1, "pull_request", "feat/one")
+        link = f"https://github.com/{REPO}/actions/runs/1"
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure", html_url=link
+        )
+        run = self.epc("pr", "checks", f"{REPO}#8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(),
+            [
+                "owner/repo#8 checks failed",
+                "passed build (success)",
+                f"failed tests (startup_failure) {link}",
+            ],
+        )
+        self.host.deny(f"/repos/{REPO}/actions/runs")
+        run = self.epc("pr", "checks", f"{REPO}#8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(), ["owner/repo#8 checks passed", "passed build (success)"]
+        )
+        self.assertIn(f"workflow runs of {self.sha}", run.stderr)
 
     def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
         started, over = "none so far; workflows ", "none in 10 minutes; workflows "
@@ -2677,6 +2730,106 @@ class ReadyTest(WriteCase):
             ],
             [],
         )
+
+
+class ChecksTest(HostCase):
+    SHA = "ab12" * 10
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.commit(REPO, self.SHA, T1)
+
+    def checks(self, *args: str) -> list[str]:
+        run = self.epc("pr", "checks", *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.splitlines()
+
+    def test_epc_pr_checks_prints_each_check_with_its_state_of_a_pr_and_of_a_commit(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        link = f"https://github.com/{REPO}/runs/1"
+        self.host.check_run(REPO, self.SHA, "build", status="in_progress")
+        self.host.check_run(REPO, self.SHA, "docs", conclusion="skipped", time=T1)
+        self.host.check_run(REPO, self.SHA, "lint", conclusion="stale", time=T1, link=link)
+        self.host.check_run(REPO, self.SHA, "test", conclusion="cancelled", time=T2)
+        self.host.status(REPO, self.SHA, "deploy", "success", T1)
+        lines = [
+            "pending build (in_progress)",
+            "skipped docs",
+            f"failed lint (stale) {link}",
+            "cancelled test",
+            "passed deploy (success)",
+        ]
+        self.assertEqual(self.checks(f"{REPO}#8"), ["owner/repo#8 checks pending", *lines])
+        short = self.SHA[:7]
+        answers = self.host.answers
+        answers[f"/repos/{REPO}/commits/{short}"] = answers[f"/repos/{REPO}/commits/{self.SHA}"]
+        for sha in (self.SHA, short):
+            with self.subTest(sha):
+                self.assertEqual(
+                    self.checks("--commit", sha),
+                    [f"owner/repo commit {self.SHA} checks pending", "```", *lines, "```"],
+                )
+        lacked = "cd34" * 10
+        self.host.deny(f"/repos/{REPO}/commits/{lacked}", 422, "No commit found")
+        run = self.epc("pr", "checks", "--commit", lacked)
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        self.assertIn(f"no commit {lacked} in {REPO}", run.stderr)
+        (printed,) = self.checks(f"{REPO}#8", "--json")
+        found = json.loads(printed)
+        self.assertEqual(
+            (found["ref"], found["sha"], found["verdict"], len(found["checks"])),
+            ("owner/repo#8", self.SHA, "pending", 5),
+        )
+        self.assertEqual(
+            found["checks"][2],
+            {"name": "lint", "state": "failed", "word": "stale", "link": link, "finished": T1},
+        )
+
+    def test_epc_pr_checks_of_a_pr_without_checks_says_what_the_head_has(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.assertEqual(
+            self.checks(f"{REPO}#8"),
+            ["owner/repo#8 checks passed", "none; the head has no workflow file"],
+        )
+        self.host.commit(REPO, self.SHA, minutes(0), workflows=["ci.yml"])
+        files = "; workflows .github/workflows/ci.yml"
+        merged: dict[str, Any] = {"merged": True}
+        closed: dict[str, Any] = {"state": "closed"}
+        # (the PR's state, its mergeable, minute of the read, the verdict, its words)
+        cases: list[tuple[dict[str, Any], bool | None, int, str, str]] = [
+            (merged, None, 9, "checks pending", "none so far"),
+            (merged, None, 10, "checks passed", "none in 10 minutes"),
+            (closed, None, 10, "checks passed", "none in 10 minutes"),
+            ({}, None, 10, "checks pending", "none so far"),
+            ({"draft": True}, False, 10, "conflicts with its base", "none"),
+        ]
+        for number, (state, mergeable, now, verdict, words) in enumerate(cases, start=9):
+            with self.subTest(state=state, mergeable=mergeable, now=now):
+                self.host.now = minutes(0)
+                self.host.pull(REPO, number, "alice", sha=self.SHA, mergeable=mergeable, **state)
+                self.host.now = minutes(now)
+                self.assertEqual(
+                    self.checks(f"{REPO}#{number}"),
+                    [f"{REPO}#{number} {verdict}", words + files],
+                )
+
+    def test_epc_pr_checks_keeps_a_name_with_a_line_break_on_one_line_in_the_fence(self) -> None:
+        self.host.check_run(REPO, self.SHA, "a\n```\nb", conclusion="failure", time=T1)
+        for number, (author, head_repo) in enumerate(
+            (("mallory", "mallory/repo"), ("mallory", None), ("alice", "alice/repo")), start=8
+        ):
+            with self.subTest(author=author, head_repo=head_repo):
+                self.host.pull(REPO, number, author, sha=self.SHA, head_repo=head_repo)
+                self.assertEqual(
+                    self.checks(f"{REPO}#{number}"),
+                    [
+                        f"{REPO}#{number} checks failed",
+                        "````",
+                        "failed a\\n```\\nb (failure)",
+                        "````",
+                    ],
+                )
 
 
 class ReplyTest(WriteCase):
@@ -4172,18 +4325,25 @@ class FooterTest(unittest.TestCase):
 
 class StandingRunsTest(unittest.TestCase):
     def test_a_run_gives_way_only_to_a_later_run_of_its_series(self) -> None:
+        host = provider.GitHub()
+
         def run(suite: int, result: str, name: str = "test") -> provider.Check:
-            return provider.Check(name, result, "", suite)
+            ended = result not in ("pending", "in_progress")
+            data = {"name": name, "check_suite": {"id": suite}}
+            data["status"] = "completed" if ended else result
+            if ended:
+                data["conclusion"] = result
+            return host.check_run(data)
 
         pulls = (7, "pull_request", "feat/x", 1)
-        # check suite: (series, run number, result)
+        # check suite: (series, run number, the run)
         placed = {
-            1: (pulls, 1, "failure"),
-            2: (pulls, 2, "success"),
-            3: ((8, "pull_request", "feat/x", 1), 1, "success"),
-            4: ((7, "push", "feat/x", 1), 3, "in_progress"),
-            5: ((7, "pull_request", "release/2.x", 1), 4, "in_progress"),
-            6: ((7, "pull_request", "feat/x", 2), 5, "in_progress"),
+            1: (pulls, 1, run(1, "failure")),
+            2: (pulls, 2, run(2, "success")),
+            3: ((8, "pull_request", "feat/x", 1), 1, run(3, "success")),
+            4: ((7, "push", "feat/x", 1), 3, run(4, "in_progress")),
+            5: ((7, "pull_request", "release/2.x", 1), 4, run(5, "in_progress")),
+            6: ((7, "pull_request", "feat/x", 2), 5, run(6, "in_progress")),
         }
         failed, passed = run(1, "failure"), run(2, "success")
         # (the runs, those kept by index, whether the workflow runs are read)
@@ -4238,7 +4398,7 @@ class StandingRunsTest(unittest.TestCase):
             ),
         }.items():
             with self.subTest(case):
-                later = {**placed, 2: (pulls, 2, result)}
+                later = {**placed, 2: (pulls, 2, run(2, result))}
                 found = provider.standing_runs(tuple(runs), lambda: later)
                 self.assertEqual(found, tuple(stand))
 

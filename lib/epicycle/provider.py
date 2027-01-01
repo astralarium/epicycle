@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
+import enum
 import fnmatch
 import functools
 import json
@@ -59,8 +60,6 @@ LOOKUPS = 8
 QUIET = 600
 # The variables that give gh a github.com token in place of its stored login.
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
-PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
-FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # The host's least wait after a rate limit that names no time, in seconds.
 UNNAMED = 60
@@ -72,6 +71,27 @@ MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
 STATUSES = ("Draft", "Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
+
+
+class State(enum.StrEnum):
+    """The state of a check."""
+
+    PENDING = "pending"
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True)
+class Ref:
+    """An issue or PR as a name gives it; repo is empty where the name has none."""
+
+    repo: str  # owner/repo
+    number: int
+
+    def __str__(self) -> str:
+        return f"{self.repo}#{self.number}"
 
 
 @dataclass(frozen=True)
@@ -158,11 +178,25 @@ class TextEdit:
 @dataclass(frozen=True)
 class Check:
     name: str
-    result: str  # one of PENDING while it runs, then its conclusion
+    # GitHub's word: the status of a run that has not ended, else the run's conclusion
+    # or the commit status's state; empty where GitHub gives none.
+    result: str
+    state: State
     time: str  # when it finished; empty while pending
     suite: int = 0  # the check suite of a check run; 0 for a commit status
     app: int = 0  # the app of GitHub Actions, for a check run of it; else 0
     started: str = ""  # when a check run started
+    link: str = ""  # the page of the check; empty where GitHub gives none
+
+    @property
+    def holds(self) -> bool:
+        """Whether a gate holds on the check."""
+        return self.state in (State.FAILED, State.CANCELLED)
+
+    @property
+    def shown(self) -> str:
+        """result as a line gives it."""
+        return self.result or "without a result"
 
 
 @dataclass(frozen=True)
@@ -193,9 +227,8 @@ class Checks:
         if not self.workflows:
             return "none; the head has no workflow file"
         files = style.escaped(f"; workflows {', '.join(self.workflows)}")
-        return (
-            "none so far" if self.verdict == "pending" else f"none in {QUIET // 60} minutes"
-        ) + files
+        waited = {"pending": "none so far", "conflicting": "none"}
+        return waited.get(self.verdict, f"none in {QUIET // 60} minutes") + files
 
 
 @dataclass(frozen=True)
@@ -215,13 +248,13 @@ class Change:
 
 
 def listed(runs: Iterable[Check]) -> str:
-    return style.escaped(", ".join(f"{run.name} {run.result}" for run in runs))
+    return style.escaped(", ".join(f"{run.name} {run.shown}" for run in runs))
 
 
-# {check suite: (series, run number, result)} of a head's workflow runs, a series being the
-# (workflow, event, head branch, head repository) within which a later run replaces an earlier one.
-# Two PRs of one branch share a series: a run does not always name its PR.
-Placed = dict[int, tuple[tuple[int, str, str, int], int, str]]
+# {check suite: (series, run number, the run as a Check)} of a head's workflow runs, a series being
+# the (workflow, event, head branch, head repository) within which a later run replaces an earlier
+# one. Two PRs of one branch share a series: a run does not always name its PR.
+Placed = dict[int, tuple[tuple[int, str, str, int], int, Check]]
 
 
 def standing_runs(
@@ -237,14 +270,14 @@ def standing_runs(
     for run in runs:
         suites.setdefault(run.name, set()).add(run.suite)
     if not any(
-        run.result == "cancelled" or run.result in FAILED and len(suites[run.name]) > 1
+        run.state == State.CANCELLED or run.state == State.FAILED and len(suites[run.name]) > 1
         for run in runs
     ):
         return runs
     placed = workflow_runs()
     newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
     for run in runs:
-        if run.suite in placed and run.result != "skipped":
+        if run.suite in placed and run.state != State.SKIPPED:
             series, number, _ = placed[run.suite]
             newest[run.name, series] = max(number, newest.get((run.name, series), 0))
 
@@ -255,12 +288,17 @@ def standing_runs(
         return number >= newest.get((run.name, series), 0)
 
     def awaited(run: Check) -> Check:
-        if run.result != "cancelled" or run.suite not in placed:
+        if run.state != State.CANCELLED or run.suite not in placed:
             return run
         (series, number, _), held = placed[run.suite], suites[run.name]
-        for suite, (other, later, result) in placed.items():
-            if other == series and later > number and result in PENDING and suite not in held:
-                return Check(run.name, result, "", suite)
+        for suite, (other, later, found) in placed.items():
+            if (
+                other == series
+                and later > number
+                and found.state == State.PENDING
+                and suite not in held
+            ):
+                return replace(found, name=run.name)
         return run
 
     return tuple(awaited(run) for run in runs if stands(run))
@@ -273,17 +311,22 @@ def unreported(
     where no check among runs, those of the same head, says so for it."""
 
     def said(found: Check) -> bool:
-        kinds = [kind for kind in (PENDING, FAILED) if found.result in kind]
-        return not kinds or any(run.suite == found.suite and run.result in kinds[0] for run in runs)
+        if found.state != State.PENDING and not found.holds:
+            return True
+        return any(
+            run.suite == found.suite
+            and (run.state == State.PENDING if found.state == State.PENDING else run.holds)
+            for run in runs
+        )
 
     return tuple(run for run in standing_runs(workflow_runs, lambda: placed) if not said(run))
 
 
 def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
     """The Checks of a head with runs."""
-    if any(run.result in PENDING for run in runs):
+    if any(run.state == State.PENDING for run in runs):
         return Checks(sha, runs, "pending", (), "")
-    verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
+    verdict = "failed" if any(run.holds for run in runs) else "passed"
     return Checks(sha, runs, verdict, (), max(run.time for run in runs))
 
 
@@ -573,6 +616,22 @@ class GitHub:
     # API statuses meaning the token or the repo is wrong; a rate-limited 403 is none of them.
     FATAL = (401, 403, 404, 410, 422)
 
+    # The names of an item without a URL: <n>, #<n> and <owner>/<repo>#<n>.
+    NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
+
+    # The state of each word of a run or a status that has ended; any other word has failed.
+    CHECK_STATES = {
+        "success": State.PASSED,
+        "neutral": State.PASSED,
+        "failure": State.FAILED,
+        "error": State.FAILED,
+        "timed_out": State.FAILED,
+        "startup_failure": State.FAILED,
+        "action_required": State.FAILED,
+        "skipped": State.SKIPPED,
+        "cancelled": State.CANCELLED,
+    }
+
     ITEM_URL = re.compile(
         r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
     )
@@ -591,9 +650,10 @@ class GitHub:
         match = self.URL.fullmatch(url)
         return match.group(1) if match else None
 
-    def item_page(self, url: str) -> tuple[str, int] | None:
-        match = self.ITEM_URL.match(url)
-        return (match.group(1), int(match.group(2))) if match else None
+    def ref(self, text: str) -> Ref | None:
+        """The item that text, a name of it or its URL, names; None for any other text."""
+        match = self.NAME.fullmatch(text) or self.ITEM_URL.match(text)
+        return Ref(match[1] or "", int(match[2])) if match else None
 
     def ready_mutation(self, node: str, ready: bool) -> tuple[str, dict[str, Any]]:
         """(the GraphQL URL, the mutation marking the PR of node ready where ready, else draft)."""
@@ -1545,11 +1605,13 @@ class GitHub:
         name, suite = data.get("name", ""), (data.get("check_suite") or {}).get("id", 0)
         by = data.get("app") or {}
         app = by.get("id", 0) if by.get("slug") == "github-actions" else 0
-        started = data.get("started_at") or ""
+        started, link = data.get("started_at") or "", data.get("html_url") or ""
         if data.get("status") != "completed":
-            return Check(name, data.get("status") or "queued", "", suite, app, started)
-        result, time = data.get("conclusion") or "neutral", data.get("completed_at") or ""
-        return Check(name, result, time, suite, app, started)
+            word = data.get("status") or "queued"
+            return Check(name, word, State.PENDING, "", suite, app, started, link)
+        word, time = data.get("conclusion") or "", data.get("completed_at") or ""
+        state = self.CHECK_STATES.get(word, State.FAILED)
+        return Check(name, word, state, time, suite, app, started, link)
 
     def workflow_check(self, data: dict[str, Any]) -> Check:
         """A workflow run as a Check, its suite the one that holds its check runs."""
@@ -1571,14 +1633,18 @@ class GitHub:
                     (run.get("head_repository") or {}).get("id", 0),
                 ),
                 run["run_number"],
-                self.workflow_check(run).result,
+                self.workflow_check(run),
             )
             for run in data
         }
 
     def status(self, data: dict[str, Any]) -> Check:
-        name, state = data.get("context", ""), data.get("state", "pending")
-        return Check(name, state, "" if state == "pending" else data.get("updated_at", ""))
+        name, word = data.get("context", ""), data.get("state") or ""
+        link = data.get("target_url") or ""
+        if word == "pending":
+            return Check(name, word, State.PENDING, "", link=link)
+        state = self.CHECK_STATES.get(word, State.FAILED)
+        return Check(name, word, state, data.get("updated_at", ""), link=link)
 
     def commit_time(self, data: dict[str, Any]) -> str:
         return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
@@ -1630,20 +1696,15 @@ def conflict_of(pull: dict[str, Any] | None) -> bool | None:
     return None if not isinstance(mergeable, bool) else not mergeable
 
 
-NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
-
-
 def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
     """(host, owner/repo, number) of an item's name; host and repo are None for a bare number,
     host None for <owner>/<repo>#<n>.
     Raises ValueError for any other text."""
-    match = NAME.fullmatch(text.strip())
-    if match:
-        return None, match.group(1), int(match.group(2))
+    name = text.strip()
     for host in PROVIDERS:
-        found = host.item_page(text.strip())
-        if found:
-            return (host, *found)
+        if found := host.ref(name):
+            by_url = host.ITEM_URL.match(name)
+            return host if by_url else None, found.repo or None, found.number
     raise ValueError(
         f"{text!r} does not name an issue or PR; give <n>, <owner>/<repo>#<n> or its URL"
     )
@@ -1986,8 +2047,8 @@ class Session:
     def checks(self, repo: str, pull: Details, whole: bool = False) -> Checks:
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
         with none, passed where the head holds no workflow file;
-        else conflicting where the PR conflicts with its base, read anew,
-        pending while the host has yet to judge it and for QUIET seconds, then passed.
+        else conflicting where an open or draft PR conflicts with its base, read anew,
+        pending while the host has yet to judge that and for QUIET seconds, then passed.
         whole: as for commit_checks."""
         runs = self.commit_checks(repo, pull.sha, whole=whole)
         if runs:
@@ -1999,7 +2060,9 @@ class Session:
             event.time for event in self.events(repo, pull.number) if event.kind == "reopened"
         ]
         began = max([committed, pull.created, *reopened, self.pushed(pull)])
-        conflicts = self.pull(repo, pull.number).conflicts
+        read = self.pull(repo, pull.number)
+        # GitHub does not judge the conflict of a merged or closed PR.
+        conflicts = read.conflicts if read.state in ("open", "draft") else False
         if conflicts:
             return Checks(pull.sha, (), "conflicting", workflows, began)
         until = quiet_until(began)
@@ -2041,7 +2104,16 @@ class Session:
             if error.status not in (404, 409, 422):
                 raise
             return None
-        sha = status["sha"]
+        return self.commit_verdict(repo, status["sha"], status)
+
+    def commit_sha(self, repo: str, sha: str) -> str:
+        """The full SHA of the commit that sha, whole or short, names."""
+        return self.get(self.host.commit_url(repo, sha))[0]["sha"]
+
+    def commit_verdict(self, repo: str, sha: str, status: dict[str, Any] | None = None) -> Checks:
+        """The Checks of a commit, by its checks alone: with none,
+        pending for QUIET seconds where it holds a workflow file, else passed.
+        status: as for commit_checks."""
         runs = self.commit_checks(repo, sha, status)
         if runs:
             return ran(sha, runs)

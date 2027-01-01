@@ -596,6 +596,52 @@ class ScopeFixTest(unittest.TestCase):
         self.assertIsNone(self.fix(403, "", "admin:org"))
 
 
+class CheckStateTest(unittest.TestCase):
+    def test_each_word_of_a_run_and_of_a_status_has_one_state(self) -> None:
+        host = provider.GitHub()
+        # (GitHub's word, the state of a completed run with it)
+        ended: dict[str | None, str] = {
+            "success": "passed",
+            "neutral": "passed",
+            "failure": "failed",
+            "error": "failed",
+            "timed_out": "failed",
+            "startup_failure": "failed",
+            "action_required": "failed",
+            "stale": "failed",
+            "invented": "failed",
+            None: "failed",
+            "skipped": "skipped",
+            "cancelled": "cancelled",
+        }
+        for word, state in ended.items():
+            with self.subTest(word):
+                run = host.check_run({"status": "completed", "conclusion": word})
+                self.assertEqual((run.state, run.result), (state, word or ""))
+                self.assertEqual(host.status({"state": word}).state, state)
+        for word in ("queued", "in_progress", "waiting", "requested", "pending", "invented"):
+            with self.subTest("not ended", word=word):
+                self.assertEqual(host.check_run({"status": word}).state, "pending")
+        self.assertEqual(host.status({"state": "pending"}).state, "pending")
+
+
+class RefTest(unittest.TestCase):
+    def test_each_form_of_an_items_name_gives_the_ref_that_prints_it(self) -> None:
+        url = "https://github.com/owner/repo"
+        for text, printed in (
+            ("7", "#7"),
+            ("#7", "#7"),
+            ("owner/repo#7", "owner/repo#7"),
+            (f"{url}/pull/7", "owner/repo#7"),
+            (f"{url}/issues/7#issuecomment-1", "owner/repo#7"),
+            (url, None),
+            ("repo#7", None),
+        ):
+            with self.subTest(text):
+                ref = provider.GitHub().ref(text)
+                self.assertEqual(None if ref is None else str(ref), printed)
+
+
 class LastMergedTest(SessionCase):
     def test_the_pr_merged_last_is_read_with_whether_its_head_has_a_check(self) -> None:
         self.assertIsNone(self.session.last_merged(REPO, "main"))

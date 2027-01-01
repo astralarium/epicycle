@@ -905,7 +905,7 @@ class Watch:
         if trusted:
             jobs = checks.described()
         else:
-            counts = collections.Counter(run.result for run in checks.runs)
+            counts = collections.Counter(run.shown for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
         fix = ""
         if details.state == "open" and self.trusted(details, details.author):
