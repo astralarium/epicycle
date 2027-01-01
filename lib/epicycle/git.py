@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -413,12 +414,17 @@ def merge_tree(
     *,
     base: str | None = None,
     env: dict[str, str] | None = None,
+    off: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     """(the tree git merges ours and theirs to, the paths it conflicts in, none for a clean merge).
     With base, the merge takes its changes from base, and each of the three may be a tree.
+    off: the git settings that are `false` for this merge.
     A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     since = [f"--merge-base={base}"] if base else []
-    args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
+    # Unlike -c, --config-env takes a name that holds `=`.
+    config = [f"--config-env={name}=EPICYCLE_OFF" for name in off]
+    env = {**(env or {}), "EPICYCLE_OFF": "false"}
+    args = [*config, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
     run = run_git([*args, *since, ours, theirs], primary, env)
     tree, *names = run.stdout.split("\0")
     if run.returncode not in (0, 1) or not OID.fullmatch(tree):

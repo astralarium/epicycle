@@ -1145,7 +1145,8 @@ def check_removable(
         step = f"; ask the user to run `git -C {shlex.quote(str(target))} switch --detach`"
         raise Failure(f"the peer {target} has {found.branch} checked out{fix or step}")
     if found.branch not in (None, branch):
-        if fix:
+        # A task's folder gets no switch step: the line after this may name its cancel.
+        if fix or dirty == "task":
             raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
         raise Failure(switched(layout.path(ws, repo), target, found.branch, branch))
     if found.path != os.path.realpath(target):
@@ -1372,30 +1373,19 @@ def check_past(
 def check_squashed(
     primary: Path, repo: str, feature: str, task: str, branch: str, tip: str
 ) -> None:
-    """Refuses a task branch, at tip, whose changes its feature branch lacks:
-    merging the branch into the feature yields a tree other than the feature's.
-    A git merge-tree that fails to run refuses too, leaving the branch's deletion to the user."""
-    run = subprocess.run(
-        ["git", "merge-tree", "--write-tree", f"refs/heads/{feature}", tip],
-        cwd=primary,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
+    """Refuses a task branch, at tip, whose changes its feature branch lacks (holds_change).
+    A git that fails refuses too, leaving the branch's deletion to the user."""
     by_hand = (
         f"once {feature} has the changes of task {task}, run "
         f"`git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}`"
     )
-    if run.returncode == 1:
+    try:
+        held = holds_change(primary, f"refs/heads/{feature}", tip)
+    except Failure as error:
+        raise Kept(f"{error} in {primary}", by_hand) from None
+    if held is None:
         raise Kept(f"the changes of task {task} conflict with {feature}", by_hand)
-    if run.returncode != 0:
-        raise Kept(
-            f"git merge-tree --write-tree {feature} {branch} exited {run.returncode} in {primary}",
-            by_hand,
-        )
-    if run.stdout.split("\n", 1)[0].strip() != git(
-        "rev-parse", f"refs/heads/{feature}^{{tree}}", cwd=primary
-    ):
+    if not held:
         raise Kept(
             f"task {task} of {repo} is unfinished: {branch} has changes that are not on {feature}",
             task_fixes(task, feature),
@@ -2306,18 +2296,7 @@ def check_late(
         if head == built or set(refs.split()) - {f"refs/heads/{branch}"}:
             return True
         start = since(head)
-        if start is None:
-            return False
-        # A merge driver may leave a change out without a conflict.
-        paths = changed_paths(primary, start, head)
-        said = raw("check-attr", "-z", "merge", "--", *paths, cwd=primary) if paths else b""
-        driven = {
-            path for path, how in zip(paths, said.split(b"\0")[2::3]) if how != b"unspecified"
-        }
-        if driven & {*changed_paths(primary, kept, head)}:
-            return False
-        tree, conflicts = merge_tree(primary, kept, head, base=start)
-        return not conflicts and tree == git("rev-parse", f"{kept}^{{tree}}", cwd=primary)
+        return start is not None and holds_change(primary, kept, head, base=start) is True
 
     late = [head for head in dict.fromkeys(heads) if not stands(head)]
     if not late:
@@ -2349,6 +2328,21 @@ def changed_paths(checkout: Path, old: str, new: str) -> list[str]:
     options = ("-r", "--name-only", "--no-renames", "--ignore-submodules=none", "-z")
     listed = raw("diff-tree", *options, old, new, cwd=checkout)
     return [path.decode(errors="replace") for path in listed.split(b"\0") if path]
+
+
+def holds_change(primary: Path, kept: str, head: str, base: str | None = None) -> bool | None:
+    """Whether kept has the change head makes since base, by default since their merge base;
+    None where the two conflict.
+    What may leave a change out of a clean merge is off:
+    a merge driver, which as the command `false` conflicts, git's own `union` among them,
+    a move into a renamed folder, and a filter run on each side."""
+    drivers = read_git("config", "--name-only", "--get-regexp", r"^merge\..*\.driver$", cwd=primary)
+    off = ("merge.directoryRenames", "merge.renormalize", "merge.union.driver")
+    off += tuple((drivers or "").splitlines())
+    tree, conflicts = merge_tree(primary, kept, head, base=base, off=off)
+    if conflicts:
+        return None
+    return tree == git("rev-parse", f"{kept}^{{tree}}", cwd=primary)
 
 
 def merged_task(

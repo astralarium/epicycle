@@ -2652,6 +2652,108 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
         self.assertNotIn(".tasks", git("worktree", "list", "--porcelain", cwd=ws / "main" / "app"))
 
+    def test_a_merge_driver_hides_no_change_of_an_unfinished_task_whose_folder_is_gone(
+        self,
+    ) -> None:
+        lines = "".join(f"{number}\n" for number in range(20))
+        ours = lines.replace("3\n", "feature\n", 1)
+        theirs = lines.replace("3\n", "task\n", 1)
+        # (the task's files, the feature's, what it renames, the attribute in the default branch,
+        # config, whether the feature has the task's change)
+        changed = {"d/a": theirs}, {"d/a": ours}
+        cases = {
+            "by an attribute": (*changed, None, "d/a merge=ours", {}, False),
+            "with = in its name": (
+                *changed,
+                None,
+                "d/a merge=a=b",
+                {"merge.a=b.driver": "true"},
+                False,
+            ),
+            "git's own union": (
+                {"d/a": lines.replace("3\n", "", 1)},
+                {"d/a": ours},
+                None,
+                "d/a merge=union",
+                {},
+                False,
+            ),
+            "on the name the feature gave the file": (
+                {"d/a": theirs},
+                {"d/b": ours},
+                ("d/a", "d/b"),
+                "d/b merge=ours",
+                {},
+                False,
+            ),
+            "the feature has the change and more": (
+                {"d/a": theirs},
+                {"d/a": theirs.replace("15\n", "more\n")},
+                None,
+                "",
+                {},
+                True,
+            ),
+            "by merge.default": (*changed, None, "", {"merge.default": "ours"}, False),
+            "in a folder the feature renamed": (
+                {"d/new": theirs},
+                {"e/new": ours},
+                ("d", "e"),
+                "e/new merge=ours",
+                {"merge.directoryRenames": "true"},
+                False,
+            ),
+            "the feature has the change": (
+                {"d/a": theirs},
+                {"d/a": theirs},
+                None,
+                "d/a merge=ours",
+                {},
+                True,
+            ),
+            "the feature renamed the file after it": (
+                {"d/a": theirs},
+                {"d/b": theirs},
+                ("d/a", "d/b"),
+                "",
+                {},
+                True,
+            ),
+        }
+        for name, (task_files, own_files, renamed, driven, settings, held) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                ws, feature = self.feature()
+                primary = ws / "main" / "app"
+                for key, value in {"merge.ours.driver": "true", **settings}.items():
+                    git("config", key, value, cwd=primary)
+
+                def commit(checkout: Path, files: Mapping[str, str]) -> None:
+                    for path, text in files.items():
+                        (checkout / path).parent.mkdir(exist_ok=True)
+                        (checkout / path).write_text(text)
+                    git("add", "-A", cwd=checkout)
+                    git(*HOOKLESS, "commit", "-qm", "feat: change", cwd=checkout)
+
+                commit(feature, {"d/a": lines})
+                self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+                task = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+                commit(task, task_files)
+                tip = self.head("HEAD", task)
+                if renamed:
+                    git("mv", *renamed, cwd=feature)
+                commit(feature, own_files)
+                commit(primary, {".gitattributes": f"{driven}\n"})
+                shutil.rmtree(task.parent)
+                # Without git's record of the folder, the task's branch alone tells what is left.
+                git("worktree", "prune", cwd=primary)
+                if held:
+                    self.epc("worktree", "remove", "app#1.1", cwd=ws)
+                    self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
+                else:
+                    self.assertIn("app#1.1", self.refused("app#1.1", cwd=ws, action="remove"))
+                    self.assertEqual(self.head("task/feat/x/app-1.1", primary), tip)
+
     def test_epc_worktree_remove_reads_a_name_without_hash_or_of_a_branch_as_a_branch(
         self,
     ) -> None:
