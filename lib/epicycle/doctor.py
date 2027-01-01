@@ -27,6 +27,7 @@ from . import style
 from . import sync
 from . import work
 from .launcher import KIT
+from .workspace import REMOVED
 from .workspace import gh_default_problem
 
 if TYPE_CHECKING:
@@ -1104,10 +1105,10 @@ def term_lines(root: Path) -> list[style.Finding]:
     from . import orchestrator
 
     folder, listing = root / layout.LOCAL, root / privacy.LIST
-    paths = (harness.KIT_COPY, harness.OWN_AGENTS, layout.SHIMS, orchestrator.FILE)
+    paths = (harness.KIT_COPY, harness.OWN_AGENTS, layout.SHIMS, orchestrator.FILE, REMOVED)
     # What epc writes in the folder.
     written = [Path(path).name for path in paths]
-    written += [autopilot.LOCK, autopilot.SHOWN, autopilot.SINCE]
+    written += [autopilot.LOCK, autopilot.SHOWN, autopilot.SINCE, sync.LOCK]
 
     def is_list(path: Path) -> bool:
         # Where the file system ignores case, the list may show under another spelling.

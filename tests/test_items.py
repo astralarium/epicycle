@@ -3956,11 +3956,11 @@ class PrivateTermTest(WriteCase):
             for source in ("file", "pipe", "stdin")
             for command, option in (
                 ("issue decide 7 name --file @", "--file"),
-                ("plan add --backlog @", "<epic>"),
+                ("plan add --backlog @", "<file>"),
             )
         ]
         cases += [
-            ("pipe", "plan add 33 @ @", (clean, term), "<file>"),
+            ("pipe", "plan add --epic 33 @ @", (clean, term), "<file>"),
             ("pipe", "review record 8 --md @ --xl @ --commit x", (clean, term), "--xl"),
             ("pipe", "review record 8 --round 1 --file @", (term,), "--file"),
             ("pipe", "issue edit 7 --old file.md --new @", (term,), "--new"),

@@ -481,9 +481,12 @@ class LocalFilesTest(PilotCase):
         (self.ws / layout.LOCAL / "private-terms").write_text("acme\ninitech\n")
         self.epc("sync")
         self.pilot()
+        gone = self.ws / "gone"
+        gone.mkdir()
+        workspace.set_aside(self.ws, gone)
         written = {path.name for path in (self.ws / layout.LOCAL).iterdir()}
         expected = {"kit", "shims", "orchestrator", "private-terms"}
-        expected |= {"autopilot.lock", "autopilot.shown", "autopilot.since"}
+        expected |= {"autopilot.lock", "autopilot.shown", "autopilot.since", "sync.lock", "removed"}
         self.assertLessEqual(expected, written)
         found = self.epc("doctor", ok=None)
         (line,) = [line for line in found.stdout.splitlines() if layout.LOCAL in line]
