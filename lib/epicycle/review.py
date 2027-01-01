@@ -35,12 +35,14 @@ from . import worktree
 from .feature import CHECKED_KEY
 from .feature import change_id
 from .feature import diverged
+from .feature import pushed
 from .feature import takes_host_checks
 from .git import Failure as WorkspaceRefusal
 from .git import branch_config
 from .git import default_base
 from .git import git
 from .git import has_commit
+from .git import has_origin
 from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
@@ -484,7 +486,7 @@ def task_review(
     again: str | None = None,
 ) -> Review:
     """The Review of task, read from its feature issue.
-    ranged adds its open line and task branch.
+    ranged adds its open line and task branch, else the commit the feature has for it.
     again: the command a failed read tells the user to run again."""
     session, issue, titled = worktree.task_issue(ws, task, again or f"epc review record {task}")
     fix = tracking.fix_item(ws, issue)
@@ -500,17 +502,11 @@ def task_review(
     if not ranged:
         return review
     refuse_closed(review)
-    primary, named = layout.path(ws, task.repo), task_branch(titled, task)
-    if not has_ref(primary, f"refs/heads/{named}"):
+    span = task_span(ws, task, titled)
+    if span is None:
+        named = task_branch(titled, task)
         raise Failure(f"{task.repo} has no task branch {named}; run `epc task start {task}`")
-    review.spans = [
-        Span(
-            issue.repo,
-            primary,
-            worktree.task_start(primary, titled, named),
-            rev(primary, f"refs/heads/{named}"),
-        )
-    ]
+    review.spans = [Span(issue.repo, layout.path(ws, task.repo), *span)]
     return review
 
 
@@ -1324,17 +1320,28 @@ def span_change(span: Span) -> str:
     return change_id(span.primary, span.start, span.head)
 
 
-def branch_span(primary: Path, feature: str, task: layout.Task) -> tuple[str, str]:
-    """(the commit the branch of task started from, its head)."""
-    branch = task_branch(feature, task)
-    return worktree.task_start(primary, feature, branch), rev(primary, f"refs/heads/{branch}")
+def task_span(
+    ws: layout.Workspace, task: layout.Task, feature: str, ref: str | None = None
+) -> tuple[str, str] | None:
+    """(start, head) of the change of task that a finish, a round and a ruling judge:
+    of the commit the local feature has for it, while its push waits or its branch is gone,
+    else of its branch; None where neither.
+    ref: the feature's ref the branch is read against; None for worktree.feature_ref."""
+    primary, branch = layout.path(ws, task.repo), task_branch(feature, task)
+    commit = worktree.task_commit(ws, task.repo, feature, task, local=True)
+    waits = commit and has_origin(primary) and not pushed(primary, feature, commit)
+    if not waits and has_ref(primary, f"refs/heads/{branch}"):
+        ref = ref or worktree.feature_ref(primary, feature)
+        start = worktree.task_start(primary, feature, branch, ref)
+        return start, rev(primary, f"refs/heads/{branch}")
+    return (rev(primary, f"{commit}^"), commit) if commit else None
 
 
 def ruled_change(
     ws: layout.Workspace, review: Review, rounds: list[dict[str, Any]], again: str
 ) -> tuple[str, str] | None:
     """(patch id, range) of the change a ruling on the task review speaks of:
-    of the finished commit, else of the task's branch; None where this clone lacks that branch.
+    of the finished commit, else the one task_span gives; None where it gives none.
     The range opens at the commit the last round of rounds read,
     else, where the change's tip does not hold it, at the change's start.
     Empty where that round read the tip, or already holds the patch id of the finished commit."""
@@ -1348,8 +1355,8 @@ def ruled_change(
                 f"`git -C {shlex.quote(str(primary))} fetch origin`, then `{again}` again"
             )
         start, tip = rev(primary, f"{line.status}^"), rev(primary, line.status)
-    elif has_ref(primary, f"refs/heads/{task_branch(review.branch, review.task)}"):
-        start, tip = branch_span(primary, review.branch, review.task)
+    elif span := task_span(ws, review.task, review.branch):
+        start, tip = span
     else:
         return None
     made = change_id(primary, start, tip)
@@ -1360,43 +1367,56 @@ def ruled_change(
 
 
 def check_finish(
-    ws: layout.Workspace, task: layout.Task, feature: str, rerun: str
-) -> tuple[Review, str] | None:
-    """Refuses the finish of a task with a review record that task_gap holds against its branch.
-    Returns (the review, the patch id its last round holds) of one that passes;
-    None for a task without a record.
-    A record left unread lets the finish go on, as None: epc pr ready asks again."""
+    ws: layout.Workspace,
+    task: layout.Task,
+    feature: str,
+    ref: str | None,
+    rerun: str,
+    going: str | None = None,
+    made: str | None = None,
+) -> Review | None:
+    """Refuses the finish of a task that its issue has as blocked or cancelled (check_going),
+    or with a review record that task_gap holds against its change.
+    Returns the review, None without a record.
+    ref: as for task_span.
+    made: the patch id of that change; None for the one task_span gives.
+    Refuses an issue or a record left unread; with going, the review is None,
+    as in a repo without a provider."""
+    if made is None:
+        span = task_span(ws, task, feature, ref)
+        assert span is not None  # the task has its branch or its commit
+        made = change_id(layout.path(ws, task.repo), *span)
     try:
-        review = task_review(ws, task, ranged=False)
+        review = task_review(ws, task, ranged=False, again=rerun)
+        tasks.check_going(ws, review.holder, task)
         rounds = held_record(review).rounds
-    except tracking.Unread:
-        return None  # tasks.finish has said so.
+    except tracking.Unread as error:
+        if error.host:
+            tracking.failed_read(error.reference, error.reason, rerun, going, "line and review")
+        return None
     except provider.HostError as error:
-        print(f"epc: cannot read the review of {task}: {error}; its finish goes on", flush=True)
+        tracking.failed_read(f"the review of {task}", error, rerun, going, "review")
         return None
-    if not rounds:
-        return None
-    primary = layout.path(ws, task.repo)
-    made = change_id(primary, *branch_span(primary, feature, task))
-    gap = task_gap(task, rounds, made, f"epc review record {task} {flags('task', rounds)}")
+    except (layout.LayoutError, config.ConfigError) as error:
+        raise Failure(tracking.then_rerun(error, rerun)) from None
+    again = f"epc review record {task} {flags('task', rounds)}"
+    gap = task_gap(task, rounds, made, again) if rounds else None
     if gap:
         raise Failure(f"{task}, {gap.reason}: {gap.fix}; then run `{rerun}` again")
-    return review, made
+    return review if rounds else None
 
 
-def keep_change(
-    passed: tuple[Review, str], primary: Path, start: str, tip: str, built: str
-) -> None:
-    """Stores the patch id of built, the commit a finish made of the task's change start..tip,
+def keep_change(passed: tuple[Review, str], primary: Path, built: str) -> None:
+    """Stores the patch id of built, the commit a finish made of a task's change,
     on the review that check_finish passed: the feature may have changed the lines around it.
-    Leaves the record where start..tip is not the change that passed,
-    or where another command stored one since.
+    passed: (that review, the patch id of the change that passed).
+    Leaves the record where another command stored one since.
     A failure prints one line: the commit stands,
     and the ready command asks for a ruling or a round."""
     review, stored = passed
     try:
         made = commit_change(primary, built)
-        if made == stored or change_id(primary, start, tip) != stored:
+        if made == stored:
             return
         with lock.alone("item", review.holder.reference):
             record = held_record(review)

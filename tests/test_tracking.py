@@ -453,30 +453,111 @@ class TrackingTest(HostCase):
         self,
     ) -> None:
         self.workspace("repo")
-        self.feature_issue()
+        self.feature_issue(body="## Tasks\n\n- [ ] `#18.1` A: Planned\n- [ ] `#18.2` B: Planned")
         self.task()
+        self.task("2")
         self.feature_issue(number=17)
-        line = r".*owner/repo#1[78] and owner/repo#1[78] .*`epc plan cancel <n> --reason <text>`.*"
-        run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.assertRegex(run.stdout, rf"\n{line}`epc task finish repo#18\.1 feat/x`")
-        self.assertNotIn("cannot read", run.stdout)
+        line = r".*owner/repo#1[78] and owner/repo#1[78] .*`epc plan cancel <n> --reason <text>`"
+        finish = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        run = self.epc(*finish, ok=False)
+        self.assertRegex(run.stderr, rf"{line}, then run `epc task finish repo#18\.1 feat/x` again")
+        self.assertNotIn("cannot read", run.stderr)
         run = self.epc("sync", ok=False)
-        self.assertRegex(run.stderr, f"{line}`epc sync`")
+        self.assertRegex(run.stderr, f"{line}, then run `epc sync` again")
+        self.assertNotIn("cannot read", run.stderr)
+        # An agent with an identity reads the Owner line before its push.
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        finish = ("task", "finish", "repo#18.2", "feat/x", "-m", "feat: add the second")
+        run = self.epc(*finish, ok=False, env=self.host.app_env())
+        self.assertRegex(run.stderr, line)
         self.assertNotIn("cannot read", run.stderr)
 
-    def test_epc_task_finish_commits_the_task_warns_and_exits_0_when_the_host_fails(self) -> None:
+    def finish_unchecked(self) -> None:
+        """Finishes repo#18.1 while the host refuses the writes of its line and its PR."""
+        paths = ISSUE, f"/repos/{REPO}/pulls"
+        for path in paths:
+            self.host.refuse(path)
+        finish = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.epc(*finish, ok=False)
+        for path in paths:
+            self.host.refuse(path, None)
+
+    def test_the_finish_of_an_agent_without_an_identity_goes_on_past_failed_reads(
+        self,
+    ) -> None:
         self.workspace("repo")
         self.feature_issue()
         self.task()
-        self.host.down()
-        run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.assertIn("epc: cannot read the feature issue of feat/x: 503", run.stdout)
-        self.assertIn("run `epc task finish repo#18.1 feat/x` again\n", run.stdout)
+        origin = git("ls-remote", "origin", cwd=self.ws / "main" / "repo")
+        stubs = self.ws / ".stubs"
+        stubs.mkdir()
+        self.host.cli(stubs)
+        self.host.stored = "gho_stored"
+        env = {"EPICYCLE_AGENT": "1", "PATH": f"{stubs}{os.pathsep}{ENV['PATH']}"}
+        for path in (ISSUE, f"/repos/{REPO}/pulls"):
+            self.host.deny(path, 503, "unavailable")
+        finish = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        run = self.epc(*finish, ok=False, env=env)
+        self.assertIn("epc agent setup", run.stderr)
+        # One note of the unread issue and one of the unread PRs.
+        notes = [line for line in run.stdout.splitlines() if "cannot read " in line]
+        self.assertEqual(len(notes), 2, run.stdout)
+        self.assertIn("cannot read the PR of feat/x: 503", notes[0])
+        self.assertIn("cannot read owner/repo#18: 503", notes[1])
         self.assertEqual(
             git("log", "-1", "--format=%B", "refs/heads/feat/x", cwd=self.ws / "main" / "repo"),
             "feat: add the first\n\nTask: #18.1",
         )
-        self.assertFalse((self.ws / ".tasks" / "feat/x" / "repo-18.1").exists())
+        self.assertEqual(git("ls-remote", "origin", cwd=self.ws / "main" / "repo"), origin)
+
+    def test_the_finish_of_an_agent_without_an_identity_names_a_review_record_left_unread(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        stubs = self.ws / ".stubs"
+        stubs.mkdir()
+        self.host.cli(stubs)
+        self.host.stored = "gho_stored"
+        env = {"EPICYCLE_AGENT": "1", "PATH": f"{stubs}{os.pathsep}{ENV['PATH']}"}
+        # The finish's own read of the issue passes.
+        self.host.deny(ISSUE, 503, "unavailable", after=1)
+        finish = ("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        run = self.epc(*finish, ok=False, env=env)
+        self.assertRegex(
+            run.stdout, r"(?m)^epc: cannot read owner/repo#18: 503.*, its line and review unchecked"
+        )
+
+    def test_a_step_after_the_push_that_is_not_done_fails_the_finish_naming_its_rerun(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        tasks = "## Tasks\n\n" + "".join(f"- [ ] `#18.{k}` Task: Planned\n" for k in "1234")
+        self.feature_issue(body=tasks)
+        pulls = f"/repos/{REPO}/pulls"
+        for k, step, undo in (
+            # The feature has no PR until a finish opens it.
+            ("1", lambda: self.host.refuse(pulls), lambda: self.host.refuse(pulls, None)),
+            ("2", lambda: self.host.refuse(ISSUE), lambda: self.host.refuse(ISSUE, None)),
+            # The issue reads by its number and is not among the open ones.
+            ("3", lambda: self.host.issues[REPO].pop(18), lambda: self.feature_issue(body=tasks)),
+            ("4", lambda: self.feature_issue(number=17), lambda: None),
+        ):
+            with self.subTest(k=k):
+                self.task(k)
+                step()
+                finish = ("task", "finish", f"repo#18.{k}", "feat/x", "-m", "feat: add it")
+                run = self.epc(*finish, ok=False)
+                undo()
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(f"`epc task finish repo#18.{k} feat/x`", run.stderr)
+                primary = self.ws / "main" / "repo"
+                self.assertEqual(
+                    git("rev-parse", "feat/x", cwd=primary),
+                    git("ls-remote", "origin", "refs/heads/feat/x", cwd=primary).split()[0],
+                )
 
     def test_epc_task_start_adds_the_worktree_and_warns_when_the_host_cannot_be_reached(
         self,
@@ -518,9 +599,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.task()
-        self.host.down()
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.host.down(False)
+        self.finish_unchecked()
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", draft=True)
         self.host.writes.clear()
         run = self.epc("sync")
@@ -563,9 +642,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         self.feature_issue(author="agents[bot]")
         self.task()
-        self.host.down()
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.host.down(False)
+        self.finish_unchecked()
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", draft=True)
         del self.host.authorizations[:]
         run = self.epc("sync", env=self.host.app_env())
@@ -585,9 +662,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.task()
-        self.host.down()
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.host.down(False)
+        self.finish_unchecked()
         self.host.writes.clear()
         run = self.epc("sync")
         self.assertIn(self.unchecked("repo#18.1", self.task_commit(), missing=REPO), run.stdout)
@@ -602,10 +677,8 @@ class TrackingTest(HostCase):
             body="## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned"
         )
         self.task()
-        self.host.down()
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.finish_unchecked()
         first = self.task_commit()
-        self.host.down(False)
         self.task("2")
         self.epc(
             "task",
@@ -630,9 +703,7 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.task()
-        self.host.down()
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.host.down(False)
+        self.finish_unchecked()
         head = self.task_commit()
         run = self.epc("task", "finish", "repo#18.1")
         self.assertIn(f"epc: task repo#18.1 is on feat/x as {head} already\n", run.stdout)
@@ -650,15 +721,18 @@ class TrackingTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.task()
-        self.host.down()
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.finish_unchecked()
         head = self.task_commit()
-        run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=None)
+        self.host.down()
+        finish = ("task", "finish", "repo#18.1", "feat/x")
+        run = self.epc(*finish, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("run `epc task finish repo#18.1 feat/x` again", run.stderr)
+        run = self.epc(*finish, ok=False, env={"EPICYCLE_AGENT": "1"})
         self.assertIn(
             "; repo#18.1 on feat/x stays unchecked; run `epc task finish repo#18.1 feat/x` again\n",
             run.stdout,
         )
-        self.assertNotIn("goes on unchecked", run.stdout)
         self.assertEqual(self.task_commit(), head)
 
     def test_epc_task_finish_refuses_an_unfinished_task_without_its_message(self) -> None:
@@ -668,8 +742,7 @@ class TrackingTest(HostCase):
         run = self.epc("task", "finish", "repo#18.1", ok=False)
         self.assertEqual(
             run.stderr,
-            "epc task finish: repo#18.1 is unfinished; run "
-            "`epc task finish repo#18.1 feat/x -m <message>`\n",
+            "epc task finish: repo#18.1 is unfinished; give `-m <message>`\n",
         )
 
     def test_epc_sync_reports_a_finished_task_the_issue_has_no_line_for_and_writes_none(
@@ -1361,13 +1434,13 @@ class FeaturePullTest(HostCase):
         self.workspace("repo")
         self.feature_issue()
         self.host.pull(REPO, 30, "bob", head="feat/x")
-        run = self.finish_task()
+        run = self.finish_task(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
             "owner/repo#30 pr open bob: opened by an author outside the core trust level; close it to let epc "
             "open the feature's PR",
-            run.stdout,
+            run.stderr,
         )
-        self.assertNotIn("cannot open", run.stdout)
         self.assertEqual(
             [path for path, _ in self.host.writes if path == f"/repos/{REPO}/pulls"], []
         )
@@ -1409,16 +1482,6 @@ class FeaturePullTest(HostCase):
         self.host.pull(REPO, 10, "alice", head="feat/x", merged=True)
         self.host.pull(REPO, 11, "alice", head="feat/x", draft=True)
         self.assertFalse(refused("repo#18.1"))
-
-    def test_a_finish_whose_prs_go_unread_warns_once_and_pushes(self) -> None:
-        self.workspace("repo")
-        self.feature_issue()
-        path = f"/repos/{REPO}/pulls?state=all&head=owner%3Afeat%2Fx&per_page=100"
-        self.host.deny(path, 503, "unavailable")
-        run = self.finish_task()
-        self.assertEqual(run.stdout.count("going on without its state"), 1, run.stdout)
-        remote = self.ws / ".remotes" / "repo.git"
-        self.assertNotEqual(git("branch", "--list", "feat/x", cwd=remote), "")
 
     def test_a_finished_tasks_unpushed_commit_stays_off_origin_once_the_features_pr_merged(
         self,
@@ -1622,7 +1685,7 @@ class FeaturePullTest(HostCase):
         self.chained("main")
         self.assertEqual(self.made()["base"]["ref"], "main")
 
-    def test_epc_task_finish_exits_0_when_the_prs_creation_fails_and_the_next_finish_opens_it(
+    def test_a_finish_after_one_whose_prs_creation_failed_opens_it(
         self,
     ) -> None:
         self.workspace("repo")
@@ -1630,8 +1693,8 @@ class FeaturePullTest(HostCase):
             body="## Tasks\n\n- [ ] `#18.1` First: Planned\n- [ ] `#18.2` Second: Planned"
         )
         self.host.refuse(f"/repos/{REPO}/pulls")
-        run = self.finish_task("1")
-        self.assertIn("epc: cannot open the PR of feat/x in owner/repo: 500", run.stdout)
+        run = self.finish_task("1", ok=False)
+        self.assertIn("cannot open the PR of feat/x into main in owner/repo: 500", run.stderr)
         self.assertIn(f"- [x] `#18.1` First: {self.task_commit()}", self.body())
         self.assertEqual(self.pulls(), {})
         self.host.refuse(f"/repos/{REPO}/pulls", None)

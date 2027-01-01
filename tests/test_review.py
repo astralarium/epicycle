@@ -445,13 +445,14 @@ class ReviewRecordTest(ReviewCase):
         self.commit(checkout, "fix: x", name="fix.txt")
         issue = f"/repos/{REPO}/issues/12"
         started = self.body(issue)
-        # A finish that could not read the record leaves its change to the ruling.
-        self.host.deny(f"{issue}/comments", 500)
+        self.rule("repo#12.2", "1. confirmed: test_x\n")
+        early = git("rev-parse", "HEAD^", cwd=checkout)
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
-        self.host.deny(f"{issue}/comments", None)
+        # Only the line that the ruling reads under the lock leads to the finished commit.
+        git("branch", "task/feat/x/repo-12.2", early, cwd=self.primary)
         finished = self.body(issue)
         self.host.edit(REPO, 12, body=started)
-        ruled = self.file("r", "1. confirmed: test_x\n")
+        ruled = self.file("r", "1. confirmed: test_y\n")
         run = overtaken(
             ("review", "record", "repo#12.2", "--round", "1", "--file", ruled),
             {**ENV, **self.host.env()},
@@ -461,7 +462,9 @@ class ReviewRecordTest(ReviewCase):
             lambda: self.host.edit(REPO, 12, body=finished),
         )
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("the ruling covers ", run.stdout)
+        held = self.record(12, "#12.2")[1]["rounds"][-1]
+        commit = git("rev-parse", "feat/x", cwd=self.primary)
+        self.assertEqual(held["change"], review.commit_change(self.primary, commit))
 
     def test_a_round_is_recorded_where_the_repos_owner_and_name_are_private_terms(self) -> None:
         self.task_review()
@@ -594,23 +597,23 @@ class ReviewRecordTest(ReviewCase):
             self.assertEqual(run.returncode, 1, run.stdout)
             self.assertIn(rerun, run.stderr)
             self.assertNotIn("next: ", run.stdout)
-        for name, path, status in (
-            ("the PR waits", f"/repos/{REPO}/pulls", 0),
-            ("the line waits", f"/repos/{REPO}/issues/12", 1),
+        for name, path in (
+            ("the PR waits", f"/repos/{REPO}/pulls"),
+            ("the line waits", f"/repos/{REPO}/issues/12"),
         ):
             with self.subTest(name):
                 self.host.edit(REPO, 12, body=FEATURE.replace("Planned", "In progress"))
                 self.host.refuse(path)
                 run = self.epc(*finish, ok=False)
                 self.host.refuse(path, None)
-                self.assertEqual(run.returncode, status, run.stdout + run.stderr)
-                self.assertIn(rerun, run.stderr if status else run.stdout)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(rerun, run.stderr)
                 self.assertNotIn("next: ", run.stdout)
         with self.subTest("the issue goes unread"):
             self.host.deny(f"/repos/{REPO}/issues/12", 500, after=0)
             run = self.epc(*finish, "feat/x", ok=False)
             self.host.deny(f"/repos/{REPO}/issues/12", None)
-            self.assertIn(rerun, run.stdout)
+            self.assertIn("run `epc task finish repo#12.2 feat/x -m <message>` again", run.stderr)
             self.assertNotIn("next: ", run.stdout)
         with self.subTest("nothing waits"):
             self.assertIn("next: run `epc next`", self.epc(*finish).stdout.splitlines()[-1])
@@ -2368,11 +2371,16 @@ class ReadyCase(ReviewCase):
         return self.head("feat/x")
 
     def finish_unread(self, k: int | str) -> None:
-        """Finishes a task while the host refuses the comments that hold its record."""
+        """Finishes a task whose record goes unchecked: an agent without an identity commits it
+        while the host refuses the comments, its commit is pushed outside epc,
+        and a second finish writes its line."""
         path = f"/repos/{REPO}/issues/12/comments"
+        finish = ("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
         self.host.deny(path, 500)
-        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+        self.epc(*finish, ok=False, env={"EPICYCLE_AGENT": "1"})
         self.host.deny(path, None)
+        git("push", "-q", "origin", "feat/x", cwd=self.ws / "feat/x" / "repo")
+        self.epc(*finish)
 
     def prune(self) -> None:
         """Leaves the primary the commits its branches hold, as in another clone."""
@@ -2988,8 +2996,34 @@ class ReadyChecksTest(ReadyCase):
                 mock.patch.object(review.tracking, "goes_upstream", return_value=upstream),
                 contextlib.redirect_stdout(io.StringIO()) as out,
             ):
-                review.keep_change((held, "a"), self.primary, "b", "c", "d")
+                review.keep_change((held, "a"), self.primary, "b")
                 self.assertIn(command, out.getvalue())
+
+    def test_a_reviewed_task_is_read_from_origins_feature_where_that_is_ahead(self) -> None:
+        checkout = self.task("2", number=12)
+        clean = self.file("f", CLEAN)
+        self.epc("review", "record", "repo#12.2", "--md", clean)
+        feature = self.ws / "feat/x" / "repo"
+        git("push", "-q", "origin", "feat/x", cwd=feature)
+        theirs = self.ws / "theirs"
+        origin = git("remote", "get-url", "origin", cwd=feature)
+        git("clone", "-q", "-b", "feat/x", origin, str(theirs), cwd=self.ws)
+        finish = ("task", "finish", "repo#12.2", "-m", "feat: task 2")
+
+        def pushed(name: str) -> None:
+            (theirs / name).write_text("theirs\n")
+            git("add", name, cwd=theirs)
+            git("commit", "-qm", f"feat: {name}", cwd=theirs)
+            git("push", "-q", "origin", "feat/x", cwd=theirs)
+            git("fetch", "-q", "origin", cwd=checkout)
+            git("merge", "-q", "-X", "ours", "--no-edit", "origin/feat/x", cwd=checkout)
+
+        pushed("other.txt")
+        # The task's own change is as reviewed; one that origin's commit alters needs a round.
+        pushed("repo#12.2.txt")
+        self.assertIn("changed since round 1", self.epc(*finish, ok=False).stderr)
+        self.epc("review", "record", "repo#12.2", "--md", clean)
+        self.epc(*finish)
 
     def test_a_commit_made_while_the_reviewers_read_is_refused_at_the_finish(self) -> None:
         checkout = self.task("2", number=12)
@@ -3065,6 +3099,61 @@ class ReadyChecksTest(ReadyCase):
                 self.assertNotIn("--round", self.refused(*again))
             if name == "on the head it read":
                 self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
+
+    def test_a_finish_run_again_judges_a_commit_that_waits_for_its_push(self) -> None:
+        checkout = self.task("2", number=12)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.rule("repo#12.2", "1. confirmed: test_x\n")
+        self.commit(checkout, "feat: later", name="later.txt")
+        comments, agent = f"/repos/{REPO}/issues/12/comments", {"EPICYCLE_AGENT": "1"}
+        finish = ("task", "finish", "repo#12.2", "-m", "feat: task 2")
+        self.host.deny(comments, 500)
+        self.epc(*finish, ok=False, env=agent)
+        self.host.deny(comments, None)
+        commit = self.head("feat/x")
+
+        def published() -> str:
+            return git("ls-remote", "origin", "refs/heads/feat/x", cwd=self.primary)
+
+        before, body = published(), self.host.issues[REPO][12]["body"]
+
+        def refused(said: str) -> None:
+            run = self.epc("task", "finish", "repo#12.2", ok=False)
+            self.assertEqual((run.returncode, published()), (1, before), run.stdout)
+            self.assertIn(said, run.stderr)
+
+        with self.subTest("a task blocked since"):
+            blocked = re.sub("(`#12.2` Second: ).*", r"\1Blocked by #900", body)
+            self.host.edit(REPO, 12, body=blocked)
+            refused("#900")
+            self.host.edit(REPO, 12, body=body)
+        with self.subTest("a change that no round read, then the ruling it names"):
+            refused("`epc review record repo#12.2 --round 1 --file <rulings>`")
+            # The finish removed the task branch; `start` adds one without the change.
+            shown = rf"range: \w+\.\.{commit[:12]}\n"
+            self.assertRegex(self.epc("review", "view", "repo#12.2").stdout, shown)
+            self.epc("task", "start", "repo#12.2")
+            self.assertRegex(self.epc("review", "view", "repo#12.2").stdout, shown)
+            self.rule("repo#12.2", "1. confirmed: test_x\n")
+            held = self.record(12, "#12.2")[1]["rounds"]
+            self.assertEqual(held[-1]["change"], review.commit_change(self.primary, commit))
+        with self.subTest("a defect without a ruling, then a round on the commit"):
+            found = self.file("g", FINDINGS)
+            self.epc("review", "record", "repo#12.2", "--commit", commit, "--md", found)
+            refused("finding 1 has no ruling")
+            path = self.file("r", "1. confirmed: test_x\n")
+            self.epc("review", "record", "repo#12.2", "--round", "2", "--file", path)
+        self.epc("task", "finish", "repo#12.2")
+        self.assertIn(commit, published())
+        with self.subTest("the task started again, its commit on origin"):
+            body = self.host.issues[REPO][12]["body"]
+            reopened = re.sub("(`#12.2` Second: ).*", r"\1In progress", body)
+            self.host.edit(REPO, 12, body=reopened)
+            self.epc("task", "start", "repo#12.2")
+            head = self.commit(checkout, "feat: more", name="more.txt")
+            self.assertRegex(
+                self.epc("review", "view", "repo#12.2").stdout, rf"range: \w+\.\.{head[:12]}\n"
+            )
 
     def test_a_round_is_refused_until_the_last_rounds_defect_is_ruled(self) -> None:
         self.round(("lg", FINDINGS))
