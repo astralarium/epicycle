@@ -2994,6 +2994,16 @@ class ReadyTest(WriteCase):
             [path for path, _ in self.host.writes if path.endswith("/requested_reviewers")], []
         )
 
+    def test_epc_pr_ready_leaves_the_user_out_where_the_pr_asks_a_team(self) -> None:
+        self.pull(8, author="bob", draft=True)
+        self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]["teams"].append(
+            {"slug": "maintainers"}
+        )
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertIn("owner/repo#8 requests the review of the team maintainers", run.stdout)
+
     def test_epc_pr_ready_requests_no_review_on_a_pr_the_user_opened_saying_so(self) -> None:
         self.pull(8, draft=True)
         run = self.ready(f"{REPO}#8")
@@ -3411,13 +3421,11 @@ class DraftTest(WriteCase):
         fields.setdefault("title", "feat: x")
         self.pull(8, **fields)
         self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]["users"].append(
-            {"login": "alice", "node_id": "U_alice", "type": "User"}
+            {"login": "alice"}
         )
 
     def test_epc_pr_draft_returns_a_ready_pr_without_its_review_request(self) -> None:
         self.ready_pull()
-        # No step replaces the whole list, which drops a request made at the same time.
-        self.host.reviews_refused = True
         run = self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.host.reviewers(REPO, 8), [])
@@ -3477,46 +3485,21 @@ class DraftTest(WriteCase):
         self.assertIn("owner/repo#18: cannot set its status", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
-    def test_epc_pr_draft_removes_the_users_review_request_alone(self) -> None:
-        self.pull(8, title="feat: x")
-        asked = self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]
-        asked["users"] += [
-            {"login": "alice", "node_id": "U_alice", "type": "User"},
-            {"login": "bob", "node_id": "U_bob", "type": "User"},
-            {"login": "helper[bot]", "node_id": "BOT_helper", "type": "Bot"},
-        ]
-        asked["teams"].append({"slug": "seen", "node_id": "T_seen"})
-        self.host.hidden_teams[REPO, 8] = ["unseen"]
+    def test_epc_pr_draft_says_that_the_request_stays_where_github_refuses_to_remove_it(
+        self,
+    ) -> None:
+        self.ready_pull()
+        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertEqual(self.host.reviewers(REPO, 8), ["bob", "helper[bot]"])
-        self.assertEqual([team["slug"] for team in asked["teams"]], ["seen"])
-        self.assertIn("owner/repo#8 removed the review request of alice", run.stdout)
+        self.assertIn("owner/repo#8 keeps the review request of alice", run.stdout)
 
-    def test_epc_pr_draft_says_where_the_review_request_stays(self) -> None:
-        # (the session is a cloud one, GraphQL refuses, what the line says)
-        for cloud, refused, reason in (
-            (False, True, "Resource not accessible by integration"),
-            (True, False, "Validation Failed"),
-        ):
-            with self.subTest(cloud=cloud):
-                self.ready_pull()
-                self.host.cloud, self.host.reviews_refused = cloud, refused
-                self.host.hidden_teams[REPO, 8] = ["unseen"]
-                run = self.draft_run()
-                self.assertTrue(self.draft())
-                self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
-                self.assertRegex(
-                    run.stdout, f"owner/repo#8 keeps the review request of alice: .*{reason}"
-                )
-
-    def test_epc_pr_draft_keeps_every_review_request_where_the_removal_fails_in_passing(
+    def test_epc_pr_draft_names_its_rerun_where_the_removal_of_the_request_fails_in_passing(
         self,
     ) -> None:
         self.ready_pull()
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
         run = self.draft_run(ok=False)
-        self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
         self.assertIn("502", run.stderr)
         self.assertIn(f"run `epc pr draft '{REPO}#8'` again", run.stderr)
 

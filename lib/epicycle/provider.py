@@ -613,29 +613,6 @@ class GitHub:
             "variables": {"id": node},
         }
 
-    def unrequest_mutation(
-        self, node: str, reviewers: dict[str, Any], login_left: str
-    ) -> tuple[str, dict[str, Any]]:
-        """(the GraphQL URL, the mutation replacing the review requests of the PR of node
-        with those of reviewers, the answer of reviewers_url, but the one of login_left).
-        GitHub keeps the request of a team that reviewers lacks, as the token cannot see it."""
-        users = [
-            entry
-            for entry in reviewers.get("users") or []
-            if login(entry).lower() != login_left.lower()
-        ]
-        return f"{self.base()}/graphql", {
-            "query": "mutation($id: ID!, $users: [ID!], $bots: [ID!], $teams: [ID!]) { "
-            "requestReviews(input: {pullRequestId: $id, userIds: $users, botIds: $bots, "
-            "teamIds: $teams, union: false}) { pullRequest { isDraft } } }",
-            "variables": {
-                "id": node,
-                "users": [entry.get("node_id") for entry in users if entry.get("type") != "Bot"],
-                "bots": [entry.get("node_id") for entry in users if entry.get("type") == "Bot"],
-                "teams": [team.get("node_id") for team in reviewers.get("teams") or []],
-            },
-        }
-
     # How a cloud session's proxy refuses GraphQL, and a path outside the session's repos:
     # https://code.claude.com/docs/en/cloud-environments#github-proxy
     # GitHub's own 403, as for a missing scope, reads otherwise.
@@ -735,12 +712,15 @@ class GitHub:
     def reviewers_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
 
-    def reviewer_logins(self, data: object) -> list[str]:
-        return (
-            [login(entry) for entry in (data.get("users") or []) if isinstance(entry, dict)]
+    def reviewers(self, data: object) -> tuple[list[str], list[str]]:
+        """(the logins, the team slugs) of data, the answer of reviewers_url."""
+        users, teams = (
+            [entry for entry in (data.get(key) or []) if isinstance(entry, dict)]
             if isinstance(data, dict)
             else []
+            for key in ("users", "teams")
         )
+        return [login(entry) for entry in users], [str(team.get("slug")) for team in teams]
 
     def events_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
@@ -2547,27 +2527,15 @@ class Session:
     def unassign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
 
-    def requested_reviewers(self, repo: str, number: int) -> list[str]:
-        return self.host.reviewer_logins(self.get(self.host.reviewers_url(repo, number))[0])
+    def requested_reviewers(self, repo: str, number: int) -> tuple[list[str], list[str]]:
+        """(the logins, the team slugs) that the PR asks for a review."""
+        return self.host.reviewers(self.get(self.host.reviewers_url(repo, number))[0])
 
     def request_review(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
-    def unrequest_review(self, repo: str, number: int, node: str, login: str) -> None:
-        """Removes login's review request of the PR, node its GraphQL ID, and keeps each other.
-        REST refuses with 422 where the PR also asks a team that the token cannot see.
-        GraphQL then replaces the whole list, and so only then:
-        it drops a request made since the list was read."""
-        url = self.host.reviewers_url(repo, number)
-        try:
-            self.get(url, "DELETE", {"reviewers": [login]})
-        except HostError as refused:
-            if refused.status != 422:
-                raise
-            try:
-                self.graphql(repo, self.host.unrequest_mutation(node, self.get(url)[0], login))
-            except NoGraphQL:
-                raise refused from None
+    def unrequest_review(self, repo: str, number: int, login: str) -> None:
+        self.get(self.host.reviewers_url(repo, number), "DELETE", {"reviewers": [login]})
 
     def issue_types(self, repo: str) -> list[str]:
         try:
