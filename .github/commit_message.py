@@ -29,7 +29,7 @@ SCOPE = r"[A-Za-z0-9._@/-]+"
 SCOPE_WORDS = "letters, digits, `.`, `_`, `-`, `@` and `/`"
 # Any scope text, so check names each bad scope beside the header's other errors,
 # and a title with a bad scope keeps its `!` or `feat`.
-HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>.*?)\))?(?P<breaking>!)?: (?P<summary>\S.*)")
+HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>.*?)\))?(?P<breaking>!)?: \S.*")
 
 
 def check(header: str, suffix: str = "") -> list[str]:
@@ -49,10 +49,6 @@ def check(header: str, suffix: str = "") -> list[str]:
         errors.append(f"type `{match['type']}` is not one of: {', '.join(TYPES)}")
     if (length := len(header + suffix)) > MAX_HEADER:
         errors.append(f"header is {length} characters; the limit is {MAX_HEADER}")
-    if match["summary"][0].isupper():
-        errors.append("summary starts with an uppercase letter")
-    if match["summary"].endswith("."):
-        errors.append("summary ends with a period")
     return errors
 
 

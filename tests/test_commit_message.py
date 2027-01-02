@@ -47,10 +47,9 @@ class CommitMessageTest(unittest.TestCase):
 
     def test_names_a_bad_scope_beside_the_headers_other_errors(self) -> None:
         self.assert_refuses(
-            "feat(ok,a b): Upper.",
+            "feature(ok,a b): add a thing",
             "scope `a b` is not a scope",
-            "summary starts with an uppercase letter",
-            "summary ends with a period",
+            "type `feature` is not one of",
         )
 
     def test_refuses_an_unknown_type(self) -> None:
@@ -60,12 +59,6 @@ class CommitMessageTest(unittest.TestCase):
         header = "feat(app): " + "a" * 62
         self.assert_accepts(header[:-1] + "")
         self.assert_refuses(header + "", "header is 73 characters; the limit is 72")
-
-    def test_refuses_an_uppercase_summary(self) -> None:
-        self.assert_refuses("feat(app): Add a thing", "summary starts with an uppercase letter")
-
-    def test_refuses_a_period_ended_summary(self) -> None:
-        self.assert_refuses("feat(app): add a thing.", "summary ends with a period")
 
     def test_refuses_a_header_outside_the_format(self) -> None:
         self.assert_refuses("add a thing", "header must be `type(scope): summary`")
@@ -77,7 +70,6 @@ class CommitMessageTest(unittest.TestCase):
         for title, code, value in (
             ("fix(guard)!: a thing", 0, ""),
             ("Fix a thing", 1, "Fix a thing"),
-            ("fix: a thing.", 1, "period"),
             ("feat: " + "a" * 62, 1, "73 characters"),
         ):
             with self.subTest(title):
