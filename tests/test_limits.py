@@ -791,7 +791,11 @@ class FixTest(FixCase):
                 self.in_place()
                 self.three_missing()
                 self.host.refuse(path, 409)
-                lines = [line for line in self.fix("Reviewers", "y").splitlines() if "409" in line]
+                lines = [
+                    line
+                    for line in self.fix("Reviewers", "y").splitlines()
+                    if "409 Conflict" in line
+                ]
                 self.assertEqual(len(lines), 1, lines)
                 self.assertIn("refused", lines[0])
                 writes = self.written()
@@ -894,7 +898,7 @@ class SettingsFixTest(FixCase):
                 self.lacking()
                 self.host.refuse(path, 409)
                 shown = self.fix("captains", "y", recommended=True)
-                lines = [line for line in shown.splitlines() if "409" in line]
+                lines = [line for line in shown.splitlines() if "409 Conflict" in line]
                 self.assertEqual(len(lines), refused, shown)
                 self.assertIn("refused", lines[0])
                 paths = self.paths()
@@ -1276,7 +1280,7 @@ class DoctorFixTest(DoctorCase):
         env = {**self.env, "NO_COLOR": "1"}
         code, shown, failed = on_terminal(self.command, self.ws, env, ["captains\n", "y\n"])
         self.assertEqual(code, 1, shown)
-        self.assertIn("409", failed)
+        self.assertIn("409 Conflict", failed)
         self.host.refuse(WORKFLOW, None)
         code, shown, failed = on_terminal(self.command, self.ws, env, ["y\n"])
         self.assertEqual((code, failed), (0, ""), shown)

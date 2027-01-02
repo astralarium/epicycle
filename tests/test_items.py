@@ -2231,7 +2231,10 @@ class ReadyTest(WriteCase):
                 for gate in gates:
                     self.assertIn(str(fix), gate)
         self.host.deny(f"/repos/{REPO}/issues", 500)
-        with self.subTest("unread"), self.assertRaisesRegex(provider.HostError, "500"):
+        with (
+            self.subTest("unread"),
+            self.assertRaisesRegex(provider.HostError, "500 Internal Server Error"),
+        ):
             self.judged()
 
     def test_what_its_issue_leaves_open_holds_a_pr(self) -> None:
@@ -3541,7 +3544,7 @@ class AppTest(WriteCase):
         self.assertEqual(reads(), ["Bearer ghs_minted1", "Bearer ghs_minted2"])
         self.host.revoked.update({"ghs_minted2", "ghs_minted3"})
         del self.host.authorizations[:]
-        self.assertIn("401", self.run_epc(*view, ok=False).stderr)
+        self.assertIn("401 Unauthorized", self.run_epc(*view, ok=False).stderr)
         self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2", "ghs_minted3"])
         self.assertEqual(reads(), ["Bearer ghs_minted2", "Bearer ghs_minted3"])
 
@@ -3627,7 +3630,7 @@ class AppTest(WriteCase):
         unread = "cannot read the edits of the description"
         self.assertNotIn(unread, self.as_account(*view, GH_TOKEN="gho_x").stdout)
         self.host.refuse("/graphql", 403)
-        self.assertIn("403", self.as_account(*view, ok=False).stderr)
+        self.assertIn("403 Forbidden", self.as_account(*view, ok=False).stderr)
         out = self.cloud(*view).stdout
         self.assertIn(unread, out)
         self.assertIn("\nAnother text.\n", out)

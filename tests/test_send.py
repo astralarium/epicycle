@@ -405,7 +405,7 @@ class ReadyTest(ReadyCase):
 
     def test_upstreams_prs_left_unread_refuse_only_where_a_rerun_can_read_them(self) -> None:
         self.host.deny("/repos/up/repo/pulls", 502)
-        self.assert_refused("502")
+        self.assert_refused("502 Bad Gateway")
         text = self.text()
         self.host.app(installed=[REPO])
         orchestrator(self.ws)
@@ -1145,7 +1145,7 @@ class LandedTest(ReworkCase):
                 self.host.deny("/repos/up/repo/pulls", status, headers=headers)
                 self.host.requests.clear()
                 run = self.epc("sync")
-                self.assertIn(str(status), run.stderr)
+                self.assertIn(f": {status} ", run.stderr)
                 self.assertEqual(
                     run.stderr.count("cannot read the upstream PR of feat/x"), 1, run.stderr
                 )

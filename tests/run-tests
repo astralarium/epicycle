@@ -35,11 +35,15 @@ from epicycle import lock  # noqa: E402
 
 JOB_SIZE = 8
 JOB_SECONDS = 600
+# The letters of a temporary folder's random name: they spell no word, number or token prefix,
+# which a test that looks for one in a text with paths would find.
+NAME_LETTERS = "bcdfjkmnqrstvwz"
 # What `python -m unittest` runs, in a process that ends itself at the limit:
 # a job whose runner was killed ends too.
-JOB = """import faulthandler, sys, unittest
+JOB = """import faulthandler, sys, tempfile, unittest
 sys.path.insert(0, {lib!r})
 faulthandler.dump_traceback_later({seconds}, exit=True)
+tempfile._RandomNameSequence.characters = {letters!r}
 unittest.main(module=None)"""
 STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
@@ -77,7 +81,7 @@ class Job:
             sys.executable,
             "-B",
             "-c",
-            JOB.format(lib=str(HERE.parent / "lib"), seconds=self.limit),
+            JOB.format(lib=str(HERE.parent / "lib"), seconds=self.limit, letters=NAME_LETTERS),
             *(["--durations", "0"] if self.profile else []),
             *self.names,
         ]
@@ -332,6 +336,7 @@ def main(args: list[str]) -> int:
     for signum in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(signum) is not signal.SIG_IGN:
             signal.signal(signum, interrupt)
+    vars(tempfile)["_RandomNameSequence"].characters = NAME_LETTERS
     root = tempfile.mkdtemp(prefix="epc-tests.")
     began = time.monotonic()
     # tests/kit.py loads only where it is set.

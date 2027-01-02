@@ -671,7 +671,7 @@ class DoctorLimitsTest(DoctorCase):
         self.app()
         self.host.deny(f"/repos/{REPO}", 404)
         run = self.epc(self.ws, "doctor", ok=False)
-        holds([line for line in run.stderr.splitlines() if "failed" in line], REPO, "404")
+        holds([line for line in run.stderr.splitlines() if "failed" in line], REPO, "404 Not Found")
         self.assertNotIn("cannot read", run.stdout.replace("cannot read whether", ""))
         self.name_account([AGENT])
         run = self.epc(self.ws, "doctor", ok=False)
@@ -825,7 +825,7 @@ class RecommendedTest(DoctorCase):
         self.host.deny(f"/repos/{OTHER}", 404)
         run = self.epc(self.ws, "doctor", "--recommended", ok=False)
         self.assertEqual(run.returncode, 1)
-        holds(run.stderr.splitlines(), OTHER, "404")
+        holds(run.stderr.splitlines(), OTHER, "404 Not Found")
         self.assertEqual(run.stdout, "")
 
 
@@ -891,7 +891,11 @@ class MergedChecksTest(DoctorCase):
         self.assertIn("#7", line)
 
         self.host.deny(f"/repos/{REPO}/pulls", 404)
-        holds([line for line in self.doctor_lines() if "last merged PR" in line], REPO, "404")
+        holds(
+            [line for line in self.doctor_lines() if "last merged PR" in line],
+            REPO,
+            "404 Not Found",
+        )
 
     def test_epc_doctor_warns_where_the_default_branch_requires_no_check(self) -> None:
         self.merge()
@@ -908,7 +912,11 @@ class MergedChecksTest(DoctorCase):
 
         self.host.deny(branch, 403)
         self.host.answers[rules] = []
-        holds([line for line in self.doctor_lines() if "required checks" in line], REPO, "403")
+        holds(
+            [line for line in self.doctor_lines() if "required checks" in line],
+            REPO,
+            "403 Forbidden",
+        )
 
         self.host.deny(rules, 403, "Upgrade to GitHub Pro or make this repository public")
         (line,) = [line for line in self.doctor_lines() if "checks run or after they fail" in line]
@@ -1017,7 +1025,7 @@ class MergedChecksTest(DoctorCase):
         self.host.deny(f"/repos/{REPO}/pulls", 404)
         run = self.epc(self.ws, "doctor", "--recommended", ok=False)
         self.assertEqual(run.returncode, 1)
-        holds(run.stderr.splitlines(), REPO, "404")
+        holds(run.stderr.splitlines(), REPO, "404 Not Found")
         self.assertIn("--delete-branch-on-merge", run.stdout)
 
 

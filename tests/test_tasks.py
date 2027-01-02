@@ -1702,7 +1702,7 @@ class TaskCancelTest(TaskStartCase):
         self.host.answers["/app"] = app
         self.host.deny("/app", 502, "bad gateway")
         with self.subTest("a failed read of the agents' login"):
-            stopped("login", "502", again)
+            stopped("login", "502 Bad Gateway", again)
             unchanged(owned)
         self.host.deny("/app", None)
         del self.host.answers["/app"]

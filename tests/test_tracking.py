@@ -3550,7 +3550,7 @@ class BodyCheckTest(HostCase):
             ("over a change", peer, answered, False, ()),
             ("alone", lambda: None, answered, False, ()),
             ("its repair refused", refused, None, True, ()),
-            ("its history refused", peer, answered, False, ("403", "/graphql")),
+            ("its history refused", peer, answered, False, ("403 Forbidden", "/graphql")),
         ):
             with self.subTest(name):
                 self.setUp()
