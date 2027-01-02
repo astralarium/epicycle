@@ -277,8 +277,12 @@ CHECKS = """Print each check of a PR, or of a commit that GitHub has, and the ve
 for a PR, the checks and the verdict that `epc pr ready` goes by.
 A check is pending, passed, failed, skipped or cancelled,
 with GitHub's word where it differs, and its page.
---log adds the log of each failed check of GitHub Actions:
-the failed step up to its error, in at most 300 lines."""
+A workflow run that failed without a check counts as one.
+Checks of which something could not be read are never passed.
+--log adds the log of each failed check of GitHub Actions, in a fence:
+the failed step up to its error, in at most 300 lines.
+--json fences nothing: `trust` is the level of the PR's author, null for a commit,
+and `unread` says what could not be read."""
 API = """Print what GitHub's REST API answers to a GET of <path>,
 such as `repos/<owner>/<repo>/releases`, read with the token of the agents' login.
 --pages joins the pages of a list.

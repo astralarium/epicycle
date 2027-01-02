@@ -498,6 +498,7 @@ class Watch:
             base=pull.base,
             head=pull.head,
             head_repo=pull.head_repo,
+            head_id=pull.head_id,
         )
 
     def examine(

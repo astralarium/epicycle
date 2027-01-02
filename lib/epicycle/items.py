@@ -641,7 +641,7 @@ def show_checks(
     log: bool = False,
 ) -> int:
     """Prints the checks of the PR that item names, or of commit, with their verdict.
-    log: also the job_log of each failed check.
+    log: also the job_log of each failed check, fenced in the text.
     The checks of a PR are those review.head_checks gives."""
     from epicycle import review
 
@@ -663,16 +663,23 @@ def show_checks(
                 if error.status != 422:
                     raise
                 raise Failure(f"GitHub has no commit {commit} in {repo}; push it") from None
-            ref, fenced = None, True
+            # GitHub takes a branch's or a tag's name in the place of a SHA.
+            if not sha.startswith(commit.lower()):
+                raise Failure(
+                    f"--commit takes a commit's SHA: {commit} names {sha} in {repo}; "
+                    "pass the whole SHA of the commit you mean"
+                )
+            ref, trust, fenced = None, None, True
             named = f"{repo} commit {sha}"
-            checks = session.commit_verdict(repo, sha)
+            checks = review.whole_checks(partial(session.commit_verdict, repo, sha), sha)
         else:
             details = session.details(repo, number)
             ref = details.reference
             if details.kind != "pr":
                 raise Failure(f"{ref} is an issue; run `epc issue view {ref}`")
             named, sha = ref, details.sha
-            fenced = details.fork or not session.trusted(repo, details.author)
+            trust = session.trust_level(repo, details.author, details.association)
+            fenced = details.fork or trust != provider.CORE
             checks = review.head_checks(session, details, cwd)
         logs = {
             at: job_log(session, repo, run)
@@ -688,6 +695,8 @@ def show_checks(
             "ref": ref,
             "sha": sha,
             "verdict": checks.verdict,
+            "unread": checks.unread,
+            "trust": trust,
             "checks": [
                 {
                     "name": run.name,
@@ -707,11 +716,10 @@ def show_checks(
     )
     print(f"{named} {verdict}", file=out)
     lines = [check_line(run) for run in checks.runs] or [checks.described()]
-    blocks = [
-        lines,
-        *([check_line(checks.runs[at]), *text.split("\n")] for at, text in logs.items()),
-    ]
-    print("\n\n".join("\n".join(fence("\n".join(b)) if fenced else b) for b in blocks), file=out)
+    blocks = ["\n".join(fence("\n".join(lines)) if fenced else lines)]
+    # A log is what a program printed, never the text of a core author.
+    blocks += ["\n".join(fence(f"{check_line(checks.runs[at])}\n{logs[at]}")) for at in logs]
+    print("\n\n".join(blocks), file=out)
     return 0
 
 

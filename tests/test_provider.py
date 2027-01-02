@@ -855,6 +855,46 @@ class RecordTest(SessionCase):
         self.assertEqual(dict((item.number, stamp) for item, stamp in found)[30], at(400))
         self.assertEqual(read, at(300))
 
+    def test_a_read_of_a_head_or_branch_goes_by_the_workflow_runs_of_its_own_repository(
+        self,
+    ) -> None:
+        sha = f"{7:040x}"
+        self.host.pull(REPO, 7, "alice", head="feat/one")
+        self.host.pull(REPO, 8, "mallory", head="feat/one", head_repo="m/r", sha=sha)
+        self.host.commit(REPO, sha, at(0))
+        status = self.host.answers[f"/repos/{REPO}/commits/{sha}/status"]
+        self.host.answers[f"/repos/{REPO}/commits/main/status"] = status
+        self.host.check_run(REPO, sha, "build", time=at(0), suite=1)
+        self.host.workflow_run(REPO, sha, 1, 7, 1, "push", "main")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="success")
+        self.host.check_run(REPO, sha, "title", conclusion="failure", time=at(0), suite=2)
+        self.host.workflow_run(REPO, sha, 2, 7, 2, "pull_request", "feat/one", head_repo="m/r")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="failure")
+        # The watch's read of a PR, which is not the whole one.
+        for number, verdict in ((7, "passed"), (8, "failed")):
+            with self.subTest(number=number):
+                found = self.session.checks(REPO, self.session.pull(REPO, number))
+                self.assertEqual(found.verdict, verdict)
+        found = self.session.branch_checks(REPO, "main")
+        assert found is not None
+        self.assertEqual(found.verdict, "passed")
+        self.host.workflow_run(REPO, sha, 3, 8, 1, "push", "main")
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure"
+        )
+        # (the refusal of the workflow runs, the verdict, the checks)
+        for denied, verdict, names in (
+            (None, "failed", ["build", "tests"]),
+            (403, "failed", ["build", "title"]),
+        ):
+            with self.subTest(denied=denied):
+                self.host.deny(f"/repos/{REPO}/actions/runs", denied)
+                found = self.session.anew().branch_checks(REPO, "main")
+                assert found is not None
+                self.assertEqual(
+                    (found.verdict, [run.name for run in found.runs]), (verdict, names)
+                )
+
     def test_a_push_dates_a_head_unless_the_host_lists_none_or_refuses_the_read(self) -> None:
         sha = f"{7:040x}"
         self.host.now = at(0)

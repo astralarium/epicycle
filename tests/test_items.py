@@ -2975,13 +2975,29 @@ class ReadyTest(WriteCase):
                 f"failed tests (startup_failure) {link}",
             ],
         )
+
+    def test_checks_with_unread_workflow_runs_are_not_passed_by_any_command(self) -> None:
+        self.full_check_head()
+        self.fresh()
+        git("config", "--unset", "branch.feat/one.epc-checked", cwd=self.primary)
+        self.host.commit(REPO, self.sha, T1)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
         self.host.deny(f"/repos/{REPO}/actions/runs")
+        unread = f"cannot read the workflow runs of {self.sha[:12]}"
         run = self.epc("pr", "checks", f"{REPO}#8")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
-            run.stdout.splitlines(), ["owner/repo#8 checks passed", "passed build (success)"]
+            run.stdout.splitlines(), ["owner/repo#8 checks pending", "passed build (success)"]
         )
-        self.assertIn(f"workflow runs of {self.sha[:12]}", run.stderr)
+        self.assertIn(unread, run.stderr)
+        run = self.epc("pr", "checks", f"{REPO}#8", "--json")
+        found = json.loads(run.stdout)
+        self.assertEqual(found["verdict"], "pending")
+        self.assertIn(unread, found["unread"])
+        self.assertIn(unread, self.ready(f"{REPO}#8", ok=False).stderr)
+        self.assertTrue(self.draft())
+        self.host.edit(REPO, 8, draft=False)
+        self.assertIn("checks unknown", self.epc("status", env={"PATH": self.path}).stdout)
 
     def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
         started, over = "none so far; workflows ", "none in 10 minutes; workflows "
@@ -3588,6 +3604,70 @@ class ChecksTest(HostCase):
             {"name": "lint", "state": "failed", "word": "stale", "link": link, "finished": T1},
         )
 
+    def test_a_failed_workflow_run_without_a_check_fails_a_commit_and_a_pr_that_is_not_counted(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.host.check_run(REPO, self.SHA, "build", time=T1)
+        self.host.workflow_run(REPO, self.SHA, 2, 7, 1, "push", "main")
+        link = f"https://github.com/{REPO}/actions/runs/1"
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure", html_url=link
+        )
+        lines = ["passed build (success)", f"failed tests (startup_failure) {link}"]
+        commit = ("--commit", self.SHA)
+        self.assertEqual(self.checks(f"{REPO}#8"), ["owner/repo#8 checks failed", *lines])
+        self.assertEqual(
+            self.checks(*commit),
+            [f"owner/repo commit {self.SHA} checks failed", "```", *lines, "```"],
+        )
+        self.host.deny(f"/repos/{REPO}/actions/runs")
+        for args in ((f"{REPO}#8",), commit):
+            with self.subTest(args):
+                (printed,) = self.checks(*args, "--json")
+                found = json.loads(printed)
+                self.assertEqual(found["verdict"], "pending")
+                self.assertIn(f"workflow runs of {self.SHA[:12]}", found["unread"])
+
+    def test_the_checks_of_a_pr_or_commit_are_those_of_its_own_head_repository(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.host.pull(REPO, 9, "mallory", sha=self.SHA, head_repo="mallory/repo")
+        self.host.check_run(REPO, self.SHA, "build", time=T1, suite=1)
+        self.host.workflow_run(REPO, self.SHA, 1, 7, 1, "pull_request", "feature")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="success")
+        self.host.check_run(REPO, self.SHA, "title", conclusion="failure", time=T1, suite=2)
+        self.host.workflow_run(
+            REPO, self.SHA, 2, 7, 2, "pull_request", "feature", head_repo="mallory/repo"
+        )
+        self.host.workflow_runs[-1].update(status="completed", conclusion="failure")
+        # A fork's run that waits for approval has no check run.
+        self.host.workflow_run(
+            REPO, self.SHA, 3, 8, 1, "pull_request", "feature", head_repo="mallory/repo"
+        )
+        self.host.workflow_runs[-1].update(
+            name="waits", status="completed", conclusion="action_required"
+        )
+        self.host.check_run(REPO, self.SHA, "scan", time=T1, app="scanner")
+        self.host.status(REPO, self.SHA, "deploy", "success", T1)
+        others = ["passed scan (success)", "passed deploy (success)"]
+        own = ["passed build (success)", *others]
+        self.assertEqual(self.checks(f"{REPO}#8"), ["owner/repo#8 checks passed", *own])
+        self.assertEqual(self.checks("--commit", self.SHA)[2:-1], own)
+        self.assertEqual(
+            self.checks(f"{REPO}#9")[2:-1],
+            ["failed title (failure)", others[0], "failed waits (action_required)", others[1]],
+        )
+
+    def test_epc_pr_checks_refuses_a_commit_that_does_not_start_with_the_given_sha(self) -> None:
+        # GitHub takes a tag's name in the place of a SHA.
+        answers = self.host.answers
+        for name in ("cafe", self.SHA[:7].upper()):
+            answers[f"/repos/{REPO}/commits/{name}"] = answers[f"/repos/{REPO}/commits/{self.SHA}"]
+        run = self.epc("pr", "checks", "--commit", "cafe")
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        self.assertIn(self.SHA, run.stderr)
+        self.checks("--commit", self.SHA[:7].upper())
+
     def test_epc_pr_checks_of_a_pr_without_checks_says_what_the_head_has(self) -> None:
         self.host.pull(REPO, 8, "alice", sha=self.SHA)
         self.assertEqual(
@@ -3709,18 +3789,25 @@ class CheckLogTest(HostCase):
                 "passed docs (success)",
                 "failed build (failure)",
                 "",
+                "```",
                 "failed test (failure)",
                 left("4 lines", 1),
                 *EXCERPT,
+                "```",
                 "",
+                "```",
                 "failed lint (failure)",
                 *end,
+                "```",
                 "",
+                "```",
                 "failed build (failure)",
                 *step,
+                "```",
             ],
         )
         (printed,) = self.checks(f"{REPO}#8", "--log", "--json")
+        self.assertEqual(json.loads(printed)["trust"], "core")
         found = json.loads(printed)["checks"]
         self.assertEqual(
             [check.get("log") for check in found],
@@ -3752,6 +3839,10 @@ class CheckLogTest(HostCase):
         for args in ((f"{REPO}#8",), (f"{REPO}#9",), ("--commit", self.SHA)):
             with self.subTest(args):
                 self.assertEqual(self.checks(*args, "--log")[-len(block) :], block)
+        for args, trust in (((f"{REPO}#8",), "community"), (("--commit", self.SHA), None)):
+            with self.subTest(args):
+                (printed,) = self.checks(*args, "--json")
+                self.assertEqual(json.loads(printed)["trust"], trust)
 
     def test_a_log_that_epc_cannot_give_leaves_the_next_one_printed(self) -> None:
         self.host.pull(REPO, 8, "alice", sha=self.SHA)
@@ -3769,7 +3860,7 @@ class CheckLogTest(HostCase):
         self.assertIn(self.link, gone)
         self.assertIn("not of GitHub Actions", deploy)
         self.assertIn(self.link, deploy)
-        self.assertEqual(lines[-len(EXCERPT) :], EXCERPT)
+        self.assertEqual(lines[-len(EXCERPT) - 1 : -1], EXCERPT)
 
 
 class RerunTest(WriteCase):
@@ -3851,6 +3942,21 @@ class RerunTest(WriteCase):
         self.assertIn("closed", self.rerun(9, False).stderr)
         self.assertIn("no workflow run for the check test", self.rerun(ok=False).stderr)
         self.assertEqual(self.asked(), [])
+
+    def test_rerun_asks_for_no_run_of_another_head_repository(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("test", 1)
+        self.host.check_run(REPO, self.SHA, "title", conclusion="failure", suite=2)
+        for suite in (2, 3):
+            self.host.workflow_run(
+                REPO, self.SHA, suite, suite, 1, "pull_request", "feature", "mallory/repo"
+            )
+        self.host.workflow_runs[-1].update(
+            name="waits", status="completed", conclusion="action_required"
+        )
+        self.host.rerun(REPO, 501)
+        self.rerun()
+        self.assertEqual(self.asked(), [f"{self.RUNS}/501/rerun-failed-jobs"])
 
     def test_rerun_refuses_where_the_workflow_runs_of_counted_checks_cannot_be_read(
         self,
@@ -5624,15 +5730,14 @@ class StandingRunsTest(unittest.TestCase):
                 data["conclusion"] = result
             return host.check_run(data)
 
-        pulls = (7, "pull_request", "feat/x", 1)
+        pulls = (7, "pull_request", "feat/x")
         # check suite: (series, run number, the run)
         placed = {
             1: (pulls, 1, run(1, "failure")),
             2: (pulls, 2, run(2, "success")),
-            3: ((8, "pull_request", "feat/x", 1), 1, run(3, "success")),
-            4: ((7, "push", "feat/x", 1), 3, run(4, "in_progress")),
-            5: ((7, "pull_request", "release/2.x", 1), 4, run(5, "in_progress")),
-            6: ((7, "pull_request", "feat/x", 2), 5, run(6, "in_progress")),
+            3: ((8, "pull_request", "feat/x"), 1, run(3, "success")),
+            4: ((7, "push", "feat/x"), 3, run(4, "in_progress")),
+            5: ((7, "pull_request", "release/2.x"), 4, run(5, "in_progress")),
         }
         failed, passed = run(1, "failure"), run(2, "success")
         # (the runs, those kept by index, whether the workflow runs are read)
@@ -5647,7 +5752,6 @@ class StandingRunsTest(unittest.TestCase):
             "a later skipped run": ([failed, run(2, "skipped")], [0, 1], True),
             "push and pull_request": ([failed, run(4, "success")], [0, 1], True),
             "two branches": ([failed, run(5, "success")], [0, 1], True),
-            "one branch name of two repositories": ([failed, run(6, "success")], [0, 1], True),
             "failure, then success": ([failed, passed], [1], True),
             "success, then failure": ([run(1, "success"), run(2, "failure")], [1], True),
             "a later run pending": ([failed, run(2, "in_progress")], [1], True),

@@ -107,6 +107,7 @@ If the next feature is an outline, follow its section An outline that is next.
 
 1. A failed check of a default branch comes first.
    Unless an open issue repairs it already, start a patch for it.
+   `epc pr checks --commit <sha> --log` gives the reason.
 
 2. A PR's checks, reviews and fixes come before a new task.
    Where a check failed, `epc pr checks <pr> --log` gives the reason,

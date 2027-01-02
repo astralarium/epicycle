@@ -655,11 +655,11 @@ def judged(
     unpassed: list[Unpassed],
 ) -> list[str]:
     """The gates that epc pr ready refuses pull on.
-    unpassed gets the PR's head where its counted checks are pending or failed."""
+    unpassed gets the PR's head where its checks are pending or failed."""
     session = feature.session
     gates, checks, *_ = items.held(reading.issues(session, feature.own), pull, ws.root)
-    if checks.counted and not checks.unread and checks.verdict in ("pending", "failed"):
-        # The watch reads no workflow runs, which the full check has.
+    if not checks.unread and checks.verdict in ("pending", "failed"):
+        # The watch reads no workflow runs, which head_checks has.
         read = functools.partial(session.checks, feature.own, pull, whole=True)
         unpassed.append((read, checks))
     return gates

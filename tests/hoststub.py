@@ -1314,6 +1314,7 @@ sys.exit(answer["status"])
         self.answers.setdefault(
             f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []}
         )
+        self.answers.setdefault(f"/repos/{repo}/actions/runs", self.listed_runs(repo))
         self.answers.setdefault(
             f"/repos/{repo}/commits/{sha}/status",
             {"sha": sha, "state": "pending", "statuses": []},
@@ -1389,6 +1390,16 @@ sys.exit(answer["status"])
             completed_at=(time or self.now) if status == "completed" else None,
         )
 
+    def listed_runs(self, repo: str) -> Callable[[dict[str, str]], Json]:
+        """The answer to a list of repo's workflow runs: those of the head_sha asked for."""
+
+        def listed(params: dict[str, str]) -> Json:
+            sought = (repo, params.get("head_sha"))
+            found = [run for run in self.workflow_runs if (run["repo"], run["head_sha"]) == sought]
+            return {"total_count": len(found), "workflow_runs": found}
+
+        return listed
+
     def workflow_run(
         self,
         repo: str,
@@ -1398,16 +1409,13 @@ sys.exit(answer["status"])
         number: int,
         event: str,
         branch: str,
+        head_repo: str | None = None,
     ) -> None:
-        """A run of workflow on sha, the head of branch of repo, whose check runs stand in suite.
+        """A run of workflow on sha, the head of branch, whose check runs stand in suite.
+        head_repo: the repo of the head (default: repo).
         Its id is 500 and the suite."""
 
-        def listed(params: dict[str, str]) -> Json:
-            sought = (repo, params.get("head_sha"))
-            found = [run for run in self.workflow_runs if (run["repo"], run["head_sha"]) == sought]
-            return {"total_count": len(found), "workflow_runs": found}
-
-        self.answers[f"/repos/{repo}/actions/runs"] = listed
+        self.answers[f"/repos/{repo}/actions/runs"] = self.listed_runs(repo)
         self.workflow_runs.append(
             {
                 "id": 500 + suite,
@@ -1418,7 +1426,11 @@ sys.exit(answer["status"])
                 "run_number": number,
                 "event": event,
                 "head_branch": branch,
-                "head_repository": {"id": 1},
+                "repository": {"full_name": repo, "id": self.repo_id(repo)},
+                "head_repository": {
+                    "full_name": head_repo or repo,
+                    "id": self.repo_id(head_repo or repo),
+                },
             }
         )
 

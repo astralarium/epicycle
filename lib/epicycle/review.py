@@ -12,9 +12,11 @@ import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Callable
 from typing import NamedTuple
 from typing import TextIO
 from typing import TypeGuard
@@ -1685,44 +1687,59 @@ def unfetched(ws: layout.Workspace, repo: str, pull: provider.Details) -> str:
     return f"pull/{pull.number}/head does not bring it to {primary}"
 
 
-def head_checks(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
-) -> provider.Checks:
-    """The Checks of pull's head, counted where the workspace holding cwd
-    takes the host's checks as the full check: by the config of the head, else the repo's entry.
-    Fetches a head that the primary checkout lacks; where that fails,
-    the checks are not counted, their unread says why and their verdict is not passed.
+def full_check_source(pull: provider.Details, cwd: str | Path) -> tuple[bool, bool, str]:
+    """(counted, local, unread) of pull's head, as Checks holds them.
+    Counted where the workspace holding cwd takes the host's checks as the full check:
+    by the config of the head, else the repo's entry.
+    Fetches a head that the primary checkout lacks; unread says why where that fails.
     None count for a config with problems, which config_gate names,
     and for a repo without its primary checkout."""
+    not_counted = False, True, ""
     root = layout.find_workspace(Path(cwd))
     if root is None:
-        return session.checks(pull.repo, pull)
+        return not_counted
     ws = config.load_workspace(root)
     repo = listed_repo(ws, pull.repo)
     if repo is None or not (primary := layout.path(ws, repo)).is_dir():
-        return session.checks(pull.repo, pull)
+        return not_counted
     if why := unfetched(ws, repo, pull):
-        found = session.checks(pull.repo, pull)
-        unread = f"cannot read the configuration of the head {short(pull.sha)}: {why}"
-        if found.verdict == "passed":
-            return replace(found, verdict="pending", finished="", unread=unread)
-        return replace(found, unread=unread)
+        return False, True, f"cannot read the configuration of the head {short(pull.sha)}: {why}"
     try:
         held = head_config(primary, pull)
         commands = config.entry_commands(ws, repo) if held is None else config.Config(held)
     except config.ConfigError:
-        return session.checks(pull.repo, pull)
+        return not_counted
     if not takes_host_checks(ws, repo, commands, pull.sha):
-        return session.checks(pull.repo, pull)
-    local = commands.check_feature is not None
+        return not_counted
+    return True, commands.check_feature is not None, ""
+
+
+def whole_checks(
+    read: Callable[..., provider.Checks], sha: str, unread: str = ""
+) -> provider.Checks:
+    """read(whole=True): the checks of sha, with the workflow runs that have no check.
+    Where GitHub refuses to list the runs, read() and why, after unread.
+    Checks of which something is unread are never passed."""
     try:
-        return replace(session.checks(pull.repo, pull, whole=True), counted=True, local=local)
+        found = read(whole=True)
     except provider.HostError as error:
         if error.status not in (403, 404):
             raise
         # A refusal of another read repeats here and raises.
-        unread = f"cannot read the workflow runs of {short(pull.sha)} on GitHub: {error}"
-        return replace(session.checks(pull.repo, pull), counted=True, unread=unread, local=local)
+        why = f"cannot read the workflow runs of {short(sha)} on GitHub: {error}"
+        found, unread = read(), "; ".join(filter(None, (unread, why)))
+    if unread and found.verdict == "passed":
+        found = replace(found, verdict="pending", finished="")
+    return replace(found, unread=unread)
+
+
+def head_checks(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> provider.Checks:
+    """The whole_checks of pull's head, its fields as full_check_source gives them."""
+    counted, local, unread = full_check_source(pull, cwd)
+    found = whole_checks(partial(session.checks, pull.repo, pull), pull.sha, unread)
+    return replace(found, counted=counted, local=local, unconfigured=bool(unread))
 
 
 def draft_checks(
@@ -1821,7 +1838,7 @@ def ready_gates(
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
     named = shlex.quote(pull.head)
-    if checks and checks.unread and not checks.counted:
+    if checks and checks.unconfigured:
         # Nothing says what the full check of this head is.
         held.append(checks.unread)
     elif pushable:

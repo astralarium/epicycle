@@ -129,6 +129,8 @@ class Details:
     updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
     # The owner/repo of a PR's head; empty where head is, and for a deleted fork.
     head_repo: str = field(default="", compare=False)
+    # That repository's id; 0 where head is empty, and for a deleted fork.
+    head_id: int = field(default=0, compare=False)
     # (owner/repo, number) of the issue whose sub-issue it is
     parent: tuple[str, int] | None = None
     subs: int = 0  # how many sub-issues an issue has, closed ones included
@@ -268,11 +270,13 @@ class Checks:
     workflows: tuple[str, ...]  # the workflow files of a head with no checks
     # When the last check finished, a head with none passed, or its conflict began; else empty.
     finished: str
-    # Whether they are the PR's full check (review.head_checks); runs then has workflow runs too.
+    # Whether they are the PR's full check (review.head_checks).
     counted: bool = False
-    # What could not be read to judge the full check (review.head_checks), and why:
-    # the workflow runs of counted checks, else the configuration of the head.
+    # What could not be read of the checks (review.whole_checks), and why:
+    # the configuration of the head, the workflow runs, or both.
     unread: str = ""
+    # Whether unread has the configuration, so that the PR's full check is unknown.
+    unconfigured: bool = False
     local: bool = True  # whether `epc feature check` has a check to run on the head
 
     def described(self) -> str:
@@ -306,9 +310,9 @@ def listed(runs: Iterable[Check]) -> str:
 
 
 # {check suite: (series, run number, the run as a Check)} of a head's workflow runs, a series being
-# the (workflow, event, head branch, head repository) within which a later run replaces an earlier
-# one. Two PRs of one branch share a series: a run does not always name its PR.
-Placed = dict[int, tuple[tuple[int, str, str, int], int, Check]]
+# the (workflow, event, head branch) within which a later run replaces an earlier one.
+# Two PRs of one branch share a series: a run does not always name its PR.
+Placed = dict[int, tuple[tuple[int, str, str], int, Check]]
 
 
 def standing_runs(
@@ -329,7 +333,7 @@ def standing_runs(
     ):
         return runs
     placed = workflow_runs()
-    newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
+    newest: dict[tuple[str, tuple[int, str, str]], int] = {}
     for run in runs:
         if run.suite in placed and run.state != State.SKIPPED:
             series, number, _ = placed[run.suite]
@@ -1704,6 +1708,7 @@ class GitHub:
             # By id, which a rename keeps; a head whose repo is gone is a fork's.
             fork=head_repo.get("id") is None or head_repo["id"] != base_repo.get("id"),
             head_repo=head_repo.get("full_name", ""),
+            head_id=head_id(pull),
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
@@ -1813,15 +1818,23 @@ class GitHub:
         )
         return replace(check, run=data.get("id", 0))
 
+    def of_head(self, data: list[Any], head: int | None) -> tuple[list[Any], set[int]]:
+        """(those of the workflow runs of data whose head repository is head,
+        the check suites of the others).
+        head: the repository's id, 0 for a deleted one; None: the repo that lists the runs."""
+        own, others = [], set()
+        for run in data:
+            wanted = run["repository"]["id"] if head is None else head
+            if (run.get("head_repository") or {}).get("id", 0) == wanted:
+                own.append(run)
+            else:
+                others.add(run["check_suite_id"])
+        return own, others
+
     def workflow_runs(self, data: list[Any]) -> Placed:
         return {
             run["check_suite_id"]: (
-                (
-                    run["workflow_id"],
-                    run["event"],
-                    run["head_branch"] or "",
-                    (run.get("head_repository") or {}).get("id", 0),
-                ),
+                (run["workflow_id"], run["event"], run["head_branch"] or ""),
                 run["run_number"],
                 self.workflow_check(run),
             )
@@ -1873,6 +1886,11 @@ def cli_env() -> dict[str, str]:
 def merge_commit(pull: dict[str, Any] | None) -> str:
     found = (pull or {}).get("merge_commit_sha") if (pull or {}).get("merged_at") else None
     return found if isinstance(found, str) else ""
+
+
+def head_id(pull: dict[str, Any]) -> int:
+    """The id of the head repository of a PR's pulls entry; 0 where it is deleted."""
+    return ((pull.get("head") or {}).get("repo") or {}).get("id") or 0
 
 
 def login(user: object) -> str:
@@ -1936,6 +1954,8 @@ class Session:
             {},
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
+        # (repo, check suite) -> its workflow run, whose head repository never changes
+        self.suites: dict[tuple[str, int], dict[str, Any]] = {}
 
     def get(
         self,
@@ -2299,7 +2319,7 @@ class Session:
         else conflicting where an open or draft PR conflicts with its base, read anew,
         pending while the host has yet to judge that and for QUIET seconds, then passed.
         whole: as for commit_checks."""
-        runs = self.commit_checks(repo, pull.sha, whole=whole)
+        runs = self.commit_checks(repo, pull.sha, whole=whole, head=pull.head_id)
         if runs:
             return ran(pull.sha, runs)
         committed, workflows = self.head(repo, pull.sha)
@@ -2345,7 +2365,8 @@ class Session:
 
     def branch_checks(self, repo: str, branch: str) -> Checks | None:
         """The Checks of the head the host holds for branch; None where it holds none.
-        A head with no checks is pending for QUIET seconds where it holds a workflow file."""
+        A head with no checks is pending for QUIET seconds where it holds a workflow file.
+        The checks are the whole ones of commit_checks, less what GitHub refuses of the runs."""
         url = self.host.statuses_url(repo, urllib.parse.quote(branch, safe=""))
         try:
             status = self.get(url)[0]
@@ -2353,17 +2374,25 @@ class Session:
             if error.status not in (404, 409, 422):
                 raise
             return None
-        return self.commit_verdict(repo, status["sha"], status)
+        try:
+            return self.commit_verdict(repo, status["sha"], status, whole=True)
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            # A refusal of another read repeats here and raises.
+            return self.commit_verdict(repo, status["sha"], status)
 
     def commit_sha(self, repo: str, sha: str) -> str:
         """The full SHA of the commit that sha, whole or short, names."""
         return self.get(self.host.commit_url(repo, sha))[0]["sha"]
 
-    def commit_verdict(self, repo: str, sha: str, status: dict[str, Any] | None = None) -> Checks:
-        """The Checks of a commit, by its checks alone: with none,
+    def commit_verdict(
+        self, repo: str, sha: str, status: dict[str, Any] | None = None, whole: bool = False
+    ) -> Checks:
+        """The Checks of a commit: with none,
         pending for QUIET seconds where it holds a workflow file, else passed.
-        status: as for commit_checks."""
-        runs = self.commit_checks(repo, sha, status)
+        status, whole: as for commit_checks."""
+        runs = self.commit_checks(repo, sha, status, whole)
         if runs:
             return ran(sha, runs)
         committed, workflows = self.head(repo, sha)
@@ -2427,20 +2456,18 @@ class Session:
         sha: str,
         status: dict[str, Any] | None = None,
         whole: bool = False,
+        head: int | None = None,
     ) -> tuple[Check, ...]:
         """status: the host's combined status of sha, where already read.
-        whole: also the workflow runs that unreported gives; raises where the host refuses them."""
+        whole: also the workflow runs that unreported gives; raises where the host refuses them.
+        head: as for check_runs."""
         listed = (
-            self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else []
+            self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else None
         )
-        reported = tuple(self.host.workflow_check(data) for data in listed)
-        placed = partial(self.host.workflow_runs, listed) if whole else None
-        runs = self.check_runs(repo, sha, placed)
-        runs += unreported(
-            runs,
-            reported,
-            self.host.workflow_runs(listed),
-        )
+        runs = self.check_runs(repo, sha, head, listed)
+        own = self.host.of_head(listed or [], head)[0]
+        reported = tuple(map(self.host.workflow_check, own))
+        runs += unreported(runs, reported, self.host.workflow_runs(own))
         if status is None:
             status = self.get(self.host.statuses_url(repo, sha))[0]
         return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
@@ -2449,18 +2476,42 @@ class Session:
         self,
         repo: str,
         sha: str,
-        placed: Callable[[], Placed] | None = None,
+        head: int | None = None,
+        listed: list[Any] | None = None,
         before: str = "",
     ) -> tuple[Check, ...]:
-        """The standing check runs of sha; with before, of those started by that time.
-        placed gives the workflow runs of sha, where already read."""
-        runs = (
+        """The standing check runs of sha, less those of another head repository's workflow runs.
+        head: the id of the head repository whose checks they are, as for GitHub.of_head.
+        listed: the workflow runs of sha, where already read.
+        before: only those started by that time.
+        Where the host refuses the workflow runs, none is left out."""
+        runs = tuple(
             self.host.check_run(data)
             for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
         )
+        key = repo.lower()
+        # Only a check run of GitHub Actions has a workflow run.
+        if listed is None and any(run.job and (key, run.suite) not in self.suites for run in runs):
+            listed = self.workflow_runs(repo, sha)
+        self.suites.update({(key, data["check_suite_id"]): data for data in listed or ()})
+        known = [
+            self.suites[key, suite]
+            for suite in {run.suite for run in runs}
+            if (key, suite) in self.suites
+        ]
+        others = self.host.of_head(known, head)[1]
+
+        def placed() -> Placed:
+            found = self.workflow_runs(repo, sha) if listed is None else listed
+            return self.host.workflow_runs(self.host.of_head(found, head)[0])
+
         return standing_runs(
-            tuple(run for run in runs if not before or run.started <= before),
-            placed or (lambda: self.workflow_runs(repo, sha)),
+            tuple(
+                run
+                for run in runs
+                if run.suite not in others and (not before or run.started <= before)
+            ),
+            placed,
         )
 
     def merged_last(self, repo: str, branch: str) -> list[dict[str, Any]]:
@@ -2476,7 +2527,7 @@ class Session:
         """The checks to require on branch, judged on the five PRs merged last into it:
         none where GitHub Actions ran nothing on one of them."""
         heads = [
-            self.check_runs(repo, entry["head"]["sha"], before=entry["merged_at"])
+            self.check_runs(repo, entry["head"]["sha"], head_id(entry), before=entry["merged_at"])
             for entry in self.merged_last(repo, branch)[:5]
         ]
         if not heads:
@@ -2501,7 +2552,8 @@ class Session:
         if not merged:
             return None
         last = merged[0]
-        return last["number"], bool(self.commit_checks(repo, last["head"]["sha"]))
+        checks = self.commit_checks(repo, last["head"]["sha"], head=head_id(last))
+        return last["number"], bool(checks)
 
     def requires_check(self, repo: str, branch: str) -> bool:
         """Whether a ruleset or the classic protection of branch requires a check or a workflow."""
@@ -2530,15 +2582,14 @@ class Session:
             return self.host.plan_lacks(error)
         return False
 
-    def workflow_runs(self, repo: str, sha: str) -> Placed:
-        """GitHub.workflow_runs of sha; none where the host refuses the list."""
+    def workflow_runs(self, repo: str, sha: str) -> list[Any]:
+        """The workflow runs of sha; none where the host refuses the list."""
         try:
-            found = self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs")
+            return self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs")
         except HostError as error:
             if error.status not in (403, 404):
                 raise
-            return {}
-        return self.host.workflow_runs(found)
+            return []
 
     def runs_of(self, repo: str, sha: str, checks: Sequence[Check]) -> dict[int, list[Check]]:
         """{workflow run: those of checks that are its own}, checks being of sha;
