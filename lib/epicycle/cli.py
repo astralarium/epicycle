@@ -282,8 +282,9 @@ A workflow run that failed without a check counts as one.
 Checks of which something could not be read are never passed.
 --log adds the log of each failed check of GitHub Actions, in a fence:
 the failed step up to its error, in at most 300 lines.
---json fences nothing: `trust` is the level of the PR's author, null for a commit,
-and `unread` says what could not be read."""
+--json fences nothing: `trust` is the level of the PR's author, null for a commit;
+`unread` says what could not be read,
+and of a failed check with --log, `log` is what its job printed and `note` is epc's line on it."""
 API = """Print what GitHub's REST API answers to a GET of <path>,
 such as `repos/<owner>/<repo>/releases`, read with the token of the agents' login.
 --pages joins the pages of a list.

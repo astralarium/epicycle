@@ -611,8 +611,9 @@ def check_line(run: provider.Check) -> str:
     return style.escaped(" ".join(filter(None, (run.state, run.name, word, run.link))))
 
 
-def job_log(session: provider.Session, repo: str, run: provider.Check) -> str:
-    """The failing part of run's log, or why there is none, with the check's page."""
+def job_log(session: provider.Session, repo: str, run: provider.Check) -> tuple[str, str]:
+    """(epc's own line: what is left out, or why there is no log, with the check's page;
+    the failing part of run's log). Each is empty where there is none."""
     if run.job:
         try:
             log = session.read_text(session.host.log_url(repo, run.job))
@@ -622,13 +623,13 @@ def job_log(session: provider.Session, repo: str, run: provider.Check) -> str:
             left, lines = session.host.log_excerpt(log)
             path = session.host.log_url(repo, run.job).removeprefix(f"{session.host.base()}/")
             whole = f"`epc api {path}` gives the whole log"
-            note = [f"[{plural(left, 'line')} of the log left out; {whole}]"] if left else []
-            return "\n".join(note + lines)
+            note = f"[{plural(left, 'line')} of the log left out; {whole}]" if left else ""
+            return note, "\n".join(lines)
     elif run.run:
         why = "no log: the workflow run has no job of this check"
     else:
         why = "no log: the check is not of GitHub Actions"
-    return f"{why}; see {style.escaped(run.link)}" if run.link else why
+    return f"{why}; see {style.escaped(run.link)}" if run.link else why, ""
 
 
 def show_checks(
@@ -704,7 +705,7 @@ def show_checks(
                     "word": run.result,
                     "link": run.link,
                     "finished": run.time,
-                    **({"log": logs[at]} if at in logs else {}),
+                    **(dict(zip(("note", "log"), logs[at])) if at in logs else {}),
                 }
                 for at, run in enumerate(checks.runs)
             ],
@@ -716,9 +717,13 @@ def show_checks(
     )
     print(f"{named} {verdict}", file=out)
     lines = [check_line(run) for run in checks.runs] or [checks.described()]
-    blocks = ["\n".join(fence("\n".join(lines)) if fenced else lines)]
+    # Of checks that are not read in full, nothing says whose they are.
+    blocks = ["\n".join(fence("\n".join(lines)) if fenced or checks.unread else lines)]
     # A log is what a program printed, never the text of a core author.
-    blocks += ["\n".join(fence(f"{check_line(checks.runs[at])}\n{logs[at]}")) for at in logs]
+    # The note stands above the fence: a log can print one of the same form.
+    for at, (note, log_text) in logs.items():
+        block = fence("\n".join(filter(None, (check_line(checks.runs[at]), log_text))))
+        blocks.append("\n".join([note, *block] if note else block))
     print("\n\n".join(blocks), file=out)
     return 0
 
@@ -744,6 +749,10 @@ def rerun(
         if pull.state not in ("open", "draft"):
             raise Failure(f"{ref} is {pull.state}; only the checks of an open PR run again")
         tracking.check_owner(session, pull)
+        if not pull.head_id:
+            raise Failure(
+                f"{ref}: the head repo is deleted; push the branch to a repo and open a PR"
+            )
         checks = review.head_checks(session, pull, cwd)
         if checks.unread:
             raise Failure(style.escaped(checks.unread))

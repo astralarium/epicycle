@@ -2987,7 +2987,8 @@ class ReadyTest(WriteCase):
         run = self.epc("pr", "checks", f"{REPO}#8")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
-            run.stdout.splitlines(), ["owner/repo#8 checks pending", "passed build (success)"]
+            run.stdout.splitlines(),
+            ["owner/repo#8 checks pending", "```", "passed build (success)", "```"],
         )
         self.assertIn(unread, run.stderr)
         run = self.epc("pr", "checks", f"{REPO}#8", "--json")
@@ -3668,6 +3669,32 @@ class ChecksTest(HostCase):
             ["failed title (failure)", others[0], "failed waits (action_required)", others[1]],
         )
 
+    def test_the_checks_of_a_pr_whose_fork_is_deleted_are_all_those_of_its_head(self) -> None:
+        fork = "mallory/repo"
+        self.host.pull(REPO, 8, "mallory", sha=self.SHA, head_repo=fork)
+        self.host.check_run(REPO, self.SHA, "test", conclusion="failure", time=T1, suite=1)
+        self.host.workflow_run(REPO, self.SHA, 1, 7, 1, "pull_request", "x", head_repo=fork)
+        self.host.workflow_runs[-1].update(status="completed", conclusion="failure")
+        self.host.workflow_run(REPO, self.SHA, 2, 8, 1, "pull_request", "x", head_repo=fork)
+        self.host.workflow_runs[-1].update(
+            name="waits", status="completed", conclusion="action_required"
+        )
+        # A later run on the same commit, of another repository, replaces none of the fork's.
+        self.host.check_run(REPO, self.SHA, "test", time=T1, suite=3)
+        self.host.workflow_run(REPO, self.SHA, 3, 7, 2, "pull_request", "x", head_repo="eve/repo")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="success")
+        # GitHub's runs still name a deleted fork; its PR does not.
+        self.host.pulls[REPO][8]["head"]["repo"] = None
+        printed = self.checks(f"{REPO}#8")
+        self.assertEqual(printed[0], "owner/repo#8 checks failed")
+        self.assertIn("failed test (failure)", printed)
+        self.assertIn("failed waits (action_required)", printed)
+
+    def test_epc_pr_checks_reads_a_pr_where_the_primary_checkout_is_a_plain_folder(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        (self.scratch / "main" / "repo").mkdir(parents=True)
+        self.assertEqual(self.checks(f"{REPO}#8")[0], "owner/repo#8 checks passed")
+
     def test_epc_pr_checks_refuses_a_commit_that_does_not_start_with_the_given_sha(self) -> None:
         # GitHub takes a tag's name in the place of a SHA.
         answers = self.host.answers
@@ -3788,8 +3815,8 @@ class CheckLogTest(HostCase):
         self.host.log(
             REPO, 4, stamped("##[group]Run make", *long, "##[error]exit 1", "Post job cleanup.")
         )
-        step = [left("13 lines", 4), *long[11:], "##[error]exit 1"]
-        end = [left("10 lines", 2), *(f"line {n}" for n in range(10, 310))]
+        step = [*long[11:], "##[error]exit 1"]
+        end = [f"line {n}" for n in range(10, 310)]
         self.assertEqual(
             self.checks(f"{REPO}#8", "--log"),
             [
@@ -3799,17 +3826,19 @@ class CheckLogTest(HostCase):
                 "passed docs (success)",
                 "failed build (failure)",
                 "",
+                left("4 lines", 1),
                 "```",
                 "failed test (failure)",
-                left("4 lines", 1),
                 *EXCERPT,
                 "```",
                 "",
+                left("10 lines", 2),
                 "```",
                 "failed lint (failure)",
                 *end,
                 "```",
                 "",
+                left("13 lines", 4),
                 "```",
                 "failed build (failure)",
                 *step,
@@ -3820,8 +3849,13 @@ class CheckLogTest(HostCase):
         self.assertEqual(json.loads(printed)["trust"], "core")
         found = json.loads(printed)["checks"]
         self.assertEqual(
-            [check.get("log") for check in found],
-            ["\n".join([left("4 lines", 1), *EXCERPT]), "\n".join(end), None, "\n".join(step)],
+            [(check.get("note"), check.get("log")) for check in found],
+            [
+                (left("4 lines", 1), "\n".join(EXCERPT)),
+                (left("10 lines", 2), "\n".join(end)),
+                (None, None),
+                (left("13 lines", 4), "\n".join(step)),
+            ],
         )
         # The log is on another origin, which gets no token.
         sent = {path: token for _, path, token in self.host.authorizations}
@@ -3837,9 +3871,9 @@ class CheckLogTest(HostCase):
         self.host.pull(REPO, 8, "mallory", sha=self.SHA)
         self.host.pull(REPO, 9, "alice", sha=self.SHA, head_repo="alice/repo")
         block = [
+            left("1 line", 1),
             "`````",
             "failed test (failure)",
-            left("1 line", 1),
             "````",
             "##[error]printed by the job",
             f"ab\tc{'x' * 1996} [{3_000_000 - 1996} characters left out]",
@@ -3863,7 +3897,7 @@ class CheckLogTest(HostCase):
         self.host.log(REPO, 3, FAILING)
         lines = self.checks(f"{REPO}#8", "--log")
         gone, deploy = (
-            lines[lines.index(f"failed {name} (failure) {self.link}", 4) + 1]
+            lines[lines.index(f"failed {name} (failure) {self.link}", 4) - 2]
             for name in ("gone", "deploy")
         )
         self.assertIn("410", gone)
@@ -3967,6 +4001,13 @@ class RerunTest(WriteCase):
         self.host.rerun(REPO, 501)
         self.rerun()
         self.assertEqual(self.asked(), [f"{self.RUNS}/501/rerun-failed-jobs"])
+
+    def test_rerun_refuses_a_pr_whose_head_repository_is_deleted(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA, head_repo="alice/repo")
+        self.failed("test", 1)
+        self.host.pulls[REPO][8]["head"]["repo"] = None
+        self.assertIn("owner/repo#8", self.rerun(ok=False).stderr)
+        self.assertEqual(self.asked(), [])
 
     def test_rerun_refuses_where_the_workflow_runs_of_counted_checks_cannot_be_read(
         self,
@@ -5749,14 +5790,14 @@ class StandingRunsTest(unittest.TestCase):
                 data["conclusion"] = result
             return host.check_run(data)
 
-        pulls = (7, "pull_request", "feat/x")
+        pulls = (7, "pull_request", "feat/x", 1)
         # check suite: (series, run number, the run)
         placed = {
             1: (pulls, 1, run(1, "failure")),
             2: (pulls, 2, run(2, "success")),
-            3: ((8, "pull_request", "feat/x"), 1, run(3, "success")),
-            4: ((7, "push", "feat/x"), 3, run(4, "in_progress")),
-            5: ((7, "pull_request", "release/2.x"), 4, run(5, "in_progress")),
+            3: ((8, "pull_request", "feat/x", 1), 1, run(3, "success")),
+            4: ((7, "push", "feat/x", 1), 3, run(4, "in_progress")),
+            5: ((7, "pull_request", "release/2.x", 1), 4, run(5, "in_progress")),
         }
         failed, passed = run(1, "failure"), run(2, "success")
         # (the runs, those kept by index, whether the workflow runs are read)

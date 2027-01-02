@@ -728,7 +728,10 @@ class LastMergedTest(SessionCase):
         self.host.pulls[REPO][1]["updated_at"] = "2026-03-01T00:00:00Z"
         self.host.pulls[REPO][2]["merged_at"] = "2026-02-01T00:00:00Z"
         self.assertEqual(self.session.last_merged(REPO, "main"), (2, False))
-        self.host.check_run(REPO, f"{2:040x}", "ci")
+        self.host.check_run(REPO, f"{2:040x}", "ci", suite=1)
+        # GitHub's runs still name a deleted fork; its PR does not.
+        self.host.workflow_run(REPO, f"{2:040x}", 1, 7, 1, "pull_request", "x", head_repo="m/r")
+        self.host.pulls[REPO][2]["head"]["repo"] = None
         self.host.pull(REPO, 4, "alice", base="release", merged=True)
         self.host.pulls[REPO][4]["merged_at"] = "2026-04-01T00:00:00Z"
         self.assertEqual(self.session.last_merged(REPO, "main"), (2, True))

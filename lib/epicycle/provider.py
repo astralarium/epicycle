@@ -310,9 +310,10 @@ def listed(runs: Iterable[Check]) -> str:
 
 
 # {check suite: (series, run number, the run as a Check)} of a head's workflow runs, a series being
-# the (workflow, event, head branch) within which a later run replaces an earlier one.
+# the (workflow, event, head branch, head repository) within which a later run replaces
+# an earlier one.
 # Two PRs of one branch share a series: a run does not always name its PR.
-Placed = dict[int, tuple[tuple[int, str, str], int, Check]]
+Placed = dict[int, tuple[tuple[int, str, str, int], int, Check]]
 
 
 def standing_runs(
@@ -333,7 +334,7 @@ def standing_runs(
     ):
         return runs
     placed = workflow_runs()
-    newest: dict[tuple[str, tuple[int, str, str]], int] = {}
+    newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
     for run in runs:
         if run.suite in placed and run.state != State.SKIPPED:
             series, number, _ = placed[run.suite]
@@ -1824,11 +1825,12 @@ class GitHub:
     def of_head(self, data: list[Any], head: int | None) -> tuple[list[Any], set[int]]:
         """(those of the workflow runs of data whose head repository is head,
         the check suites of the others).
-        head: the repository's id, 0 for a deleted one; None: the repo that lists the runs."""
+        head: the repository's id; None: the repo that lists the runs;
+        0: a deleted one, whose id no PR gives, so that every run counts."""
         own, others = [], set()
         for run in data:
             wanted = run["repository"]["id"] if head is None else head
-            if (run.get("head_repository") or {}).get("id", 0) == wanted:
+            if wanted in (0, head_repository(run)):
                 own.append(run)
             else:
                 others.add(run["check_suite_id"])
@@ -1837,7 +1839,12 @@ class GitHub:
     def workflow_runs(self, data: list[Any]) -> Placed:
         return {
             run["check_suite_id"]: (
-                (run["workflow_id"], run["event"], run["head_branch"] or ""),
+                (
+                    run["workflow_id"],
+                    run["event"],
+                    run["head_branch"] or "",
+                    head_repository(run),
+                ),
                 run["run_number"],
                 self.workflow_check(run),
             )
@@ -1894,6 +1901,11 @@ def merge_commit(pull: dict[str, Any] | None) -> str:
 def head_id(pull: dict[str, Any]) -> int:
     """The id of the head repository of a PR's pulls entry; 0 where it is deleted."""
     return ((pull.get("head") or {}).get("repo") or {}).get("id") or 0
+
+
+def head_repository(run: dict[str, Any]) -> int:
+    """The id of a workflow run's head repository, a deleted fork included; 0 where it has none."""
+    return (run.get("head_repository") or {}).get("id") or 0
 
 
 def login(user: object) -> str:
