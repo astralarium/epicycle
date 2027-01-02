@@ -2502,9 +2502,7 @@ class Session:
         data = self.get(url(item.repo, item.number), "PATCH", fields)[0]
         kept = [name for name, value in fields.items() if self.host.field(data, name) != value]
         if kept:
-            raise HostError(
-                f"{self.host.name} did not set the {', '.join(kept)} of {item.reference}"
-            )
+            raise Refused(f"{self.host.name} did not set the {', '.join(kept)} of {item.reference}")
         if pull:
             return self.host.pull_details(item.repo, data)
         return self.host.details(item.repo, data, None)
@@ -2560,12 +2558,13 @@ class Session:
 
     def comment(self, repo: str, number: int, text: str) -> str:
         """Posts text on the issue or PR; returns the comment's URL.
-        Refuses a text that reads as a review record, which only post_comment takes."""
+        Refuses a text that has the mark of a review record, which only post_comment takes."""
         from epicycle import review
 
-        if review.is_record(self.host.text({"body": text})):
+        if review.MARK in text:
             raise Refused(
-                "the text is a review record; write it in words, or run `epc review record`"
+                f"the text has `{review.MARK}`, the mark of a review record; "
+                "leave the mark out, or run `epc review record`"
             )
         return self.post_comment(repo, number, text)
 

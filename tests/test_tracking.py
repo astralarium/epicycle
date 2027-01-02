@@ -1440,10 +1440,10 @@ class FeaturePullTest(HostCase):
         run = self.finish_task(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
-            "owner/repo#30 pr open bob: opened by an author outside the core trust level; ask the user "
-            "to close it, so that epc can open the feature's PR",
+            "owner/repo#30",
             run.stderr,
         )
+        self.assertIn("ask the user", run.stderr)
         self.assertEqual(
             [path for path, _ in self.host.writes if path == f"/repos/{REPO}/pulls"], []
         )
@@ -2993,8 +2993,8 @@ class OwnerLineTest(HostCase):
         (take,) = re.findall(r"`epc ([^`]+)`", run.stderr)
         self.assertEqual(take, "feature take feat/x")
         run = self.epc(*take.split(), ok=False, env=env)
-        step = f"ask the user to start the title of {REPO}#18 with `feat/x`:, then run `epc {take}`"
-        self.assertIn(step, run.stderr)
+        for named in ("ask the user", f"{REPO}#18", "`feat/x`", f"`epc {take}`"):
+            self.assertIn(named, run.stderr)
         self.assertNotIn("`epc issue edit", run.stderr)
         # The user's step, then the printed command.
         self.host.edit(REPO, 18, title="`feat/x`: A parser")

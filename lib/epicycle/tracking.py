@@ -70,13 +70,6 @@ def makes_feature(title: str, text: str) -> bool:
     return title_branch(title) is not None or bool(named_lines(body.lines_of(text)[0]))
 
 
-def begun(issue: provider.Details) -> bool:
-    """Whether a task of the feature issue has started or finished."""
-    lines = named_lines(body.lines_of(issue.body)[0]).values()
-    # A planned task can be blocked too.
-    return any(line.rank in (fields.STARTED, fields.DONE) and not line.blocked for _, line in lines)
-
-
 def task_lines(lines: list[str], repo: str) -> dict[layout.Task, tuple[int, fields.TaskLine]]:
     """named_lines of an issue of repo, by task."""
     return {layout.Task(repo, name): held for name, held in named_lines(lines).items()}

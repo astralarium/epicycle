@@ -871,7 +871,7 @@ def check_title(held: Changed, issue: provider.Details, new: str) -> None:
     """Refuses the title new for issue where it drops the branch of a feature,
     moves a feature that has an owner to a branch without a task folder of it here,
     leaves a Base line naming no branch, gives an open issue the branch of another open one,
-    or gives a feature none of whose tasks has begun a PR that was there before."""
+    or gives a feature a PR that is not of its own work."""
     from epicycle import tracking
 
     branch, to = tracking.title_branch(issue.title), tracking.title_branch(new)
@@ -883,25 +883,28 @@ def check_title(held: Changed, issue: provider.Details, new: str) -> None:
         return
     if to == branch:
         return
+    place = tracking.repo_of(held.session, issue.repo)
+    tasks = tracking.tasks_here(*place, to) if place else []
+    works_there = any(task.number == issue.number for task in tasks)
     if branch is not None:
-        if tracking.owner_of(issue.body) is not None:
-            place = tracking.repo_of(held.session, issue.repo)
-            tasks = tracking.tasks_here(*place, to) if place else []
-            if not any(task.number == issue.number for task in tasks):
-                raise Failure(
-                    f"{issue.reference} has an owner, so its title keeps the branch {branch}; "
-                    f"start <new> with `{branch}`:"
-                )
+        if not works_there and tracking.owner_of(issue.body) is not None:
+            raise Failure(
+                f"{issue.reference} has an owner, so its title keeps the branch {branch}; "
+                f"start <new> with `{branch}`:"
+            )
         check_unstacked(held, issue, branch)
     if issue.state == "open":
         check_free(held, issue, to, "name another branch in <new>")
-    pulls = tracking.feature_pulls(held.session, replace(issue, title=new), needed=True)
-    # Its own PR comes after a task of it: any other would end it without its work.
-    if pulls and not tracking.begun(issue):
-        raise Failure(
-            f"{pulls[-1].reference}, a PR of {to}, would count as the work of {issue.reference}, "
-            "none of whose tasks has begun; name another branch in <new>"
-        )
+    if works_there:
+        return
+    # The PR of other work would end the feature without its own.
+    own = fields.closes_line(issue.number)
+    for pull in tracking.feature_pulls(held.session, replace(issue, title=new), needed=True):
+        if own not in (pull.body or "").splitlines():
+            raise Failure(
+                f"{pull.reference}, a PR of {to}, does not have the line `{own}`, so it is not "
+                f"the work of {issue.reference}; name another branch in <new>"
+            )
 
 
 def check_unstacked(held: Changed, issue: provider.Details, branch: str) -> None:

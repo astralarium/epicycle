@@ -2129,21 +2129,26 @@ class IssueChangeTest(WriteCase):
         self.host.issue(REPO, 31, "alice", title="A parser", body=tasks, state="closed")
         self.changed(31, "--title", "A parser", "`feat/x`: a parser")
 
-    def test_title_gives_a_feature_without_work_no_pr_that_was_there_before(self) -> None:
-        title = "`feat/a`: a part"
-        self.host.issue(REPO, 10, "alice", title=title)
+    def test_title_gives_a_feature_a_branch_with_a_pr_only_where_the_work_is_its_own(self) -> None:
+        self.host.issue(REPO, 10, "alice", title="`feat/a`: a part")
         self.host.issue(REPO, 20, "alice", title="`feat/b`: a part", state="closed")
         self.host.pull(REPO, 21, "alice", head="feat/b", merged=True, body="- Closes #20")
-        for status in ("Planned", "Blocked by #5"):
-            with self.subTest(status):
-                self.host.edit(REPO, 10, body=f"## Tasks\n\n- [ ] `#10.1` A: {status}")
-                said = self.refused(10, "--title", title, "`feat/b`: a part")
-                for named in ("owner/repo#21", "name another branch"):
-                    self.assertIn(named, said)
-        # A feature with work takes back the branch that has its own PR.
-        self.host.edit(REPO, 10, title="A part", body="## Tasks\n\n- [x] `#10.1` A: 000000000000")
+        for title in ("`feat/a`: a part", "A part"):
+            for status in ("Planned", "In progress"):
+                with self.subTest(title=title, status=status):
+                    tasks = f"## Tasks\n\n- [ ] `#10.1` A: {status}"
+                    self.host.edit(REPO, 10, title=title, body=tasks)
+                    said = self.refused(10, "--title", title, "`feat/b`: a part")
+                    for named in ("owner/repo#21", "name another branch"):
+                        self.assertIn(named, said)
         self.host.pull(REPO, 11, "alice", head="feat/a", body="- Closes #10")
-        self.changed(10, "--title", "A part", title)
+        for title in ("A part", "`feat/c`: a part"):
+            with self.subTest("the feature's own PR", title=title):
+                self.host.edit(REPO, 10, title=title)
+                self.changed(10, "--title", title, "`feat/a`: a part")
+        (self.scratch / ".tasks/feat/b/repo-10.1/repo/.git").mkdir(parents=True)
+        self.host.edit(REPO, 10, body=f"- Owner: `{NAME}`")
+        self.changed(10, "--title", "`feat/a`: a part", "`feat/b`: a part")
 
     def test_a_parent_that_is_empty_is_refused(self) -> None:
         self.host.issue(REPO, 7, "alice", title="A question")
@@ -2287,9 +2292,15 @@ class PrEditTest(WriteCase):
         self.assertEqual((run.returncode, self.state()), (1, "open"), run.stdout)
         self.assertIn("`epc pr draft 8`", run.stderr)
         self.assertIn("`epc pr draft 8`", self.refused("--reopen"))
-        # Here the PR opens, and the draft fails.
         self.host.server.unanswered.discard(path)
         self.host.edit(REPO, 8, state="closed")
+        # The host answers that the PR stays closed.
+        self.host.ignore_write(path)
+        run = self.edit("--reopen")
+        self.assertEqual((run.returncode, self.state()), (1, "closed"), run.stdout)
+        self.assertNotIn("epc pr draft", run.stderr)
+        self.host.server.ignored.discard(path)
+        # Here the PR opens, and the draft fails.
         self.host.refuse("/graphql")
         run = self.edit("--reopen")
         self.assertEqual((run.returncode, self.state()), (1, "open"), run.stdout)
@@ -3246,6 +3257,8 @@ class IssueCommentTest(WriteCase):
             (7, f"\n\n{record}", "`epc review record`"),
             (7, f"   {record}", "`epc review record`"),
             (7, f"{FOOTER}\n{record}", "`epc review record`"),
+            (7, f"\n{FOOTER}\n{record}", "`epc review record`"),
+            (7, "A record opens with `<!-- epc-review`.", "`<!-- epc-review`"),
             (9, "Thanks.", "ask the user"),
         )
         for number, text, named in rows:
