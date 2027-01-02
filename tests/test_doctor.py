@@ -171,16 +171,24 @@ class DoctorTest(KitTest):
         config["repos"]["app"] = {"check": "true"}
         config["repos"]["lib"] = "x"
         (ws / "epicycle.json").write_text(json.dumps(config))
-        result = self.epc(ws, "doctor", ok=False)
-        self.assertNotIn("Traceback", result.stderr)
-        self.assertIn(
-            "epc doctor: failed: main/app: the primary checkout of the repo app is missing",
-            result.stderr,
-        )
-        self.assertIn(
-            "epc doctor: failed: main/lib: the primary checkout of the repo lib is missing",
-            result.stderr,
-        )
+        for env in ({}, {"EPICYCLE_AGENT": "1"}):
+            with self.subTest(env):
+                result = run(
+                    sys.executable,
+                    "-B",
+                    EPC,
+                    "doctor",
+                    cwd=ws,
+                    env=dict(self.env, **env),
+                    check=False,
+                )
+                self.assertNotIn("Traceback", result.stderr)
+                for repo in ("app", "lib"):
+                    self.assertIn(
+                        f"epc doctor: failed: main/{repo}: the primary checkout of the repo {repo} "
+                        "is missing; run `epc sync`",
+                        result.stderr,
+                    )
 
     def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(
         self,

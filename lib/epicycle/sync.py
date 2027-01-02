@@ -36,6 +36,7 @@ from . import workspace
 from . import worktree
 from .clone import fetch_remote
 from .clone import name_setups
+from .clone import unlisted_lines
 from .git import Failure
 from .git import default_base
 from .git import default_branch
@@ -265,12 +266,10 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
     failed, missing, cloned = [], [], []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
-        if (primary / ".git").exists():
+        if layout.has_checkout(primary):
             continue
-        if primary.exists() or primary.is_symlink():
-            failed.append(
-                f"{primary} already exists and is not a checkout of {repo}; move it elsewhere, then run `epc sync` again"
-            )
+        if blocked := workspace.blocked_primary(primary, repo):
+            failed.append(f"{blocked}, then run `{workspace.restore_command(ws, [repo])}` again")
             continue
         if environment.agent_session():
             missing.append(repo)
@@ -288,7 +287,7 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
         what = "the checkout" if len(missing) == 1 else "the checkouts"
         style.say(
             f"epc: {what} of {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} missing; "
-            f"{style.ask('run `epc sync`')}",
+            f"run `{workspace.restore_command(ws, missing)}`",
             style.NEEDS,
         )
     return failed
@@ -330,7 +329,7 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
                 fetch_remote(primary, name)
             except Failure as error:
                 failed.append(str(error))
-        elif held[name] != url:
+        elif url not in (held[name], layout.listed_url(primary, held[name])):
             print(
                 f"epc: the remote {name} of {primary} is {held[name]}, but the workspace's {layout.CONFIG} "
                 f"has {url}; change the wrong one"
@@ -344,12 +343,8 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
 
 
 def unlisted_checkouts(ws: layout.Workspace) -> None:
-    for folder in layout.subfolders(ws.root / layout.PRIMARY):
-        if folder.name not in ws.repos and (folder / ".git").exists():
-            print(
-                f"epc: {folder} is a checkout that the workspace's {layout.CONFIG} does not list; "
-                "add it under repos, or move it elsewhere"
-            )
+    for _, line in unlisted_lines(ws):
+        print(f"epc: {line}")
 
 
 def reading_of(ws: layout.Workspace, issues: tracking.Issues) -> steps.Reading:

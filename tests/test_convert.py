@@ -449,6 +449,13 @@ class ConvertTest(unittest.TestCase):
             self.assertIn(f"`GIT_CEILING_DIRECTORIES={home} epc clone <url> --dir", said)
             (home / ".git").unlink()
             (self.outside / "dots.git").rename(home / ".git")
+            solo = self.checkout(self.remote(name="solo"), self.outside / "solo")
+            said = self.run_convert(solo, "--dir", plain / "ws", cwd=self.outside, env=env).stderr
+            (command,) = re.findall(r"`([^`]+)`", said)
+            ceiling, _, *args = shlex.split(command)
+            name, _, value = ceiling.partition("=")
+            run(sys.executable, "-B", EPC, *args, cwd=self.outside, env=dict(env, **{name: value}))
+            self.assertTrue((plain / "ws" / "main" / "solo" / ".git").is_dir())
         self.convert(cwd=folder, env=dict(self.env, GIT_CEILING_DIRECTORIES=str(home)))
         self.assertEqual(sorted(p.name for p in (folder / "main").iterdir()), ["app", "lib"])
         self.assertTrue((home / ".git").is_dir())
@@ -675,6 +682,30 @@ class ConvertTest(unittest.TestCase):
             git("rev-parse", "main", cwd=outside),
         )
 
+    def test_an_unlisted_clone_is_refused_naming_the_epc_repo_add_that_lists_it(self) -> None:
+        ws = self.checkout(self.remote(), self.outside / "ws")
+        self.convert(cwd=ws)
+        extra = self.checkout(self.remote(name="lib"), ws / "main" / "extra")
+        secret = "https://alice:s3cret@github.com/acme/extra.git"
+        command = f"`epc repo add extra={self.dir / 'lib.git'}`"
+        for origin, named in (
+            (None, command),
+            (secret, "`epc repo add https://github.com/acme/extra.git`"),
+        ):
+            if origin:
+                git("remote", "set-url", "origin", origin, cwd=extra)
+            for args, cwd in (
+                ((), extra),
+                (("main/extra",), ws),
+                ((extra, "--dir", ws), self.outside),
+            ):
+                with self.subTest(named=named, args=args):
+                    before = snapshot(self.outside)
+                    refused = self.refused(*args, cwd=cwd)
+                    self.assertEqual(snapshot(self.outside), before)
+                    self.assertIn(named, refused)
+                    self.assertNotIn("s3cret", refused)
+
     def test_a_new_clone_of_a_repo_another_workspace_holds_converts_and_leaves_that_one_whole(
         self,
     ) -> None:
@@ -822,29 +853,16 @@ class ConvertTest(unittest.TestCase):
         self.follow(refused, app, {"<name>": "app", "<path>": app})
         self.assertBuilt(app, app=("main",))
 
-    def test_one_relative_origin_of_two_repos_is_refused_with_the_command_that_makes_it_absolute(
-        self,
-    ) -> None:
-        for present in (True, False):
-            with self.subTest(present=present):
-                folder = self.outside / str(present)
-                checkouts = []
-                for parent, name in (("a", "x"), ("b", "y")):
-                    checkout = self.checkout(
-                        self.remote(name=f"{name}-{present}"), folder / parent / name
-                    )
-                    git("remote", "set-url", "origin", "../o.git", cwd=checkout)
-                    checkouts.append(checkout)
-                    if present:
-                        run("git", "init", "-q", "--bare", folder / parent / "o.git", cwd=self.dir)
-                x, y = checkouts
-                args = (f"x={x}", f"y={y}", "--dir", folder / "n", "--dry-run")
-                result = self.run_convert(*args, cwd=folder)
-                (line,) = [t for t in result.stdout.splitlines() if "refused: " in t]
-                for value in (x, y, "../o.git"):
-                    self.assertIn(str(value), line)
-                self.follow(line, folder, {"<path>": x, "<absolute path>": folder / "a" / "o.git"})
-                self.convert(*args, cwd=folder)
+    def test_epc_convert_lists_one_relative_origin_of_two_repos_as_two_paths(self) -> None:
+        checkouts = []
+        for parent, name in (("a", "x"), ("b", "y")):
+            checkout = self.checkout(self.remote(name=name), self.outside / parent / name)
+            git("remote", "set-url", "origin", "../o.git", cwd=checkout)
+            checkouts.append(checkout)
+        ws = self.outside / "ws"
+        self.convert(*(f"{c.name}={c}" for c in checkouts), "--dir", ws, cwd=self.outside)
+        origins = [entry["remotes"]["origin"] for entry in self.config(ws)["repos"].values()]
+        self.assertEqual(origins, [str(c.parent / "o.git") for c in checkouts])
 
     def test_epc_convert_refuses_a_workspace_folder_or_main_it_cannot_use_in_each_form_moving_nothing(
         self,
@@ -1675,12 +1693,48 @@ class ConvertTest(unittest.TestCase):
             fix,
             out,
         )
-        self.assertIn(f"is {relative}, relative to {app}", out)
+        self.assertIn(f"is {relative}", out)
         self.assertNotIn("the remote origin", out)
         self.assertNotIn("the remote mirror", out)
-        self.assertEqual(self.config(app)["repos"]["app"]["remotes"]["upstream"], relative)
+        self.assertEqual(
+            self.config(app)["repos"]["app"]["remotes"]["upstream"], str(upstream.resolve())
+        )
         run("sh", "-c", fix, cwd=self.dir)
+        synced = run(sys.executable, "-B", EPC, "sync", cwd=app, env=self.env).stdout
+        self.assertNotIn("the remote upstream", synced)
         git("fetch", "-q", "upstream", cwd=app / "main" / "app")
+
+    def test_epc_convert_lists_a_remote_by_the_path_it_leads_to_once_the_checkouts_moved(
+        self,
+    ) -> None:
+        home = self.dir / "home"
+        home.mkdir()
+        self.env = dict(self.env, HOME=str(home))
+        src = self.outside / "src"
+        a = self.checkout(self.remote(name="a"), src / "a")
+        b = self.checkout(self.remote(name="b"), src / "b")
+        run("git", "clone", "-q", "--bare", a, home / "tilde.git", cwd=self.dir)
+        git("remote", "add", "near", "../a", cwd=b)
+        git("remote", "add", "full", a, cwd=b)
+        git("remote", "add", "scheme", f"file://{a}", cwd=b)
+        git("remote", "add", "tilde", "~/tilde.git", cwd=b)
+        out = self.convert(src, cwd=self.outside).stdout
+        moved = str(src / "main" / "a")
+        remotes = self.config(src)["repos"]["b"]["remotes"]
+        self.assertEqual(
+            (remotes["near"], remotes["full"], remotes["scheme"], remotes["tilde"]),
+            (moved, moved, f"file://{moved}", str(home / "tilde.git")),
+        )
+        fixes = re.findall(r"`(git -C [^`]+ remote set-url [^`]+)`", out)
+        self.assertEqual(
+            [shlex.split(fix)[-2:] for fix in fixes],
+            [["full", moved], ["scheme", f"file://{moved}"]],
+            out,
+        )
+        for fix in fixes:
+            run(*shlex.split(fix), cwd=self.dir)
+        for name in ("near", "full", "scheme", "tilde"):
+            run("git", "fetch", "-q", name, cwd=src / "main" / "b", env=self.env)
 
     def test_epc_convert_records_each_remote_of_the_checkout_without_a_user_part(self) -> None:
         remote, upstream = self.remote(), self.remote(name="upstream")

@@ -65,7 +65,8 @@ With several paths, or with --dir, the checkouts move into one workspace:
 On a folder that is a workspace already, convert changes nothing:
 it names `epc sync` and the steps left to you."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
-A listed repo keeps its checkout; where that is missing, `epc sync` restores it.
+A clone of the URL that is at `main/<name>` already is listed as it is.
+A listed repo keeps its checkout and its entry; a missing checkout is cloned again.
 It prints the setup that a cloned repo names.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 With --fork, epc also does this, with the user's token:

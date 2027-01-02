@@ -211,10 +211,12 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
                 f"the workspace has no repo {repo}; it has {', '.join(ws.repos) or 'none'}"
             )
         primary = layout.path(ws, repo)
-        if not (primary / ".git").is_dir():
+        if not layout.has_checkout(primary):
+            restore = workspace.restore_command(ws, [repo])
+            if blocked := workspace.blocked_primary(primary, repo):
+                raise Failure(f"{blocked}, then run `{restore}`")
             raise Failure(
-                f"the primary checkout of {repo} is missing at {primary}; "
-                f"{style.ask('run `epc sync`')}"
+                f"the primary checkout of {repo} is missing at {primary}; run `{restore}`"
             )
         out.append(repo)
     return out
@@ -2114,7 +2116,7 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
     if not found:
         # A removal that was killed leaves the merge's branch.
         branch = task_branch(feature, MERGE_TASK)
-        cloned = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").exists()]
+        cloned = [repo for repo in ws.repos if layout.has_checkout(layout.path(ws, repo))]
         left = any(has_branch(layout.path(ws, repo), branch) for repo in cloned)
         step = f"; to remove what is left of it, run `{abort_fix(feature)}`" if left else ""
         raise Failure(f"the merge into {feature} has no worktree{step}")

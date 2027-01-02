@@ -175,7 +175,7 @@ class RepoAddTest(RepoAddCase):
             self.assertIn(f"lists lib already, with its checkout {lib}", out)
             self.assertNotIn("names the setup", out)
 
-    def test_epc_repo_add_clones_only_the_new_repo_and_names_epc_sync_for_a_missing_checkout(
+    def test_epc_repo_add_clones_the_new_repo_and_a_missing_checkout_and_keeps_the_present(
         self,
     ) -> None:
         ws = self.workspace("app", "lib")
@@ -184,22 +184,167 @@ class RepoAddTest(RepoAddCase):
         (ws / "main" / "app" / "mine.txt").write_text("mine\n")
         before = snapshot(ws / "main" / "app")
         docs = self.remote("docs", adopted=False)
+        (ws / "main" / "lib").mkdir()
+        refused = self.refused(app, lib, docs, cwd=ws)
+        self.assertIn(str(ws / "main" / "lib"), refused)
+        self.assertFalse((ws / "main" / "docs").exists())
+        (ws / "main" / "lib").rmdir()
         out = self.epc("repo", "add", app, lib, docs, cwd=ws).stdout
         self.assertEqual(snapshot(ws / "main" / "app"), before)
         self.assertIn(f"lists app already, with its checkout {ws / 'main' / 'app'}", out)
-        self.assertTrue((ws / "main" / "docs" / ".git").is_dir())
-        self.assertFalse((ws / "main" / "lib").exists())
-        (line,) = [t for t in out.splitlines() if "`epc sync`" in t]
-        self.assertIn(str(ws / "main" / "lib"), line)
-        self.assertNotIn("ask the user", line)
-        self.env = dict(self.env, EPICYCLE_AGENT="1")
-        for place in ("nothing", "a folder without a checkout"):
-            with self.subTest(place):
-                out = self.epc("repo", "add", lib, cwd=ws).stdout
-                self.assertIn("ask the user to run `epc sync`", out)
-                self.assertNotIn("is ready", out)
-                self.assertFalse((ws / "main" / "lib" / ".git").exists())
-            (ws / "main" / "lib").mkdir(exist_ok=True)
+        for name in ("lib", "docs"):
+            self.assertTrue((ws / "main" / name / ".git").is_dir(), name)
+
+    def unlisted(self, ws: Path, origin: object = None) -> Path:
+        """main/extra, a clone of lib.git with a commit of its own; origin, where given, set."""
+        extra = ws / "main" / "extra"
+        run("git", "clone", "-q", self.remote("lib"), extra, cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "fix: mine", cwd=extra)
+        if origin:
+            git("remote", "set-url", "origin", origin, cwd=extra)
+        return extra
+
+    def test_the_epc_repo_add_that_epc_sync_names_lists_an_unlisted_clone_and_clones_nothing(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        lib = self.dir / "lib.git"
+        secret = "https://alice:s3cret@github.com/acme/extra.git"
+        for origin, named in (
+            (None, f"extra={lib}"),
+            (secret, "https://github.com/acme/extra.git"),
+        ):
+            with self.subTest(named=named):
+                extra = self.unlisted(ws, origin)
+                head = git("rev-parse", "HEAD", cwd=extra)
+                out = self.epc("sync", cwd=ws)
+                command = shlex.join(["epc", "repo", "add", named])
+                self.assertIn(f"`{command}`", out.stdout)
+                added = self.epc(*shlex.split(command)[1:], cwd=ws)
+                self.assertNotIn("cloning", added.stdout)
+                self.assertNotIn("s3cret", out.stdout + out.stderr + added.stdout + added.stderr)
+                self.assertNotIn("s3cret", (ws / "epicycle.json").read_text())
+                self.assertEqual(
+                    self.config()["repos"]["extra"]["remotes"]["origin"],
+                    named.removeprefix("extra="),
+                )
+                self.assertEqual(git("rev-parse", "HEAD", cwd=extra), head)
+                shutil.rmtree(extra)
+                shutil.rmtree(lib)
+                shutil.rmtree(self.dir / "lib-source")
+                config = self.config()
+                del config["repos"]["extra"]
+                (ws / "epicycle.json").write_text(json.dumps(config))
+
+    def test_epc_repo_add_never_removes_a_clone_that_was_in_place(self) -> None:
+        ws = self.workspace("app")
+        extra = self.unlisted(ws)
+        named = f"extra={self.dir / 'lib.git'}"
+        before = snapshot(extra)
+        config = ws / "epicycle.json"
+        listed = config.read_text()
+        with self.subTest("another origin"):
+            self.refused(f"extra={self.remote('web')}", cwd=ws)
+        with self.subTest("a second URL that cannot be cloned"):
+            self.refused(named, self.dir / "none.git", cwd=ws)
+        with self.subTest("a config that cannot be written"):
+            config.chmod(0o444)
+            self.refused(named, self.remote("docs"), cwd=ws)
+            config.chmod(0o644)
+            self.assertFalse((ws / "main" / "docs").exists())
+        self.assertEqual(snapshot(extra), before)
+        self.assertEqual(config.read_text(), listed)
+        clone_of_lib = self.dir / "elsewhere"
+        run("git", "clone", "-q", self.dir / "lib.git", clone_of_lib, cwd=self.dir)
+        shutil.rmtree(extra)
+        # Each would be listed by its origin alone; --fork reads no host for these repos.
+        upstream = "https://github.com/up/lib.git"
+        for case, args, place in (
+            ("a link", (named,), lambda: extra.symlink_to(clone_of_lib)),
+            (
+                "a linked worktree",
+                (named,),
+                lambda: git("worktree", "add", "-q", "-b", "look", extra, cwd=clone_of_lib),
+            ),
+            (
+                "a clone with --fork",
+                ("--fork", f"extra={upstream}"),
+                lambda: (
+                    run("git", "clone", "-q", self.dir / "lib.git", extra, cwd=self.dir),
+                    git("remote", "set-url", "origin", upstream, cwd=extra),
+                ),
+            ),
+        ):
+            with self.subTest(case):
+                place()
+                before = snapshot(self.outside)
+                self.assertIn(str(extra), self.refused(*args, cwd=ws))
+                self.assertEqual(snapshot(self.outside), before)
+                if extra.is_symlink():
+                    extra.unlink()
+                else:
+                    shutil.rmtree(extra)
+                    git("worktree", "prune", cwd=clone_of_lib)
+
+    def test_epc_repo_add_keeps_no_clone_whose_folder_differs_in_case(self) -> None:
+        ws = self.workspace("app")
+        remote = self.remote("lib")
+        run("git", "clone", "-q", remote, ws / "main" / "Lib", cwd=self.dir)
+        if not (ws / "main" / "lib").exists():
+            self.skipTest("a case-sensitive filesystem")
+        before = snapshot(self.outside)
+        self.assertIn(str(ws.resolve() / "main" / "lib"), self.refused(remote, cwd=ws))
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_a_kept_clone_with_relative_remotes_is_listed_by_their_absolute_paths(self) -> None:
+        ws = self.workspace("app")
+        extra = self.unlisted(ws)
+        lib, mirror = self.dir / "lib.git", self.remote("mirror")
+        git("remote", "set-url", "origin", os.path.relpath(lib, extra), cwd=extra)
+        git("remote", "add", "mirror", os.path.relpath(mirror, extra), cwd=extra)
+        home = self.dir / "home"
+        home.mkdir()
+        self.env = dict(self.env, HOME=str(home))
+        run("git", "clone", "-q", "--bare", lib, home / "own.git", cwd=self.dir)
+        git("remote", "add", "own", "~/own.git", cwd=extra)
+        command = shlex.join(["epc", "repo", "add", f"extra={lib}"])
+        self.assertIn(f"`{command}`", self.epc("sync", cwd=ws).stdout)
+        rerun = shlex.split(command)[1:]
+        self.epc(*rerun, cwd=ws)
+        remotes = {"origin": str(lib), "mirror": str(mirror), "own": str(home / "own.git")}
+        self.assertEqual(self.config()["repos"]["extra"]["remotes"], remotes)
+        self.epc(*rerun, cwd=ws)
+        self.assertNotIn(str(extra), self.epc("sync", cwd=ws).stdout)
+        shutil.rmtree(extra)
+        self.epc(*rerun, cwd=ws)
+        for remote, url in remotes.items():
+            self.assertEqual(git("remote", "get-url", remote, cwd=extra), url)
+
+    def test_a_relative_url_of_the_config_is_read_from_the_workspaces_folder(self) -> None:
+        ws = self.workspace("app")
+        config, up = self.config(), self.remote("up")
+        remotes = config["repos"]["app"]["remotes"]
+        origin = Path(remotes["origin"])
+        remotes.update(origin=os.path.relpath(origin, ws), upstream=os.path.relpath(up, ws))
+        (ws / "epicycle.json").write_text(json.dumps(config))
+        primary = ws / "main" / "app"
+        said = self.epc("repo", "add", origin, cwd=primary).stdout
+        self.assertIn(str(primary), said)
+        other = self.outside / "other"
+        run("git", "clone", "-q", origin, other, cwd=self.dir)
+        converted = self.epc("convert", other, "--dir", ws, cwd=self.outside, check=False)
+        self.assertIn(f"git -C {primary} fetch {other} ", converted.stderr)
+        shutil.rmtree(primary)
+        self.epc("repo", "add", origin, cwd=ws)
+        self.assertEqual(git("remote", "get-url", "upstream", cwd=primary), str(up))
+
+    def test_epc_repo_add_of_two_repos_names_each_url_before_the_clones_are_done(self) -> None:
+        ws = self.workspace("app")
+        urls = [self.remote("lib"), self.remote("docs")]
+        lines = self.epc("repo", "add", *urls, cwd=ws).stdout.splitlines()
+        done = next(i for i, line in enumerate(lines) if line.startswith("epc: cloned "))
+        for url in urls:
+            self.assertIn(f"epc: cloning {url}", lines[:done])
 
     def test_epc_repo_add_of_a_url_git_cannot_clone_leaves_the_workspace_as_it_was(self) -> None:
         ws = self.workspace("app")
@@ -890,6 +1035,7 @@ class ForkTest(RepoAddCase):
         aside = self.dir / "aside"
         for value, filled in (
             ("<new folder>", str(aside)),
+            ("<path of each worktree>", str(tree)),
             ("<branch>", "feat/open"),
             ("<type>/<slug>", "feat/brought"),
         ):

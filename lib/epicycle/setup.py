@@ -15,9 +15,12 @@ from . import harness
 from . import layout
 from . import provider
 from . import style
+from .clone import unlisted_lines
 from .git import Failure as GitFailure
 from .git import default_branch
 from .git import has_ref
+from .workspace import blocked_primary
+from .workspace import restore_command
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.
@@ -127,7 +130,7 @@ def folder(cwd: Path) -> None:
     # name -> (the clone, its move; None where a refusal leaves it none)
     clones: dict[str, tuple[Path, convert.Move | None]]
     clones = {move.name: (move.source, move) for move in plan.moves}
-    if not clones and top and convert.is_primary(top):
+    if not clones and top and layout.has_checkout(top):
         clones = {top.name: (top, None)}
     clone_questions(plan.root, clones)
     if nameless:
@@ -210,6 +213,7 @@ def adopt_question(clones: dict[str, Path]) -> None:
 
 def workspace(root: Path, session: provider.Session) -> None:
     """The steps that give the workspace its user and its repos,
+    then one for each checkout that it does not list, ahead of the step that adds repos,
     then one for the missing checkouts;
     then, in a session whose start hook did not run, the new session as the last step;
     else the step of each adoption under way, then a line on the repos without the kit,
@@ -230,16 +234,29 @@ def workspace(root: Path, session: provider.Session) -> None:
         text = f'add "{config.USER.name}": "{value}" to {root / config.CONFIG}'
         step(AGENT, rule + text, again=bool(held.repos))
         rule = ""
+    for command, line in unlisted_lines(held):
+        if command:
+            step(AGENT, rule + line)
+            rule = ""
+        else:
+            step(USER, line)
     if not held.repos:
         step(AGENT, f"{rule}run `epc repo add <url>...`")
     if nameless or not held.repos:
         return
-    missing = [name for name in held.repos if not (layout.path(held, name) / ".git").exists()]
-    if missing:
-        step(
-            USER,
-            f"{', '.join(missing)}: the checkout is missing; run `{in_root(root, 'epc sync')}`",
-        )
+    missing = [name for name in held.repos if not layout.has_checkout(layout.path(held, name))]
+    absent = []
+    for name in missing:
+        if blocked := blocked_primary(layout.path(held, name), name):
+            step(USER, blocked)
+        else:
+            absent.append(name)
+    if absent:
+        what = f"{', '.join(absent)}: the checkout is missing"
+        if environment.agent_session():
+            step(AGENT, f"{what}; run `{restore_command(held, absent)}`")
+        else:
+            step(USER, f"{what}; run `{in_root(root, 'epc sync')}`")
     if harness.unhooked():
         new_session(root, held)
         return

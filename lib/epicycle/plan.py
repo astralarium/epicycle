@@ -30,6 +30,7 @@ from epicycle.feature import finishing_merge
 from epicycle.git import task_branch
 from epicycle.membership import key
 from epicycle.tracking import title_branch
+from epicycle.workspace import blocked_primary
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1074,7 +1075,9 @@ def write_move(
 
 def check_local(ws: layout.Workspace, name: str, branch: str) -> None:
     primary = layout.path(ws, name)
-    if not (primary / ".git").exists():
+    if blocked := blocked_primary(primary, name):
+        raise items.Failure(blocked)
+    if not layout.has_checkout(primary):
         return
     prefix = task_branch(branch, "")
     found = sorted(
@@ -1242,7 +1245,9 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
             ws = config.load_workspace(root)
             if twin is not None:
                 check_no_tasks(ws, name, branch, issue, twin, shlex.join(rerun))
-            elif (layout.path(ws, name) / ".git").exists():
+            elif blocked := blocked_primary(layout.path(ws, name), name):
+                raise items.Failure(blocked)
+            elif layout.has_checkout(layout.path(ws, name)):
                 dropping = worktree.discarding(ws, name, branch, shlex.join(rerun))
     except provider.HostError as error:
         raise items.Failure(str(error)) from None

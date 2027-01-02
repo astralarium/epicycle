@@ -1874,7 +1874,7 @@ class SettleTest(HostCase):
         self.host.pull(LIB, 6, "alice", base="feat/w", head="feat/x", body="- Closes #18")
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("is not a checkout of lib", run.stdout + run.stderr)
+        self.assertIn(str(self.ws / "main" / "lib"), run.stderr)
         self.assertIn("epc: set the base of owner/lib#6 to trunk", run.stdout)
 
     def test_epc_sync_sets_the_base_in_a_checkout_that_cannot_read_origins_default_branch(
