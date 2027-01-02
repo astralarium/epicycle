@@ -183,7 +183,7 @@ def gh_resolved(checkout: str | Path) -> dict[str, str]:
 
 
 def set_gh_default(checkout: str | Path) -> None:
-    remotes = git("remote", cwd=checkout).splitlines()
+    remotes = hooks.remote_urls(checkout)
     if "origin" not in remotes or len(remotes) < 2 or gh_resolved(checkout):
         return
     git("config", f"remote.origin.{GH_RESOLVED}", "base", cwd=checkout)
