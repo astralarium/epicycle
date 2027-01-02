@@ -2135,7 +2135,8 @@ class ConvertTest(unittest.TestCase):
         for cwd in (other, other.parent):
             with self.subTest(cwd=cwd.name):
                 refused = self.refused(cwd=cwd)
-                for value in (f"{other} ", f"`epc convert <its new path> --dir {ws}`"):
+                place = ws / "main" / "other"
+                for value in (f"`mv {other} {place}`", "`epc repo add "):
                     self.assertIn(value, refused)
                 self.assertEqual(snapshot(self.outside), before)
 

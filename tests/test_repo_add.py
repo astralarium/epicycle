@@ -236,6 +236,114 @@ class RepoAddTest(RepoAddCase):
                 del config["repos"]["extra"]
                 (ws / "epicycle.json").write_text(json.dumps(config))
 
+    def misplaced_in(self, ws: Path, at: str, remote: Path) -> Path:
+        """A clone of remote at ws/at with a commit of its own."""
+        run("git", "clone", "-q", remote, ws / at, cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "fix: mine", cwd=ws / at)
+        return ws / at
+
+    def take_steps(self, out: str, folder: Path, ws: Path, lent: Path | None = None) -> None:
+        """Runs in ws each command of the one line of out on folder, whose worktree is lent."""
+        [line] = [found for found in out.splitlines() if str(folder) in found]
+        for command in re.findall("`([^`]*)`", line):
+            words = shlex.split(command.replace("<path of each worktree>", str(lent)))
+            if words[0] == "epc":
+                self.epc(*words[1:], cwd=ws)
+            else:
+                run(*words, cwd=ws)
+
+    def test_the_steps_for_a_misplaced_clone_end_with_it_listed_and_named_no_more(self) -> None:
+        app, lib, web = (self.remote(name) for name in ("app", "lib", "web"))
+        # (the clone's place, its remote, the command whose line on it is followed)
+        for number, (at, remote, said) in enumerate(
+            (("lib", lib, "sync"), ("feat/x/lib", lib, "repo add"), ("feat/x/copy", app, "sync"))
+        ):
+            with self.subTest(at):
+                ws = self.outside / f"ws{number}"
+                self.epc("clone", app, "--dir", ws, cwd=self.outside)
+                if remote == app:
+                    shutil.rmtree(ws / "main" / "app")
+                folder = self.misplaced_in(ws, at, remote)
+                head = git("rev-parse", "HEAD", cwd=folder)
+                lent = self.dir / f"lent{number}"
+                git("worktree", "add", "-q", "-b", "lent", lent, cwd=folder)
+                synced = self.epc("sync", cwd=ws).stdout
+                converted = self.epc("convert", cwd=folder, check=False)
+                self.assertIn(f"mv {folder} ", converted.stderr)
+                before = snapshot(self.outside)
+                refused = self.refused(remote, web, cwd=ws)
+                self.assertEqual(snapshot(self.outside), before)
+                self.take_steps(synced if said == "sync" else refused, folder, ws, lent)
+                self.assertNotIn(str(folder), self.epc("sync", cwd=ws).stdout)
+                self.epc("repo", "add", remote, web, cwd=ws)
+                name = remote.stem
+                self.assertEqual(git("rev-parse", "HEAD", cwd=ws / "main" / name), head)
+                self.assertEqual(git("status", "--porcelain", cwd=lent), "")
+                listed = json.loads((ws / "epicycle.json").read_text())["repos"]
+                self.assertLessEqual({name, "web"}, set(listed))
+
+    def test_the_steps_for_two_misplaced_clones_work_in_a_workspace_without_main(self) -> None:
+        ws = self.outside / "ws"
+        ws.mkdir()
+        self.epc("init", cwd=ws)
+        folders = [self.misplaced_in(ws, name, self.remote(name)) for name in ("lib", "web")]
+        out = self.epc("sync", cwd=ws).stdout
+        for folder in folders:
+            self.take_steps(out, folder, ws)
+        self.assertEqual(
+            set(json.loads((ws / "epicycle.json").read_text())["repos"]), {"lib", "web"}
+        )
+
+    def test_a_clone_is_never_moved_to_a_place_that_is_taken(self) -> None:
+        app, lib, web = (self.remote(name) for name in ("app", "lib", "web"))
+        # (case, the clones, the first of which gets no mv, whether app's checkout is there)
+        for number, (case, clones, has_app) in enumerate(
+            (
+                ("a folder of main/", {"lib": lib, "main/lib": web}, True),
+                ("two clones of one name", {"lib": lib, "feat/lib": web}, True),
+                ("two clones of one origin", {"lib": lib, "copy": lib}, True),
+                ("a listed repo's name in another case", {"App": lib}, False),
+                ("a listed repo's origin", {"copy": app}, True),
+                ("an unlisted checkout's origin", {"lib": lib, "main/other": lib}, True),
+            )
+        ):
+            with self.subTest(case):
+                ws = self.outside / f"ws{number}"
+                self.epc("clone", app, "--dir", ws, cwd=self.outside)
+                if not has_app:
+                    shutil.rmtree(ws / "main" / "app")
+                held, *_ = [self.misplaced_in(ws, at, remote) for at, remote in clones.items()]
+                # An agent's sync does not restore the missing checkout.
+                env = self.env if has_app else {**self.env, "EPICYCLE_AGENT": "1"}
+                with mock.patch.object(self, "env", env):
+                    out = self.epc("sync", cwd=ws, check=has_app).stdout
+                self.assertIn(str(held), out)
+                self.assertNotIn(f"mv {held} ", out)
+
+    def test_a_missing_checkout_whose_place_a_folder_takes_is_named_beside_its_clone(self) -> None:
+        ws = self.workspace("app")
+        origin = git("remote", "get-url", "origin", cwd=ws / "main" / "app")
+        shutil.rmtree(ws / "main" / "app")
+        (ws / "main" / "app").mkdir()
+        (ws / "main" / "app" / "notes").write_text("mine\n")
+        folder = self.misplaced_in(ws, "app", Path(origin))
+        synced = self.epc("sync", cwd=ws, check=False)
+        self.assertIn(str(folder), synced.stdout)
+        self.assertIn(str(ws / "main" / "app"), synced.stderr)
+
+    def test_a_folder_that_is_in_its_place_gets_no_line(self) -> None:
+        ws = self.workspace("app")
+        lib = self.remote("lib")
+        git("worktree", "add", "-q", "-b", "look", ws / "look", cwd=ws / "main" / "app")
+        (ws / "proj").mkdir()
+        (ws / "proj" / "epicycle.json").write_text("{}\n")
+        places = ("main/app/inner", ".kept/lib", "proj/main/lib")
+        inside = [self.misplaced_in(ws, at, lib) for at in places]
+        out = self.epc("sync", cwd=ws).stdout
+        for folder in (ws / "look", *inside):
+            self.assertNotIn(str(folder), out)
+        self.epc("repo", "add", lib, cwd=ws)
+
     def test_epc_repo_add_never_removes_a_clone_that_was_in_place(self) -> None:
         ws = self.workspace("app")
         extra = self.unlisted(ws)
@@ -950,6 +1058,16 @@ class ForkTest(RepoAddCase):
             f"run `epc clone --fork {UPSTREAM}`",
             self.refused("--fork", UPSTREAM, cwd=self.outside),
         )
+
+    def test_epc_repo_add_fork_clones_no_second_time_a_fork_that_has_a_misplaced_clone(
+        self,
+    ) -> None:
+        self.held_fork()
+        folder = self.ws / "lib"
+        run("git", "clone", "-q", self.read("alice/lib"), folder, cwd=self.dir)
+        git("remote", "set-url", "origin", "https://github.com/alice/lib.git", cwd=folder)
+        self.assertIn(f"mv {folder} ", self.refused("--fork", UPSTREAM, cwd=self.ws))
+        self.assertFalse((self.ws / "main" / "lib").exists())
 
     def test_epc_repo_add_fork_of_a_repo_that_needs_a_newer_epc_changes_nothing(self) -> None:
         self.host.forkable("up/lib", "alice/lib")

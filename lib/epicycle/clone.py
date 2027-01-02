@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 
 from . import config
 from . import harness
@@ -100,11 +101,14 @@ def unlisted(workspace: layout.Workspace) -> dict[Path, tuple[str | None, str]]:
     }
 
 
-def unlisted_step(workspace: layout.Workspace, folder: Path) -> tuple[str | None, str]:
+def unlisted_step(
+    workspace: layout.Workspace, folder: Path, place: Path | None = None
+) -> tuple[str | None, str]:
     """(the `epc repo add` that lists folder as it is, ""), or where that command would refuse it,
-    (None, what it is and the step that works for it)."""
-    name = folder.name
-    if not layout.holds_primary(workspace.root, name):
+    (None, what it is and the step that works for it).
+    place: the folder of main/ that folder is to move to, to ask ahead of the move."""
+    name = (place or folder).name
+    if not place and not layout.holds_primary(workspace.root, name):
         what, step = not_primary(folder)
         return None, f"it {what}; {step}"
     twin = next((held for held in workspace.repos if held.lower() == name.lower()), None)
@@ -128,16 +132,105 @@ def unlisted_step(workspace: layout.Workspace, folder: Path) -> tuple[str | None
     return add_command([named_spec(name, url)], False), ""
 
 
-def unlisted_lines(workspace: layout.Workspace) -> list[tuple[str | None, str]]:
-    """(the command of unlisted_step, the line) on each checkout of unlisted."""
-    return [
+def misplaced(root: Path) -> list[Path]:
+    """The clones that are out of place in the workspace at root: each folder with a .git folder
+    at most three levels down, outside main/, dot folders, links, checkouts and other workspaces."""
+    found = []
+    for at, names, _ in os.walk(root):
+        folder, deeper = Path(at), []
+        depth = len(folder.relative_to(root).parts)
+        for name in names:
+            sub = folder / name
+            main = not depth and name.lower() == layout.PRIMARY
+            if main or name.startswith(".") or os.path.islink(sub):
+                continue
+            if not os.path.lexists(sub / ".git"):
+                if not os.path.lexists(sub / CONFIG):
+                    deeper.append(name)
+            elif os.path.isdir(sub / ".git"):
+                found.append(sub)
+        names[:] = deeper if depth < 2 else []
+    return sorted(found)
+
+
+def move_step(folder: Path, place: Path) -> str:
+    """The step that moves the clone at folder to place, a folder of main/."""
+    to = shlex.quote(str(place))
+    steps = [] if place.parent.is_dir() else [f"`mkdir -p {shlex.quote(str(place.parent))}`"]
+    steps.append(f"`mv {shlex.quote(str(folder))} {to}`")
+    if mend := mend_worktrees(folder, to):
+        steps.append(mend)
+    return f"run {', then '.join(steps)}"
+
+
+class Misplaced(NamedTuple):
+    """A clone of misplaced: the listed repo of its origin, whether step moves it to main/,
+    its place there where that does not settle it, what it is and the step."""
+
+    held: str | None
+    moves: bool
+    unsettled: Path | None
+    what: str
+    step: str
+
+
+def misplaced_clones(workspace: layout.Workspace) -> dict[Path, Misplaced]:
+    """A Misplaced for each clone of misplaced."""
+    root = workspace.root
+    main = root / layout.PRIMARY
+    listed = {name: config.origin(entry) for name, entry in workspace.repos.items()}
+    # The origins that have their clone: no other comes to main/.
+    there = [
+        url for name, url in listed.items() if layout.has_checkout(layout.path(workspace, name))
+    ]
+    there += filter(None, (remote_url(folder, "origin") for folder in unlisted(workspace)))
+    found, taken = {}, {name.lower() for name in listed}
+    for folder in misplaced(root):
+        url = remote_url(folder, "origin")
+        held = next((n for n, of in listed.items() if url and same_origin(url, of, root)), None)
+        name = held or folder.name
+        place = main / name
+        what = f"{folder} is a clone outside {main}"
+        if url and any(same_origin(url, other, root) for other in there):
+            reason = "the workspace has a clone of its origin"
+        # Taken: by a folder, by an earlier step, or by a listed repo of another origin.
+        elif os.path.lexists(place) or (not held and name.lower() in taken):
+            reason = f"{place} is taken"
+        else:
+            taken.add(name.lower())
+            there += [url] if url else []
+            step, unsettled = move_step(folder, place), None
+            # A listed repo's clone needs the move alone.
+            if not held:
+                if command := unlisted_step(workspace, folder, place)[0]:
+                    step += f", then `{command}`"
+                else:
+                    unsettled = place
+            found[folder] = Misplaced(held, True, unsettled, what, step)
+            continue
+        step = f"move it out of {root}"
+        if mend := mend_worktrees(folder, "<its new path>"):
+            step += f", then run {mend}"
+        found[folder] = Misplaced(held, False, None, f"{what}, and {reason}", step)
+    return found
+
+
+def unlisted_lines(workspace: layout.Workspace, again: str = "") -> list[tuple[bool, str]]:
+    """(whether an agent can take the step, the line) on each checkout of unlisted
+    and each misplaced clone.
+    again: what follows a step that does not settle a misplaced clone."""
+    lines = [
         (
-            command,
+            bool(command),
             f"{folder} is a checkout that the workspace's {CONFIG} does not list; "
             + (f"run `{command}`" if command else step),
         )
         for folder, (command, step) in unlisted(workspace).items()
     ]
+    for found in misplaced_clones(workspace).values():
+        after = again if found.unsettled else ""
+        lines.append((found.moves, f"{found.what}; {found.step}{after}"))
+    return lines
 
 
 def is_origin(url: str, origin: str, cwd: str | Path, root: Path) -> bool:
@@ -732,7 +825,7 @@ def repo_add(
     if twin:
         raise Failure(twin)
     workspace = config.load_workspace(root)
-    new, listed, kept = [], [], []
+    new, listed, kept, restoring = [], [], [], []
     # With fork, the listed repos to give an upstream, and those that need a fork as origin too.
     forked, unforked = {}, []
     for found in specs:
@@ -777,6 +870,8 @@ def repo_add(
                         f"to restore it, run `{command}`"
                     )
                 listed.append(found.name)
+                if not layout.has_checkout(primary):
+                    restoring.append(found)
                 continue
             raise Failure(
                 f"the workspace lists {found.name} with origin "
@@ -819,6 +914,7 @@ def repo_add(
                 step = move_out(there)
         raise Failure(f"{target} already exists, a clone of {url}; {step}")
     entries = check_kept(workspace, kept)
+    check_misplaced(root, new + restoring, cwd, rerun)
     missing = []
     for name in listed:
         primary = layout.path(workspace, name)
@@ -835,6 +931,7 @@ def repo_add(
     if fork:
         forks, upstreams = take_forks(new + unforked, cwd, rerun)
         new, mine = forks[: len(new)], forks[len(new) :]
+        check_misplaced(root, new, cwd, rerun)
         for found in mine:
             remotes = {config.UPSTREAM: upstreams.pop(found.name), "origin": found.value}
             set_remote(workspace, found.name, remotes, rerun)
@@ -879,6 +976,21 @@ def repo_add(
     finally:
         name_setups(root, checked_out)
     return 0
+
+
+def check_misplaced(root: Path, wanted: list[Named], cwd: str | Path, rerun: str) -> None:
+    """Refuses to clone a Named of wanted where a misplaced clone has its URL as origin,
+    with the step that brings that clone to main/<name>."""
+    main = root / layout.PRIMARY
+    for folder in misplaced(root) if wanted else []:
+        url = remote_url(folder, "origin")
+        for found in wanted:
+            if url and same_origin(found.value, url, cwd):
+                step = move_step(folder, main / found.name)
+                raise Failure(
+                    f"{folder} is a clone of {found.value} outside {main}; {step}, "
+                    f"then `{rerun}` again"
+                )
 
 
 def check_kept(workspace: layout.Workspace, kept: list[Named]) -> dict[str, dict[str, str]]:

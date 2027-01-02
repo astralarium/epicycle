@@ -23,6 +23,7 @@ from . import style
 from . import work
 from . import worktree
 from .clone import finish_with_peers
+from .clone import misplaced_clones
 from .clone import unlisted
 from .config import START_KEY
 from .git import Failure
@@ -982,16 +983,28 @@ def clone_refusal(workspace: layout.Workspace, top: Path, repo: str) -> Refusal:
 
 
 def unlisted_refusal(workspace: layout.Workspace, top: Path) -> Refusal | None:
-    """The refusal of top where it is a checkout of main/ that workspace does not list,
-    with the step of unlisted_step; else None."""
+    """The refusal of top where it is a misplaced clone, or a checkout of main/
+    that workspace does not list, with its step; else None."""
+    # An `epc repo add` works in the workspace alone.
+    inside = layout.find_workspace(Path.cwd()) == workspace.root
+    there = "" if inside else f" in {workspace.root}"
+    if stray := misplaced_clones(workspace).get(top):
+        step, held = stray.step, stray.held
+        # Another clone of a repo that has its checkout can give it a branch first.
+        if held and not stray.moves and layout.has_checkout(layout.path(workspace, held)):
+            refusal = clone_refusal(workspace, top, held)
+            return Refusal(refusal.reason, f"{refusal.fix}; then {step}")
+        if stray.unsettled:
+            step += f", then `epc convert {shlex.quote(str(stray.unsettled))}`"
+        elif stray.moves and not stray.held:
+            step += there
+        return Refusal(stray.what, step)
     found = unlisted(workspace).get(top)
     if found is None:
         return None
     command, step = found
     if command:
-        # The command works in the workspace alone.
-        inside = layout.find_workspace(Path.cwd()) == workspace.root
-        step = f"run `{command}`" + ("" if inside else f" in {workspace.root}")
+        step = f"run `{command}`{there}"
     return Refusal(f"{top} is a checkout that the workspace's {CONFIG} does not list", step)
 
 

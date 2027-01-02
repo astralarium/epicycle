@@ -36,6 +36,7 @@ from . import work
 from . import workspace
 from . import worktree
 from .clone import match_remotes
+from .clone import misplaced_clones
 from .clone import name_setups
 from .clone import restore
 from .clone import unlisted_lines
@@ -264,11 +265,15 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
 
 
 def clone_missing(ws: layout.Workspace) -> list[str]:
-    """Clones each listed repo whose checkout is missing; in an agent's session, names them."""
+    """Clones each listed repo whose checkout is missing; in an agent's session, names them.
+    Leaves out a repo whose checkout a misplaced clone is to be."""
     failed, missing, cloned = [], [], []
-    for repo in ws.repos:
+    absent = [repo for repo in ws.repos if not layout.has_checkout(layout.path(ws, repo))]
+    clones = misplaced_clones(ws).values() if absent else ()
+    misplaced = {found.held for found in clones if found.moves}
+    for repo in absent:
         primary = layout.path(ws, repo)
-        if layout.has_checkout(primary):
+        if repo in misplaced:
             continue
         if blocked := workspace.blocked_primary(primary, repo):
             command = workspace.restore_command(ws, [repo])
@@ -318,7 +323,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
 
 
 def unlisted_checkouts(ws: layout.Workspace) -> None:
-    for _, line in unlisted_lines(ws):
+    for _, line in unlisted_lines(ws, ", then `epc sync` again"):
         print(f"epc: {line}")
 
 

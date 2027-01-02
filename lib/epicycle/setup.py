@@ -15,6 +15,7 @@ from . import harness
 from . import layout
 from . import provider
 from . import style
+from .clone import misplaced_clones
 from .clone import unlisted_lines
 from .git import Failure as GitFailure
 from .git import default_branch
@@ -206,8 +207,8 @@ def workspace(root: Path, session: provider.Session) -> None:
         step(AGENT, rule + text, again=bool(held.repos))
         rule = ""
     unlisted = unlisted_lines(held)
-    for command, line in unlisted:
-        if command:
+    for agents, line in unlisted:
+        if agents:
             step(AGENT, rule + line)
             rule = ""
         else:
@@ -218,7 +219,9 @@ def workspace(root: Path, session: provider.Session) -> None:
         return
     missing = [name for name in held.repos if not layout.has_checkout(layout.path(held, name))]
     absent = []
-    for name in missing:
+    # A misplaced clone that is to be the checkout has its step above.
+    misplaced = {found.held for found in misplaced_clones(held).values() if found.moves}
+    for name in (name for name in missing if name not in misplaced):
         if blocked := blocked_primary(layout.path(held, name), name):
             step(USER, blocked)
         else:
@@ -232,7 +235,7 @@ def workspace(root: Path, session: provider.Session) -> None:
     if harness.unhooked():
         new_session(root, held)
         return
-    # The setup is not done while a folder of main/ has a step.
+    # The setup is not done while a clone has a step.
     pending = bool(missing or unlisted)
     offered, kitless = [], []
     for name in held.repos:

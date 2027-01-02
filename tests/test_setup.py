@@ -386,6 +386,19 @@ class WorkspaceTest(SetupTest):
                 self.assertIn(command, first)
                 self.assertTrue(steps(out)[-1].endswith("`epc setup` again"), out)
 
+    def test_a_misplaced_clone_is_a_step_that_moves_it_and_stands_for_its_restore(self) -> None:
+        ws = self.laid_out()
+        primary = ws / "main" / "consumer"
+        stray = ws / "feat" / "x" / "consumer"
+        stray.parent.mkdir(parents=True)
+        primary.rename(stray)
+        listed = json.loads((ws / "epicycle.json").read_text())["repos"]["consumer"]["remotes"]
+        git("remote", "add", "origin", listed["origin"], cwd=stray)
+        [line] = [found for found in steps(self.printed(ws)) if str(stray) in found]
+        self.assertTrue(line.startswith("agent: "), line)
+        self.assertIn(f"mv {stray} {primary}", line)
+        self.assertNotIn("the checkout is missing", self.printed(ws))
+
     def test_an_unlisted_folder_that_no_command_lists_is_the_users_step(self) -> None:
         extra = self.clone(self.source("extra"), self.ws / "main" / "extra")
         git("remote", "remove", "origin", cwd=extra)
