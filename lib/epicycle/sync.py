@@ -35,15 +35,17 @@ from . import tracking
 from . import work
 from . import workspace
 from . import worktree
-from .clone import fetch_remote
+from .clone import match_remotes
+from .clone import misplaced_clones
 from .clone import name_setups
+from .clone import restore
+from .clone import unlisted_lines
 from .git import Failure
 from .git import default_base
 from .git import default_branch
 from .git import git
 from .git import has_origin
 from .git import has_ref
-from .git import read_git
 from .git import task_branch
 
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
@@ -263,34 +265,36 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
 
 
 def clone_missing(ws: layout.Workspace) -> list[str]:
-    """Clones each listed repo whose checkout is missing; in an agent's session, names them."""
+    """Clones each listed repo whose checkout is missing; in an agent's session, names them.
+    Leaves out a repo whose checkout a misplaced clone is to be."""
     failed, missing, cloned = [], [], []
-    for repo, entry in ws.repos.items():
+    absent = [repo for repo in ws.repos if not layout.has_checkout(layout.path(ws, repo))]
+    clones = misplaced_clones(ws).values() if absent else ()
+    misplaced = {found.held for found in clones if found.moves}
+    for repo in absent:
         primary = layout.path(ws, repo)
-        if (primary / ".git").exists():
+        if repo in misplaced:
             continue
-        if primary.exists() or primary.is_symlink():
-            failed.append(
-                f"{primary} already exists and is not a checkout of {repo}; move it elsewhere, then run `epc sync` again"
-            )
+        if blocked := workspace.blocked_primary(primary, repo):
+            command = workspace.restore_command(ws, [repo])
+            again = " again" if command == "epc sync" else ""
+            failed.append(f"{blocked}, then run `{command}`{again}")
             continue
         if environment.agent_session():
             missing.append(repo)
             continue
-        primary.parent.mkdir(parents=True, exist_ok=True)
         try:
-            workspace.checked_clone(config.origin(entry), primary, repo, ws.root)
+            failed += restore(ws, repo)
         except Failure as error:
             failed.append(str(error))
             continue
         cloned.append(repo)
-        print(f"epc: cloned {config.origin(entry)} into {primary}")
     name_setups(ws.root, cloned)
     if missing:
         what = "the checkout" if len(missing) == 1 else "the checkouts"
         style.say(
             f"epc: {what} of {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} missing; "
-            f"{style.ask('run `epc sync`')}",
+            f"run `{workspace.restore_command(ws, missing)}`",
             style.NEEDS,
         )
     return failed
@@ -318,49 +322,9 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
     return failed
 
 
-def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
-    listed, failed = ws.repos[repo]["remotes"], []
-    held = {
-        name: fetched[0] for name, (fetched, _) in hooks.remote_urls(primary).items() if fetched
-    }
-    for name, url in listed.items():
-        if name not in held:
-            section = f"remote.{name}"
-            own = ("config", "--local", "--get-regexp", rf"^{re.escape(section)}\.")
-            try:
-                # git refuses to add a name that the clone's own config has without a URL.
-                if read_git(*own, cwd=primary):
-                    if not read_git("config", "--get-all", f"{section}.fetch", cwd=primary):
-                        refs = f"+refs/heads/*:refs/remotes/{name}/*"
-                        git("config", f"{section}.fetch", refs, cwd=primary)
-                    # Last: a run that stops ahead of it leaves the remote for the next one.
-                    git("config", f"{section}.url", url, cwd=primary)
-                else:
-                    git("remote", "add", name, url, cwd=primary)
-                print(f"epc: added the remote {name} {url} to {primary}")
-                fetch_remote(primary, name)
-            except Failure as error:
-                failed.append(str(error))
-        elif held[name] != url:
-            print(
-                f"epc: the remote {name} of {primary} is {held[name]}, but the workspace's {layout.CONFIG} "
-                f"has {url}; change the wrong one"
-            )
-    for name in held:
-        if name not in listed:
-            print(
-                f"epc: the remote {name} of {primary} is not in the workspace's {layout.CONFIG}; kept the remote"
-            )
-    return failed
-
-
 def unlisted_checkouts(ws: layout.Workspace) -> None:
-    for folder in layout.subfolders(ws.root / layout.PRIMARY):
-        if folder.name not in ws.repos and (folder / ".git").exists():
-            print(
-                f"epc: {folder} is a checkout that the workspace's {layout.CONFIG} does not list; "
-                "add it under repos, or move it elsewhere"
-            )
+    for _, line in unlisted_lines(ws):
+        print(f"epc: {line}")
 
 
 def reading_of(ws: layout.Workspace, issues: tracking.Issues) -> steps.Reading:

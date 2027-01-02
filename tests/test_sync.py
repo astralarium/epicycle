@@ -6,6 +6,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -342,13 +343,27 @@ class SyncTest(WorktreeTestCase):
         self.env = dict(self.env, EPICYCLE_AGENT="1")
         out = self.sync(cwd=ws).stdout
         self.assertFalse((ws / "main" / "lib").exists())
-        (line,) = [t for t in out.splitlines() if "`epc sync`" in t]
-        self.assertIn("lib", line)
-        self.assertNotIn("app", line)
+        (command,) = re.findall(r"`(epc repo add [^`]+)`", out)
+        self.assertEqual(
+            shlex.split(command), ["epc", "repo", "add", repos["lib"]["remotes"]["origin"]]
+        )
         self.assertTrue((ws / ".claude").is_dir())
         start = ("feature", "start", "feat/x", "--repo", "lib")
         refused = self.epc(*start, cwd=ws, check=False)
-        self.assertIn("ask the user to run `epc sync`", refused.stderr)
+        self.assertIn(f"run `{command}`", refused.stderr)
+        repos["lib"]["remotes"]["upstream"] = str(self.remote("up"))
+        config = ws / "epicycle.json"
+        config.write_text(json.dumps({"repos": repos}))
+        listed = config.read_bytes()
+        other = f"lib={self.remote('other')}"
+        self.epc("repo", "add", other, cwd=ws, check=False)
+        self.assertFalse((ws / "main" / "lib").exists())
+        self.assertEqual(config.read_bytes(), listed)
+        self.epc(*shlex.split(command)[1:], cwd=ws)
+        lib = ws / "main" / "lib"
+        for remote, url in repos["lib"]["remotes"].items():
+            self.assertEqual(git("remote", "get-url", remote, cwd=lib), url)
+        self.assertEqual(config.read_bytes(), listed)
 
     def test_a_sync_stopped_in_a_clone_sets_up_the_checkouts_cloned_ahead_of_it(self) -> None:
         ws = self.workspace("app")
@@ -524,6 +539,116 @@ class SyncTest(WorktreeTestCase):
         git("config", "remote.upstream.gh-resolved", "base", cwd=primary)
         self.sync()
         self.assertEqual(self.gh_resolved(primary), ["remote.upstream.gh-resolved base"])
+
+    def test_epc_sync_gives_a_step_that_works_for_each_folder_no_command_lists(self) -> None:
+        ws = self.workspace("app")
+        main = ws / "main"
+        source = self.remote("stray")
+        origin = json.loads((ws / "epicycle.json").read_text())["repos"]["app"]["remotes"]
+        second, bare, tree = main / "second", main / "bare", main / "look"
+        of_bare, side = main / "of-bare", self.dir / "side"
+        run("git", "clone", "-q", origin["origin"], second, cwd=self.dir)
+        git("worktree", "add", "-q", "-b", "side", side, cwd=second)
+        git("worktree", "add", "-q", "-b", "inside", second / ".trees" / "inside", cwd=second)
+        library = self.dir / "library.git"
+        run("git", "clone", "-q", "--bare", source, library, cwd=self.dir)
+        git("worktree", "add", "-q", "-b", "of-bare", of_bare, cwd=library)
+        run("git", "clone", "-q", source, bare, cwd=self.dir)
+        git("remote", "remove", "origin", cwd=bare)
+        git("worktree", "add", "-q", "-b", "look", tree, cwd=main / "app")
+        out = self.sync().stdout.splitlines()
+        lines = {}
+        for folder, named in (
+            (second, ("app", f"move it out of {ws},", "worktree repair")),
+            (bare, (f"`git -C {bare} remote add origin <url>`",)),
+            (tree, (f"`git -C {main / 'app'} worktree move {tree} <new path>`",)),
+            (of_bare, (f"`git -C {library} worktree move {of_bare} <new path>`",)),
+        ):
+            with self.subTest(folder=folder.name):
+                [line] = [found for found in out if found.startswith(f"epc: {folder} ")]
+                for value in named:
+                    self.assertIn(value, line)
+                self.assertNotIn("epc repo add", line)
+                lines[folder] = line
+        for folder in (tree, of_bare):
+            move = lines[folder].split("`")[1].replace("<new path>", f"{self.dir}/{folder.name}")
+            run(*shlex.split(move), cwd=self.dir)
+        moved = self.dir / "second"
+        shutil.move(second, moved)
+        worktrees = (side, moved / ".trees" / "inside")
+        repair = lines[second].split("`")[1].replace("<its new path>", str(moved))
+        repair = repair.replace("<path of each worktree>", " ".join(map(str, worktrees)))
+        run(*shlex.split(repair), cwd=self.dir)
+        for worktree in worktrees:
+            git("status", cwd=worktree)
+        out = self.sync().stdout
+        for folder in (second, tree, of_bare):
+            self.assertNotIn(str(folder), out)
+
+    def test_epc_sync_names_a_listed_repo_whose_name_differs_from_a_folder_only_in_case(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        app, twin = ws / "main" / "app", ws / "main" / "App"
+        app.rename(twin)
+        # A disk that keeps case apart has room for a link, or for a new clone, beside the folder.
+        folds = app.exists()
+        for target in () if folds else ("App", "gone"):
+            with self.subTest(target=target):
+                app.symlink_to(target)
+                out = self.epc("sync", cwd=ws, check=False).stdout
+                self.assertIn(f"{twin} is a checkout that", out)
+                self.assertNotIn("rename it", out)
+                app.unlink()
+        out = self.epc("sync", cwd=ws, check=False).stdout
+        self.assertIn("rename it to app" if folds else f"move it out of {ws}", out)
+        if not folds:
+            shutil.rmtree(app)
+        shutil.rmtree(ws / "main" / "App")
+        run("git", "clone", "-q", self.remote("stray"), ws / "main" / "App", cwd=self.dir)
+        out = self.epc("sync", cwd=ws, check=False).stdout.splitlines()
+        [line] = [
+            found
+            for found in out
+            if found.startswith(f"epc: {ws / 'main' / 'App'} ") and "does not list" in found
+        ]
+        self.assertIn("app", line.split("does not list")[1])
+        self.assertIn(f"move it out of {ws}", line)
+        self.assertNotIn(f"move it out of {ws / 'main'}", line)
+        self.assertNotIn("rename", line)
+        self.assertNotIn("epc repo add", line)
+
+    def test_a_primary_checkout_with_a_git_file_is_named_with_a_step_that_frees_its_place(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary, aside = ws / "main" / "app", self.dir / "aside"
+        shutil.rmtree(primary)
+        origin = json.loads((ws / "epicycle.json").read_text())["repos"]["app"]["remotes"]
+        run(
+            *("git", "clone", "-q", "--separate-git-dir", aside, origin["origin"], primary),
+            cwd=self.dir,
+        )
+        refused = self.sync(ok=False)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn(f"{primary} ", refused.stderr)
+        self.assertIn(f"move it out of {ws / 'main'}", refused.stderr)
+        doctor = self.epc("doctor", cwd=ws, check=False)
+        self.assertIn(f"move it out of {ws / 'main'}", doctor.stdout + doctor.stderr)
+        shutil.move(primary, self.dir / "moved")
+        outside, up = self.dir / "outside-app", "https://github.com/up/app"
+        run("git", "clone", "-q", origin["origin"], outside, cwd=self.dir)
+        git("worktree", "add", "-q", "-b", "lent", primary, cwd=outside)
+        config = ws / "epicycle.json"
+        data = json.loads(config.read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = up
+        config.write_text(json.dumps(data))
+        held = (outside / ".git" / "config").read_bytes()
+        self.sync(ok=False)
+        refused = self.epc("repo", "add", "--fork", up, cwd=ws, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn(f"`git -C {outside} worktree move {primary} <new path>`", refused.stderr)
+        self.assertEqual((outside / ".git" / "config").read_bytes(), held)
 
     def test_epc_sync_reports_a_checkout_the_config_omits_and_leaves_it_in_place(self) -> None:
         ws = self.workspace("app")

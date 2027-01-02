@@ -23,6 +23,8 @@ from . import style
 from . import work
 from . import worktree
 from .clone import finish_with_peers
+from .clone import misplaced_clones
+from .clone import unlisted
 from .config import START_KEY
 from .git import Failure
 from .git import branch_config
@@ -35,14 +37,17 @@ from .workspace import Spec
 from .workspace import add_to_config
 from .workspace import feature_starts
 from .workspace import hosted
-from .workspace import is_relative_path
+from .workspace import listed_remotes
 from .workspace import merged_config
+from .workspace import origin_command
 from .workspace import own_settings_line
+from .workspace import remote_url
 from .workspace import repo_name
 from .workspace import same_path
 from .workspace import spec
 from .workspace import url_key
 from .workspace import work_branch_line
+from .workspace import worktree_move
 from .workspace import write_config
 
 
@@ -77,7 +82,7 @@ class NoOrigin(Failure):
 
     def __init__(self, checkout: str | Path) -> None:
         self.reason = f"{checkout} has no origin"
-        self.fix = f"run `git -C {shlex.quote(str(checkout))} remote add origin <url>`"
+        self.fix = f"run `{origin_command(checkout)}`"
         super().__init__(f"{self.reason}; {self.fix}")
 
 
@@ -158,29 +163,37 @@ def rmdir_made(folder: Path) -> None:
         folder.rmdir()
 
 
-def is_primary(folder: Path) -> bool:
-    return (folder / ".git").is_dir()
-
-
 def origin_of(checkout: str | Path) -> str:
-    try:
-        return git("remote", "get-url", "origin", cwd=checkout)
-    except Failure:
-        raise NoOrigin(checkout) from None
+    if url := remote_url(checkout, "origin"):
+        return url
+    raise NoOrigin(checkout)
 
 
 def remotes_of(checkout: str | Path) -> dict[str, str]:
-    remotes = {"origin": origin_of(checkout)}
-    for remote in git("remote", cwd=checkout).splitlines():
-        remotes.setdefault(remote, git("remote", "get-url", remote, cwd=checkout))
-    return remotes
+    """listed_remotes of checkout, which needs an origin."""
+    origin_of(checkout)
+    return listed_remotes(checkout)
 
 
-def relative_remotes(checkout: Path, remotes: dict[str, str]) -> list[tuple[str, str, Path]]:
+def moved_url(url: str, moves: list[Move]) -> str:
+    """url, a remote as a config lists it, by its new path where moves move it."""
+    scheme = "file://" if url.startswith("file:///") else ""
+    text = url.removeprefix(scheme)
+    if not os.path.isabs(text):
+        return url
+    path = Path(text).resolve()
+    moved = moved_path(path, moves)
+    return url if moved == path else f"{scheme}{moved}"
+
+
+def stale_remotes(move: Move, remotes: dict[str, str]) -> list[tuple[str, str, str]]:
+    """(name, URL as the checkout has it, URL as listed) of each of remotes
+    whose URL in the checkout no longer leads to the listed place once move is made."""
+    written = {name: git("remote", "get-url", name, cwd=move.source) for name in remotes}
     return [
-        (name, url, (checkout / url).resolve())
-        for name, url in remotes.items()
-        if is_relative_path(url)
+        (name, url, remotes[name])
+        for name, url in written.items()
+        if layout.listed_url(move.target, url) != remotes[name]
     ]
 
 
@@ -197,7 +210,7 @@ def fresh_fix(clone: Path, project: Path) -> str:
     It takes the workspace as a condition, as one workspace takes several such repos."""
     quoted = shlex.quote(str(clone))
     push, origin = "", "<its origin's URL>"
-    if not read_git("remote", "get-url", "origin", cwd=clone):
+    if not remote_url(clone, "origin"):
         push = f"run `git -C {quoted} push <url> --all` to push its branches to a new repo, then "
         origin = "<url>"
     return (
@@ -243,7 +256,7 @@ def no_primary(top: Path, to: str = "") -> Refusal:
         and common
         and common.name == ".git"
         and gitdir.parent == common / "worktrees"
-        and is_primary(common.parent)
+        and layout.has_checkout(common.parent)
     ):
         held = layout.find_workspace(common.parent)
         if held:
@@ -266,11 +279,11 @@ def repo_folders(folder: Path) -> list[Path]:
     where that is no checkout, dotfiles aside."""
     main = folder / layout.PRIMARY
     held = layout.subfolders(folder, dot=False)
-    return held + ([] if is_primary(main) else layout.subfolders(main, dot=False))
+    return held + ([] if layout.has_checkout(main) else layout.subfolders(main, dot=False))
 
 
 def held_checkouts(folder: Path) -> list[Path]:
-    return [found for found in repo_folders(folder) if is_primary(found)]
+    return [found for found in repo_folders(folder) if layout.has_checkout(found)]
 
 
 def held_bare(sub: Path, project: Path) -> Refusal | None:
@@ -287,15 +300,8 @@ def bare_in_folder(folder: Path) -> list[Refusal]:
 
 def move_worktree(folder: Path, sub: Path, rerun: str) -> str | None:
     """The fix moving the linked worktree sub out of folder; None where sub is none."""
-    gitdir = layout.gitdir_of(sub)
-    if gitdir is None or not layout.is_linked(gitdir):
-        return None
-    common = layout.common_dir(gitdir)
-    repo = common.parent if common.name == ".git" else common
-    return (
-        f"run `git -C {shlex.quote(str(repo))} worktree move {shlex.quote(str(sub))} <new path>`, "
-        f"with <new path> outside {folder}, then run `{rerun}` again"
-    )
+    move = worktree_move(folder, sub)
+    return f"{move}, then run `{rerun}` again" if move else None
 
 
 def folder_refusals(root: Path, rerun: str = "epc convert") -> list[Refusal]:
@@ -309,7 +315,7 @@ def folder_refusals(root: Path, rerun: str = "epc convert") -> list[Refusal]:
         )
         return [Refusal(named, f"choose a folder outside {held} with `--dir`")]
     main = root / layout.PRIMARY
-    if main.is_symlink() and not is_primary(main):
+    if main.is_symlink() and not layout.has_checkout(main):
         away = f"move {main} out of {root}, then run `{rerun}` again"
         return [Refusal(f"{main} is a symlink that does not point to a primary checkout", away)]
     refused = held_bare(main, root)
@@ -333,7 +339,7 @@ def in_place(
     if common:
         return top or target, [], [bare_refusal(common, top)]
     if top:
-        if not is_primary(top):
+        if not layout.has_checkout(top):
             return top, [], [no_primary(top)]
         held = held_checkouts(target) if target != top else []
         if held:
@@ -344,8 +350,10 @@ def in_place(
                     Refusal(
                         f"{target} is inside the checkout {top} and has checkouts of its own: "
                         f"{', '.join(f.name for f in held)}",
-                        f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; to convert the folder of "
-                        f"checkouts, run `GIT_CEILING_DIRECTORIES={shlex.quote(str(target.parent))} epc convert {shlex.quote(str(target))}`",
+                        f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; "
+                        "to convert the folder of checkouts, run "
+                        f"`GIT_CEILING_DIRECTORIES={shlex.quote(str(target.parent))} "
+                        f"epc convert {shlex.quote(str(target))}`",
                     )
                 ],
             )
@@ -399,8 +407,7 @@ def in_progress(git_dir: Path) -> list[str]:
 
 
 def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
-    """(the Refusals of origins the config would list twice: of clones of one repo among moves,
-    and of one relative path to two repos;
+    """(the Refusals of clones of one repo among moves, whose origin the config would list twice;
     those of other checkouts that go to one folder)."""
     origins: dict[str, list[tuple[str, Move]]] = {}
     for move in moves:
@@ -418,19 +425,6 @@ def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
         )
         for group in groups
     ]
-    written: dict[str, dict[str, Path]] = {}  # URL -> key -> a checkout with that origin
-    for key, group in origins.items():
-        for url, move in group:
-            written.setdefault(url, {})[key] = move.source
-    relative = [
-        Refusal(
-            f"{' and '.join(map(str, found.values()))} have the same relative origin {url}, "
-            "which points to a different repo from each",
-            "run `git -C <path> remote set-url origin <absolute path>`",
-        )
-        for url, found in written.items()
-        if len(found) > 1
-    ]
     cloned = {move.source for group in groups for _, move in group}
     targets: dict[Path, list[str]] = {}
     for move in moves:
@@ -441,7 +435,7 @@ def shared_refusals(moves: list[Move]) -> tuple[list[Refusal], list[Refusal]]:
         for target, found in targets.items()
         if len(found) > 1
     ]
-    return clones + relative, twins
+    return clones, twins
 
 
 def move_refusals(moves: list[Move], rerun: str) -> list[Refusal]:
@@ -988,6 +982,28 @@ def clone_refusal(workspace: layout.Workspace, top: Path, repo: str) -> Refusal:
     )
 
 
+def unlisted_refusal(workspace: layout.Workspace, top: Path) -> Refusal | None:
+    """The refusal of top where it is a misplaced clone, or a checkout of main/
+    that workspace does not list, with its step; else None."""
+    # An `epc repo add` works in the workspace alone.
+    inside = layout.find_workspace(Path.cwd()) == workspace.root
+    there = "" if inside else f" in {workspace.root}"
+    if stray := misplaced_clones(workspace).get(top):
+        step, held = stray.step, stray.held
+        # Another clone of a repo that has its checkout can give it a branch first.
+        if held and not stray.moves and layout.has_checkout(layout.path(workspace, held)):
+            refusal = clone_refusal(workspace, top, held)
+            return Refusal(refusal.reason, f"{refusal.fix}; then {step}")
+        return Refusal(stray.what, step + there if stray.moves and not held else step)
+    found = unlisted(workspace).get(top)
+    if found is None:
+        return None
+    command, step = found
+    if command:
+        step = f"run `{command}`{there}"
+    return Refusal(f"{top} is a checkout that the workspace's {CONFIG} does not list", step)
+
+
 def joined(
     specs: list[Spec], directory: str | Path | None, cwd: Path, rerun: str
 ) -> tuple[Path | None, layout.Workspace | None, list[Move], list[Refusal]]:
@@ -1008,7 +1024,7 @@ def joined(
             refusals.append(bare_refusal(common, top))
         elif top is None:
             refusals.append(Refusal(f"{target} is not a git checkout", "name a checkout's folder"))
-        elif not is_primary(top):
+        elif not layout.has_checkout(top):
             refusals.append(no_primary(top, to))
         else:
             found[top] = item
@@ -1037,12 +1053,9 @@ def joined(
                 f"pass `--dir {shlex.quote(str(held))}` to join the workspace",
             )
         )
-    elif held is None and layout.checkout_root(root):
+    elif held is None and (above := layout.checkout_root(root)):
         refusals.append(
-            Refusal(
-                f"{root} is inside the checkout {layout.checkout_root(root)}",
-                f"choose a `--dir` outside {layout.checkout_root(root)}",
-            )
+            Refusal(f"{root} is inside the checkout {above}", f"choose a `--dir` outside {above}")
         )
     elif root.exists() and not root.is_dir():
         refusals.append(Refusal(f"{root} is not a folder", "choose another folder with `--dir`"))
@@ -1061,7 +1074,9 @@ def joined(
         inside = layout.find_workspace(top)
         # Another workspace keeps what it holds.
         here = inside in (None, root)
-        if workspace and here and (repo := repo_of(workspace, top)):
+        if workspace and inside == root and (refusal := unlisted_refusal(workspace, top)):
+            refusals.append(refusal)
+        elif workspace and here and (repo := repo_of(workspace, top)):
             refusals.append(clone_refusal(workspace, top, repo))
         elif listed and here:
             refusals.append(
@@ -1158,7 +1173,10 @@ class Plan:
         self.remotes = {}
         for move in self.new:
             try:
-                self.remotes[move.name] = remotes_of(move.source)
+                found = remotes_of(move.source)
+                self.remotes[move.name] = {
+                    name: moved_url(url, self.moves) for name, url in found.items()
+                }
             except Failure as error:
                 self.refusals.append(failure_refusal(error, self.rerun))
         repos = {name: {"remotes": remotes} for name, remotes in self.remotes.items()}
@@ -1234,12 +1252,12 @@ class Plan:
                     "delete the stale record "
                     f"{moved_path(record, self.moves)}"
                 )
-        for move in moving:
-            for name, url, named in relative_remotes(move.source, self.remotes.get(move.name, {})):
+        for move in self.new:
+            for name, url, named in stale_remotes(move, self.remotes.get(move.name, {})):
                 out.append(
                     f"run `git -C {shlex.quote(str(move.target))} remote set-url {name} "
-                    f"{shlex.quote(str(named))}`: the remote {name} of {move.name} is {url}, "
-                    f"relative to {move.source}"
+                    f"{shlex.quote(named)}`: the remote {name} of {move.name} is {url}, "
+                    "which does not lead there after the move"
                 )
         for move in moving:
             line = own_settings_line(move.name, move.source, self.root)
@@ -1343,18 +1361,23 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
     tops = [top] if top else [sub for sub in layout.subfolders(target) if (sub / ".git").exists()]
     out = []
     for found in tops:
+        if refusal := unlisted_refusal(workspace, found):
+            out.append(refusal)
+            continue
         if layout.place(workspace, found).kind is not None:
             continue
         repo = repo_of(workspace, found)
         if repo:
             out.append(clone_refusal(workspace, found, repo))
             continue
+        fix = (
+            "move it out of the workspace, then run "
+            f"`epc convert <its new path> --dir {shlex.quote(str(root))}`"
+        )
+        if layout.is_home(root):
+            fix = "leave it out; to add a new clone of its repo, run `epc repo add <url>`"
         out.append(
-            Refusal(
-                f"{found} is inside the workspace {root} but is not one of its checkouts",
-                "move it out of the workspace, then run "
-                f"`epc convert <its new path> --dir {shlex.quote(str(root))}`",
-            )
+            Refusal(f"{found} is inside the workspace {root} but is not one of its checkouts", fix)
         )
     return out
 
@@ -1362,18 +1385,25 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
 def relay(held: Path, target: Path, rerun: str) -> Plan:
     workspace = config.load_workspace(held)
     primaries = [(repo, layout.path(workspace, repo)) for repo in workspace.repos]
-    moves = [Move(repo, primary, primary) for repo, primary in primaries if is_primary(primary)]
+    moves = [
+        Move(repo, primary, primary) for repo, primary in primaries if layout.has_checkout(primary)
+    ]
     refusals = foreign_checkouts(workspace, target)
     return Plan(held, workspace, moves, refusals, rerun, relay=True)
 
 
 def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
     """The Plan of a convert of the [<name>=]<path> arguments paths, default the current directory,
-    into the folder directory, where given."""
+    into the folder directory, where given.
+    Refuses the home folder as a new workspace, and among the moves."""
     cwd = Path.cwd()
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     flags = [] if directory is None else ["--dir", directory]
     rerun = shlex.join(["epc", "convert", *paths, *flags])
+    # The folder that the caller names, which would be the workspace or hold it.
+    named = directory if directory is not None or len(specs) > 1 else specs[0].value
+    if named is not None:
+        layout.check_home(cwd / named)
     if len(specs) == 1 and directory is None:
         target = (cwd / specs[0].value).resolve()
         if not target.is_dir():
@@ -1386,6 +1416,11 @@ def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
             plan = Plan(root, None, moves, refusals, rerun)
     else:
         plan = Plan(*joined(specs, directory, cwd, rerun), rerun)
+    # A checkout above the named folder, or named beside --dir, can be the home folder too.
+    # A plan that moves nothing keeps its own refusals, which lead elsewhere.
+    if plan.root and plan.moves:
+        for folder in (plan.root, *(move.source for move in plan.moves)):
+            layout.check_home(folder)
     return plan
 
 

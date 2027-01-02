@@ -67,7 +67,8 @@ With several paths, or with --dir, the checkouts move into one workspace:
 On a folder that is a workspace already, convert changes nothing:
 it names `epc sync` and the steps left to you."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
-A listed repo keeps its checkout; where that is missing, `epc sync` restores it.
+A clone of the URL that is at `main/<name>` already is listed as it is.
+A listed repo keeps its checkout and its entry; a missing checkout is cloned again.
 It prints the setup that a cloned repo names.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 With --fork, epc also does this, with the user's token:
@@ -298,7 +299,8 @@ further lines of the text as sub-bullets, and assigns the user.
 With an answer as <text>, --done first records it as the Decision <name>."""
 DECIDE = """Write `- **<name>.** <file's text>` under the issue's Decisions,
 in place of the Decision <name> if there is one, else last."""
-READY = """Mark the PR ready to merge and, unless the user opened it, ask for the user's review.
+READY = """Mark the PR ready to merge and ask for the user's review,
+unless the PR asks a team for one or the user opened it.
 Its issue turns In review. GitHub's checks may still run:
 the checks that the branch requires hold the merge,
 and `epc autopilot` returns the PR to draft if one fails.

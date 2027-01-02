@@ -884,6 +884,21 @@ class PlanLocalTest(PlanMoveCase):
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertTrue((self.checkout / "draft.txt").exists())
 
+    def test_a_move_out_of_its_epic_and_a_cancel_refuse_where_the_primary_is_no_checkout(
+        self,
+    ) -> None:
+        primary = self.ws / "main" / "repo"
+        (primary / ".git").rename(self.ws / "apart")
+        (primary / ".git").write_text(f"gitdir: {self.ws / 'apart'}\n")
+        writes = len(self.host.writes)
+        for args in (("move", "13", "--backlog"), ("cancel", "13", "--reason", "x")):
+            with self.subTest(args[0]):
+                run = self.epc("plan", *args, ok=False)
+                self.assertEqual(
+                    (run.returncode, self.host.writes[writes:]), (1, []), run.stdout + run.stderr
+                )
+                self.assertIn(f"{primary} has a .git file", run.stderr)
+
     def started_without_folder(self, task: str) -> str:
         """A commit of task on its branch, its worktree removed; returns the commit."""
         self.epc("task", "start", task)

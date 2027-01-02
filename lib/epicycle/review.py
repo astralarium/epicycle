@@ -1700,7 +1700,7 @@ def full_check_source(pull: provider.Details, cwd: str | Path) -> tuple[bool, bo
         return not_counted
     ws = config.load_workspace(root)
     repo = listed_repo(ws, pull.repo)
-    if repo is None or not (primary := layout.path(ws, repo)).is_dir():
+    if repo is None or not layout.has_checkout(primary := layout.path(ws, repo)):
         return not_counted
     if why := unfetched(ws, repo, pull):
         return False, True, f"cannot read the configuration of the head {short(pull.sha)}: {why}"

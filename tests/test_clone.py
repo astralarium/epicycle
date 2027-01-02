@@ -292,6 +292,120 @@ class CloneTest(CloneCase):
                 self.assertIn("`epc repo add <url>`", result.stderr)
                 self.assertEqual(snapshot(ws), before)
 
+    def test_init_clone_convert_and_setup_refuse_the_home_folder(self) -> None:
+        home = (self.dir / "home").resolve()
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"model": "mine"}\n')
+        remote = self.configured()
+        run("git", "clone", "-q", remote, home / "app", cwd=self.dir)
+        link = self.outside / "link"
+        link.symlink_to(home)
+        env = dict(self.env, HOME=str(home))
+
+        def refusal(cwd: Path, *args: object) -> str:
+            before = snapshot(home)
+            result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=env, check=False)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(snapshot(home), before)
+            return result.stderr
+
+        def check(cwd: Path, *args: object) -> None:
+            self.assertRegex(refusal(cwd, *args), rf"{re.escape(str(home))}(?![\w/])")
+
+        run("git", "clone", "-q", remote, home / "lib", cwd=self.dir)
+        for cwd, args in (
+            (home, ("init",)),
+            (self.outside, ("init", link)),
+            (self.outside, ("clone", remote, "--dir", home)),
+            (home, ("convert",)),
+            (home, ("convert", "--dry-run")),
+            (home, ("convert", "app", "lib")),
+            (home / "app", ("convert", "--dir", "..")),
+            (home, ("setup",)),
+        ):
+            with self.subTest(args=args, cwd=cwd.name):
+                check(cwd, *args)
+        with self.subTest("a folder below it takes a workspace"):
+            run(sys.executable, "-B", EPC, "init", "ws", cwd=home, env=env)
+            self.assertTrue((home / "ws" / "epicycle.json").is_file())
+            shutil.rmtree(home / "ws")
+        # A home folder that is a checkout itself, as one of dotfiles is.
+        run("git", "init", "-q", "-b", "main", home, cwd=self.dir)
+        git("remote", "add", "origin", str(remote), cwd=home)
+        (home / "notes").mkdir()
+        with self.subTest("home is a checkout, named beside --dir"):
+            check(self.outside, "convert", home, "--dir", "ws")
+
+    def test_a_workspace_that_is_the_home_folder_already_stays_one(self) -> None:
+        ws = self.dir / "ws"
+        self.clone(self.configured(), "--dir", ws)
+        env = dict(self.env, HOME=str(ws.resolve()))
+        remote = self.remote(name="web")
+        # A project of the user's own, which the workspace leaves alone.
+        project = ws / "code" / "web"
+        run("git", "clone", "-q", remote, project, cwd=self.dir)
+        for args in (("repo", "add", remote), ("sync",), ("convert", "--dry-run")):
+            with self.subTest(args=args):
+                said = run(sys.executable, "-B", EPC, *args, cwd=ws, env=env)
+                self.assertNotIn(str(project), said.stdout)
+        self.assertTrue((ws / "main" / "web" / ".git").is_dir())
+        self.assertTrue((project / ".git").is_dir())
+        with self.subTest("a conversion of the project names no move"):
+            said = run(
+                sys.executable, "-B", EPC, "convert", cwd=project, env=env, check=False
+            ).stderr
+            self.assertIn(str(project.resolve()), said)
+            self.assertNotIn("move it", said)
+        with self.subTest("a step stays in the home folder"):
+            project.rename(ws / "main" / "copy")
+            said = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=env).stdout
+            self.assertIn(f"move it out of {ws.resolve() / 'main'}", said)
+
+    def test_a_home_folder_that_is_a_repository_counts_for_no_folder_below_it(self) -> None:
+        home = (self.dir / "home").resolve()
+        run("git", "init", "-q", "-b", "main", home, cwd=self.dir)
+        env = dict(self.env, HOME=str(home))
+        app, lib = self.configured(), self.remote(name="lib")
+
+        def epc(cwd: Path, *args: object) -> None:
+            run(sys.executable, "-B", EPC, *args, cwd=cwd, env=env)
+
+        ws = home / "ws"
+        epc(home, "init", "ws")
+        epc(ws, "repo", "add", app)
+        (ws / "main" / "app").rename(self.outside / "moved")
+        epc(ws, "sync")
+        self.assertTrue((ws / "main" / "app" / ".git").is_dir())
+        epc(home, "clone", lib, "--dir", "cloned")
+        self.assertTrue((home / "cloned" / "main" / "lib" / ".git").is_dir())
+        for folder, remote in (("one", app), ("several/app", app), ("several/lib", lib)):
+            run("git", "clone", "-q", remote, home / folder, cwd=self.dir)
+        run("git", "clone", "-q", app, home / "named", cwd=self.dir)
+        epc(home / "one", "convert")
+        epc(home / "several", "convert")
+        epc(home, "convert", "named", "--dir", "joined")
+        for made in ("one/main/app", "several/main/app", "several/main/lib", "joined/main/app"):
+            self.assertTrue((home / made / ".git").is_dir(), made)
+
+    def test_epc_clone_inside_a_checkout_refuses_as_init_does_and_leaves_no_folder(self) -> None:
+        remote = self.configured()
+        held = self.outside / "held"
+        run("git", "clone", "-q", remote, held, cwd=self.dir)
+        before = snapshot(held)
+        init = run(sys.executable, "-B", EPC, "init", "ws", cwd=held, env=self.env, check=False)
+        self.assertEqual(init.returncode, 1, init.stdout)
+        said = self.refused(remote, "--dir", "ws", cwd=held)
+        self.assertEqual(said.partition(": ")[2], init.stderr.partition(": ")[2])
+        self.assertEqual(snapshot(held), before)
+
+    def test_epc_clone_reads_a_relative_url_from_the_callers_folder(self) -> None:
+        shutil.copytree(self.configured(), self.dir / "near" / "app.git")
+        caller = self.dir / "near" / "caller"
+        caller.mkdir()
+        self.clone("../app.git", "--dir", "ws", cwd=caller)
+        self.assertEqual((caller / "ws" / "main" / "app" / "README.md").read_text(), "# app\n")
+
     def test_epc_init_by_an_epc_that_is_no_release_builds_an_empty_workspace_with_its_harness(
         self,
     ) -> None:

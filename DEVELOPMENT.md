@@ -114,6 +114,8 @@ The agent's link in `.claude/agents/` leads there, and `epc sync` replaces that 
 A plain file in `.claude/agents/` is the user's, and `epc sync` keeps it.
 `.epicycle/removed/` holds the folders of removed worktrees until they are deleted;
 `epc sync` deletes those that a stopped removal left.
+`main/.cloning-*` is the folder of a clone under way;
+delete one that a killed `epc` left.
 Upgrade `epc` with the tool that installed it:
 run `pipx install --force epicycle` or `uv tool install --force epicycle`.
 Each command in a workspace then asks for `epc sync` until that has run.
@@ -129,7 +131,7 @@ Each clone's git config names the kit's hooks, which its checkouts share.
 In a session opened in the workspace, Claude Code asks the user
 before `epc clone`, `epc convert` and `epc repo add`.
 `user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
-`epc` assigns issues to it and requests its review.
+`epc` assigns issues to it, and requests its review of a PR that asks no team for one.
 It gives no trust, and names another login than the agents' account.
 `epc init`, `epc clone` and `epc convert` write it into a workspace they make,
 where `gh` has the login of a person.
