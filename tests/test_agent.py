@@ -1760,6 +1760,23 @@ class EnvTest(AgentCase):
         (checkout / "sub").mkdir()
         self.assertEqual(top(checkout / "sub", GIT_CEILING_DIRECTORIES=str(checkout)), "")
 
+    def test_epc_agent_env_ends_gits_search_only_at_a_home_folder_that_is_a_repo(self) -> None:
+        # (the home folder, whether it is a repo, whether git's search ends there)
+        for name, repo, ends in (("h", True, True), ("plain", False, False), ("x:y", True, False)):
+            with self.subTest(name):
+                home = self.scratch.resolve() / name
+                ws = home / "code" / "ws"
+                ws.mkdir(parents=True)
+                (ws / "epicycle.json").write_text('{"repos": {}}')
+                if repo:
+                    subprocess.run(["git", "init", "-q", home], env=self.env, check=True)
+                lines = [
+                    line
+                    for line in self.agent_env(ws, {"HOME": str(home)})
+                    if "GIT_CEILING_DIRECTORIES" in line
+                ]
+                self.assertEqual([line.endswith(f'"{home}') for line in lines], [True] * ends)
+
     def test_the_models_line_sourced_by_sh_sets_epicycle_models_to_its_pairs(self) -> None:
         (self.scratch / "session.env").write_text(
             "\n".join(self.agent_env(self.scratch, self.CLAUDE)) + "\n"
