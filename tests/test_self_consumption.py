@@ -110,7 +110,9 @@ class SelfConsumptionTest(unittest.TestCase):
                 result = run(kit / "bin/epc", "doctor", cwd=cwd, env=self.env, check=False)
                 self.assert_ok(result)
                 self.assertEqual(
-                    result.stdout, f"epc doctor: ok: the kit's working tree at {kit.resolve()}\n"
+                    result.stdout,
+                    "epc doctor: note: 0 private terms in .epicycle/private-terms\n"
+                    f"epc doctor: ok: the kit's working tree at {kit.resolve()}\n",
                 )
 
     def test_an_epc_that_runs_from_a_checkout_takes_a_repo_of_any_minimum_version(
@@ -231,16 +233,13 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.epc("sync", cwd=ws))
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
 
-    def test_a_sync_restarted_on_new_code_exits_1_naming_a_clones_failed_setup(self) -> None:
-        app = self.dir / "app"
-        run("git", "init", "-q", "-b", "main", app, cwd=self.dir)
-        (app / "epicycle.json").write_text(json.dumps({"checkout": {"setup": "exit 7"}}) + "\n")
-        commit(app, "chore: start")
+    def test_a_sync_restarted_on_new_code_exits_1_naming_a_repo_it_cannot_clone(self) -> None:
+        app = self.dir / "absent"
         ws = self.new_sync_code({"app": str(app)})
         result = self.epc("sync", cwd=ws)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("epc: by the new code", result.stdout)
-        self.assertIn("exit 7", result.stderr)
+        self.assertIn(str(app), result.stderr)
 
     def test_a_refused_fast_forward_of_the_kit_is_named_once_and_leaves_the_checkout(self) -> None:
         readme = (self.kit / "README.md").read_text()

@@ -36,12 +36,14 @@ from . import work
 from . import workspace
 from . import worktree
 from .clone import fetch_remote
+from .clone import name_setups
 from .git import Failure
 from .git import default_base
 from .git import default_branch
 from .git import git
 from .git import has_origin
 from .git import has_ref
+from .git import read_git
 from .git import task_branch
 
 # The <n> of a folder <ws>/.notes/<repo>-<n> of working files.
@@ -157,7 +159,7 @@ def sync_fork(
     if config.upstream(entry) is None:
         return []
     failed = []
-    if config.UPSTREAM in git("remote", cwd=primary).splitlines():
+    if config.UPSTREAM in hooks.remote_urls(primary):
         try:
             history.fetch_upstream(primary)
         except Failure as error:
@@ -261,7 +263,8 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
 
 
 def clone_missing(ws: layout.Workspace) -> list[str]:
-    failed = []
+    """Clones each listed repo whose checkout is missing; in an agent's session, names them."""
+    failed, missing, cloned = [], [], []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
         if (primary / ".git").exists():
@@ -271,18 +274,25 @@ def clone_missing(ws: layout.Workspace) -> list[str]:
                 f"{primary} already exists and is not a checkout of {repo}; move it elsewhere, then run `epc sync` again"
             )
             continue
+        if environment.agent_session():
+            missing.append(repo)
+            continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
             workspace.checked_clone(config.origin(entry), primary, repo, ws.root)
         except Failure as error:
             failed.append(str(error))
             continue
+        cloned.append(repo)
         print(f"epc: cloned {config.origin(entry)} into {primary}")
-        try:
-            hooks.write_entries(primary)
-            workspace.setup(ws, repo, primary)
-        except Failure as error:
-            failed.append(str(error))
+    name_setups(ws.root, cloned)
+    if missing:
+        what = "the checkout" if len(missing) == 1 else "the checkouts"
+        style.say(
+            f"epc: {what} of {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} missing; "
+            f"{style.ask('run `epc sync`')}",
+            style.NEEDS,
+        )
     return failed
 
 
@@ -311,14 +321,23 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
 def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     listed, failed = ws.repos[repo]["remotes"], []
     held = {
-        name: git("remote", "get-url", name, cwd=primary)
-        for name in git("remote", cwd=primary).splitlines()
+        name: fetched[0] for name, (fetched, _) in hooks.remote_urls(primary).items() if fetched
     }
     for name, url in listed.items():
         if name not in held:
-            git("remote", "add", name, url, cwd=primary)
-            print(f"epc: added the remote {name} {url} to {primary}")
+            section = f"remote.{name}"
+            own = ("config", "--local", "--get-regexp", rf"^{re.escape(section)}\.")
             try:
+                # git refuses to add a name that the clone's own config has without a URL.
+                if read_git(*own, cwd=primary):
+                    if not read_git("config", "--get-all", f"{section}.fetch", cwd=primary):
+                        refs = f"+refs/heads/*:refs/remotes/{name}/*"
+                        git("config", f"{section}.fetch", refs, cwd=primary)
+                    # Last: a run that stops ahead of it leaves the remote for the next one.
+                    git("config", f"{section}.url", url, cwd=primary)
+                else:
+                    git("remote", "add", name, url, cwd=primary)
+                print(f"epc: added the remote {name} {url} to {primary}")
                 fetch_remote(primary, name)
             except Failure as error:
                 failed.append(str(error))
@@ -629,8 +648,11 @@ def sync_workspace(root: Path) -> int:
     updated = update_own_code(ws, sessions)
     if line := harness.unhooked_line(ws.root):
         style.say(f"epc: {line}", style.NEEDS)
-    failed = clone_missing(ws)
-    failed += workspace.write_hooks(ws)
+    failed = []
+    try:
+        failed += clone_missing(ws)
+    finally:  # a stopped clone leaves the checkouts ahead of it set up
+        failed += workspace.write_hooks(ws)
     primaries = work.present_primaries(ws)
     unlisted_checkouts(ws)
     for repo in primaries:

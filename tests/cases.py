@@ -68,6 +68,7 @@ from epicycle import autopilot
 from epicycle import body
 from epicycle import config
 from epicycle import history
+from epicycle import layout
 from epicycle import provider
 from epicycle import review
 from epicycle import send
@@ -1014,14 +1015,37 @@ class ReviewCase(HostCase):
         return [found or self.head("main")]
 
     def rule(self, item: str, lines: str, **kwargs: Any) -> None:
-        """Records the rulings of lines on item's round 1."""
+        """Records the rulings of lines on item's round 1,
+        and refutes each suggestion there that lines leave out and that has no ruling."""
+        lines += "".join(
+            f"{number}. refuted: not taken\n"
+            for number in self.open_suggestions(item)
+            if not re.search(rf"^{number}\.", lines, re.MULTILINE)
+        )
         path = self.file("rulings", lines)
         self.epc("review", "record", item, "--round", "1", "--file", path, **kwargs)
+
+    def open_suggestions(self, item: str) -> list[int]:
+        """The numbers of the suggestions without a ruling in round 1 of item's review."""
+        named = item.rsplit("#", 1)[-1]
+        number, _, task = named.partition(".")
+        keys = (f"#{named}",) if task else ("feature", "epic")
+        comments = self.host.answers.get(f"/repos/{REPO}/issues/{number}/comments", [])
+        found = [re.match(r"<!-- epc-review (\{.*\}) -->", held["body"]) for held in comments]
+        records = [json.loads(match[1]) for match in found if match]
+        findings = next(
+            (data["rounds"][0]["findings"] for data in records if data["review"] in keys), []
+        )
+        return [
+            at
+            for at, finding in enumerate(findings, 1)
+            if finding["kind"] == "suggestion" and not finding.get("ruling")
+        ]
 
     def settle(self, item: str) -> str:
         """The last line of the record of item's round 1 with findings."""
         return (
-            "next: settle the findings, then rule on each defect and each suggestion you take: "
+            "next: settle the findings, then rule on each: "
             f"run `epc review record {item} --round 1 --file <rulings>`\n"
         )
 
@@ -1576,8 +1600,10 @@ class TurnCase(WorktreeTestCase):
         return branch
 
     def unchanged(self, feature: Path, checkout: Path, task: str, head: str, stderr: str) -> None:
-        self.kept(feature, checkout, task, head)
-        self.assertIn(f"; feat/x stays at {head[:12]}: fix the failure in {checkout}", stderr)
+        branch = self.kept(feature, checkout, task, head)
+        self.assertIn(
+            f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}", stderr
+        )
         self.assertIn(f"run `epc task finish {task} feat/x -m <message>` again", stderr)
 
     def finish_refused(
@@ -1854,6 +1880,27 @@ class StepsCase(HostCase):
         self.workspace(*self.repos)
         self.primary = self.ws / "main" / "repo"
         self.count = 0
+        self.taking: set[tuple[str, str]] = set()
+
+    def due(self, branch: str, number: int, repo: str = "repo") -> None:
+        """Makes the draft PR of branch, of the feature issue number, one that takes its base:
+        the issue waits for a PR, and takes_base holds for it in this process."""
+        own = f"owner/{repo}"
+        text = self.host.issues[own][number]["body"]
+        waiting = "\n\n## Needs attention\n\n- Ready once #99 merges"
+        self.host.edit(
+            own, number, body=text + waiting, editor=self.host.issues[own][number]["user"]["login"]
+        )
+        if not self.taking:
+            real = steps.takes_base
+
+            def takes_base(ws: layout.Workspace, feature: steps.Feature) -> bool:
+                return (feature.repo, feature.branch) in self.taking or real(ws, feature)
+
+            patch = mock.patch.object(steps, "takes_base", takes_base)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.taking.add((repo, branch))
 
     def origin(self, repo: str = "repo") -> Path:
         return self.ws / ".remotes" / f"{repo}.git"

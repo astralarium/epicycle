@@ -323,13 +323,12 @@ class Autopilot:
 
     def runnable(self, found: list[steps.Step]) -> steps.Step | None:
         """The first step to run.
-        A clean merge waits while there is news or a step holds it back (Step.holds).
+        A clean merge waits while there is news.
         A failed step holds back only its own command."""
-        waits = self.has_news or any(step.holds for step in found)
         for step in found:
             if step.for_orchestrator or self.last_reason.get(step.command()) == step.reason:
                 continue
-            if step.kind == steps.CLEAN and waits:
+            if step.kind == steps.CLEAN and self.has_news:
                 continue
             return step
         return None

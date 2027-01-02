@@ -153,14 +153,11 @@ class RepoAddTest(RepoAddCase):
         lib_remote = self.remote("lib")
         self.epc("repo", "add", lib_remote, cwd=ws)
         lib = ws / "main" / "lib"
-        with self.subTest("the new repo is cloned, and it alone is set up"):
+        with self.subTest("the new repo is cloned, and no setup runs"):
             self.assertTrue((lib / ".git").is_dir())
             self.assertEqual((lib / "README.md").read_text(), "# lib\n")
             self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
-            self.assertEqual(
-                self.log.read_text().splitlines(),
-                [f"setup {ws / 'main' / 'app'}", f"setup {lib}"],
-            )
+            self.assertFalse(self.log.exists())
         with self.subTest("the workspace config lists it"):
             self.assertEqual(
                 self.config(),
@@ -171,12 +168,38 @@ class RepoAddTest(RepoAddCase):
                     },
                 },
             )
-        with self.subTest("a second add changes no file and runs the setup of that repo again"):
+        with self.subTest("a second add changes no file and says the repo is listed"):
             before = snapshot(self.outside)
-            self.log.unlink()
-            self.epc("repo", "add", lib_remote, cwd=lib)
+            out = self.epc("repo", "add", lib_remote, cwd=lib).stdout
             self.assertEqual(snapshot(self.outside), before)
-            self.assertEqual(self.log.read_text(), f"setup {lib}\n")
+            self.assertIn(f"lists lib already, with its checkout {lib}", out)
+            self.assertNotIn("names the setup", out)
+
+    def test_epc_repo_add_clones_only_the_new_repo_and_names_epc_sync_for_a_missing_checkout(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        app, lib = (self.config()["repos"][name]["remotes"]["origin"] for name in ("app", "lib"))
+        shutil.rmtree(ws / "main" / "lib")
+        (ws / "main" / "app" / "mine.txt").write_text("mine\n")
+        before = snapshot(ws / "main" / "app")
+        docs = self.remote("docs", adopted=False)
+        out = self.epc("repo", "add", app, lib, docs, cwd=ws).stdout
+        self.assertEqual(snapshot(ws / "main" / "app"), before)
+        self.assertIn(f"lists app already, with its checkout {ws / 'main' / 'app'}", out)
+        self.assertTrue((ws / "main" / "docs" / ".git").is_dir())
+        self.assertFalse((ws / "main" / "lib").exists())
+        (line,) = [t for t in out.splitlines() if "`epc sync`" in t]
+        self.assertIn(str(ws / "main" / "lib"), line)
+        self.assertNotIn("ask the user", line)
+        self.env = dict(self.env, EPICYCLE_AGENT="1")
+        for place in ("nothing", "a folder without a checkout"):
+            with self.subTest(place):
+                out = self.epc("repo", "add", lib, cwd=ws).stdout
+                self.assertIn("ask the user to run `epc sync`", out)
+                self.assertNotIn("is ready", out)
+                self.assertFalse((ws / "main" / "lib" / ".git").exists())
+            (ws / "main" / "lib").mkdir(exist_ok=True)
 
     def test_epc_repo_add_of_a_url_git_cannot_clone_leaves_the_workspace_as_it_was(self) -> None:
         ws = self.workspace("app")
@@ -233,17 +256,6 @@ class RepoAddTest(RepoAddCase):
         self.assertIn(f"{ssh} as app", self.refused(f"other={ssh}", cwd=ws))
         self.epc("repo", "add", ssh, cwd=ws)
         self.assertEqual(snapshot(self.outside), before)
-        # A missing checkout is cloned from the listed form.
-        shutil.rmtree(ws / "main" / "app")
-        self.env = dict(
-            self.env,
-            GIT_CONFIG_COUNT="1",
-            GIT_CONFIG_KEY_0=f"url.{self.dir / 'app.git'}.insteadOf",
-            GIT_CONFIG_VALUE_0=url,
-        )
-        self.log.unlink()
-        self.assertIn(f"cloned {url} into", self.epc("repo", "add", ssh, cwd=ws).stdout)
-        self.assertEqual(self.log.read_text(), f"setup {ws / 'main' / 'app'}\n")
 
     def test_epc_repo_add_lists_an_https_url_without_its_user_part(self) -> None:
         ws, bare = self.workspace("app"), "https://example.invalid/lib.git"
@@ -261,10 +273,18 @@ class RepoAddTest(RepoAddCase):
         self.assertNotIn("s3cret", said)
         self.assertNotIn("alice", said)
 
+    def test_in_an_agents_session_the_setup_that_repo_add_names_is_the_users_to_run(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        self.env = dict(self.env, EPICYCLE_AGENT="1")
+        out = self.epc("repo", "add", self.remote("lib"), cwd=ws).stdout
+        (line,) = [t for t in out.splitlines() if "names the setup" in t]
+        self.assertIn(f"ask the user to run it in {ws / 'main' / 'lib'}", line)
+
     def test_epc_repo_add_of_several_repos_clones_and_lists_each(self) -> None:
         ws = self.workspace("app")
         lib, docs = self.remote("lib"), self.remote("docs", adopted=False)
-        self.log.unlink()
         out = self.epc("repo", "add", lib, docs, cwd=ws).stdout
         for name, remote in (("lib", lib), ("docs", docs)):
             with self.subTest(f"{name} is cloned and listed"):
@@ -273,10 +293,35 @@ class RepoAddTest(RepoAddCase):
         with self.subTest("one line names both, listed in order"):
             self.assertIn(f"epc: added lib, docs to {ws / 'epicycle.json'}", out)
             self.assertEqual(list(self.config()["repos"]), ["app", "lib", "docs"])
-            self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
         for name in ("lib", "docs"):
             with self.subTest("the kit's hooks are in its git config", repo=name):
                 self.assertEqual(hooks.problems(ws / "main" / name), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes any folder")
+    def test_epc_repo_add_and_epc_convert_name_both_a_hook_and_a_peer_they_cannot_write(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        app = ws / "main" / "app"
+        git("worktree", "add", "-q", "-b", "feat/x", ws / "feat" / "x" / "app", cwd=app)
+        git("config", "--remove-section", "hook.epc-pre-commit", cwd=app)
+        (app / ".git" / "config.lock").touch()
+        lib, docs = self.remote("lib"), self.dir / "docs"
+        run("git", "clone", "-q", self.remote("docs"), docs, cwd=self.dir)
+        # No worktree can be added to the feature folder.
+        folder = ws / "feat" / "x"
+        self.addCleanup(folder.chmod, folder.stat().st_mode)
+        folder.chmod(0o555)
+        for name, cwd, command in (
+            ("lib", ws, ("repo", "add", lib)),
+            ("docs", self.outside, ("convert", docs, "--dir", ws)),
+        ):
+            with self.subTest(name):
+                result = self.epc(*command, cwd=cwd, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                (refusal,) = [t for t in result.stderr.splitlines() if t.startswith("epc ")]
+                self.assertIn(f"cannot write the hooks of {app}", refusal)
+                self.assertIn(str(folder / name), refusal)
 
     def test_epc_repo_add_refuses_a_repo_without_a_commit(self) -> None:
         ws = self.workspace("app")
@@ -361,22 +406,6 @@ class RepoAddTest(RepoAddCase):
         self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
         self.assertFalse((ws / "main" / "docs").exists())
         self.assertEqual(list(self.config()["repos"]), ["app", "docs", "lib"])
-
-    def test_the_add_a_failed_setup_names_runs_once_the_setup_passes_from_a_path_with_a_space(
-        self,
-    ) -> None:
-        ws = self.workspace("app")
-        # The setup passes once the file does.
-        passes = self.dir / "passes"
-        setup = f"test -f {shlex.quote(str(passes))}"
-        made = self.remote("lib", config={"checkout": {"setup": setup}})
-        (self.dir / "my remotes").mkdir()
-        remote = made.rename(self.dir / "my remotes" / "lib.git")
-        refused = self.refused(remote, cwd=ws)
-        named = shlex.join(["epc", "repo", "add", str(remote)])
-        self.assertIn(f"run `{named}` again", refused)
-        passes.touch()
-        self.epc(*shlex.split(named)[1:], cwd=ws)
 
     def test_epc_repo_add_refuses_a_name_the_workspace_holds_suggesting_the_owner_prefixed_name(
         self,
@@ -913,6 +942,18 @@ class ForkTest(RepoAddCase):
         lib = self.ws / "main" / "lib"
         for ref in ("upstream/main", "upstream/HEAD", "origin/HEAD"):
             git("rev-parse", "--verify", f"refs/remotes/{ref}", cwd=lib)
+
+    def test_epc_repo_add_fork_of_a_listed_upstream_without_its_checkout_changes_nothing(
+        self,
+    ) -> None:
+        self.held_fork()
+        self.add()
+        shutil.rmtree(self.ws / "main" / "lib")
+        before, writes = snapshot(self.outside), len(self.host.writes)
+        refusal = self.refused("--fork", UPSTREAM, cwd=self.ws)
+        self.assertIn("run `epc sync`", refusal)
+        self.assertEqual(snapshot(self.outside), before)
+        self.assertEqual(len(self.host.writes), writes)
 
     def test_epc_repo_add_fork_passes_over_a_listed_repo_the_host_refuses_to_show(self) -> None:
         for status in (403, 404):

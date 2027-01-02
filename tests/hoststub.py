@@ -1597,7 +1597,7 @@ sys.exit(answer["status"])
         change: the patch id of a task's change."""
         if review == "feature":
             self.end_tasks(repo, number)
-        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}
+        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": [], "size": "md"}
         data = {"review": review, "rounds": [held if change is None else held | {"change": change}]}
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
         listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
