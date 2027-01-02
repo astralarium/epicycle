@@ -496,6 +496,8 @@ A job of `.github/workflows/title.yml` checks each PR's title with `.github/comm
 
 `tests/lint [<path>...]` runs the lint alone, on the tracked files or the paths given;
 ty reads every Python source either way.
+Beside the tools, it checks the imports of `tests/`, the module docstrings of `lib/`,
+and the model names and front matter of the kit's texts, as `tests/lint` states.
 `tests/lint --fix` first writes what `ruff check --fix`, `ruff format` and mdformat fix.
 `KIT_LINT=skip` skips the lint and the tests that run its tools.
 
