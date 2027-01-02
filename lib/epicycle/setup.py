@@ -205,7 +205,8 @@ def workspace(root: Path, session: provider.Session) -> None:
         text = f'add "{config.USER.name}": "{value}" to {root / config.CONFIG}'
         step(AGENT, rule + text, again=bool(held.repos))
         rule = ""
-    for command, line in unlisted_lines(held):
+    unlisted = unlisted_lines(held)
+    for command, line in unlisted:
         if command:
             step(AGENT, rule + line)
             rule = ""
@@ -231,7 +232,9 @@ def workspace(root: Path, session: provider.Session) -> None:
     if harness.unhooked():
         new_session(root, held)
         return
-    pending, offered, kitless = bool(missing), [], []
+    # The setup is not done while a folder of main/ has a step.
+    pending = bool(missing or unlisted)
+    offered, kitless = [], []
     for name in held.repos:
         if name in missing:
             continue

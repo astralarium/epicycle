@@ -981,16 +981,17 @@ def clone_refusal(workspace: layout.Workspace, top: Path, repo: str) -> Refusal:
 
 
 def unlisted_refusal(workspace: layout.Workspace, top: Path) -> Refusal | None:
-    """The refusal of the checkout at top that `epc repo add` lists where it is; else None."""
-    command, _ = unlisted(workspace).get(top, (None, ""))
-    if command is None:
+    """The refusal of top where it is a checkout of main/ that workspace does not list,
+    with the step of unlisted_step; else None."""
+    found = unlisted(workspace).get(top)
+    if found is None:
         return None
-    # The command works in the workspace alone.
-    there = "" if layout.find_workspace(Path.cwd()) == workspace.root else f" in {workspace.root}"
-    return Refusal(
-        f"{top} is a checkout that the workspace's {CONFIG} does not list",
-        f"run `{command}`{there}",
-    )
+    command, step = found
+    if command:
+        # The command works in the workspace alone.
+        inside = layout.find_workspace(Path.cwd()) == workspace.root
+        step = f"run `{command}`" + ("" if inside else f" in {workspace.root}")
+    return Refusal(f"{top} is a checkout that the workspace's {CONFIG} does not list", step)
 
 
 def joined(
@@ -1063,7 +1064,9 @@ def joined(
         inside = layout.find_workspace(top)
         # Another workspace keeps what it holds.
         here = inside in (None, root)
-        if workspace and here and (repo := repo_of(workspace, top)):
+        if workspace and inside == root and (refusal := unlisted_refusal(workspace, top)):
+            refusals.append(refusal)
+        elif workspace and here and (repo := repo_of(workspace, top)):
             refusals.append(clone_refusal(workspace, top, repo))
         elif listed and here:
             refusals.append(
@@ -1072,8 +1075,6 @@ def joined(
                     f"give this checkout another name: <name>={shlex.quote(str(top))}",
                 )
             )
-        elif workspace and inside == root and (refusal := unlisted_refusal(workspace, top)):
-            refusals.append(refusal)
         elif inside:
             refusals.append(
                 Refusal(
@@ -1350,14 +1351,14 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
     tops = [top] if top else [sub for sub in layout.subfolders(target) if (sub / ".git").exists()]
     out = []
     for found in tops:
+        if refusal := unlisted_refusal(workspace, found):
+            out.append(refusal)
+            continue
         if layout.place(workspace, found).kind is not None:
             continue
         repo = repo_of(workspace, found)
         if repo:
             out.append(clone_refusal(workspace, found, repo))
-            continue
-        if refusal := unlisted_refusal(workspace, found):
-            out.append(refusal)
             continue
         out.append(
             Refusal(

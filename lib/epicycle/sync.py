@@ -34,8 +34,9 @@ from . import tracking
 from . import work
 from . import workspace
 from . import worktree
-from .clone import fetch_remote
+from .clone import match_remotes
 from .clone import name_setups
+from .clone import restore
 from .clone import unlisted_lines
 from .git import Failure
 from .git import default_base
@@ -264,24 +265,24 @@ def move_peers(ws: layout.Workspace, folder: str) -> list[str]:
 def clone_missing(ws: layout.Workspace) -> list[str]:
     """Clones each listed repo whose checkout is missing; in an agent's session, names them."""
     failed, missing, cloned = [], [], []
-    for repo, entry in ws.repos.items():
+    for repo in ws.repos:
         primary = layout.path(ws, repo)
         if layout.has_checkout(primary):
             continue
         if blocked := workspace.blocked_primary(primary, repo):
-            failed.append(f"{blocked}, then run `{workspace.restore_command(ws, [repo])}` again")
+            command = workspace.restore_command(ws, [repo])
+            again = " again" if command == "epc sync" else ""
+            failed.append(f"{blocked}, then run `{command}`{again}")
             continue
         if environment.agent_session():
             missing.append(repo)
             continue
-        primary.parent.mkdir(parents=True, exist_ok=True)
         try:
-            workspace.checked_clone(config.origin(entry), primary, repo, ws.root)
+            failed += restore(ws, repo)
         except Failure as error:
             failed.append(str(error))
             continue
         cloned.append(repo)
-        print(f"epc: cloned {config.origin(entry)} into {primary}")
     name_setups(ws.root, cloned)
     if missing:
         what = "the checkout" if len(missing) == 1 else "the checkouts"
@@ -312,33 +313,6 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
         failed += repair(ws, repo)
     failed += workspace.write_hooks(ws)
     failed += write_harness(ws)
-    return failed
-
-
-def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
-    listed, failed = ws.repos[repo]["remotes"], []
-    held = {
-        name: git("remote", "get-url", name, cwd=primary)
-        for name in git("remote", cwd=primary).splitlines()
-    }
-    for name, url in listed.items():
-        if name not in held:
-            git("remote", "add", name, url, cwd=primary)
-            print(f"epc: added the remote {name} {url} to {primary}")
-            try:
-                fetch_remote(primary, name)
-            except Failure as error:
-                failed.append(str(error))
-        elif url not in (held[name], layout.listed_url(primary, held[name])):
-            print(
-                f"epc: the remote {name} of {primary} is {held[name]}, but the workspace's {layout.CONFIG} "
-                f"has {url}; change the wrong one"
-            )
-    for name in held:
-        if name not in listed:
-            print(
-                f"epc: the remote {name} of {primary} is not in the workspace's {layout.CONFIG}; kept the remote"
-            )
     return failed
 
 

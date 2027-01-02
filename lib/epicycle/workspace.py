@@ -602,14 +602,10 @@ def keep_sends(primary: str | Path) -> None:
 
 
 def clone_into(url: str, path: str | Path, cwd: str | Path, *options: str) -> str:
-    """Clones url into path and returns its origin as git reads it.
-    A failure leaves no clone."""
+    """Clones url into path, in a folder that the caller removes,
+    and returns its origin as git reads it."""
     git("clone", "-q", *options, "--", url, str(path), cwd=cwd)
-    try:
-        return git("remote", "get-url", "origin", cwd=path)
-    except BaseException:
-        shutil.rmtree(path, ignore_errors=True)
-        raise
+    return git("remote", "get-url", "origin", cwd=path)
 
 
 def cannot_join(name: str, url: str, why: object) -> Failure:
@@ -636,23 +632,6 @@ def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
     with harness.alone(root):
         data = merged_config(root, repos)
         layout.write_whole(Path(root) / CONFIG, json.dumps(data, indent=2) + "\n")
-
-
-def checked_clone(
-    url: str,
-    path: Path,
-    name: str,
-    cwd: str | Path,
-    *options: str,
-) -> None:
-    """Clones url into path as the repo name, which the workspace lists;
-    a clone that check_clone refuses is removed."""
-    origin = clone_into(url, path, cwd, *options)
-    try:
-        check_clone(url, path, name, origin, {})
-    except BaseException:
-        shutil.rmtree(path)
-        raise
 
 
 def check_clone(

@@ -9,6 +9,7 @@ import shlex
 import shutil
 import tempfile
 import time
+from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -23,6 +24,7 @@ from . import style
 from . import worktree
 from .git import SECONDS
 from .git import Failure
+from .git import default_branch
 from .git import git
 from .git import ls_remote
 from .git import read_git
@@ -34,7 +36,6 @@ from .workspace import add_command
 from .workspace import add_to_config
 from .workspace import blocked_primary
 from .workspace import check_clone
-from .workspace import checked_clone
 from .workspace import clone_into
 from .workspace import drop_folder
 from .workspace import finish
@@ -50,6 +51,8 @@ from .workspace import remote_url
 from .workspace import same_origin
 from .workspace import set_gh_default
 from .workspace import spec
+from .workspace import url_key
+from .workspace import work_branch_line
 from .workspace import write_config
 
 if TYPE_CHECKING:
@@ -61,6 +64,10 @@ if TYPE_CHECKING:
 FORK_WAIT = 300
 FORK_PAUSE = 0.25
 FORK_PAUSE_MAX = 5
+
+# Opens the name of the folder in main/ that has a run's clones until they are whole;
+# no repo name opens with a dot.
+CLONING = ".cloning-"
 
 
 def other_name(url: str, name: str) -> str:
@@ -130,6 +137,12 @@ def unlisted_lines(workspace: layout.Workspace) -> list[tuple[str | None, str]]:
         )
         for folder, (command, step) in unlisted(workspace).items()
     ]
+
+
+def is_origin(url: str, origin: str, cwd: str | Path, root: Path) -> bool:
+    """Whether url, as typed in cwd, is the URL origin of the workspace at root itself:
+    unlike same_origin, git's insteadOf does not count."""
+    return url_key(url, cwd) == url_key(origin, root)
 
 
 def check_new_workspace(root: Path, add: str, choose: str) -> None:
@@ -210,7 +223,7 @@ def clone(
         )
     root = (cwd / (path or specs[0].name)).resolve()
     check_new_workspace(root, add, "choose another folder with `--dir`")
-    if root.exists() and any(root.iterdir()):
+    if root.exists() and not is_unused(root):
         raise Failure(f"{root} is not empty; choose another folder with `--dir`")
     from . import agent
 
@@ -221,9 +234,9 @@ def clone(
     made = not root.exists()
     root.mkdir(parents=True, exist_ok=True)
     try:
-        added = clone_all(specs, root, cwd, {}, upstreams)
+        remotes = {name: {config.UPSTREAM: url} for name, url in upstreams.items()}
+        added = clone_all(specs, root, cwd, {}, remotes)
     except BaseException:
-        drop_folder(root / layout.PRIMARY)
         if made:
             drop_folder(root)
         raise
@@ -241,6 +254,18 @@ def clone(
         return finish(root)
     finally:
         name_setups(root, added)
+
+
+def is_unused(root: Path) -> bool:
+    """Whether the folder root holds nothing but the clones that a killed run left."""
+    main = root / layout.PRIMARY
+    return all(
+        entry == main
+        and not entry.is_symlink()
+        and entry.is_dir()
+        and all(found.name.startswith(CLONING) for found in entry.iterdir())
+        for entry in root.iterdir()
+    )
 
 
 def name_setups(root: Path, cloned: Iterable[str]) -> None:
@@ -446,7 +471,7 @@ def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], 
     once the forks are served, a note names the install page of the agents' app
     where its installation leaves one out.
     A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun.
-    Refuses ahead of a fork a repo that checked_clone refuses."""
+    Refuses ahead of a fork a repo that check_clone refuses."""
     from . import provider
 
     targets = [fork_target(found) for found in specs]
@@ -470,7 +495,9 @@ def take_forks(specs: list[Named], cwd: Path, rerun: str) -> tuple[list[Named], 
         }
         with tempfile.TemporaryDirectory() as folder:
             for name, url in urls.items():
-                checked_clone(url, Path(folder) / name, name, cwd, "--depth=1")
+                path = Path(folder) / name
+                origin = clone_into(url, path, cwd, "--depth=1")
+                check_clone(url, path, name, origin, {})
         for found, (host, upstream), fork in zip(specs, targets, held):
             session = sessions[host.name]
             if fork is None:
@@ -542,69 +569,112 @@ def install_note(cwd: str | Path, forks: list[str]) -> str | None:
     return f"epc: {agent.not_installed(slug, ', '.join(left))}" if left else None
 
 
+@contextlib.contextmanager
+def staging(root: Path) -> Generator[Path]:
+    """A new folder for the clones of one run in the workspace at root, on the disk of main/,
+    removed on exit; main/ goes with it where the run made it and leaves it empty.
+    A killed run's folder stays, and no run removes it."""
+    main = root / layout.PRIMARY
+    made = not main.exists()
+    main.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=CLONING, dir=main))
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        if made:
+            drop_folder(main)
+
+
 def clone_all(
     specs: Sequence[Named],
     root: Path,
     cwd: str | Path,
     repos: Mapping[str, Any],
-    upstreams: dict[str, str],
+    remotes: Mapping[str, Mapping[str, str]],
 ) -> dict[str, dict[str, str]]:
-    """Clones each of specs into <root>/main/<name> and returns
-    name -> {remote: URL as git reads it}.
-    One failure removes every clone made.
+    """Clones each of specs and returns name -> {remote: URL as git reads it}.
+    The clones move to <root>/main/<name> once all are whole;
+    one failure leaves none, and a killed run no half clone there.
     repos: the entries that the workspace lists already, or is about to list.
-    upstreams: name -> the URL to add and fetch as the remote `upstream`."""
+    remotes: name -> the remotes to add and fetch beside origin, remote -> URL."""
     held = {config.origin(entry): name for name, entry in repos.items()}
-    made, origins, entries = {}, {}, {}
-    try:
-        for found in specs:
-            target = root / layout.PRIMARY / found.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            print(f"epc: cloning {found.value}", flush=True)
-            origins[found.name] = clone_into(found.value, target, cwd)
-            made[found.name] = target
-        for found in specs:
-            target, origin = made[found.name], origins[found.name]
-            check_clone(found.value, target, found.name, origin, held)
-            entries[found.name] = {"origin": origin}
-            if found.name in upstreams:
-                git("remote", "add", config.UPSTREAM, upstreams[found.name], cwd=target)
-                fetch_remote(target, config.UPSTREAM)
-                entries[found.name][config.UPSTREAM] = git(
-                    "remote", "get-url", config.UPSTREAM, cwd=target
-                )
-            held[origin] = found.name
-            print(f"epc: cloned {found.value} into {target}")
-            line = own_settings_line(found.name, target, root)
-            if line:
-                print(f"epc: {line}")
-    except BaseException:
-        for target in made.values():
-            shutil.rmtree(target, ignore_errors=True)
-        raise
+    origins, entries, placed = {}, {}, []
+    if not specs:
+        return entries
+    with staging(root) as folder:
+        try:
+            for found in specs:
+                print(f"epc: cloning {found.value}", flush=True)
+                origins[found.name] = clone_into(found.value, folder / found.name, cwd)
+            for found in specs:
+                made, origin = folder / found.name, origins[found.name]
+                check_clone(found.value, made, found.name, origin, held)
+                entries[found.name] = {"origin": origin}
+                for remote, url in remotes.get(found.name, {}).items():
+                    git("remote", "add", remote, url, cwd=made)
+                    fetch_remote(made, remote)
+                    entries[found.name][remote] = git("remote", "get-url", remote, cwd=made)
+                held[origin] = found.name
+            for found in specs:
+                target = root / layout.PRIMARY / found.name
+                try:
+                    os.rename(folder / found.name, target)
+                except OSError:
+                    if not os.path.lexists(target):
+                        raise
+                    raise Failure(f"{target} already exists") from None
+                placed.append(target)
+                print(f"epc: cloned {found.value} into {target}")
+                line = own_settings_line(found.name, target, root)
+                if line:
+                    print(f"epc: {line}")
+        except BaseException as error:
+            for target in placed:
+                shutil.rmtree(target, ignore_errors=True)
+            if isinstance(error, Failure):
+                # The reader knows a clone by the place it was to take.
+                said = str(error).replace(str(folder), str(root / layout.PRIMARY))
+                raise Failure(said) from None
+            raise
     return entries
 
 
-def restore(workspace: layout.Workspace, name: str) -> None:
-    """Clones the missing checkout of the listed repo name, with its listed remotes.
-    A failure leaves no clone."""
-    entry = workspace.repos[name]
-    primary, origin = layout.path(workspace, name), config.origin(entry)
-    primary.parent.mkdir(parents=True, exist_ok=True)
-    print(f"epc: cloning {origin}", flush=True)
-    checked_clone(origin, primary, name, workspace.root)
-    try:
-        for remote, url in entry["remotes"].items():
-            if remote != "origin":
-                git("remote", "add", remote, url, cwd=primary)
-                fetch_remote(primary, remote)
-    except BaseException:
-        shutil.rmtree(primary, ignore_errors=True)
-        raise
-    print(f"epc: cloned {origin} into {primary}")
-    line = own_settings_line(name, primary, workspace.root)
-    if line:
-        print(f"epc: {line}")
+def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
+    """Adds and fetches each listed remote of repo that its checkout at primary lacks,
+    and prints a line on each remote that differs from the list; returns the failures."""
+    listed, failed = ws.repos[repo]["remotes"], []
+    held = {
+        name: git("remote", "get-url", name, cwd=primary)
+        for name in git("remote", cwd=primary).splitlines()
+    }
+    for name, url in listed.items():
+        if name not in held:
+            git("remote", "add", name, url, cwd=primary)
+            print(f"epc: added the remote {name} {url} to {primary}")
+            try:
+                fetch_remote(primary, name)
+            except Failure as error:
+                failed.append(f"cannot fetch the remote {name} of {repo}: {error}")
+        elif url not in (held[name], layout.listed_url(primary, held[name])):
+            print(
+                f"epc: the remote {name} of {primary} is {held[name]}, but the workspace's {layout.CONFIG} "
+                f"has {url}; change the wrong one"
+            )
+    for name in held:
+        if name not in listed:
+            print(
+                f"epc: the remote {name} of {primary} is not in the workspace's {layout.CONFIG}; kept the remote"
+            )
+    return failed
+
+
+def restore(workspace: layout.Workspace, name: str) -> list[str]:
+    """Clones the missing checkout of the listed repo name and then adds its other listed remotes;
+    returns the failures of those, which leave the checkout in place."""
+    origin = config.origin(workspace.repos[name])
+    clone_all([Named(origin, name, origin)], workspace.root, workspace.root, {}, {})
+    return match_remotes(workspace, name, layout.path(workspace, name))
 
 
 def finish_with_peers(root: Path, repos: Iterable[str], failed: Sequence[str] = ()) -> None:
@@ -674,27 +744,36 @@ def repo_add(
             else:
                 forked[name] = found.value
             continue
+        shared = next(
+            (
+                held
+                for held, entry in workspace.repos.items()
+                if held != found.name and same_origin(found.value, config.origin(entry), cwd)
+            ),
+            None,
+        )
+        if shared:
+            raise Failure(f"the workspace already has {found.value} as {shared}")
         if found.name in workspace.repos:
             if not fork:
                 check_listed(workspace, found.name, found.value, cwd, rename)
-                if blocked := blocked_primary(layout.path(workspace, found.name), found.name):
+                primary = layout.path(workspace, found.name)
+                if blocked := blocked_primary(primary, found.name):
                     raise Failure(f"{blocked}, then run `{rerun}` again")
+                # A missing checkout is restored from the listed origin, for that URL alone.
+                origin = config.origin(workspace.repos[found.name])
+                if not (layout.has_checkout(primary) or is_origin(found.value, origin, cwd, root)):
+                    command = add_command([named_spec(found.name, origin)], False)
+                    raise Failure(
+                        f"the workspace lists {found.name} with origin {origin}, not {found.value}; "
+                        f"to restore it, run `{command}`"
+                    )
                 listed.append(found.name)
                 continue
             raise Failure(
                 f"the workspace lists {found.name} with origin "
                 f"{config.origin(workspace.repos[found.name])}, not a fork of {found.value}{rename}"
             )
-        shared = next(
-            (
-                held
-                for held, entry in workspace.repos.items()
-                if same_origin(found.value, config.origin(entry), cwd)
-            ),
-            None,
-        )
-        if shared:
-            raise Failure(f"the workspace already has {found.value} as {shared}")
         twin = next((held for held in workspace.repos if held.lower() == found.name.lower()), None)
         if twin:
             raise Failure(
@@ -705,12 +784,32 @@ def repo_add(
             new.append(found)
             continue
         # A disk that folds case also finds a folder under another name.
-        exact = any(folder.name == found.name for folder in layout.subfolders(target.parent))
-        kept_here = exact and layout.holds_primary(root, found.name)
-        origin = remote_url(target, "origin") if kept_here else None
-        if fork or not (origin and same_origin(found.value, origin, cwd)):
-            raise Failure(f"{target} already exists")
-        kept.append(found)
+        at = target.lstat()
+        there = next(
+            (
+                held
+                for held in layout.subfolders(target.parent)
+                if os.path.samestat(held.lstat(), at)
+            ),
+            target,
+        )
+        whole = there == target and layout.holds_primary(root, found.name)
+        origin = remote_url(target, "origin") if whole else None
+        if not fork and origin and is_origin(found.value, origin, cwd, root):
+            kept.append(found)
+            continue
+        command, step = unlisted_step(workspace, there)
+        if command is None:
+            raise Failure(f"{target} already exists; {step}")
+        url = remote_url(there, "origin")
+        step = f"to list it, run `{command}`"
+        if fork:
+            # listed_fork's rules that need no host: the rerun takes the clone once it is listed.
+            of = remote_url(there, config.UPSTREAM) or url
+            step = f"run `{command}`, then `{rerun}` again"
+            if not (of and is_origin(found.value, of, cwd, root)):
+                step = move_out(there)
+        raise Failure(f"{target} already exists, a clone of {url}; {step}")
     entries = check_kept(workspace, kept)
     missing = []
     for name in listed:
@@ -735,7 +834,8 @@ def repo_add(
             set_remote(workspace, name, {config.UPSTREAM: url}, rerun)
             print(f"epc: listed {url} as upstream of {name}")
     listing = {**workspace.repos, **{name: {"remotes": found} for name, found in entries.items()}}
-    added = clone_all(new, root, cwd, listing, upstreams)
+    remotes = {name: {config.UPSTREAM: url} for name, url in upstreams.items()}
+    added = clone_all(new, root, cwd, listing, remotes)
     joining = {**entries, **added}
     if joining:
         try:
@@ -744,18 +844,23 @@ def repo_add(
             for name in added:
                 shutil.rmtree(root / layout.PRIMARY / name, ignore_errors=True)
             raise
+        several = len({*workspace.repos, *joining}) > 1
         for name in entries:
             target = root / layout.PRIMARY / name
             print(f"epc: kept the clone {target}")
-            line = own_settings_line(name, target, root)
-            if line:
+            default = default_branch("origin", cwd=target)
+            lines = (
+                work_branch_line(target, target, name if several else None, default),
+                own_settings_line(name, target, root),
+            )
+            for line in filter(None, lines):
                 print(f"epc: {line}")
         print(f"epc: added {', '.join(joining)} to {root / CONFIG}")
     # Last, so that a URL or a write that fails above leaves the workspace as it was.
     restored, failed = [], []
     for name in missing:
         try:
-            restore(workspace, name)
+            failed += restore(workspace, name)
         except Failure as error:
             failed.append(str(error))
             continue

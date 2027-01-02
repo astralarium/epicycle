@@ -384,6 +384,7 @@ class WorkspaceTest(SetupTest):
                 first = steps(out)[0]
                 self.assertTrue(first.startswith("agent: "), out)
                 self.assertIn(command, first)
+                self.assertTrue(steps(out)[-1].endswith("`epc setup` again"), out)
 
     def test_an_unlisted_folder_that_no_command_lists_is_the_users_step(self) -> None:
         extra = self.clone(self.source("extra"), self.ws / "main" / "extra")
@@ -391,6 +392,7 @@ class WorkspaceTest(SetupTest):
         out = self.printed(self.laid_out())
         [line] = [found for found in steps(out) if str(extra) in found]
         self.assertTrue(line.startswith("user: "), out)
+        self.assertEqual(steps(out)[-1], line)
 
     def test_a_login_gh_gives_is_written_and_any_other_is_asked_for(self) -> None:
         path = self.ws / "epicycle.json"
