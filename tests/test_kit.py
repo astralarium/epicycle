@@ -13,6 +13,7 @@ from kit import ENV
 from kit import KIT_BIN
 from kit import ROOT
 from kit import epc_env
+from kit import tmp
 
 from epicycle import layout
 from epicycle import lock
@@ -45,6 +46,11 @@ class EnvTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(folder.resolve().is_relative_to(run), folder)
         self.assertNotIn(lock.MARKER, ENV)
+
+    def test_the_random_name_of_a_temporary_folder_has_no_vowel_and_no_digit(self) -> None:
+        for folder in (Path(os.environ["KIT_TEST_RUN"]), tmp()):
+            with self.subTest(folder):
+                self.assertRegex(folder.name.rpartition(".")[2], r"\A[b-df-hj-np-tv-z]{8}\Z")
 
     def test_the_checkouts_epc_comes_first_on_path_ahead_of_a_path_a_test_sets(self) -> None:
         self.assertEqual(ENV["PATH"].split(os.pathsep)[0], str(KIT_BIN))
