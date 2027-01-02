@@ -3411,7 +3411,7 @@ class DraftTest(WriteCase):
         fields.setdefault("title", "feat: x")
         self.pull(8, **fields)
         self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]["users"].append(
-            {"login": "alice"}
+            {"login": "alice", "node_id": "U_alice", "type": "User"}
         )
 
     def test_epc_pr_draft_returns_a_ready_pr_without_its_review_request(self) -> None:
@@ -3509,6 +3509,16 @@ class DraftTest(WriteCase):
                 self.assertRegex(
                     run.stdout, f"owner/repo#8 keeps the review request of alice: .*{reason}"
                 )
+
+    def test_epc_pr_draft_keeps_every_review_request_where_the_removal_fails_in_passing(
+        self,
+    ) -> None:
+        self.ready_pull()
+        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
+        run = self.draft_run(ok=False)
+        self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
+        self.assertIn("502", run.stderr)
+        self.assertIn(f"run `epc pr draft '{REPO}#8'` again", run.stderr)
 
     def test_epc_pr_draft_whose_second_write_fails_leaves_a_draft_and_a_rerun_does_the_rest(
         self,
