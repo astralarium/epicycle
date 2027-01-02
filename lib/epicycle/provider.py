@@ -153,6 +153,40 @@ class Details:
 
 
 @dataclass(frozen=True)
+class Filters:
+    """Which items of a repo a list gives; None and empty leave a field open."""
+
+    kind: str  # pr or issue
+    state: str = "open"  # open, draft, closed, merged or all
+    labels: tuple[str, ...] = ()  # each of them is on the item
+    author: str | None = None
+    assignee: str | None = None
+    words: tuple[str, ...] = ()  # each of them is in the title or the description
+    base: str | None = None
+    head: str | None = None  # a PR's head branch, in the repo or in a fork
+
+    def meets(self, item: Details) -> bool:
+        """Logins, labels and words match in any case, branches in their own.
+        The open state has drafts, and the closed state no merged PR."""
+        states = {"open": ("open", "draft"), "all": ("open", "draft", "closed", "merged")}
+        text = f"{item.title}\n{item.body}".casefold()
+        return (
+            item.kind == self.kind
+            and item.state in states.get(self.state, (self.state,))
+            and {label.casefold() for label in self.labels}
+            <= {label.casefold() for label in item.labels}
+            and (self.author is None or self.author.casefold() == item.author.casefold())
+            and (
+                self.assignee is None
+                or self.assignee.casefold() in (login.casefold() for login in item.assignees)
+            )
+            and all(word.casefold() in text for word in self.words)
+            and self.base in (None, item.base)
+            and self.head in (None, item.head)
+        )
+
+
+@dataclass(frozen=True)
 class Part:
     kind: str  # comment, review or review comment
     author: str
@@ -1352,6 +1386,27 @@ class GitHub:
     def open_pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls?state=open&per_page=100"
 
+    def list_url(self, repo: str, filters: Filters) -> str:
+        """The list of repo's issues or PRs, newest first, that has each item filters meet.
+        It names the filters that the host takes in the same sense, and may give other items too."""
+        state = {"draft": "open", "merged": "closed"}.get(filters.state, filters.state)
+        query = {"state": state, "sort": "created", "direction": "desc", "per_page": "100"}
+        if filters.kind == "pr":
+            # Its head takes an owner too, and then leaves out the forks.
+            named = {"base": filters.base}
+        else:
+            # A comma separates labels.
+            # No login: the host's filters know Copilot and a deleted account by other names
+            # than its entries have.
+            named = {"labels": ",".join(label for label in filters.labels if "," not in label)}
+        query.update((name, value) for name, value in named.items() if value)
+        listed = "pulls" if filters.kind == "pr" else "issues"
+        return f"{self.api(repo)}/{listed}?{urllib.parse.urlencode(query)}"
+
+    def list_entry(self, repo: str, kind: str, data: dict[str, Any]) -> Details:
+        """The Details of an entry of the list that list_url names for kind."""
+        return self.pull_details(repo, data) if kind == "pr" else self.details(repo, data, None)
+
     def repo_url(self, repo: str) -> str:
         return self.api(repo)
 
@@ -2029,14 +2084,25 @@ class Session:
             self.started = self.now
 
     def pages(self, url: str, key: str | None = None, repo: str | None = None) -> list[Any]:
-        """Every entry of a paged list; key names the list inside each page's object.
-        repo: the repo of a url that names none."""
-        out = []
+        """Every entry of a paged list, as paged takes url, key and repo."""
+        return [entry for entries, _ in self.paged(url, key, repo) for entry in entries]
+
+    def paged(
+        self, url: str, key: str | None = None, repo: str | None = None
+    ) -> Generator[tuple[list[Any], bool]]:
+        """(the entries of a page, whether another page follows) of each page of a paged list,
+        reading a page only when the caller asks for it.
+        key names the list inside each page's object; repo: the repo of a url that names none."""
         next_url: str | None = url
         while next_url:
             data, next_url = self.get(next_url, repo=repo)
-            out += data if key is None else data.get(key) or []
-        return out
+            yield data if key is None else data.get(key) or [], next_url is not None
+
+    def listed(self, repo: str, filters: Filters) -> Generator[tuple[list[Details], bool]]:
+        """paged of GitHub.list_url, its entries as Details;
+        the caller leaves out those that do not meet filters."""
+        for entries, following in self.paged(self.host.list_url(repo, filters)):
+            yield [self.host.list_entry(repo, filters.kind, data) for data in entries], following
 
     def entry(self, repo: str, number: int) -> dict[str, Any]:
         """The host's issues entry of the number.

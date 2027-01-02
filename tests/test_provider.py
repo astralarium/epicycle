@@ -625,6 +625,81 @@ class CheckStateTest(unittest.TestCase):
         self.assertEqual(host.status({"state": "pending"}).state, "pending")
 
 
+class FiltersTest(unittest.TestCase):
+    def test_each_filter_keeps_the_items_that_have_what_it_names(self) -> None:
+        item = provider.Details(
+            repo="owner/repo",
+            number=7,
+            kind="pr",
+            state="draft",
+            author="Alice",
+            title="A stale check",
+            body="Of the Gate.",
+            assignees=("Bob",),
+            base="main",
+            head="feature",
+            fork=True,
+            labels=("Bug", "ui"),
+        )
+        # (the filters beside kind pr and state all, whether the item meets them)
+        rows: tuple[tuple[dict[str, Any], bool], ...] = (
+            ({"kind": "issue"}, False),
+            ({"state": "open"}, True),
+            ({"state": "draft"}, True),
+            ({"state": "closed"}, False),
+            ({"state": "merged"}, False),
+            ({"labels": ("bug", "UI")}, True),
+            ({"labels": ("bug", "docs")}, False),
+            ({"author": "alice"}, True),
+            ({"author": "bob"}, False),
+            ({"assignee": "bob"}, True),
+            ({"assignee": "alice"}, False),
+            ({"words": ("STALE", "gate")}, True),
+            ({"words": ("stale", "merge")}, False),
+            ({"base": "main"}, True),
+            ({"base": "Main"}, False),
+            ({"head": "feature"}, True),
+            ({"head": "feat"}, False),
+        )
+        for filters, met in rows:
+            with self.subTest(filters):
+                held = replace(provider.Filters(kind="pr", state="all"), **filters)
+                self.assertEqual(held.meets(item), met)
+        # (the state asked for, the items' states that meet it)
+        for state, states in (
+            ("open", {"open", "draft"}),
+            ("draft", {"draft"}),
+            ("closed", {"closed"}),
+            ("merged", {"merged"}),
+            ("all", {"open", "draft", "closed", "merged"}),
+        ):
+            with self.subTest(state=state):
+                held = provider.Filters(kind="pr", state=state)
+                every = ("open", "draft", "closed", "merged")
+                self.assertEqual({s for s in every if held.meets(replace(item, state=s))}, states)
+
+    def test_the_request_names_only_filters_that_the_host_takes_in_the_same_sense(self) -> None:
+        # (the filters, what the query names beside its sort and page)
+        rows: tuple[tuple[dict[str, Any], dict[str, str]], ...] = (
+            ({"kind": "issue"}, {"state": "open"}),
+            (
+                {"kind": "issue", "labels": ("bug", "a,b"), "author": "bob", "assignee": "eve"},
+                {"state": "open", "labels": "bug"},
+            ),
+            (
+                {"kind": "pr", "state": "merged", "base": "main", "head": "f", "author": "bob"},
+                {"state": "closed", "base": "main"},
+            ),
+            ({"kind": "pr", "state": "draft", "labels": ("bug",)}, {"state": "open"}),
+        )
+        for filters, named in rows:
+            with self.subTest(filters):
+                url = provider.GitHub().list_url("owner/repo", provider.Filters(**filters))
+                query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+                shared = {"sort": "created", "direction": "desc", "per_page": "100"}
+                self.assertEqual(query, {**shared, **named})
+
+
 class RefTest(unittest.TestCase):
     def test_each_form_of_an_items_name_gives_the_ref_that_prints_it(self) -> None:
         url = "https://github.com/owner/repo"

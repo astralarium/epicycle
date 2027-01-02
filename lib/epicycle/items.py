@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, checks, rerun, needs, decide, edit, ready, reply and draft."""
+"""The commands on one issue or PR, `epc issue` and `epc pr`, and their lists."""
 
 from __future__ import annotations
 
@@ -340,6 +340,41 @@ def description(viewed: Viewed) -> str:
     return "\n".join(lines) + "\n"
 
 
+def entry_object(details: provider.Details, trust: str) -> dict[str, Any]:
+    """The part of --json's object that a list's entry gives, so that it takes no request
+    of its own; trust is the author's level."""
+    held: dict[str, Any] = {
+        "ref": details.reference,
+        "url": details.url or None,
+        "kind": details.kind,
+        "title": details.title,
+        "state": "open" if details.state == "draft" else details.state,
+        "draft": details.state == "draft",
+        "author": details.author,
+        "trust": trust,
+        "assignees": list(details.assignees),
+        "labels": list(details.labels),
+        "parent": str(provider.Ref(*details.parent)) if details.parent else None,
+        "created": details.created or None,
+        "updated": details.updated or None,
+        "closed": details.closed or None,
+        "body": details.body,
+    }
+    if details.kind == "issue":
+        held["type"] = details.type or None
+        held["dropped"] = details.dropped
+    else:
+        held.update(
+            base=details.base,
+            head=details.head,
+            sha=details.sha,
+            fork=details.fork,
+            merge_commit=details.merge_commit_sha or None,
+            asked=list(details.asked),
+        )
+    return held
+
+
 def as_object(viewed: Viewed, files: list[dict[str, Any]]) -> dict[str, Any]:
     """The object that --json of a view prints. files: a PR's changed files."""
     details = viewed.details
@@ -354,23 +389,10 @@ def as_object(viewed: Viewed, files: list[dict[str, Any]]) -> dict[str, Any]:
         for name in ("title", "description")
     }
     unread = ["edits.description"] if viewed.unread_edits else []
-    held: dict[str, Any] = {
-        "ref": details.reference,
-        "url": details.url or None,
-        "kind": details.kind,
-        "title": details.title,
-        "state": "open" if details.state == "draft" else details.state,
-        "draft": details.state == "draft",
-        **by(details.author, details.association),
-        "assignees": list(details.assignees),
-        "labels": list(details.labels),
-        "parent": str(provider.Ref(*details.parent)) if details.parent else None,
-        "created": details.created or None,
-        "updated": details.updated or None,
-        "closed": details.closed or None,
-        "body": details.body,
-        "edits": edits,
-        "comments": [
+    held = entry_object(details, viewed.opener)
+    held.update(
+        edits=edits,
+        comments=[
             {
                 "kind": part.kind,
                 "id": part.host_id,
@@ -383,10 +405,8 @@ def as_object(viewed: Viewed, files: list[dict[str, Any]]) -> dict[str, Any]:
             }
             for part in threaded(list(viewed.parts))
         ],
-    }
+    )
     if details.kind == "issue":
-        held["type"] = details.type or None
-        held["dropped"] = details.dropped
         held["subs"] = [
             {
                 "ref": sub.reference,
@@ -400,17 +420,11 @@ def as_object(viewed: Viewed, files: list[dict[str, Any]]) -> dict[str, Any]:
         if details.changed_files is not None and len(files) < details.changed_files:
             unread.append("files")
         held.update(
-            base=details.base,
-            head=details.head,
-            sha=details.sha,
-            fork=details.fork,
-            merge_commit=details.merge_commit_sha or None,
             conflicts=details.conflicts if details.state in ("open", "draft") else None,
             reviews=[
                 {**by(part.author, part.association), "state": part.note, "time": part.time}
                 for part in verdicts(viewed.parts)
             ],
-            asked=list(details.asked),
             commits=details.commits,
             added=details.added,
             removed=details.removed,
@@ -498,6 +512,59 @@ def print_objects(objects: Iterable[Mapping[str, object]], out: TextIO) -> None:
     """Prints one JSON object a line, as --json of a read does."""
     for held in objects:
         print(json.dumps(held), file=out)
+
+
+def list_line(details: provider.Details, trust: str) -> str:
+    branch = ""
+    if details.kind == "pr":
+        branch = f", {'fork ' if details.fork else ''}head {style.escaped(details.head)}"
+    by = labelled(details.author, trust)
+    return f"{details.reference} {details.state} by {by}{branch}: {style.escaped(details.title)}"
+
+
+def show_list(
+    filters: provider.Filters,
+    limit: int,
+    as_json: bool = False,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    """Prints the newest limit items that meet filters, each once it is read,
+    and reads no page past them.
+    Says on stderr that none does, or that there are or may be more."""
+    if repo_option is None:
+        host, repo = default_repo(cwd, "pass -R <owner>/<repo>")
+    else:
+        host, repo = provider.PROVIDERS[0], option_repo(repo_option)
+    seen: set[int] = set()
+    more = ""
+    try:
+        session = provider.session_of(host, cwd)
+        for items, following in session.listed(repo, filters):
+            # An item that opens while the list is read moves others to the next page.
+            found = [item for item in items if item.number not in seen and filters.meets(item)]
+            for item in found[: limit - len(seen)]:
+                seen.add(item.number)
+                level = session.trust_level(repo, item.author, item.association)
+                if as_json:
+                    print_objects([entry_object(item, level)], out)
+                else:
+                    print(list_line(item, level), file=out)
+            out.flush()
+            if len(seen) == limit:
+                # An unread page can have nothing that meets the filters.
+                more = "are" if found[-1].number not in seen else "may be" if following else ""
+                break
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    if not seen:
+        state = "" if filters.state == "all" else f"{filters.state} "
+        noun = "PR" if filters.kind == "pr" else "issue"
+        print(f"no {state}{noun} of {repo} matches", file=sys.stderr)
+    elif more:
+        print(f"there {more} more; pass a higher --limit", file=sys.stderr)
+    return 0
 
 
 def check_line(run: provider.Check) -> str:

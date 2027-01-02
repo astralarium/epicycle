@@ -617,6 +617,147 @@ class ItemsTest(HostCase):
         self.assertIn("comment 149", out)
 
 
+class ListTest(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.repo(REPO)
+
+    def listed(self, kind: str, *args: str) -> subprocess.CompletedProcess[str]:
+        run = self.epc(kind, "list", *args, "-R", REPO)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def numbers(self, kind: str, *args: str) -> list[int]:
+        lines = self.listed(kind, *args).stdout.splitlines()
+        return [int(line.split()[0].partition("#")[2]) for line in lines]
+
+    def test_a_list_reads_no_page_past_its_limit_and_says_where_there_are_more(self) -> None:
+        for number in range(1, 251):
+            self.host.issue(REPO, number, "alice")
+        # (--limit, the pages read, the note on stderr)
+        for limit, pages, said in (
+            (150, 2, "there are more"),
+            (200, 2, "there may be more"),
+            (250, 3, ""),
+        ):
+            with self.subTest(limit=limit):
+                self.host.requests.clear()
+                run = self.listed("issue", "--limit", str(limit))
+                lines = run.stdout.splitlines()
+                self.assertEqual(
+                    (len(lines), lines[0].split()[0], lines[-1].split()[0]),
+                    (limit, f"{REPO}#250", f"{REPO}#{251 - limit}"),
+                )
+                read = [path for path in self.host.requests if f"/repos/{REPO}/issues" in path]
+                self.assertEqual(len(read), pages)
+                self.assertIn(said, run.stderr)
+                self.assertEqual(bool(run.stderr), bool(said), run.stderr)
+        self.assertEqual(len(self.listed("issue").stdout.splitlines()), 30)
+
+    def test_a_line_labels_its_author_and_keeps_an_outsiders_text_on_it(self) -> None:
+        self.host.issue(REPO, 7, "mallory", title="Two\nlines")
+        self.host.pull(REPO, 8, "alice", head="feature", title="A change")
+        self.host.pull(
+            REPO, 9, "mallory", head="a`b", head_repo="mallory/repo", draft=True, title="Theirs"
+        )
+        self.assertEqual(
+            self.listed("issue").stdout.splitlines(),
+            [f"{REPO}#7 open by mallory (community): Two\\nlines"],
+        )
+        self.assertEqual(
+            self.listed("pr").stdout.splitlines(),
+            [
+                f"{REPO}#9 draft by mallory (community), fork head a`b: Theirs",
+                f"{REPO}#8 open by alice (core), head feature: A change",
+            ],
+        )
+
+    def test_the_states_of_a_pr_list_and_the_head_of_a_fork(self) -> None:
+        self.host.pull(REPO, 7, "alice", head="done", merged=True)
+        self.host.pull(REPO, 8, "alice", head="dropped", state="closed")
+        self.host.pull(REPO, 9, "alice", head="early", draft=True)
+        self.host.pull(REPO, 10, "alice", head="theirs", head_repo="mallory/repo")
+        for args, numbers in (
+            ((), [10, 9]),
+            (("--state", "closed"), [8]),
+            (("--state", "merged"), [7]),
+            (("--state", "all"), [10, 9, 8, 7]),
+            (("--draft",), [9]),
+            (("--head", "theirs"), [10]),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.numbers("pr", *args), numbers)
+
+    def test_a_list_is_the_same_where_the_host_ignores_the_filters_of_the_request(self) -> None:
+        self.host.issue(REPO, 1, "alice", assignees=["bob"])
+        self.host.issue(REPO, 2, "bob", body="The Stale check.", state="closed")
+        self.host.issue(REPO, 3, "bob", title="Stale check")
+        self.host.edit(REPO, 3, labels=[{"name": "Bug"}, {"name": "a,b"}])
+        self.host.pull(REPO, 4, "alice", base="next")
+        self.host.pull(REPO, 5, "alice", merged=True)
+        cases: tuple[tuple[str, tuple[str, ...], list[int]], ...] = (
+            ("issue", (), [3, 1]),
+            ("issue", ("--state", "closed"), [2]),
+            ("issue", ("--label", "bug", "--label", "A,B"), [3]),
+            ("issue", ("--author", "BOB", "--state", "all"), [3, 2]),
+            ("issue", ("--assignee", "Bob"), [1]),
+            ("issue", ("--assignee", "none"), []),
+            ("issue", ("--search", "check stale", "--state", "all"), [3, 2]),
+            ("pr", ("--base", "next"), [4]),
+            ("pr", ("--state", "closed"), []),
+        )
+        for filterless in (False, True):
+            self.host.filterless = filterless
+            for kind, args, numbers in cases:
+                with self.subTest(kind=kind, args=args, filterless=filterless):
+                    self.assertEqual(self.numbers(kind, *args), numbers)
+
+    def test_a_list_with_nothing_says_so(self) -> None:
+        run = self.listed("issue")
+        self.assertEqual(run.stdout, "")
+        self.assertIn(REPO, run.stderr)
+
+    def test_a_pr_that_moves_to_the_next_page_is_listed_once(self) -> None:
+        for number in range(1, 121):
+            self.host.pull(REPO, number, "alice", head=f"feat/{number}")
+        self.host.server.after[f"/repos/{REPO}/pulls"] = [
+            lambda: self.host.pull(REPO, 121, "alice", head="feat/121")
+        ]
+        self.assertEqual(self.numbers("pr", "--limit", "200"), list(range(120, 0, -1)))
+
+    def test_what_was_found_stands_where_a_later_page_fails(self) -> None:
+        for number in range(1, 121):
+            self.host.issue(REPO, number, "alice")
+        self.host.deny(f"/repos/{REPO}/issues", 502, after=1)
+        run = self.epc("issue", "list", "--limit", "200", "-R", REPO)
+        self.assertEqual((run.returncode, len(run.stdout.splitlines())), (1, 100), run.stderr)
+        self.assertIn("502", run.stderr)
+
+    def test_json_gives_the_views_fields_that_the_lists_entry_has(self) -> None:
+        self.host.issue(REPO, 33, "alice", state="closed")
+        self.host.issue(REPO, 7, "mallory", title="An issue", body="Text.")
+        self.host.edit(REPO, 7, type={"name": "Bug"}, labels=[{"name": "bug"}])
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.host.pull(REPO, 8, "alice", title="A change", draft=True)
+        # kind, what takes a request of its own
+        for kind, left in (
+            ("issue", {"edits", "comments", "subs", "unread"}),
+            (
+                "pr",
+                {"edits", "comments", "unread", "conflicts", "reviews", "files"}
+                | {"commits", "added", "removed", "changed_files"},
+            ),
+        ):
+            with self.subTest(kind):
+                (held,) = map(json.loads, self.listed(kind, "--json").stdout.splitlines())
+                number = held["ref"].partition("#")[2]
+                viewed = json.loads(self.view(kind, number, "--json", "-R", REPO))
+                self.assertEqual(
+                    held, {name: value for name, value in viewed.items() if name not in left}
+                )
+                self.assertEqual(set(viewed) - set(held), left)
+
+
 NEEDS = "## Needs attention\n\n"
 PULL = f"/repos/{REPO}/issues/8"
 ISSUE = f"/repos/{REPO}/issues/7"

@@ -7,6 +7,7 @@ import re
 import sys
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Sequence
 from pathlib import Path
 from textwrap import fill
 from typing import Any
@@ -261,6 +262,14 @@ fenced also where GitHub does not say who edited it.
 --json prints one JSON object a line for each {noun}, and fences nothing:
 `trust` beside a text is its author's, and in `edits` that of its last editor.
 `unread` names what GitHub did not give in full."""
+LIST = """List a repo's {noun}s, newest first: the open ones, unless --state says otherwise.
+A line has the reference, the state, the author with their trust level{head}, and the title.
+An item must meet each filter. --label and --search can stand more than once.
+Logins, labels and the words of --search match in any case,
+and each word is in the title or the description.{more}
+--json prints one JSON object a line, as `{view} --json` does,
+without {left}.
+`{view}` also names who edited a text."""
 CHECKS = """Print each check of a PR, or of a commit that GitHub has, and the verdict on them:
 for a PR, the checks and the verdict that `epc pr ready` goes by.
 A check is pending, passed, failed, skipped or cancelled,
@@ -659,6 +668,80 @@ def account_login(text: str) -> str:
     if not config.LOGIN.fullmatch(text):
         raise argparse.ArgumentTypeError(f"{text!r} is not a GitHub login")
     return text
+
+
+class Once(argparse.Action):
+    """Stores an option's value, and refuses a second one, which would drop the first."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"pass {option_string} once")
+        setattr(namespace, self.dest, values)
+
+
+def filter_value(text: str) -> str:
+    if not text.strip():
+        raise argparse.ArgumentTypeError("a filter takes a value")
+    return text
+
+
+def item_limit(text: str) -> int:
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of at least 1")
+    return int(text)
+
+
+def run_list(args: argparse.Namespace) -> int:
+    from epicycle import items
+    from epicycle import provider
+
+    state = args.state or "open"
+    if getattr(args, "draft", False):
+        if state != "open":
+            raise items.Failure(f"--draft lists open drafts; drop --draft or --state {state}")
+        state = "draft"
+    filters = provider.Filters(
+        kind=args.command,
+        state=state,
+        labels=tuple(args.label or ()),
+        author=args.author,
+        assignee=args.assignee,
+        words=tuple(word for given in args.search or () for word in given.split()),
+        base=getattr(args, "base", None),
+        head=getattr(args, "head", None),
+    )
+    return items.show_list(filters, args.limit or 30, args.json, args.repo)
+
+
+def list_options(command: Command, noun: str, states: Sequence[str]) -> None:
+    command.argument(
+        "--state",
+        action=Once,
+        choices=states,
+        help=f"which {noun}s; default: open",
+    )
+    for flag, metavar, help, action in (
+        ("--label", "<label>", "a label it has", "append"),
+        ("--author", "<login>", "who opened it", Once),
+        ("--assignee", "<login>", "who it is assigned to", Once),
+        ("--search", "<words>", "words of its title or description", "append"),
+    ):
+        command.argument(flag, action=action, type=filter_value, metavar=metavar, help=help)
+    command.argument(
+        "--limit",
+        action=Once,
+        type=item_limit,
+        metavar="<n>",
+        help="the most to list; default: 30",
+    )
+    command.argument("--json", action="store_true", help="print JSON objects")
+    repo_option(command, f"the repo of the {noun}s")
 
 
 def passage_options(command: Command, required: bool) -> None:
@@ -1131,6 +1214,32 @@ def parser() -> Root:
         command.argument("--body", action="store_true", help="print the description alone")
         command.argument("--json", action="store_true", help="print JSON objects")
         repo_option(command, f"the {noun}s' repo")
+        command = add_command(
+            actions,
+            "list",
+            f"List {noun}s",
+            LIST.format(
+                noun=noun,
+                view=f"epc {kind} view",
+                head=", its head branch" if kind == "pr" else "",
+                more="\n--state closed leaves merged PRs out; --draft lists the open drafts."
+                if kind == "pr"
+                else "",
+                left="comments, reviews, edits, files, size and conflicts"
+                if kind == "pr"
+                else "comments, edits and sub-issues",
+            ),
+            run=run_list,
+            writes=False,
+        )
+        merged = ("merged",) if kind == "pr" else ()
+        list_options(command, noun, ("open", "closed", *merged, "all"))
+        if kind == "pr":
+            command.argument("--draft", action="store_true", help="the open drafts alone")
+            for flag, help in (("--base", "the branch it merges into"), ("--head", "its branch")):
+                command.argument(
+                    flag, action=Once, type=filter_value, metavar="<branch>", help=help
+                )
     command = add_command(
         pr,
         "checks",

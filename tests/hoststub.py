@@ -462,6 +462,8 @@ class HostStub:
         self.nodes, self.repo_ids = {}, {}
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
         self.now, self.dateless = None, False
+        # Whether the lists of issues and PRs give every entry, whatever a request filters by.
+        self.filterless = False
         self.answers["/user"] = lambda params: {
             "login": self.login,
             "type": "Bot" if self.login.endswith("[bot]") else "User",
@@ -1005,11 +1007,15 @@ sys.exit(answer["status"])
         return self.answers[f"/repos/{repo}/issues/{number}"]["status"]["name"]
 
     def listed_issues(self, repo: str, params: dict[str, str]) -> list[Json]:
+        narrows = {} if self.filterless else params
         state = params.get("state", "open")
+        labels = [name.lower() for name in narrows.get("labels", "").split(",") if name]
         found = [
             entry
             for _, entry in sorted(self.issues.get(repo, {}).items(), reverse=True)
-            if state in ("all", entry["state"]) and entry["updated_at"] >= params.get("since", "")
+            if (self.filterless or state in ("all", entry["state"]))
+            and entry["updated_at"] >= params.get("since", "")
+            and set(labels) <= {label["name"].lower() for label in entry["labels"]}
         ]
         if params.get("sort") == "updated":
             found.sort(
@@ -1583,7 +1589,8 @@ sys.exit(answer["status"])
         return status, dict(data, id=number, source_type="Repository")
 
     def listed_pulls(self, repo: str, params: dict[str, str]) -> list[Json]:
-        state = params.get("state", "open")
+        state = "all" if self.filterless else params.get("state", "open")
+        narrows = {} if self.filterless else params
         held = sorted(self.pulls.get(repo, {}).items(), reverse=True)
         if params.get("sort") == "updated":
             held.sort(key=lambda found: found[1].get("updated_at", ""), reverse=True)
@@ -1591,7 +1598,7 @@ sys.exit(answer["status"])
             entry
             for _, entry in held
             if state in ("all", entry["state"])
-            and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
+            and narrows.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
             and (
                 "head" not in params
                 or params["head"]

@@ -224,6 +224,23 @@ NO_TEXT = set(
 NAMED = {"--repo", "--remote", "name of agent setup", "--done", "--message"}
 
 
+class ListOptionsTest(unittest.TestCase):
+    def test_a_list_refuses_an_option_whose_filter_it_would_drop(self) -> None:
+        # (the command's words past list, what the refusal names)
+        for args, named in (
+            (("pr", "--draft", "--state", "all"), "--draft"),
+            (("pr", "--state", "open", "--state", "all"), "--state"),
+            (("issue", "--author", "a", "--author", "b"), "--author"),
+            (("issue", "--search", " "), "--search"),
+            (("issue", "--limit", "0"), "--limit"),
+            (("issue", "--state", "merged"), "--state"),
+        ):
+            with self.subTest(args=args):
+                run = epc(args[0], "list", *args[1:])
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn(named, run.stderr)
+
+
 class GivenTextTest(unittest.TestCase):
     def test_each_argument_of_a_writing_command_that_holds_text_for_the_host_is_marked(
         self,
