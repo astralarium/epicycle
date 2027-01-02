@@ -61,11 +61,17 @@ def feature_head(session: provider.Session, issue: provider.Details) -> str | No
 def completed(
     session: provider.Session, subs: Iterable[provider.Details]
 ) -> list[provider.Details]:
-    """The features among subs that closed as completed."""
+    """The features by core authors among subs that closed as completed,
+    also one whose title lost its branch."""
+    from epicycle import tracking
+
     return [
         sub
         for sub in subs
-        if sub.state != "open" and not sub.dropped and feature_head(session, sub) is not None
+        if sub.state != "open"
+        and not sub.dropped
+        and tracking.is_feature(sub)
+        and session.trusted(sub.repo, sub.author)
     ]
 
 

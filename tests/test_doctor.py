@@ -40,6 +40,7 @@ from kit import tmp
 
 from epicycle import config as kit_config
 from epicycle import doctor
+from epicycle import environment
 from epicycle import harness
 from epicycle import hooks
 from epicycle import layout
@@ -784,6 +785,9 @@ class SettingLinesTest(unittest.TestCase):
                 lines = doctor.setting_lines(REPO, doctor.missing_settings(data))
                 commands = re.findall("`(.*)`", "\n".join(lines))
                 self.assertEqual(commands, [f"gh repo edit {REPO} {flags}"] if flags else [])
+                with mock.patch.object(environment, "agent_session", return_value=True):
+                    asked = "\n".join(doctor.setting_lines(REPO, doctor.missing_settings(data)))
+                self.assertEqual("ask the user to run" in asked, bool(flags))
 
 
 class RecommendedTest(DoctorCase):

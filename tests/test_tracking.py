@@ -36,6 +36,7 @@ from kit import overtaken
 from kit import overwritten
 
 from epicycle import config
+from epicycle import feature
 from epicycle import fields
 from epicycle import layout
 from epicycle import membership
@@ -47,7 +48,7 @@ from epicycle import worktree
 from epicycle.body import lines_of
 from epicycle.git import Failure
 
-CLOSE_18 = f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=closed`"
+CLOSE_18 = f"`epc issue edit {REPO}#18 --close`"
 # Another workspace of the agents' app.
 OTHER = "agents[bot]/22222222"
 OPENS = "`epc feature start feat/x --title <title>`"
@@ -1442,10 +1443,10 @@ class FeaturePullTest(HostCase):
         run = self.finish_task(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
-            "owner/repo#30 pr open bob: opened by an author outside the core trust level; close it to let epc "
-            "open the feature's PR",
+            "owner/repo#30",
             run.stderr,
         )
+        self.assertIn("ask the user", run.stderr)
         self.assertEqual(
             [path for path, _ in self.host.writes if path == f"/repos/{REPO}/pulls"], []
         )
@@ -1842,7 +1843,7 @@ class FeaturePullTest(HostCase):
         self.host.answers[ISSUE]["state"] = "closed"
         run = self.epc("sync")
         lines = run.stdout.splitlines()
-        self.assertIn("`gh api -X PATCH repos/owner/repo/issues/18 -f state=open`", run.stdout)
+        self.assertIn("`epc issue edit owner/repo#18 --reopen`", run.stdout)
         self.assertIn(f"{REPO}#18, {REPO}#19, which are closed or name another branch", run.stdout)
         self.assertNotIn(OPENS, run.stdout)
         self.assertTrue(
@@ -1967,7 +1968,7 @@ class SettleTest(HostCase):
         run = self.epc("sync")
         (line,) = [line for line in run.stdout.splitlines() if line.startswith("owner/repo#42: ")]
         self.assertIn("403 Forbidden", line)
-        self.assertIn("`gh api -X PATCH repos/owner/repo/pulls/42 -f base=main`", line)
+        self.assertIn("base to main on https://github.com/owner/repo/pull/42", line)
         self.assertEqual(self.base(42), "feat/x")
 
     def test_epc_sync_leaves_another_orchestrators_pr_without_a_folder_here_and_prints_no_line(
@@ -2039,7 +2040,7 @@ class SettleTest(HostCase):
         run = self.epc("sync")
         for said in (
             "owner/repo#40",
-            "`gh api -X PATCH repos/owner/repo/pulls/40 -f state=open`",
+            "`epc pr edit owner/repo#40 --reopen`",
             "`epc worktree remove feat/x`",
             "`epc plan move 18 --backlog`",
             "`epc plan cancel 18 --reason <text>`",
@@ -2417,7 +2418,7 @@ class BaseRuleTest(HostCase):
         out = self.printed(tracking.check_bases)
         for number, named in ((43, "pr (fork) open bob"), (44, "pr open mallory")):
             self.assertIn(f"owner/repo#{number} {named}: ", out)
-            self.assertIn(f"`gh api -X PATCH repos/owner/repo/pulls/{number} -f base=main`", out)
+            self.assertIn(f"base to main on https://github.com/owner/repo/pull/{number}", out)
         written = [path for path, _ in self.host.writes]
         self.assertEqual(written, ["/repos/owner/repo/pulls/42"])
 
@@ -2484,9 +2485,11 @@ class BaseRuleTest(HostCase):
     def test_check_open_keeps_a_merged_feature_with_an_unchecked_item_under_needs_attention(
         self,
     ) -> None:
-        self.feature_issue(body="## Needs attention\n\n- [x] Pick a name\n- [ ] Approve the design")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
-        self.assertNotIn(CLOSE_18, self.printed(tracking.check_open))
+        for item in ("Approve the design", "**Send.** Send the report?"):
+            with self.subTest(item):
+                self.feature_issue(body=f"## Needs attention\n\n- [x] Pick a name\n- [ ] {item}")
+                self.assertNotIn(CLOSE_18, self.printed(tracking.check_open))
 
 
 class StatusTest(HostCase):
@@ -2759,9 +2762,7 @@ class TitledStartTest(HostCase):
                 run = self.epc("feature", verb, branch, *both, *titled, ok=False)
                 self.assertEqual(run.returncode, 1, run.stdout)
                 reopen, *commands = re.findall(r"`([^`]+)`", run.stderr)
-                self.assertEqual(
-                    reopen, f"gh api -X PATCH repos/{LIB}/issues/{number} -f state=open"
-                )
+                self.assertEqual(reopen, f"epc issue edit {LIB}#{number} --reopen")
                 self.host.edit(LIB, number, state="open")
                 self.assertTrue(commands)
                 for command in commands:
@@ -2860,7 +2861,7 @@ class TitledStartTest(HostCase):
         for args in (("start",), ("start", *self.TITLE), ("take",)):
             with self.subTest(args):
                 run = self.start(*args[1:], verb=args[0], ok=False)
-                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=open`", run.stderr)
+                self.assertIn(f"`epc issue edit {REPO}#18 --reopen`", run.stderr)
                 self.assertIn("`epc feature take feat/x`", run.stderr)
                 self.assertNotIn("--title", run.stderr)
         self.assertEqual(self.host.writes, [])
@@ -2871,7 +2872,7 @@ class TitledStartTest(HostCase):
         for verb in ("start", "take"):
             with self.subTest(verb, worktree=True):
                 run = self.start(*self.TITLE, verb=verb, ok=False)
-                self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/18 -f state=open`", run.stderr)
+                self.assertIn(f"`epc issue edit {REPO}#18 --reopen`", run.stderr)
                 self.assertIn(f"`epc feature {verb} feat/x`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
@@ -2947,9 +2948,7 @@ class OwnerLineTest(HostCase):
 
         def named(number: int) -> None:
             run = self.epc("pr", "ready", "30", ok=False, env=env)
-            self.assertIn(
-                f"`gh api -X PATCH repos/{REPO}/issues/{number} -f state=open`", run.stderr
-            )
+            self.assertIn(f"`epc issue edit {REPO}#{number} --reopen`", run.stderr)
 
         close(20, 1, "not_planned")
         close(21, 2, "duplicate")
@@ -2978,7 +2977,7 @@ class OwnerLineTest(HostCase):
                 self.assertIn(OTHER, self.epc(*args, ok=False, env=env).stderr)
         self.host.edit(REPO, 18, body=mine)
         run = self.epc("pr", "ready", "30", ok=False, env=env)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/20 -f state=open`", run.stderr)
+        self.assertIn(f"`epc issue edit {REPO}#20 --reopen`", run.stderr)
         self.assertEqual(self.issue_writes(), [])
 
     def test_the_take_of_a_pr_whose_retitled_issue_another_orchestrator_owns_works_as_printed(
@@ -2996,11 +2995,40 @@ class OwnerLineTest(HostCase):
         (take,) = re.findall(r"`epc ([^`]+)`", run.stderr)
         self.assertEqual(take, "feature take feat/x")
         run = self.epc(*take.split(), ok=False, env=env)
-        self.assertIn(f"gh api -X PATCH repos/{REPO}/issues/18 -f title=", run.stderr)
-        self.assertIn(f"`epc {take}`", run.stderr)
+        for named in ("ask the user", f"{REPO}#18", "`feat/x`", f"`epc {take}`"):
+            self.assertIn(named, run.stderr)
+        self.assertNotIn("`epc issue edit", run.stderr)
+        # The user's step, then the printed command.
         self.host.edit(REPO, 18, title="`feat/x`: A parser")
         self.epc(*take.split(), env=env)
         self.assertIn(f"- Owner: `{NAME}`", self.body())
+
+    def test_epc_sync_names_no_close_of_a_merged_feature_of_another_orchestrator(self) -> None:
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
+        env = self.host.app_env()
+        for body, named in ((self.RIVAL, False), (self.OWNED.replace("other[bot]", NAME), True)):
+            with self.subTest(named=named):
+                self.feature_issue(body=body)
+                run = self.epc("sync", env=env)
+                self.assertEqual(CLOSE_18 in run.stdout, named, run.stdout)
+
+    def test_a_pr_that_closed_during_a_command_reopens_by_the_command_named(self) -> None:
+        self.feature_issue(body=self.OWNED.replace("other[bot]", NAME))
+        self.host.pull(REPO, 30, "alice", head="feat/x", body="- Closes #18", state="closed")
+        env = self.host.app_env()
+
+        def at_work() -> list[int]:
+            with self.issues(env):
+                ws = config.load_workspace(self.ws)
+                rerun = "epc task finish repo#18.1"
+                return feature.check_at_work(ws, "repo", "feat/x", None, [30], rerun)
+
+        with self.assertRaises(Failure) as refused:
+            at_work()
+        printed = re.search(r"run `epc (pr edit [^`]*)`", str(refused.exception))
+        assert printed is not None, refused.exception
+        self.epc(*shlex.split(printed[1]), env=env)
+        self.assertEqual(at_work(), [30])
 
     def published(self, message: str = "feat: published work") -> None:
         self.commit(self.primary, message)

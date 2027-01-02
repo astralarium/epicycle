@@ -406,7 +406,7 @@ def set_stale_bases(reading: steps.Reading, session: provider.Session) -> list[s
             continue
         pull = feature.opened_pull
         done = f"epc: set the base {pull.base} of {pull.reference} again"
-        tracking.write_base(session, pull, pull.base, done, " again")
+        tracking.write_base(session, pull, pull.base, done, again=True)
     return list(dict.fromkeys(failed))
 
 

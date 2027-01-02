@@ -1812,12 +1812,12 @@ class FeatureStartItemTest(WorktreeTestCase):
             (
                 "16",
                 "an issue whose title names no branch",
-                "`gh api -X PATCH repos/example/app/issues/16 -f title='`<type>/<slug>`: <summary>'`",
+                "`epc issue edit example/app#16 --title <old> '`<type>/<slug>`: <summary>'`",
             ),
             (
                 "12",
                 "a closed issue",
-                "`gh api -X PATCH repos/example/app/issues/12 -f state=open`",
+                "`epc issue edit example/app#12 --reopen`",
             ),
             ("13", "a PR closing an issue", "`epc feature start 11`"),
             (

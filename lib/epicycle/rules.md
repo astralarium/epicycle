@@ -97,6 +97,12 @@ Meanwhile, do what does not depend on the result.
 
 ### The host
 
+Write to the host with `epc` alone; use `gh` to read.
+Ask the user for a write that `epc` does not have.
+In a cloud session, `gh pr` and `gh issue` fail:
+read with `epc`, else with `gh api repos/<owner>/<repo>/…`,
+never with the session's own GitHub tools.
+
 Read issues and PRs with `epc issue view` and `epc pr view`.
 They label each author:
 

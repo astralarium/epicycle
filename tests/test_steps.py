@@ -166,7 +166,7 @@ class SyncStepTest(StepsCase):
                 for value in (commit, "owner/repo#13"):
                     self.assertIn(value, line)
                 self.assertEqual(re.findall("`(.*?)`", line), [self.CANCEL])
-        self.assertNotIn("state=open", self.epc("sync").stdout)
+        self.assertNotIn("--reopen", self.epc("sync").stdout)
         for state in ("closed", "open"):
             self.host.edit("owner/repo", 12, state=state)
             for args in (
@@ -225,7 +225,7 @@ class SyncStepTest(StepsCase):
             run = self.epc("task", "cancel", "repo#12.1", "--reason", "dropped", ok=False)
             self.assertEqual(run.returncode, 1, run.stdout)
             self.assertIn(said, run.stderr)
-            self.assertNotIn("state=open", run.stderr)
+            self.assertNotIn("--reopen", run.stderr)
 
         refuses("owner/repo#13", state="closed")
         refuses(finished)
@@ -329,7 +329,7 @@ class SyncStepTest(StepsCase):
                     self.assertIn(commit, said)
                     (drop,) = re.findall("`(.*?)`", said)
             synced = self.epc("sync").stdout
-            self.assertNotIn("state=open", synced)
+            self.assertNotIn("--reopen", synced)
             self.assertNotIn("epc task finish", synced)
         subprocess.run(shlex.split(drop), check=True, env=ENV)
         self.epc("sync")
@@ -367,7 +367,7 @@ class SyncStepTest(StepsCase):
                 said = "\n".join([*self.next(), remove, self.epc("sync", ok=False).stdout])
                 self.assertIn("feat/x of repo has commits", said)
                 self.assertNotRegex(said, "`[^`]*(reset|cancel|branch -D|worktree remove)")
-        self.assertIn("issues/12 -f state=open", said)
+        self.assertIn("issue edit owner/repo#12 --reopen", said)
         self.assertNotIn("owner/repo#10", said)
 
     def test_uncommitted_changes_a_merge_left_behind_need_one_cancel_and_no_open_issue(
@@ -378,7 +378,7 @@ class SyncStepTest(StepsCase):
             self.host.edit("owner/repo", 12, state=state)
             (step,) = self.next()
             synced = self.epc("sync").stdout
-            self.assertNotIn("state=open", synced)
+            self.assertNotIn("--reopen", synced)
             finish = self.epc("task", "finish", "repo#12.1", ok=False).stderr
             for said in (step, self.kept(), finish):
                 with self.subTest(said, state=state):
@@ -518,7 +518,7 @@ class StaleBaseTest(StepsCase):
 
     def test_epc_sync_notes_a_refused_base_write_with_its_fix_and_exits_0(self) -> None:
         self.stale()
-        fix = "`gh api -X PATCH repos/owner/repo/pulls/13 -f base=main`"
+        fix = "run `epc sync` again"
         with self.subTest("an agent session without the app"):
             self.host.stored = "token"
             env = {
@@ -601,6 +601,10 @@ class OverTest(unittest.TestCase):
             body = f"- Owner: `{owner}`"
             return item(number, f"`feat/n{number}`: a feature", body=body, **ended, **more)
 
+        def unbranched(number: int, day: int = 0) -> provider.Details:
+            tasks = f"## Tasks\n\n- [ ] `#{number}.1` A part: Planned"
+            return replace(feature(number, day), title="A parser", body=tasks)
+
         asks = "## Needs attention\n\n- [{}] **release.** Cut v2?"
         record = '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": [], "size": "xl"}]} -->'
         reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
@@ -614,15 +618,18 @@ class OverTest(unittest.TestCase):
         look, own, close = (
             "`epc review view",
             "Needs attention",
-            "`gh api -X PATCH repos/owner/repo/issues/33",
+            "`epc issue edit owner/repo#33 --close",
         )
-        parts = (look, own, close, ruling)
+        retitle = "`epc issue edit owner/repo#4 --title <old>"
+        parts = (look, own, close, ruling, retitle)
         # The parts of the line; none without a line.
         cases = (
             ("one merged, the rest dropped", item(33), (merged, dropped), [], {look, close}),
             ("an open question", item(33), (merged, question), [], {look, "#9", close}),
             ("all dropped", item(33), (dropped,), [], set()),
             ("one open", item(33), (merged, feature(4)), [], set()),
+            ("one open without a branch", item(33), (merged, unbranched(4)), [], set()),
+            ("one closed without a branch", item(33), (merged, unbranched(4, 5)), [], {retitle}),
             (
                 "an outside author's open",
                 item(33),
@@ -689,7 +696,7 @@ class EpicStepTest(StepsCase):
         for held in (
             "`epc review view owner/repo#33`",
             "#20",
-            "`gh api -X PATCH repos/owner/repo/issues/33 -f state=closed`",
+            "`epc issue edit owner/repo#33 --close`",
         ):
             self.assertIn(held, line)
         self.assertNotIn("#21", line)
@@ -702,7 +709,7 @@ class EpicStepTest(StepsCase):
         self.host.edit("owner/repo", 12, state="closed")
         self.epic(("repo", 12))
         (line,) = [line for line in self.next() if line.startswith("owner/repo#33: ")]
-        self.assertIn("`gh api -X PATCH repos/owner/repo/issues/33 -f state=closed`", line)
+        self.assertIn("`epc issue edit owner/repo#33 --close`", line)
         self.assertNotIn("epc review view", line)
 
     def test_epc_next_asks_for_the_review_of_an_epic_with_one_feature_upstream_and_one_unread(
@@ -863,7 +870,7 @@ class AppStepTest(StepsCase):
         self.assertEqual(self.next(), [])
         self.host.edit("owner/repo", 12, title="A feature")
         (line,) = self.next()
-        self.assertIn("issues/12 -f title=", line)
+        self.assertIn("issue edit owner/repo#12 --title", line)
         text = self.host.issues["owner/repo"][12]["body"]
         self.host.edit("owner/repo", 12, body=text.replace(NAME, "agents[bot]/33333333"))
         self.assertEqual(self.next(), [])
@@ -892,7 +899,7 @@ class DraftStepTest(StepsCase):
         waiting = "## Needs attention\n\n- Ready once #40 merges"
         self.host.edit("owner/repo", 12, body=waiting)
         for change, fix in (
-            ({"state": "closed"}, "gh api -X PATCH repos/owner/repo/issues/12 -f state=open"),
+            ({"state": "closed"}, "epc issue edit owner/repo#12 --reopen"),
             ({"state": "open", "title": "A parser"}, "epc feature start feat/x --title"),
         ):
             with self.subTest(change=change):
@@ -910,7 +917,7 @@ class DraftStepTest(StepsCase):
         self.make("feat/x", 12, pull=13, draft=False)
         self.host.edit("owner/repo", 13, draft=True)
         self.host.edit("owner/repo", 12, state="closed")
-        reopen = "gh api -X PATCH repos/owner/repo/issues/12 -f state=open"
+        reopen = "epc issue edit owner/repo#12 --reopen"
         self.assertIn(f"`{reopen}`", self.epc("pr", "ready", "13", ok=False).stderr)
         self.assertIn(reopen, "\n".join(self.next()))
         self.assertIn(f"`{reopen}`", self.epc("sync").stdout)
@@ -938,11 +945,11 @@ class DraftStepTest(StepsCase):
                 # Closed before its PR opened, which then belongs to no issue.
                 (
                     {"state": "closed", "closed_at": "2025-12-31T00:00:00Z"},
-                    f"gh api -X PATCH repos/owner/repo/issues/{number} -f state=open",
+                    f"epc issue edit owner/repo#{number} --reopen",
                 ),
                 (
                     {"title": "A parser"},
-                    f"gh api -X PATCH repos/owner/repo/issues/{number} -f title='`{branch}`: <summary>'",
+                    f"epc issue edit owner/repo#{number} --title <old> '`{branch}`: <summary>'",
                 ),
             ):
                 self.host.edit("owner/repo", number, **change)
@@ -1783,7 +1790,7 @@ class UnplacedEndedTest(StepsCase):
         synced = self.epc("sync", env=self.next_env(), ok=None).stdout.splitlines()
         with self.subTest("merged"):
             (line,) = [line for line in lines if "owner/repo#12" in line]
-            self.assertIn("-f state=closed", line)
+            self.assertIn("issue edit owner/repo#12 --close", line)
             self.assertIn(line, synced)
         with self.subTest("merged, with an open question"):
             self.assertEqual(
@@ -1792,7 +1799,7 @@ class UnplacedEndedTest(StepsCase):
         with self.subTest("closed unmerged"):
             (line,) = [line for line in lines if "owner/repo#17" in line]
             for command in (
-                "-f state=open",
+                "`epc pr edit owner/repo#17 --reopen`",
                 "`epc plan move 16 --backlog`",
                 "`epc plan cancel 16 --reason <text>`",
             ):
@@ -1871,7 +1878,7 @@ class UnplacedUpstreamTest(StepsCase):
         )
         lines = self.next()
         self.assertEqual([line for line in lines if "cannot read" in line], [])
-        self.assertTrue(any("issues/12 -f state=closed" in line for line in lines), lines)
+        self.assertTrue(any("issue edit owner/repo#12 --close" in line for line in lines), lines)
 
     def test_epc_next_names_the_ways_on_for_a_closed_upstream_pr(self) -> None:
         self.sent(merged=False)
@@ -2548,7 +2555,7 @@ class TransferredTest(StepsCase):
             run = self.epc("sync", ok=False, env=env)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             for branch in branches:
-                self.assertRegex(run.stdout, rf"(?m){branch}/repo: .*{named}.*`gh api ")
+                self.assertRegex(run.stdout, rf"(?m){branch}/repo: .*{named}.*`epc plan add ")
             (line,) = [line for line in run.stdout.splitlines() if str(notes) in line]
             self.assertIn(named, line)
             self.assertTrue(notes.is_dir())
@@ -2569,15 +2576,28 @@ class TransferredTest(StepsCase):
             run = self.epc("task", "finish", "repo#18.1", "-m", "feat: w", ok=False, env=env)
             self.assertIn(named, run.stderr)
             self.assertEqual(re.findall("`(.*?)`", run.stderr), ["epc sync"])
-        for args in (("start", "feat/w"), ("take", "feat/x")):
+        for args, second in ((("start", "feat/w"), False), (("take", "feat/x"), True)):
             with self.subTest("the commands named give the branch its issue", args=args):
-                run = self.epc("feature", *args, ok=False, env=env)
+                if second:
+                    listed = self.ws / "epicycle.json"
+                    held = json.loads(listed.read_text())
+                    origin = "https://github.com/owner/lib.git"
+                    held["repos"]["lib"] = {"remotes": {"origin": origin}}
+                    listed.write_text(json.dumps(held))
+                named_repo = ("--repo", "repo") if second else ()
+                run = self.epc("feature", *args, *named_repo, ok=False, env=env)
                 self.assertEqual(run.returncode, 1, run.stdout)
-                found = re.search("`(gh api .*?<summary>')`, then `epc (.*?)`$", run.stderr)
+                pattern = "`epc (plan add .*?<file>)`.*then `epc (.*?)`$"
+                found = re.search(pattern, run.stderr)
                 assert found is not None, run.stderr
-                _, _, path, _, title = shlex.split(found[1])
-                self.assertEqual(path, "repos/owner/repo/issues")
-                self.host.create_issue("owner/repo", {"title": title.removeprefix("title=")})
+                headed = re.search(r"headed `## (\S+)#N\.<k>`", run.stderr)
+                self.assertEqual(headed and headed[1], "owner/repo" if second else None)
+                home = headed[1] if headed else ""
+                file = self.ws / f"{args[0]}.md"
+                file.write_text(
+                    f"`{args[1]}`: a feature\n\n- Base: `main`\n\n## {home}#N.1 The first\n"
+                )
+                self.epc(*shlex.split(found[1].replace("<file>", str(file))), env=env)
                 self.epc(*shlex.split(found[2]), env=env)
                 run = self.epc("next", env=env)
                 self.assertIn(f"{args[1]} (repo#", run.stdout.partition(steps.IN_PROGRESS)[2])
@@ -2587,13 +2607,16 @@ class UntitledStepTest(StepsCase):
     def test_epc_next_names_the_retitle_of_a_started_features_issue_that_lost_its_form(
         self,
     ) -> None:
-        self.make("feat/x", 12)
+        self.make("feat/x", 12, owner=NAME)
         self.start_task(12, "feat/x")
-        self.host.edit("owner/repo", 12, title="A feature")
-        self.assertIn(
-            "gh api -X PATCH repos/owner/repo/issues/12 -f title='`feat/x`: <summary>'",
-            self.commands(),
-        )
+        self.host.edit("owner/repo", 12, title="`feat/y`: a feature")
+        printed = "epc issue edit owner/repo#12 --title <old> '`feat/x`: <summary>'"
+        self.assertIn(printed, self.commands())
+        words = shlex.split(printed.replace("<old>", "'`feat/y`: a feature'"))[1:]
+        refused = self.epc(*words[:-1], "`feat/z`: a feature", env=self.next_env(), ok=False)
+        self.assertIn("feat/y", refused.stderr)
+        self.epc(*words, env=self.next_env())
+        self.assertEqual(self.host.issues["owner/repo"][12]["title"], "`feat/x`: <summary>")
 
 
 class RefusalTest(StepsCase):
