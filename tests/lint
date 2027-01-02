@@ -309,7 +309,7 @@ def module_docstrings(python: list[str]) -> list[str]:
             continue
         if "\n" in (ast.get_docstring(tree) or ""):
             line = tree.body[0].lineno
-            lines.append(f"{name}:{line}: a module docstring of lib/ is one line")
+            lines.append(f"{name}:{line}: the module docstring has more than one line")
     return lines
 
 
@@ -321,7 +321,7 @@ def kit_texts(texts: list[str]) -> list[str]:
         text = Path(name).read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.split("\n"), 1):
             for model in MODEL_NAME.findall(line):
-                lines.append(f"{name}:{number}: a kit text does not name a model: `{model}`")
+                lines.append(f"{name}:{number}: a text of the kit names the model `{model}`")
         folder = kit_path(name).split("/")[0]
         if folder not in ("agents", "skills") or not text.startswith("---\n"):
             continue
@@ -330,12 +330,12 @@ def kit_texts(texts: list[str]) -> list[str]:
             rules = []
             # The harness reads a field from its one line.
             if field.startswith((" ", "\t")):
-                rules.append("a front matter field is one line")
+                rules.append("the front matter field has more than one line")
             # YAML reads a second ": " in an unquoted value as an error.
             if re.match(r"[\w-]+: [^\"'].*: ", field):
-                rules.append('quote a front matter value that has ": " in it')
+                rules.append('the front matter value has ": " in it; quote the value')
             if folder == "agents" and re.match(r"model\s*:", field):
-                rules.append("the front matter of an agent does not set `model`")
+                rules.append("the front matter of the agent sets `model`")
             lines += [f"{name}:{number}: {rule}" for rule in rules]
     return lines
 
