@@ -16,9 +16,11 @@ from pathlib import Path
 from unittest import mock
 
 from cases import WorktreeTestCase
+from hoststub import HOOKLESS
 from kit import ENV
 from kit import EPC
 from kit import ROOT
+from kit import git
 
 from epicycle import agent
 from epicycle import cli
@@ -176,11 +178,6 @@ class HelpTest(unittest.TestCase):
                         run.stdout.startswith(f"usage: epc {' '.join(words)} "), run.stdout
                     )
 
-    def test_a_command_given_as_one_argument_is_refused_naming_its_words(self) -> None:
-        run = epc("task finish", "-h")
-        self.assertEqual(run.returncode, 2, run.stderr)
-        self.assertIn("run `epc task finish` without quotes", run.stderr)
-
     def test_a_help_row_wraps_at_100_columns_keeping_each_backticked_span_on_one_line(self) -> None:
         text = cli.row("  NAME  ", "word " * 17 + "x `epc agent env` and more words after it")
         self.assertTrue(all(len(line) <= 100 for line in text.splitlines()), text)
@@ -211,6 +208,80 @@ class HelpTest(unittest.TestCase):
                     command.argument("--a", help=blank)
                 with self.assertRaises(ValueError):
                     group.argument("--b", help=blank)
+
+
+class UsageErrorTest(unittest.TestCase):
+    def test_a_usage_error_is_one_line_naming_the_command_the_help_or_the_list(self) -> None:
+        for args, label, values in (
+            (
+                ("task", "view", "1.1", "--bogus"),
+                "epc task view",
+                ("--bogus", "`epc task view -h`"),
+            ),
+            (("task", "view", "1.1", "spare"), "epc task view", ("spare", "`epc task view -h`")),
+            (("task", "--bogus", "view", "1.1"), "epc task", ("--bogus", "`epc task -h`")),
+            (("doctor", "--bogus"), "epc doctor", ("--bogus", "`epc doctor -h`")),
+            (("help",), "epc", ("`help`", "`epc`")),
+            (("task", "nope"), "epc task", ("`nope`", "`epc task -h`")),
+            (("task", "cancel", "1.1", "--reas", "x"), "epc task cancel", ("--reas",)),
+            (("--bogus",), "epc", ("--bogus", "`epc -h`")),
+            (("task", "finish", "-m", "-n is the dry run"), "epc task finish", ("<task>",)),
+            (("task finish", "-h"), "epc", ("`epc task finish`",)),
+        ):
+            with self.subTest(args=args):
+                run = epc(*args)
+                self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+                self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+                self.assertTrue(run.stderr.startswith(f"{label}: "), run.stderr)
+                self.assertNotIn("failed:", run.stderr)
+                for value in values:
+                    self.assertIn(value, run.stderr)
+
+
+class ItemForBranchTest(WorktreeTestCase):
+    def test_a_command_of_a_branch_refuses_an_issue_but_takes_a_branch_named_like_one(self) -> None:
+        ws = self.workspace("app")
+        git("branch", "34", cwd=ws / "main" / "app")
+        url = "https://github.com/owner/app"
+        for action, *args in (
+            ("check", "12"),
+            ("check", "#12"),
+            ("check", "app#12"),
+            ("check", "owner/app#12"),
+            ("check", f"{url}/issues/12"),
+            ("check", f"{url}/pull/12"),
+            ("merge", "12"),
+        ):
+            with self.subTest(action=action, args=args):
+                said = self.refused(*args, cwd=ws, action=action)
+                self.assertIn(args[0], said)
+                self.assertNotIn("epc feature start", said)
+        for name in ("12", "app#12"):
+            with self.subTest(command="epc worktree remove", name=name):
+                said = self.refused(name, cwd=ws, action="remove")
+                self.assertIn(f"{name} names an issue or a PR", said)
+        for args, value in (
+            (("feat/c#-support",), "`epc feature start feat/c#-support`"),
+            (("34",), str(ws / "34" / "app")),
+            (("12", "--repo", "nope"), "nope"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(value, self.refused(*args, cwd=ws, action="check"))
+
+
+class OptionPrefixTest(WorktreeTestCase):
+    def test_a_prefix_of_abort_is_a_usage_error_and_keeps_the_merge(self) -> None:
+        ws, feature = self.feature()
+        (feature / "README.md").write_text("feature\n")
+        git(*HOOKLESS, "commit", "-qam", "feat: change the readme", cwd=feature)
+        self.push_commit("app", path="README.md")
+        self.refused("feat/x", cwd=ws, action="merge")
+        merge = ws / ".tasks" / "feat/x" / "merge" / "app"
+        self.assertTrue(merge.is_dir())
+        run = self.epc("feature", "merge", "--ab", "feat/x", cwd=ws, check=False)
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("`epc feature merge -h`", run.stderr)
+        self.assertTrue(merge.is_dir())
 
 
 # What the arguments of the writing commands take besides text for the host, by metavar.

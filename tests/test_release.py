@@ -77,9 +77,15 @@ class ReleaseTest(unittest.TestCase):
             ("v0.2.2", "feat(app): a feature", "v0.3.0"),
             ("v0.3.2", "fix!: a break", "v0.4.0"),
             ("v1.1.2", "Change a thing", "v1.1.3"),
+            ("v1.2.0", "feat(bad scope): a", "v1.3.0"),
             ("v1.2.2", "feat: a feature", "v1.3.0"),
+            ("v1.2.3", "feat(f()): a", "v1.3.0"),
+            ("v1.2.4", "fix(a): see (x)!: y", "v1.2.5"),
+            ("v1.2.5", "feat: a! b", "v1.3.0"),
+            ("v1.2.6", 'Revert "feat!: a"', "v1.2.7"),
             ("v1.3.2", "feat(app)!: a break", "v2.0.0"),
             ("v1.4.2", "feat(my scope)!: a break", "v2.0.0"),
+            ("v1.4.3", "feat(f())!: a break", "v2.0.0"),
             ("v2.0.2", "docs: one title\u2028feat!: of one line", "v2.0.3"),
         ):
             with self.subTest(last=last, title=title):

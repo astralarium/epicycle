@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Runs the pinned linters on the kit's Python, Markdown, shell scripts and workflows.
+"""Runs the pinned linters and the kit's own checks on its files.
 
 Usage: tests/lint [--fix] [<path>...]
   Another option or a folder is refused with the usage line and exit 2.
   A path without a file is skipped.
-  Without paths: each tracked Python, Markdown, shell and workflow file outside
+  Without paths: each tracked Python, Markdown, template, shell and workflow file outside
   tests/fixtures; the Python and shell files include the scripts without an extension.
   ruff and ty read Python, mdformat Markdown, ShellCheck shell scripts and actionlint
   the workflows of `.github/workflows`.
   A given path under tests/fixtures is skipped.
   A Python file of `tests/` imports no `test_*` module, and a `tests/test_*.py` imports `kit`.
-  Given paths, each tool but ty reads only those of its kind.
+  The docstring of a Python module of `lib/` is one line.
+  The kit's texts are README.md, DEVELOPMENT.md, AGENTS.md, and the Markdown files and
+  templates of `agents/`, `lib/` and `skills/`; they name no model.
+  The front matter of a text of `agents/` or `skills/` keeps each field on one line and quotes
+  a value with ": " in it; that of an agent sets no `model`.
+  Given paths, each tool and check but ty reads only those of its kind.
   ty reads every tracked Python source and each given Python path.
   --fix writes what ruff check --fix, ruff format and mdformat fix, then runs the checks.
 """
@@ -45,6 +50,13 @@ NOT_FORMATTED = re.compile(
     r'^Error: File\s+"(.*?)"\s+is\s+not\s+formatted', re.MULTILINE | re.DOTALL
 )
 UNFORMATTED = re.compile(r"^(.+?):\d+:\d+: unformatted:", re.MULTILINE)
+ROOT_TEXTS = ("README.md", "DEVELOPMENT.md", "AGENTS.md")
+TEXT_FOLDERS = ("agents", "lib", "skills")
+MODEL_NAME = re.compile(
+    r"\b(?:opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
+    r"|\b(?:claude(?!-code\b)|gpt|o[134]|codex)-[\w.]+",
+    re.IGNORECASE,
+)
 
 
 def tool_versions() -> dict[str, str]:
@@ -138,6 +150,18 @@ def is_test_module(name: str) -> bool:
     return parts[-2:-1] == ("tests",) and fnmatch(parts[-1], "test_*.py")
 
 
+def kit_path(name: str) -> str:
+    """The path from the kit's root, which starts with `..` for a file outside it."""
+    return os.path.relpath(os.path.realpath(name), ROOT)
+
+
+def is_kit_text(name: str) -> bool:
+    path = kit_path(name)
+    if path in ROOT_TEXTS:
+        return True
+    return path.split("/")[0] in TEXT_FOLDERS and path.endswith((".md", ".tmpl"))
+
+
 def tracked() -> list[str]:
     run = subprocess.run(
         ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
@@ -145,8 +169,8 @@ def tracked() -> list[str]:
     return [str(ROOT / name) for name in run.stdout.split("\0") if name]
 
 
-def sources(paths: list[str]) -> tuple[list[str], list[str], list[str], list[str]]:
-    """(Python files, Markdown files, shell scripts, workflows) among paths,
+def sources(paths: list[str]) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """(Python files, Markdown files, shell scripts, workflows, kit texts) among paths,
     else among the tracked files."""
     chosen = [
         p
@@ -158,6 +182,7 @@ def sources(paths: list[str]) -> tuple[list[str], list[str], list[str], list[str
         [p for p in chosen if p.endswith(".md")],
         [p for p in chosen if is_shell(p)],
         [p for p in chosen if is_workflow(p)],
+        [p for p in chosen if is_kit_text(p)],
     )
 
 
@@ -272,6 +297,49 @@ def test_imports(files: list[str]) -> list[str]:
     return lines
 
 
+def module_docstrings(python: list[str]) -> list[str]:
+    """The failure lines for the docstrings of the modules of `lib/` among python."""
+    lines = []
+    for name in python:
+        if not (kit_path(name).startswith("lib/") and name.endswith(".py")):
+            continue
+        try:
+            tree = ast.parse(Path(name).read_bytes())
+        except SyntaxError:  # ruff names it
+            continue
+        if "\n" in (ast.get_docstring(tree) or ""):
+            line = tree.body[0].lineno
+            lines.append(f"{name}:{line}: the module docstring has more than one line")
+    return lines
+
+
+def kit_texts(texts: list[str]) -> list[str]:
+    """The failure lines for the kit texts: a model that one names,
+    and the front matter of an agent or a skill."""
+    lines = []
+    for name in texts:
+        text = Path(name).read_text(encoding="utf-8", errors="replace")
+        for number, line in enumerate(text.split("\n"), 1):
+            for model in MODEL_NAME.findall(line):
+                lines.append(f"{name}:{number}: a text of the kit names the model `{model}`")
+        folder = kit_path(name).split("/")[0]
+        if folder not in ("agents", "skills") or not text.startswith("---\n"):
+            continue
+        fields = text.split("\n---\n", 1)[0].splitlines()[1:]
+        for number, field in enumerate(fields, 2):
+            rules = []
+            # The harness reads a field from its one line.
+            if field.startswith((" ", "\t")):
+                rules.append("the front matter field has more than one line")
+            # YAML reads a second ": " in an unquoted value as an error.
+            if re.match(r"[\w-]+: [^\"'].*: ", field):
+                rules.append('the front matter value has ": " in it; quote the value')
+            if folder == "agents" and re.match(r"model\s*:", field):
+                rules.append("the front matter of the agent sets `model`")
+            lines += [f"{name}:{number}: {rule}" for rule in rules]
+    return lines
+
+
 def main(argv: list[str]) -> int:
     do_fix = argv[:1] == ["--fix"]
     paths = argv[1:] if do_fix else argv
@@ -286,7 +354,7 @@ def main(argv: list[str]) -> int:
     if problem:
         print(problem, file=sys.stderr)
         return 1
-    python, markdown, scripts, workflows = sources(paths)
+    python, markdown, scripts, workflows, texts = sources(paths)
     if do_fix:
         fix(python, markdown)
     # ty reads every source: a changed signature breaks its callers in other files.
@@ -294,6 +362,8 @@ def main(argv: list[str]) -> int:
     lines = check(python, markdown, typed)
     lines += shells(scripts, workflows)
     lines += test_imports(python)
+    lines += module_docstrings(python)
+    lines += kit_texts(texts)
     for line in lines:
         print(f"{line}; run `tests/lint --fix`" if "would rewrite" in line else line)
     return 1 if lines else 0
