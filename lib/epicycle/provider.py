@@ -549,6 +549,12 @@ class HostError(Exception):
         return self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
+    def unanswered(self) -> bool:
+        """Whether a write that failed so may have been made:
+        the host sent no answer, one that cannot be read, or a server error."""
+        return self.status is None or self.status >= 500
+
+    @property
     def standing(self) -> bool:
         """Whether the refusal stays until someone acts.
         A 401 does: the user's login stays refused until they log in again."""
@@ -570,6 +576,10 @@ class HostError(Exception):
 class Refused(HostError):
     """A failure that epc itself decides and that a second request does not change:
     a request it refuses to send, or an answer it cannot use."""
+
+    @property
+    def unanswered(self) -> bool:
+        return False
 
     @property
     def lasting(self) -> bool:
@@ -1686,6 +1696,12 @@ class GitHub:
             removed=pull.get("deletions"),
         )
 
+    def field(self, data: dict[str, Any], name: str) -> object:
+        """The value of name in an entry, as a write of that field sends it."""
+        if name == "base":
+            return (data.get("base") or {}).get("ref")
+        return data.get(name)
+
     def entry_repo(self, data: dict[str, Any]) -> str:
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
@@ -2539,8 +2555,8 @@ class Session:
         item = self.host.details(repo, data, None)
         before = item.body
         written = edit(before)
-        if correction and item.state == "closed":
-            claim = claim or tracking.owner_of(written) == tracking.owner_of(before)
+        if correction:
+            claim = claim or tracking.corrects(item, written)
         footed = footer and before != (data.get("body") or "")
         if normalised(written) == normalised(before) and not footed:
             return False
@@ -2736,8 +2752,19 @@ class Session:
         if data.get("draft"):
             self.mark(repo, number, data.get("node_id") or "", True)
 
-    def set_title(self, repo: str, number: int, title: str) -> None:
-        self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
+    def change(self, item: Details, **fields: str) -> Details:
+        """Sets fields of item, of title, state, state_reason and a PR's base;
+        returns item as the host's answer has it.
+        Raises HostError where the answer shows that a value did not take."""
+        pull = item.kind == "pr"
+        url = self.host.pull_url if pull else self.host.item_url
+        data = self.get(url(item.repo, item.number), "PATCH", fields)[0]
+        kept = [name for name, value in fields.items() if self.host.field(data, name) != value]
+        if kept:
+            raise Refused(f"{self.host.name} did not set the {', '.join(kept)} of {item.reference}")
+        if pull:
+            return self.host.pull_details(item.repo, data)
+        return self.host.details(item.repo, data, None)
 
     def assign(self, repo: str, number: int, user: str) -> None:
         """Assigns the workspace's user.
@@ -2765,9 +2792,6 @@ class Session:
     def unrequest_review(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.reviewers_url(repo, number), "DELETE", {"reviewers": [login]})
 
-    def set_base(self, repo: str, number: int, base: str) -> None:
-        self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
-
     def issue_types(self, repo: str) -> list[str]:
         try:
             data = self.get(self.host.issue_types_url(repo))[0]
@@ -2791,8 +2815,22 @@ class Session:
         )[0]
         return self.host.details(repo, data, None)
 
-    def comment(self, repo: str, number: int, text: str) -> None:
-        self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})
+    def comment(self, repo: str, number: int, text: str) -> str:
+        """Posts text on the issue or PR; returns the comment's URL.
+        Refuses a text that has the mark of a review record, which only post_comment takes."""
+        from epicycle import review
+
+        if review.MARK in text:
+            raise Refused(
+                f"the text has `{review.MARK}`, the mark of a review record; "
+                "leave the mark out, or run `epc review record`"
+            )
+        return self.post_comment(repo, number, text)
+
+    def post_comment(self, repo: str, number: int, text: str) -> str:
+        return self.host.html_url(
+            self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})[0]
+        )
 
     def review_thread(self, repo: str, number: int, comment: int) -> int | None:
         """The id of the first comment of the thread of review comment `comment` of the PR;
@@ -2851,11 +2889,6 @@ class Session:
             return False
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
-
-    def close_issue(self, repo: str, number: int, reason: str = "completed") -> None:
-        self.get(
-            self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason}
-        )
 
     def sub_issues(self, repo: str, number: int) -> list[Details]:
         return [

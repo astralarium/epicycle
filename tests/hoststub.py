@@ -129,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
     server.unserved[path] answers its first GETs 404.
     server.refused[path] answers each write its status and headers.
     server.status_refused answers each PATCH of a status 422.
-    server.unanswered holds the paths whose writes are made and then answered 502."""
+    server.unanswered holds the paths whose writes are made and then answered 502.
+    server.ignored holds the paths whose PATCH is answered and not made."""
 
     server: Server  # ty: ignore[incompatible-mutable-override]
 
@@ -285,6 +286,8 @@ class Handler(BaseHTTPRequestHandler):
     def patched(self, path: str, data: Json) -> Reply | None:
         if path not in self.server.answers:
             return None
+        if path in self.server.ignored:
+            return 200, self.server.answers[path]
         if "status" in data and path in self.server.status_refused:
             return 422, {"message": "Validation Failed"}
         self.server.patch(path, data)
@@ -394,6 +397,7 @@ class Server(HTTPServer):
     # path -> the URL a GET of it is redirected to; path -> the text a GET of it gives.
     redirects: dict[str, str]
     texts: dict[str, str]
+    ignored: set[str]
 
 
 class HostStub:
@@ -415,6 +419,7 @@ class HostStub:
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
         self.server.failing, self.server.unanswered = None, set()
+        self.server.ignored = set()
         self.server.unserved, self.server.media = {}, {}
         self.server.redirects, self.server.texts = {}, {}
         self.server.patch, self.server.stub = self.patch, self
@@ -526,6 +531,10 @@ class HostStub:
         """Makes each write of path and answers it 502."""
         self.server.unanswered.add(path)
 
+    def ignore_write(self, path: str) -> None:
+        """Answers each PATCH of path with the entry as it is, and changes nothing."""
+        self.server.ignored.add(path)
+
     def fail_write(self, number: int) -> None:
         """Answers the number-th write from now 500; each other write passes."""
         self.server.failing = len(self.server.writes) + number
@@ -549,7 +558,7 @@ class HostStub:
         """Updates the entry at path with data and stamps it at now; a new title adds its event.
         A PR's base branch takes its base.
         An issues entry of a PR updates its pulls entry too.
-        A pulls entry updates the state of its issues entry."""
+        A pulls entry updates the state and title of its issues entry."""
         if "/pulls/" in path and "base" in data:
             head = self.base_head(path.removeprefix("/repos/").split("/pulls/")[0], data["base"])
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"], sha=head))
@@ -584,8 +593,9 @@ class HostStub:
         if pull is not None:
             pull.update({name: value for name, value in data.items() if name in pull})
         repo, _, rest = path.removeprefix("/repos/").rpartition("/pulls/")
-        if "state" in data and rest.isdigit() and int(rest) in self.issues.get(repo, {}):
-            self.issues[repo][int(rest)]["state"] = data["state"]
+        shared = {name: data[name] for name in ("state", "title") if name in data}
+        if shared and rest.isdigit() and int(rest) in self.issues.get(repo, {}):
+            self.patch(f"/repos/{repo}/issues/{rest}", shared)
 
     def create_pull(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items.
@@ -2032,6 +2042,7 @@ sys.exit(answer["status"])
             "user": user(author),
             "body": body,
             "created_at": time,
+            "html_url": f"https://github.com/{repo}/issues/{number}#issuecomment-{self.comment_ids}",
             "author_association": self.associated(repo, author),
         }
         self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)

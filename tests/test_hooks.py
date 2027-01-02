@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from typing import Optional
 from unittest import mock
 
 import kit
+from cases import WorktreeTestCase
 from hoststub import HOOKLESS
 from kit import ROOT
 from kit import on_terminal
@@ -33,6 +35,7 @@ from kit import restricted_path
 from epicycle import config as kit_config
 from epicycle import hooks as kit_hooks
 from epicycle import workspace
+from epicycle.git import Failure
 
 ENV = dict(kit.ENV)
 
@@ -254,10 +257,10 @@ HOOK_CASES = [
         DEFAULT_MAIN,
     ),
     HookCase(
-        "pre-push refuses an update of the remote's default branch",
+        "pre-push refuses a deletion of the remote's default branch",
         MAIN_PUSHED,
         ["push", "-q", "origin", "--delete", "main"],
-        DEFAULT_MAIN,
+        "pre-push",
     ),
     HookCase(
         "pre-push refuses an update of the remote's default branch",
@@ -462,6 +465,62 @@ class PushRefusalTest(unittest.TestCase):
                 self.assertEqual(len(refusals), 1, refusals)
                 for value in named:
                     self.assertIn(value, refusals[0])
+
+    def test_a_refused_push_names_a_person_the_override_and_an_agent_its_next_step(self) -> None:
+        checkout = app(Path(tempfile.mkdtemp(dir=TMP)), None)
+        git("commit", "-q", "--allow-empty", "-m", "feat: more", cwd=checkout)
+        old, new = git("rev-parse", "HEAD", "HEAD~", cwd=checkout).stdout.split()
+        lacked, none = "1" * 40, "0" * 40
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(checkout)
+
+        def unread() -> str:
+            raise Failure("git ls-remote: broken")
+
+        def main() -> str:
+            return "main"
+
+        override, ask, delete = "`--no-verify`", "ask the user", "ask the user to delete it"
+        fetch = "`git fetch origin refs/heads/feat/x`"
+        # (the default branch, the line of the push, a person's step, an agent's step)
+        for default, refs, persons, agents in (
+            (main, f"refs/heads/main {new} refs/heads/main {none}", override, "`epc next`"),
+            (unread, f"refs/heads/feat/x {new} refs/heads/feat/x {none}", override, ask),
+            (main, f"(delete) {none} refs/heads/main {old}", override, delete),
+            (main, f"(delete) {none} refs/heads/feat/x {old}", override, delete),
+            (main, f"(delete) {none} refs/heads/task/x {old}", override, delete),
+            (main, f"(delete) {none} refs/heads/send/x {old}", override, delete),
+            (main, f"refs/heads/feat/x {new} refs/heads/feat/x {old}", override, ask),
+            (main, f"refs/heads/feat/x {new} refs/heads/feat/x {lacked}", fetch, fetch),
+        ):
+            for upstream, named, other in (
+                (None, persons, agents),
+                (lambda: False, agents, persons),
+            ):
+                with self.subTest(refs=refs, agent=upstream is not None):
+                    (refusal,) = kit_hooks.push_refusals("origin", f"{refs}\n", default, upstream)
+                    self.assertIn(named, refusal)
+                    for unnamed in {override, ask, fetch, other}:
+                        if unnamed not in named:
+                            self.assertNotIn(unnamed, refusal)
+
+    def test_a_refused_push_to_a_url_prints_it_without_its_user_part(self) -> None:
+        none, sha = "0" * 40, "1" * 40
+        for refs in (f"(delete) {none} refs/heads/x {sha}", f"a {sha} refs/heads/task/x {none}"):
+            for upstream in (None, lambda: False, lambda: True):
+                (refusal,) = kit_hooks.push_refusals(
+                    "https://alice:s3cret@example.invalid/a.git", refs, lambda: "main", upstream
+                )
+                self.assertIn("https://example.invalid/a.git", refusal)
+                self.assertNotIn("s3cret", refusal)
+
+    def test_an_agents_push_is_refused_where_the_upstream_cannot_be_read(self) -> None:
+        line = f"refs/heads/feat/x {'1' * 40} refs/heads/feat/x {'0' * 40}\n"
+        unread = mock.Mock(side_effect=Failure("git remote: broken"))
+        refusals = kit_hooks.push_refusals("origin", line, lambda: "main", unread)
+        self.assertEqual(len(refusals), 1, refusals)
+        for value in ("origin", "git remote: broken", "ask the user"):
+            self.assertIn(value, refusals[0])
 
 
 class ConfigTest(unittest.TestCase):
@@ -703,11 +762,38 @@ class HookTest(unittest.TestCase):
         self.assertEqual(status, 1, shown)
         self.assertEqual(shown.count("Password for"), 1, shown)
         self.assertIn("origin", shown)
-        self.assertIn("`--no-verify`", shown)
+        self.assertIn("ask the user", shown)
 
         status, shown, _ = on_terminal(push, checkout, ENV, asked * 2, merged=True)
         self.assertEqual(status, 0, shown)
         self.assertEqual(shown.count("Password for"), 2, shown)
+
+    def test_a_push_in_a_partial_clone_names_the_fetch_of_what_the_remote_has(self) -> None:
+        work = app(self.dir, config())
+        remote = self.remote(work)
+        git("config", "uploadpack.allowFilter", "true", cwd=remote)
+        git(*HOOKLESS, "push", "-q", "origin", "main", "main:feat/x", cwd=work)
+        partial = self.dir / "ws" / "partial"
+        git("clone", "-q", "--filter=blob:none", remote.as_uri(), partial, cwd=self.dir)
+        kit_hooks.write_entries(partial)
+        git("commit", "-q", "--allow-empty", "-m", "feat: theirs", cwd=work)
+        git(*HOOKLESS, "push", "-q", "origin", "main:feat/x", cwd=work)
+        git("commit", "-q", "--allow-empty", "-m", "feat: mine", cwd=partial)
+        refused = git("push", "-q", "origin", "HEAD:feat/x", cwd=partial, check=False)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("`git fetch origin refs/heads/feat/x`", refused.stderr)
+        theirs = git("rev-parse", "HEAD", cwd=work).stdout.strip()
+        self.assertEqual(kit_hooks.object_types(partial, [theirs]), {})
+
+    def test_an_agents_push_passes_where_the_global_config_alone_names_the_upstream(
+        self,
+    ) -> None:
+        checkout = app(self.dir, config())
+        self.remote(checkout)
+        personal = self.dir / "gitconfig"
+        personal.write_text('[remote "upstream"]\n\tprune = true\n')
+        env = dict(ENV, EPICYCLE_AGENT="1", GIT_CONFIG_GLOBAL=str(personal))
+        git("push", "-q", "origin", "main:feat/x", cwd=checkout, env=env)
 
     def test_pre_push_reads_a_renamed_default_branch_after_epc_sync(
         self,
@@ -1011,6 +1097,107 @@ class HookTest(unittest.TestCase):
         self.assertIn("cannot read refs/tags/lost", refused.stderr)
 
 
+class PushRulesTest(unittest.TestCase):
+    def test_the_push_rules_bind_an_agent_in_every_repo_and_a_person_in_an_adopted_one(
+        self,
+    ) -> None:
+        for adopted in (True, False):
+            with self.subTest(adopted=adopted):
+                self.push_rows(Path(tempfile.mkdtemp(dir=TMP)), adopted)
+
+    def push_rows(self, base: Path, adopted: bool) -> None:
+        checkout = app(base, config() if adopted else None)
+        origin, project = base / "origin.git", base / "project.git"
+        for remote in (origin, project, base / "project-push.git"):
+            git("init", "-q", "--bare", "-b", "main", remote, cwd=base)
+        git("remote", "add", "origin", origin, cwd=checkout)
+        git("remote", "add", "upstream", project, cwd=checkout)
+        git("config", "remote.upstream.pushurl", base / "project-push.git", cwd=checkout)
+        git("commit", "-q", "--allow-empty", "-m", "feat: other", cwd=checkout)
+        seeded = ("main~:refs/heads/main", "main:refs/heads/feat/old", "main:refs/heads/feat/back")
+        seeded += ("main~:refs/tags/v2",)
+        git(*HOOKLESS, "push", "-q", "origin", *seeded, cwd=checkout)
+        # HEAD goes past main on origin, beside feat/back, and holds the term.
+        git("reset", "-q", "--hard", "HEAD~", cwd=checkout)
+        git("commit", "-q", "--allow-empty", "-m", "feat: for Acme", cwd=checkout)
+        # --follow-tags adds an annotated tag alone.
+        git("tag", "-a", "-m", "One", "v1", cwd=checkout)
+        git("tag", "v2", cwd=checkout)
+        terms = base / "ws" / ".epicycle" / "private-terms"
+        terms.parent.mkdir()
+
+        default = ("update of main", "`epc next`")
+        persons = ("update of main", "`--no-verify`")
+        delete = ("delete refs/heads/feat/old",)
+        force = ("non-fast-forward", "refs/heads/feat/back")
+        task = ("refs/heads/task/x", "`epc task finish <task> -m <message>`")
+        ready = "`epc feature ready <branch>`"
+        upstream = ("only the user pushes there", ready)
+        send = ("refs/heads/send/x", ready)
+        record = ("refs/epicycle/sent/0123abc", ready)
+        tag = (
+            "ask the user to push the tag `v1`",
+            "`git push --no-follow-tags <remote> <branch>`",
+        )
+        moved = ("ask the user to push the tag `v2`",)
+        # (the push, what refuses an agent, what refuses a person in an adopted repo)
+        rows: tuple[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...] = (
+            (("origin", "HEAD:feat/new"), (), ()),
+            ((str(origin), "HEAD:feat/new"), (), ()),
+            (("origin", "HEAD:feat/send/x"), (), ()),
+            (("origin", "HEAD:main"), default, persons),
+            (("origin", ":feat/old"), delete, delete),
+            (("origin", "+HEAD:feat/back"), force, force),
+            (("origin", "HEAD:task/x"), task, task),
+            (("upstream", "HEAD:feat/new"), upstream, ()),
+            ((str(project), "HEAD:feat/new"), upstream, ()),
+            ((os.path.relpath(project, checkout), "HEAD:feat/new"), upstream, ()),
+            (("origin", "HEAD:send/x"), send, ()),
+            (("origin", "HEAD:refs/epicycle/sent/0123abc"), record, ()),
+            (("origin", "v1"), tag, ()),
+            (("--follow-tags", "origin", "HEAD:feat/new"), tag, ()),
+            (("origin", "+v2"), moved, ()),
+        )
+        before = git("for-each-ref", cwd=origin).stdout
+        for (args, agent, person), who in itertools.product(rows, ("agent", "person")):
+            with self.subTest(who=who, push=args):
+                env = dict(ENV, EPICYCLE_AGENT="1") if who == "agent" else ENV
+                refusal = agent if who == "agent" else person if adopted else ()
+                if refusal:
+                    refused = git("push", "-q", *args, cwd=checkout, env=env, check=False)
+                    self.assertEqual(refused.returncode, 1, refused.stderr)
+                    for value in refusal:
+                        self.assertIn(value, refused.stderr)
+                    continue
+                # A dry run runs the hook and leaves the remote for the next row.
+                dry = ("push", "-q", "--dry-run", *args)
+                git(*dry, cwd=checkout, env=env)
+                if args[-1].startswith(":"):
+                    continue  # A deletion sends nothing to scan.
+                terms.write_text("acme\n")
+                held = git(*dry, cwd=checkout, env=env, check=False)
+                terms.unlink()
+                self.assertEqual(held.returncode, 1, held.stderr)
+                self.assertIn("'acme'", held.stderr)
+        self.assertEqual(git("for-each-ref", cwd=origin).stdout, before)
+        for remote in (project, base / "project-push.git"):
+            self.assertEqual(git("for-each-ref", cwd=remote).stdout, "")
+
+
+class AdoptionFinishTest(WorktreeTestCase):
+    def test_epc_task_finish_pushes_an_agents_feature_in_a_repo_without_epicycle_json(
+        self,
+    ) -> None:
+        ws, _, _ = self.plain_task(check="true")
+        self.env["EPICYCLE_AGENT"] = "1"
+        primary = ws / "main" / "plain"
+        git("tag", "-a", "-m", "One", "v1", cwd=primary)
+        git("config", "push.followTags", "true", cwd=primary)
+        self.epc("task", "finish", "plain#1.1", "feat/x", "-m", "feat: land", cwd=ws)
+        landed = git("log", "-1", "--format=%s", "feat/x", cwd=self.dir / "plain.git")
+        self.assertEqual(landed.stdout.strip(), "feat: land")
+
+
 class EntryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
@@ -1023,6 +1210,37 @@ class EntryTest(unittest.TestCase):
         )
         patched.start()
         self.addCleanup(patched.stop)
+
+    def test_each_hooks_entry_says_how_to_reach_an_epc_off_the_path_and_runs_the_one_on_it(
+        self,
+    ) -> None:
+        bare, found = self.dir / "bare", self.dir / "found"
+        bare.mkdir()
+        found.mkdir()
+        (found / "epc").write_text('#!/bin/sh\necho "$@"\n')
+        (found / "epc").chmod(0o755)
+        (self.checkout / "epicycle.json").write_text("{}")
+        for event in kit_hooks.EVENTS:
+            command = dict(kit_hooks.entry(event))[f"hook.epc-{event}.command"]
+
+            def ran(path: Path) -> subprocess.CompletedProcess[str]:
+                return run(
+                    "/bin/sh",
+                    "-c",
+                    command,
+                    cwd=self.checkout,
+                    env=dict(ENV, PATH=str(path)),
+                    check=False,
+                )
+
+            with self.subTest(event):
+                missing = ran(bare)
+                self.assertEqual(missing.returncode, 1, missing.stderr)
+                (line,) = missing.stderr.splitlines()
+                for value in (f"{event}: ", "`epc`", f"`{kit_hooks.INSTALL}`"):
+                    self.assertIn(value, line)
+                held = ran(found)
+                self.assertEqual((held.returncode, held.stdout), (0, f"hook {event}\n"))
 
     def test_the_holders_of_a_url_are_the_remotes_that_fetch_or_first_push_there(self) -> None:
         https, ssh = "https://git.example.invalid/o/r.git", "git@git.example.invalid:o/r.git"
@@ -1044,6 +1262,39 @@ class EntryTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 self.assertEqual(kit_hooks.holders(self.checkout, url), held)
+
+    def test_the_upstream_is_at_each_url_its_remote_fetches_or_pushes_at(self) -> None:
+        held = [f"https://git.example.invalid/o/{name}.git" for name in ("a", "b", "c", "d")]
+        git("remote", "add", "upstream", held[0], cwd=self.checkout)
+        git("config", "--add", "remote.upstream.url", held[1], cwd=self.checkout)
+        for url in held[2:]:
+            git("config", "--add", "remote.upstream.pushurl", url, cwd=self.checkout)
+        for url in held:
+            with self.subTest(url):
+                self.assertTrue(kit_hooks.to_upstream(self.checkout, url))
+        other = "https://git.example.invalid/o/other.git"
+        self.assertFalse(kit_hooks.to_upstream(self.checkout, other))
+        with self.assertRaises(Failure):
+            kit_hooks.to_upstream(self.dir, other)
+
+    def test_the_upstream_is_the_one_that_the_workspace_lists_too(self) -> None:
+        url, listing = "https://git.example.invalid/o/a.git", self.dir / "ws" / "epicycle.json"
+        for remotes, upstream in (({"upstream": url}, True), ({"origin": url}, False), ({}, False)):
+            with self.subTest(remotes):
+                listing.write_text(json.dumps({"repos": {"app": {"remotes": remotes}}}))
+                self.assertIs(kit_hooks.to_upstream(self.checkout, url), upstream)
+        listing.write_text(json.dumps({"repos": {"app": {"remotes": {"upstream": url}}}}))
+        for rewrite in ("insteadOf", "pushInsteadOf"):
+            with self.subTest(rewrite):
+                args = (f"url.git@host.invalid:o/.{rewrite}", "https://git.example.invalid/o/")
+                git("config", *args, cwd=self.checkout)
+                self.assertTrue(kit_hooks.to_upstream(self.checkout, "git@host.invalid:o/a.git"))
+                git("config", "--unset", args[0], cwd=self.checkout)
+        for entry in (1, {"remotes": [url]}, {"remotes": {"upstream": 5}}):
+            with self.subTest(entry=entry):
+                listing.write_text(json.dumps({"repos": {"app": entry}}))
+                with self.assertRaises(Failure):
+                    kit_hooks.to_upstream(self.checkout, url)
 
     def test_a_push_without_a_list_of_terms_asks_nothing_about_the_remote(self) -> None:
         head = git("rev-parse", "HEAD", cwd=self.checkout).stdout.strip()

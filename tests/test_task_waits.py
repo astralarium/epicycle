@@ -391,7 +391,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         line = self.refuses()
         self.assertIn("repo#14.1", line)
         self.assertIn(
-            f"`gh api -X PATCH repos/{REPO}/issues/14 -f title='`<type>/<slug>`: <summary>'`", line
+            f"`epc issue edit {REPO}#14 --title <old> '`<type>/<slug>`: <summary>'`", line
         )
 
     def test_epc_task_start_refuses_a_task_waiting_on_an_epic_whose_merged_feature_its_feature_branch_lacks(

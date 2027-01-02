@@ -1812,12 +1812,12 @@ class FeatureStartItemTest(WorktreeTestCase):
             (
                 "16",
                 "an issue whose title names no branch",
-                "`gh api -X PATCH repos/example/app/issues/16 -f title='`<type>/<slug>`: <summary>'`",
+                "`epc issue edit example/app#16 --title <old> '`<type>/<slug>`: <summary>'`",
             ),
             (
                 "12",
                 "a closed issue",
-                "`gh api -X PATCH repos/example/app/issues/12 -f state=open`",
+                "`epc issue edit example/app#12 --reopen`",
             ),
             ("13", "a PR closing an issue", "`epc feature start 11`"),
             (
@@ -5001,8 +5001,9 @@ class AgentCommitTest(HostCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(
             run.stderr,
-            r"^epc task finish: GitHub has no app 1, the agents' app in .*agent\.json; .*"
-            r"`epc agent setup`$",
+            r"^epc task finish: cannot read owner/repo#18: GitHub has no app 1, the agents' app "
+            r"in .*agent\.json; .*`epc agent setup`, "
+            r"then run `epc task finish repo#18\.1 feat/x -m <message>` again$",
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertEqual(self.host.writes, [])
@@ -5038,7 +5039,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("cannot get a token for owner/repo", run.stderr)
-        self.assertIn("then run `epc feature merge feat/x --repo repo` again", run.stderr)
+        self.assertIn("run `epc feature merge feat/x --repo repo` again", run.stderr)
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertFalse((self.ws / ".tasks").exists())
 
@@ -5202,7 +5203,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.git_requests, [])
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
-    def test_epc_task_finish_of_a_feature_another_bot_takes_mid_write_finishes_warning_with_the_refusal(
+    def test_epc_task_finish_of_a_feature_another_bot_takes_mid_write_fails_with_the_refusal(
         self,
     ) -> None:
         self.app()
@@ -5213,26 +5214,27 @@ class AgentCommitTest(HostCase):
             f"/repos/{REPO}/issues/18",
             lambda: self.host.edit(REPO, 18, editor="other[bot]", body=taken),
         )
-        run = self.finish()
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
-            "epc: feat/x is owned by other[bot]; leave the branch, or if the user "
+            "epc task finish: feat/x is owned by other[bot]; leave the branch, or if the user "
             "asks, run `epc feature take feat/x`\n",
-            run.stdout,
+            run.stderr,
         )
-        self.assertNotIn("cannot write", run.stdout)
+        self.assertNotIn("cannot write", run.stderr)
         self.assertEqual(self.body(), taken)
         self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_epc_task_finish_with_an_app_warns_where_the_owner_line_goes_unread_and_finishes(
+    def test_epc_task_finish_with_an_app_pushes_nothing_where_the_owner_line_goes_unread(
         self,
     ) -> None:
         self.app()
         self.task()
         self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
-        run = self.finish()
-        self.assertIn("epc: cannot read the Owner line of feat/x: ", run.stdout)
-        self.assertIn("; going on as its owner\n", run.stdout)
-        self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
+        run = self.finish(ok=False)
+        self.assertIn("cannot read the Owner line of feat/x: ", run.stderr)
+        self.assertIn("`epc task finish repo#18.1 feat/x -m <message>` again", run.stderr)
+        self.assertIsNone(self.pushed())
 
     def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_workspace_in_another_case(
         self,

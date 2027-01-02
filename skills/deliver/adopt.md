@@ -48,4 +48,5 @@ After the finish, the pull request goes on.
 2. Run `epc plan cancel <issue> --reason <text>`, which drops the local work
    and closes the issue.
 
-Reopening the pull request and its issue takes a closed adoption up again, in any workspace.
+A closed adoption is taken up again, in any workspace, in this order:
+`epc issue edit <issue> --reopen`, `epc feature take <issue>`, `epc pr edit <pr> --reopen`.

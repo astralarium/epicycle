@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from textwrap import fill
 from typing import Any
@@ -190,7 +191,7 @@ as one checked commit with `Task: #<n>.<k>`.
 Finish pushes the commit, writes it into the task's line, opens the feature's draft PR
 if there is none, and removes the task folder and branch.
 In a repo with an upstream it opens no PR: after the last task, run `epc feature ready`.
-Where the task's checkout names a check.task,
+Where the task's checkout names check.task or check.feature,
 finish holds the machine's check turn until it has pushed.
 On a finished task it only does the steps left undone.
 With the agents' login, the commit's author is that login.
@@ -302,6 +303,13 @@ REPLY = """Post a reply to a review comment as the agents' login, and print the 
 Give the reply as <text> or with --file <file>.
 `epc pr view` prints each comment's id.
 A reply to a reply goes in the same thread, under its first comment."""
+CREATE = """Open an issue with the title and the text of --file, and print `<issue> posted: <title>`.
+--parent <epic> makes it a sub-issue of an open epic.
+--type sets its type, where the repo has it.
+Post a feature with `epc plan add`."""
+COMMENT = """Post a comment on an issue or PR as the agents' login, and print the comment's URL.
+Give the comment as <text> or with --file <file>.
+Reply to a review comment with `epc pr reply`."""
 EDIT = """Replace one passage of {text}: the text in the --old file
 with the text in the --new file.
 To get the text, run `{read}`
@@ -310,9 +318,16 @@ The passage must appear exactly once.
 An empty --old file fills an empty body with the --new text.
 An empty --new file deletes the passage.
 The final newline of each file is ignored."""
+EDIT_ISSUE = """
+One call changes one thing; instead of a passage:
+--title <old> <new> replaces the title; <old> is the title as it is now.
+--close closes the issue, --reopen opens it again, --parent <epic> puts it into an epic."""
 EDIT_PULL = """
---title <old> <new> replaces the whole title instead; <old> is the title as it is now.
-Edit works only on a draft: run `epc pr draft` on a ready PR first."""
+One call changes one thing; instead of a passage:
+--title <old> <new> replaces the title; <old> is the title as it is now.
+--close closes the PR, --reopen opens it again as a draft,
+--base <branch> sets its base and the Base line of its issue.
+A passage, a title and a base change only on a draft: run `epc pr draft` on a ready PR first."""
 REVIEW_RECORD = """Record a review round in one comment on the feature or epic issue.
 A task's round goes on its feature issue.
 Give the reviewers' outputs (--xl, --lg, --md, each repeatable)
@@ -321,13 +336,14 @@ A reviewer output is a numbered list of findings, each `<n>. defect <place> <tex
 or `<n>. suggestion <place> <text>`, and ends `Defects: n, suggestions: m`.
 --round <n> --file <rulings> rules on a round with lines `<n>. <ruling>[: <reason>]`,
 numbered as its findings. A ruling is {rulings}.
-Each but fixed takes a reason; confirmed takes the test or command that confirms the fix.
+Each but fixed takes a reason: confirmed the test or command that confirms the fix,
+answered the user's answer.
 A ruling on a task says that you have read the task's change as it is now.
-A defect passes when ruled {passing}.
+Each finding needs a ruling; a defect passes when ruled {passing}.
 Review committed fixes in a new round on their commit.
-A new round on the last round's commit needs a ruling on each defect, at least one of them fixed."""
-REVIEW_VIEW = """Print what a reviewer needs: the rules of the review that is due
-(those of a fix review if the last round has a defect ruled fixed),
+A new round on the last round's commit needs a ruling on each finding,
+and at least one defect ruled fixed."""
+REVIEW_VIEW = """Print what a reviewer needs: the rules of the review,
 then the commits since the last round, the rulings and the Decisions;
 for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
@@ -517,13 +533,13 @@ def nonblank(text: str, what: str) -> str:
 
 
 class Exclusive:
-    """A mutually exclusive group of a command."""
+    """A mutually exclusive group of a command, whose arguments are as the command's own."""
 
-    def __init__(self, group: argparse._MutuallyExclusiveGroup) -> None:
-        self._group = group
+    def __init__(self, command: Command, group: argparse._MutuallyExclusiveGroup) -> None:
+        self._command, self._group = command, group
 
     def argument(self, *names: str, help: str, **options: Any) -> None:
-        self._group.add_argument(*names, help=nonblank(help, f"the help of {names[0]}"), **options)
+        self._command.argument(*names, help=help, group=self._group, **options)
 
 
 class Command:
@@ -532,13 +548,21 @@ class Command:
     def __init__(self, parser: Parser) -> None:
         self._parser = parser
         # The destinations of the arguments holding host text -> (name in a message, kind):
-        # text, file or held as below, titles for the title as it is and the one in its place,
+        # text, file as below, held for a file of text that the host has already,
+        # titles for the title as it is and the one in its place,
         # branch for a branch, or an issue in its place, that a --title opens the issue of.
         self.given: dict[str, tuple[str, str]] = {}
 
-    def argument(self, *names: str, help: str, given: str = "", **options: Any) -> None:
+    def argument(
+        self,
+        *names: str,
+        help: str,
+        given: str = "",
+        group: argparse._MutuallyExclusiveGroup | None = None,
+        **options: Any,
+    ) -> None:
         nonblank(help, f"the help of {names[0]}")
-        action = self._parser.add_argument(*names, help=help, **options)
+        action = (group or self._parser).add_argument(*names, help=help, **options)
         if given:
             name = names[0] if action.option_strings else options["metavar"].split("|")[-1]
             self.given[action.dest] = (name, given)
@@ -557,11 +581,6 @@ class Command:
         """An argument naming a file of text for the host."""
         self.argument(*names, given="file", **options)
 
-    def held(self, *names: str, **options: Any) -> None:
-        """An argument naming a file of text the host holds; comes ahead of the `file`
-        that takes its place."""
-        self.argument(*names, given="held", **options)
-
     def subcommands(self, **options: Any) -> argparse._SubParsersAction[Parser]:
         """Adds the command's own commands; the parser's `children` lists them."""
         inside = self._parser.add_subparsers(**options)
@@ -569,7 +588,7 @@ class Command:
         return inside
 
     def exclusive(self, *, required: bool = False) -> Exclusive:
-        return Exclusive(self._parser.add_mutually_exclusive_group(required=required))
+        return Exclusive(self, self._parser.add_mutually_exclusive_group(required=required))
 
 
 def add_parser(
@@ -744,13 +763,37 @@ def list_options(command: Command, noun: str, states: Sequence[str]) -> None:
     repo_option(command, f"the repo of the {noun}s")
 
 
-def passage_options(command: Command, required: bool) -> None:
-    command.held(
-        "--old", required=required, metavar="<file>", help="a file with the passage as it is"
+def edit_options(command: Command, noun: str) -> Exclusive:
+    """The options that both edit commands have; a command takes one of its group,
+    --new going with --old."""
+    one = command.exclusive(required=True)
+    # held: a file of text that the host has already; ahead of the file that takes its place,
+    # which may keep its private terms.
+    one.argument("--old", given="held", metavar="<file>", help="a file with the passage as it is")
+    command.file("--new", metavar="<file>", help="with --old: a file with the text in its place")
+    one.argument(
+        "--title",
+        nargs=2,
+        metavar=("<old>", "<new>"),
+        given="titles",
+        help="the title as it is, and the title in its place",
     )
-    command.file(
-        "--new", required=required, metavar="<file>", help="a file with the text in its place"
-    )
+    one.argument("--close", action="store_true", help=f"close the {noun}")
+    one.argument("--reopen", action="store_true", help=f"open the closed {noun} again")
+    return one
+
+
+def run_edit(kind: str, args: argparse.Namespace) -> int:
+    items = epicycle.items
+    if (args.old is None) != (args.new is None):
+        raise items.Failure("pass --old <file> and --new <file> together")
+    for option in items.CHANGES:
+        value = getattr(args, option[2:], None)  # each command has its own options
+        if value is None or value is False:
+            continue
+        values = [] if value is True else value if isinstance(value, list) else [value]
+        return items.change(kind, args.item, [option, *values], args.repo)
+    return items.edit(kind, args.item, args.old, args.new, args.repo)
 
 
 def run_doctor(args: argparse.Namespace) -> int:
@@ -1269,6 +1312,33 @@ def parser() -> Root:
     repo_option(command, "the PR's repo")
     command = add_command(
         issue,
+        "create",
+        "Open an issue",
+        CREATE,
+        run=lambda a: epicycle.items.create(a.title, a.file, a.parent, a.type, a.repo),
+    )
+    command.text("--title", required=True, metavar="<title>", help="the issue's title")
+    command.file("--file", required=True, metavar="<file>", help="a file with the issue's text")
+    command.argument(
+        "--parent", metavar="<epic>", type=item_name, help=f"the epic it joins, {ITEM_FORMS}"
+    )
+    command.text("--type", metavar="<type>", help="its issue type, such as Epic")
+    repo_option(command, "the issue's repo, and that of an epic that names none")
+    command = add_command(
+        issue,
+        "comment",
+        "Comment on an issue or PR",
+        COMMENT,
+        run=lambda a: epicycle.items.comment(a.item, a.text, a.file, a.repo),
+    )
+    command.argument(
+        "item", metavar="<issue>|<pr>", type=item_name, help=f"the issue or PR, {ITEM_FORMS}"
+    )
+    command.text("text", nargs="?", metavar="<text>", help="the comment's text")
+    command.file("--file", metavar="<file>", help="a file with the comment's text")
+    repo_option(command, "the issue's or PR's repo")
+    command = add_command(
+        issue,
         "needs",
         "Raise an item for the user",
         NEEDS,
@@ -1295,29 +1365,26 @@ def parser() -> Root:
     command = add_command(
         issue,
         "edit",
-        "Replace a passage of an issue's body",
-        EDIT.format(text="an issue's body", read="epc issue view <issue> --body"),
-        run=lambda a: epicycle.items.edit("issue", a.item, a.old, a.new, repo_option=a.repo),
+        "Change an issue's body, title, state or epic",
+        EDIT.format(text="an issue's body", read="epc issue view <issue> --body") + EDIT_ISSUE,
+        run=partial(run_edit, "issue"),
     )
     command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
-    passage_options(command, required=True)
-    repo_option(command, "the issue's repo")
+    one = edit_options(command, "issue")
+    one.argument(
+        "--parent", metavar="<epic>", type=item_name, help=f"the epic it joins, {ITEM_FORMS}"
+    )
+    repo_option(command, "the repo of an issue or epic that names none")
     command = add_command(
         pr,
         "edit",
-        "Replace a PR's title or a passage of its description",
+        "Change a PR's description, title, state or base",
         EDIT.format(text="a PR's description", read="epc pr view <pr> --body") + EDIT_PULL,
-        run=lambda a: epicycle.items.edit("pr", a.item, a.old, a.new, a.title, a.repo),
+        run=partial(run_edit, "pr"),
     )
     command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
-    passage_options(command, required=False)
-    command.argument(
-        "--title",
-        nargs=2,
-        metavar=("<old>", "<new>"),
-        given="titles",
-        help="the title as it is, and the title in its place",
-    )
+    one = edit_options(command, "PR")
+    one.argument("--base", metavar="<branch>", help="the branch the PR is to merge into")
     repo_option(command, "the PR's repo")
     command = add_command(
         pr,

@@ -7,6 +7,7 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Optional
@@ -431,7 +432,7 @@ def open_epic(session: provider.Session, place: tuple[str, int]) -> provider.Det
     found = epic.epic_issue(session, *place)
     if found.state != "open":
         raise items.Failure(
-            f"{found.reference} is closed; a feature joins an open epic: "
+            f"{found.reference} is closed; an issue joins an open epic: "
             f"run `{tracking.state_command(found, 'open')}`"
         )
     return found
@@ -561,14 +562,25 @@ def posted_before(
     place: tuple[str, int] | None,
     branches: dict[tuple[str, str], int],
 ) -> bool:
-    """Whether an earlier run posted plan as issue: it may lack its place, and has no other."""
-    if issue.title != plan.title or (issue.parent and not is_at(issue, place)):
+    """Whether an earlier run posted plan as issue (posted_as)."""
+    fill = partial(filled, number=issue.number)
+    return posted_as(issue, plan.title, issue_text(plan, branches), place, fill)
+
+
+def posted_as(
+    issue: provider.Details,
+    title: str,
+    text: str,
+    place: tuple[str, int] | None,
+    fill: Callable[[str], str] = str,
+) -> bool:
+    """Whether issue is what an earlier run posted with title and text:
+    it may lack its place, and has no other.
+    fill: what the run has written into the text since."""
+    if issue.title != title or (issue.parent and not is_at(issue, place)):
         return False
-    expected = issue_text(plan, branches)
-    return (
-        filled(issue.body.replace("\r\n", "\n"), issue.number).rstrip()
-        == filled(expected, issue.number).rstrip()
-    )
+    held, given = (fill(part.replace("\r\n", "\n")).rstrip() for part in (issue.body, text))
+    return held == given
 
 
 def put_status(
@@ -801,7 +813,7 @@ def feature_of(
         )
     branch = title_branch(issue.title)
     if branch is None:
-        raise items.Failure(tracking.unnamed(issue))
+        raise items.Failure(tracking.unnamed(session, issue))
     return issue, branch
 
 
@@ -993,20 +1005,6 @@ def in_place(
     return keys[at : at + 1] == [ahead.key] if ahead else at == len(keys)
 
 
-def with_base(text: str, base: str) -> str:
-    """text with base on its Base line, which it gains where it has none."""
-    lines, newline = body.lines_of(text)
-    text = "\n".join(lines)
-    index = base_index(text)
-    if index is None:
-        text = tracking.with_line(text, fields.BASE, fields.base_line(base))
-    elif base_branch(text) != base:
-        held = text.split("\n")
-        held[index] = fields.base_line(base)
-        text = "\n".join(held)
-    return text.replace("\n", newline)
-
-
 def write_place(
     session: provider.Session, issue: provider.Details, place: tuple[str, int], found: Moving
 ) -> None:
@@ -1044,7 +1042,8 @@ def write_move(
             step = "its Owner and Base lines"
             default = found.base
             assert default is not None  # the backlog takes the default branch
-            write_body(lambda text: with_base(tracking.without_owner(text), default))
+            line = fields.base_line(default)
+            write_body(lambda text: tracking.set_base(tracking.without_owner(text), line))
             put_status(session, issue, found.status, rerun, out)
             step = "its sub-issue"
             if issue.parent:
@@ -1061,7 +1060,8 @@ def write_move(
                 put_status(session, issue, found.status, rerun, out)
             if base is not None:
                 step = "its Base line"
-                write_body(lambda text: with_base(text, base))
+                line = fields.base_line(base)
+                write_body(lambda text: tracking.set_base(text, line))
             step = "its sub-issue"
             write_place(session, issue, place, found)
     except tracking.Owned:
@@ -1227,14 +1227,16 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         check_dependents(session, issue, dependents, names, None, cancelling=True)
         pulls = tracking.feature_pulls(session, issue, needed=True) if twin is None else []
         merged = next((pull for pull in pulls if pull.state == "merged"), None)
+        ref = fix_ref(names, (issue.repo, issue.number))
+        fixes = items.need_fixes(ref, tracking.unanswered(session, issue))
+        then = "then " if fixes else ""
         if merged is not None:
-            fix = f"`{tracking.state_command(issue, 'closed')}`"
-            if body.pending(body.drop_need(issue.body, items.SEND)):
-                fix = (
-                    f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
-                    f"then {fix}"
-                )
-            raise items.Failure(f"{merged.reference}, the PR of {branch}, is merged; run {fix}")
+            steps = [*fixes, f"{then}run `{tracking.state_command(issue, 'closed')}`"]
+            lead = f"{merged.reference}, the PR of {branch}, is merged"
+            raise items.Failure(f"{lead}; {'; '.join(steps)}")
+        if fixes:
+            steps = [*fixes, f"then run `{shlex.join(rerun)}` again"]
+            raise items.Failure(f"{issue.reference} stays open: {'; '.join(steps)}")
         name = held_repo(names, issue.repo)
         dropping = None
         if name:
@@ -1260,7 +1262,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         if failed:
             raise items.Failure("; ".join(failed))
     try:
-        session.close_issue(issue.repo, issue.number, "not_planned")
+        session.change(issue, state="closed", state_reason="not_planned")
     except provider.HostError as error:
         raise items.Failure(
             f"{issue.reference}: cannot close the issue: {error}; run `{shlex.join(rerun)}` again"

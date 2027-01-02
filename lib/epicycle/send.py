@@ -253,8 +253,7 @@ def ready(
         issue = tracking.read_feature(issues, branch, own)
         if issue is None:
             raise Failure(
-                f"{branch} has no open feature issue; "
-                f"run `{tracking.issue_fix(issues, own, branch)}`"
+                f"{branch} has no open feature issue; {tracking.issue_fix(issues, own, branch)}"
             )
         tracking.check_owner(session, issue)
         user = session.user
@@ -471,7 +470,8 @@ def send(
                 print("sent nothing", file=out)
                 return 1
             refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
-            git("push", "-q", "--atomic", "origin", *refs, cwd=primary, limited=False)
+            args = ("push", "-q", "--atomic", "origin", *refs)
+            git(*args, cwd=primary, limited=False)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None

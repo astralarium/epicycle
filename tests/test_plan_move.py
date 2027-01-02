@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import subprocess
 import sys
 import time
@@ -186,7 +188,7 @@ class PlanMoveTest(InProcessCase):
         opened = (
             f"{REPO}#40",
             "feat/y",
-            f"`gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed`",
+            f"`epc pr edit {REPO}#40 --close`",
         )
         stacked = (f"{REPO}#12", f"{REPO}#11")
         cases = (
@@ -320,7 +322,7 @@ class PlanMoveTest(InProcessCase):
                 for value in (
                     f"{REPO}#40",
                     "feat/x",
-                    f"`gh api -X PATCH repos/{REPO}/pulls/40 -f state=closed`",
+                    f"`epc pr edit {REPO}#40 --close`",
                 ):
                     self.assertIn(value, line)
         self.assertEqual((self.subs(), self.subs(34)), ([11, 12, 13], [14]))
@@ -479,7 +481,7 @@ class PlanMoveTest(InProcessCase):
             ),
             (
                 ("13", "--backlog"),
-                (f"{REPO}#13", f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=open`"),
+                (f"{REPO}#13", f"`epc issue edit {REPO}#13 --reopen`"),
             ),
         ):
             with self.subTest(args=args):
@@ -546,7 +548,7 @@ class PlanMoveTest(InProcessCase):
         self.host.edit(REPO, 34, state="closed")
         run = self.epc("plan", "move", "12", "--epic", "34", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/34 -f state=open`", run.stderr)
+        self.assertIn(f"`epc issue edit {REPO}#34 --reopen`", run.stderr)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_plan_move_and_epc_plan_cancel_refuse_an_issue_core_did_not_write_naming_its_author(
@@ -678,13 +680,13 @@ class PlanCancelTest(InProcessCase):
         line = self.refused("plan", "cancel", "13", "--reason", "x")
         self.assertIn(f"{REPO}#40", line)
         self.assertIn("feat/y", line)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`", line)
+        self.assertIn(f"`epc issue edit {REPO}#13 --close`", line)
         self.assertNotIn("epc issue needs", line)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
         run = self.epc("sync", ok=False)
         self.assertIn(
-            f"{REPO}#13 is open and its PR merged; run `gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`\n",
+            f"{REPO}#13 is open and its PR merged; run `epc issue edit {REPO}#13 --close`\n",
             run.stdout,
         )
         self.assertEqual(self.entry(13)["state"], "open")
@@ -695,7 +697,7 @@ class PlanCancelTest(InProcessCase):
         self.feature(
             13,
             "feat/y",
-            f"## Needs attention\n\n- [ ] **check.** Try it.\n\n{TASKS.format(n=13)}",
+            f"## Needs attention\n\n- [ ] **Send.** Send the report?\n\n{TASKS.format(n=13)}",
             "01 Kit",
         )
         self.host.pull(
@@ -704,9 +706,24 @@ class PlanCancelTest(InProcessCase):
         line = self.refused("plan", "cancel", "13", "--reason", "x")
         self.assertIn(f"{REPO}#40", line)
         self.assertIn("feat/y", line)
-        self.assertIn("`epc issue needs 13 --done <name>`", line)
-        self.assertIn(f"`gh api -X PATCH repos/{REPO}/issues/13 -f state=closed`", line)
+        self.assertIn("`epc issue needs 13 --done Send <answer>`", line)
+        self.assertIn(f"`epc issue edit {REPO}#13 --close`", line)
         self.assertEqual(self.entry(13)["state"], "open")
+
+    def test_epc_plan_cancel_refuses_a_feature_with_an_open_item_ahead_of_its_comment(
+        self,
+    ) -> None:
+        self.feature(
+            13, "feat/y", f"## Needs attention\n\n- [ ] **ship.** Ship?\n\n{TASKS.format(n=13)}"
+        )
+        line = self.refused("plan", "cancel", "13", "--reason", "x")
+        self.assertIn("**ship.** Ship?", line)
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
+        printed = re.search(r"run `(epc issue needs .*?)`", line)
+        assert printed is not None, line
+        self.epc(*shlex.split(printed[1].replace("<answer>", "No."))[1:])
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.entry(13)["state"], "closed")
 
     def test_epc_plan_cancel_takes_a_feature_whose_merged_pr_belongs_to_another_issue(self) -> None:
         self.host.pull(
@@ -942,7 +959,7 @@ class PlanLocalTest(PlanMoveCase):
         release.touch()
         self.assertEqual(proceed.wait(timeout=60), 0, proceed_said.read_text())
         self.assertEqual(cancel.wait(timeout=60), 1, said.read_text())
-        self.assertIn(f"repos/{REPO}/pulls/40 -f state=closed", said.read_text())
+        self.assertIn(f"`epc pr edit {REPO}#40 --close`", said.read_text())
         self.assertEqual(self.entry(13)["state"], "open")
         self.assertTrue((self.checkout / ".git").exists())
 

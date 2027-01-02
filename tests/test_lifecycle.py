@@ -97,7 +97,7 @@ class LifecycleTest(HostCase):
         self.squash_merge(pull)
         synced = self.epc("sync")
         self.assertIn(
-            f"gh api -X PATCH repos/{REPO}/issues/{issue} -f state=closed",
+            f"epc issue edit {REPO}#{issue} --close",
             synced.stdout + synced.stderr,
         )
         self.assertFalse(feature.exists())

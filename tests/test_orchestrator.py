@@ -159,6 +159,23 @@ class TwoWorkspacesTest(HostCase):
         self.assertFalse(id_file(self.second).exists())
         self.assertEqual(self.body(), body)
 
+    def test_a_closed_feature_of_another_reopens_and_the_take_makes_it_this_ones(self) -> None:
+        self.run_in(self.first, "feature", "start", "18")
+        self.host.edit(REPO, 18, state="closed")
+        self.host.pull(REPO, 19, BOT, head="feat/x", body="- Closes #18", state="closed")
+        self.run_in(self.second, "issue", "edit", "18", "--reopen")
+        self.assertEqual(self.host.issues[REPO][18]["state"], "open")
+        reopen = ("pr", "edit", "19", "--reopen")
+        run = self.run_in(self.second, *reopen, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("epc feature take feat/x", run.stderr)
+        self.run_in(self.second, "feature", "take", "feat/x")
+        name = f"{BOT}/{id_file(self.second).read_text().strip()}"
+        self.assertIn(f"- Owner: `{name}`\n", self.body())
+        self.run_in(self.second, *reopen)
+        pull = self.host.pulls[REPO][19]
+        self.assertEqual((pull["state"], pull["draft"]), ("open", True))
+
     def test_a_second_workspace_of_an_account_is_refused_the_first_ones_feature(self) -> None:
         self.host.account()
         self.host.stored = "gho_stored"
@@ -543,6 +560,52 @@ class TwoWorkspacesTest(HostCase):
         claimed(self.first)
         self.host.deny("/app", 503, "unavailable")
         self.assertRegex(opening(), rf"^orchestrator: {ID}\b.*cannot read its login")
+
+
+class OwnedTextTest(HostCase):
+    def test_anothers_feature_whose_title_lost_its_branch_takes_no_change_as_an_epic_does(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.host.app(installed=True)
+        claimed(self.ws)
+        env = self.host.app_env()
+        body = (
+            "- Owner: `other[bot]`\n\n## Needs attention\n\n- [ ] **check.** Try it.\n\n"
+            "## Decisions\n\n- **kept.** Text.\n\n## Tasks\n\n- [ ] `#7.1` A part: Planned"
+        )
+        self.host.issue(REPO, 7, "alice", title="A parser", body=body)
+        self.host.feature(REPO, 9, "feat/y", pull=10, owner="other[bot]")
+        for name, text in (
+            ("old", "Try it."),
+            ("new", "Read it."),
+            ("no", "Gone."),
+            ("kept", "Text."),
+        ):
+            (self.ws / name).write_text(text)
+        rows = (
+            ("issue", "needs", "7", "--ask", "look", "At it."),
+            ("issue", "needs", "7", "--done", "check"),
+            ("issue", "decide", "7", "more", "--file", "new"),
+            ("issue", "decide", "7", "kept", "--file", "kept"),
+            ("issue", "decide", "10", "more", "--file", "new"),
+            ("issue", "edit", "7", "--old", "old", "--new", "new"),
+            ("issue", "edit", "7", "--old", "no", "--new", "new"),
+        )
+        for args in rows:
+            with self.subTest(" ".join(args)):
+                del self.host.writes[:]
+                run = self.epc(*args, ok=False, env=env)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("owned by other[bot]", run.stderr)
+                self.assertEqual([p for p, _ in self.host.writes if p.startswith("/repos/")], [])
+        self.host.epic(REPO, 33, (REPO, 7))
+        self.host.edit(REPO, 33, body="- Owner: `other[bot]`\n\nTry it.")
+        self.epc("issue", "decide", "33", "more", "--file", "new", env=env)
+        self.epc("issue", "edit", "33", "--old", "old", "--new", "new", env=env)
+        held = self.host.issues[REPO][33]["body"]
+        self.assertIn("**more.** Read it.", held)
+        self.assertIn("\n\nRead it.", held)
 
 
 class SetupTest(HostCase):
