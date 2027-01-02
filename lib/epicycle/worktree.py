@@ -1804,6 +1804,13 @@ def branch_held(ws: layout.Workspace, name: str) -> bool:
     )
 
 
+def check_takes_branch(ws: layout.Workspace, name: str) -> None:
+    """Refuses an issue or a PR given to a command that takes a branch alone.
+    A name that some repo has as a branch is that branch."""
+    if (item_of(name) or layout.FOLDER_ITEM.fullmatch(name)) and not branch_held(ws, name):
+        raise Failure(f"{name} names an issue or a PR; give the feature's branch")
+
+
 def removes_task(ws: layout.Workspace, name: str) -> bool:
     """Whether `epc worktree remove` reads name as a task: a typed task holding `#`
     that no repo has as a branch. <n>.<k> alone names a branch."""
@@ -1854,6 +1861,7 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
                     f"{name} is not a branch; to remove the task's folder, run "
                     f"`epc worktree remove {task_named(ws, name, cwd)}`"
                 )
+            check_takes_branch(ws, name)
             if step := named_step(ws, name):
                 raise Failure(step)
         return remove_folders(ws, names, ended=("merged", "closed"))

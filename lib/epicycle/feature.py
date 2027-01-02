@@ -97,6 +97,7 @@ from .worktree import check_late
 from .worktree import check_moved
 from .worktree import check_peer
 from .worktree import check_places
+from .worktree import check_takes_branch
 from .worktree import checked_out
 from .worktree import chosen_repos
 from .worktree import discard
@@ -1994,6 +1995,7 @@ def merge(
     one check turn spans the steps from the read of the feature's head to its fast-forward,
     and for a new merge to the removal of the task folder."""
     ws = load(cwd)
+    check_takes_branch(ws, feature)
     if clean_only and (resume or abort):
         raise Failure("--clean-only takes a new merge, not --continue or --abort")
     if resume or abort:
@@ -2605,6 +2607,7 @@ def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None
             if (layout.path(ws, repo) / ".git").is_dir()
             and has_ref(layout.path(ws, repo), f"refs/heads/{feature}")
         ]
+    check_takes_branch(ws, feature)
     if not chosen:
         raise Failure(f"no repo has the branch {feature}; run `epc feature start {feature}`")
     for repo in chosen:
