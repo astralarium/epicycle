@@ -1734,6 +1734,32 @@ class EnvTest(AgentCase):
             self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"']
         )
 
+    def test_with_the_exports_of_epc_agent_env_git_in_the_workspace_finds_no_repo_of_the_home_folder(
+        self,
+    ) -> None:
+        ws = self.workspace("one").resolve()
+        feature, checkout = ws / "feat" / "x", ws / "feat" / "x" / "one"
+        for folder in (ws.parent, checkout):
+            subprocess.run(["git", "init", "-q", folder], env=self.env, check=True)
+        home = {"HOME": str(ws.parent)}
+        (self.scratch / "session.env").write_text("\n".join(self.agent_env(ws, home)) + "\n")
+
+        def top(cwd: Path, **held: str) -> str:
+            return subprocess.run(
+                ["sh", "-c", '. "$0"; git rev-parse --show-toplevel', self.scratch / "session.env"],
+                cwd=cwd,
+                env=dict(self.env, **held),
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        self.assertEqual([top(ws), top(feature)], ["", ""])
+        self.assertEqual(top(checkout), str(checkout))
+        self.assertEqual(top(ws.parent), str(ws.parent))
+        # A folder that the variable held already still ends the search.
+        (checkout / "sub").mkdir()
+        self.assertEqual(top(checkout / "sub", GIT_CEILING_DIRECTORIES=str(checkout)), "")
+
     def test_the_models_line_sourced_by_sh_sets_epicycle_models_to_its_pairs(self) -> None:
         (self.scratch / "session.env").write_text(
             "\n".join(self.agent_env(self.scratch, self.CLAUDE)) + "\n"
