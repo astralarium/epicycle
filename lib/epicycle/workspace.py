@@ -102,8 +102,11 @@ def mend_worktrees(folder: Path, place: str) -> str | None:
 
 
 def move_out(folder: Path) -> str:
-    """The step that takes folder out of the folder it is in."""
-    step = f"move it out of {folder.parent}"
+    """The step that takes folder out of main/, and a clone out of the workspace."""
+    at = folder.parent
+    if not folder.is_symlink() and (folder / ".git").is_dir() and not layout.is_home(at.parent):
+        at = at.parent
+    step = f"move it out of {at}"
     mend = None if folder.is_symlink() else mend_worktrees(folder, "<its new path>")
     return f"{step}, then run {mend}" if mend else step
 
@@ -146,14 +149,16 @@ def url_key(url: str, cwd: str | Path) -> str:
     return str(local.resolve()) if layout.is_relative_path(url) or local.exists() else url
 
 
+def url_keys(url: str, cwd: str | Path) -> set[str]:
+    """url_key of url as typed in cwd, and as git's insteadOf rewrites it."""
+    return {url_key(u, cwd) for u in (url, read_git("ls-remote", "--get-url", url, cwd=cwd) or url)}
+
+
 def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
     """url, as typed in cwd, names the repo of origin, a URL git or the config holds:
     as typed, or as git's insteadOf rewrites it."""
     held = url_key(origin, cwd)
-    if url_key(url, cwd) == held:
-        return True
-    rewritten = read_git("ls-remote", "--get-url", url, cwd=cwd)
-    return rewritten is not None and url_key(rewritten, cwd) == held
+    return url_key(url, cwd) == held or held in url_keys(url, cwd)
 
 
 def write_config(

@@ -123,6 +123,24 @@ class RepoAddCase(unittest.TestCase):
     def config(self) -> dict[str, Any]:
         return json.loads((self.ws / "epicycle.json").read_text())
 
+    def misplaced_in(self, ws: Path, at: str, remote: Path | str) -> Path:
+        """A clone of remote at ws/at with a commit of its own."""
+        run("git", "clone", "-q", remote, ws / at, cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "fix: mine", cwd=ws / at)
+        return ws / at
+
+    def take_steps(self, out: str, folder: Path, ws: Path, **given: object) -> None:
+        """Runs in ws each command of the one line of out on folder;
+        given: what stands for each <lent> and <url> of the commands."""
+        [line] = [found for found in out.splitlines() if str(folder) in found]
+        for command in re.findall("`([^`]*)`", line):
+            command = command.replace("<path of each worktree>", str(given.get("lent")))
+            words = shlex.split(command.replace("<url>", str(given.get("url"))))
+            if words[0] == "epc":
+                self.epc(*words[1:], cwd=ws)
+            else:
+                run(*words, cwd=ws)
+
 
 class RepoAddTest(RepoAddCase):
     def test_epc_clone_and_repo_add_name_the_agent_settings_a_repo_has(self) -> None:
@@ -236,34 +254,33 @@ class RepoAddTest(RepoAddCase):
                 del config["repos"]["extra"]
                 (ws / "epicycle.json").write_text(json.dumps(config))
 
-    def misplaced_in(self, ws: Path, at: str, remote: Path) -> Path:
-        """A clone of remote at ws/at with a commit of its own."""
-        run("git", "clone", "-q", remote, ws / at, cwd=self.dir)
-        git("commit", "-q", "--allow-empty", "-m", "fix: mine", cwd=ws / at)
-        return ws / at
-
-    def take_steps(self, out: str, folder: Path, ws: Path, lent: Path | None = None) -> None:
-        """Runs in ws each command of the one line of out on folder, whose worktree is lent."""
-        [line] = [found for found in out.splitlines() if str(folder) in found]
-        for command in re.findall("`([^`]*)`", line):
-            words = shlex.split(command.replace("<path of each worktree>", str(lent)))
-            if words[0] == "epc":
-                self.epc(*words[1:], cwd=ws)
-            else:
-                run(*words, cwd=ws)
-
     def test_the_steps_for_a_misplaced_clone_end_with_it_listed_and_named_no_more(self) -> None:
         app, lib, web = (self.remote(name) for name in ("app", "lib", "web"))
-        # (the clone's place, its remote, the command whose line on it is followed)
-        for number, (at, remote, said) in enumerate(
-            (("lib", lib, "sync"), ("feat/x/lib", lib, "repo add"), ("feat/x/copy", app, "sync"))
+        rewritten = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{self.dir}/.insteadOf",
+            "GIT_CONFIG_VALUE_0": "gh:",
+        }
+        self.env.update(rewritten)
+        # (the clone's place, its remote, the URL typed for it,
+        # the command whose line on it is followed, the name it is listed by)
+        for number, (at, remote, typed, said, name) in enumerate(
+            (
+                ("lib", lib, lib, "sync", "lib"),
+                ("feat/x/lib", lib, lib, "repo add", "lib"),
+                ("feat/x/copy", app, app, "sync", "app"),
+                ("feat/x/old", lib, lib, "repo add", "lib"),
+                ("feat/x/old", lib, lib, "sync", "old"),
+                ("lib", lib, "gh:lib.git", "repo add", "lib"),
+            )
         ):
-            with self.subTest(at):
+            with self.subTest(at, typed=str(typed)):
                 ws = self.outside / f"ws{number}"
                 self.epc("clone", app, "--dir", ws, cwd=self.outside)
                 if remote == app:
                     shutil.rmtree(ws / "main" / "app")
                 folder = self.misplaced_in(ws, at, remote)
+                git("remote", "set-url", "origin", typed, cwd=folder)
                 head = git("rev-parse", "HEAD", cwd=folder)
                 lent = self.dir / f"lent{number}"
                 git("worktree", "add", "-q", "-b", "lent", lent, cwd=folder)
@@ -271,12 +288,12 @@ class RepoAddTest(RepoAddCase):
                 converted = self.epc("convert", cwd=folder, check=False)
                 self.assertIn(f"mv {folder} ", converted.stderr)
                 before = snapshot(self.outside)
-                refused = self.refused(remote, web, cwd=ws)
+                refused = self.refused(typed, web, cwd=ws)
                 self.assertEqual(snapshot(self.outside), before)
-                self.take_steps(synced if said == "sync" else refused, folder, ws, lent)
+                self.take_steps(synced if said == "sync" else refused, folder, ws, lent=lent)
+                if said == "sync":
+                    self.epc("repo", "add", web, cwd=ws)
                 self.assertNotIn(str(folder), self.epc("sync", cwd=ws).stdout)
-                self.epc("repo", "add", remote, web, cwd=ws)
-                name = remote.stem
                 self.assertEqual(git("rev-parse", "HEAD", cwd=ws / "main" / name), head)
                 self.assertEqual(git("status", "--porcelain", cwd=lent), "")
                 listed = json.loads((ws / "epicycle.json").read_text())["repos"]
@@ -286,13 +303,22 @@ class RepoAddTest(RepoAddCase):
         ws = self.outside / "ws"
         ws.mkdir()
         self.epc("init", cwd=ws)
-        folders = [self.misplaced_in(ws, name, self.remote(name)) for name in ("lib", "web")]
+        # One has no origin, and the folder name of the other is no repo name.
+        bare, spaced = (
+            self.misplaced_in(ws, at, self.remote(name))
+            for at, name in (("lib", "lib"), ("my web", "web"))
+        )
+        git("config", "--unset", "remote.origin.url", cwd=bare)
         out = self.epc("sync", cwd=ws).stdout
-        for folder in folders:
+        self.assertNotIn(f"mv {bare} ", out)
+        self.take_steps(out, bare, ws, url=self.dir / "lib.git")
+        out = self.epc("sync", cwd=ws).stdout
+        for folder in (bare, spaced):
             self.take_steps(out, folder, ws)
         self.assertEqual(
             set(json.loads((ws / "epicycle.json").read_text())["repos"]), {"lib", "web"}
         )
+        self.assertNotIn(" clone ", self.epc("sync", cwd=ws).stdout)
 
     def test_a_clone_is_never_moved_to_a_place_that_is_taken(self) -> None:
         app, lib, web = (self.remote(name) for name in ("app", "lib", "web"))
@@ -590,9 +616,9 @@ class RepoAddTest(RepoAddCase):
         with self.subTest("a clone of another repo under --fork"):
             clone_there()
             refused = self.refused("--fork", f"extra={UPSTREAM}", cwd=ws)
-            for value in (str(lib), f"move it out of {ws / 'main'}"):
-                self.assertIn(value, refused)
-            self.assertNotIn("`epc repo add", refused)
+            self.assertIn(
+                f"a clone of {lib}; run `epc repo add --fork up-extra={UPSTREAM}`", refused
+            )
 
     def test_epc_repo_add_restores_and_keeps_a_clone_only_for_the_origin_url_itself(
         self,
@@ -1063,11 +1089,30 @@ class ForkTest(RepoAddCase):
         self,
     ) -> None:
         self.held_fork()
-        folder = self.ws / "lib"
-        run("git", "clone", "-q", self.read("alice/lib"), folder, cwd=self.dir)
-        git("remote", "set-url", "origin", "https://github.com/alice/lib.git", cwd=folder)
-        self.assertIn(f"mv {folder} ", self.refused("--fork", UPSTREAM, cwd=self.ws))
-        self.assertFalse((self.ws / "main" / "lib").exists())
+        # An ssh that serves the repos of self.github: git rewrites no SSH URL here.
+        ssh = self.dir / "ssh"
+        ssh.write_text(
+            f'#!/bin/sh\nfor last; do :; done\ncd {shlex.quote(str(self.github))} && eval "$last"\n'
+        )
+        ssh.chmod(0o755)
+        self.env.update(GIT_SSH_COMMAND=str(ssh), GIT_SSH_VARIANT="simple")
+        origin, made = "git@github.com:alice/lib.git", self.ws
+        # Out of place, and in main/ without a line in the config.
+        for number, at in enumerate(("lib", "main/lib")):
+            with self.subTest(at):
+                ws = self.outside / f"fork{number}"
+                shutil.copytree(made, ws, symlinks=True)
+                folder = self.misplaced_in(ws, at, self.read("alice/lib"))
+                git("remote", "set-url", "origin", origin, cwd=folder)
+                refused = self.refused("--fork", UPSTREAM, cwd=ws)
+                self.assertEqual((ws / "main" / "lib").exists(), at == "main/lib")
+                self.take_steps(refused, folder, ws)
+                listed = json.loads((ws / "epicycle.json").read_text())["repos"]
+                self.assertEqual(
+                    listed["lib"]["remotes"], {"origin": origin, "upstream": self.read("up/lib")}
+                )
+                self.assertNotIn(" clone ", self.epc("sync", cwd=ws).stdout)
+                self.assertNotIn("does not list", self.epc("sync", cwd=ws).stdout)
 
     def test_epc_repo_add_fork_of_a_repo_that_needs_a_newer_epc_changes_nothing(self) -> None:
         self.host.forkable("up/lib", "alice/lib")

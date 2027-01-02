@@ -323,7 +323,7 @@ def local_fixes(ws: layout.Workspace) -> list[str]:
 
 
 def unlisted_checkouts(ws: layout.Workspace) -> None:
-    for _, line in unlisted_lines(ws, ", then `epc sync` again"):
+    for _, line in unlisted_lines(ws):
         print(f"epc: {line}")
 
 

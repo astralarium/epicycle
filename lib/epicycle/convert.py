@@ -994,11 +994,7 @@ def unlisted_refusal(workspace: layout.Workspace, top: Path) -> Refusal | None:
         if held and not stray.moves and layout.has_checkout(layout.path(workspace, held)):
             refusal = clone_refusal(workspace, top, held)
             return Refusal(refusal.reason, f"{refusal.fix}; then {step}")
-        if stray.unsettled:
-            step += f", then `epc convert {shlex.quote(str(stray.unsettled))}`"
-        elif stray.moves and not stray.held:
-            step += there
-        return Refusal(stray.what, step)
+        return Refusal(stray.what, step + there if stray.moves and not held else step)
     found = unlisted(workspace).get(top)
     if found is None:
         return None
@@ -1374,12 +1370,14 @@ def foreign_checkouts(workspace: layout.Workspace, target: Path) -> list[Refusal
         if repo:
             out.append(clone_refusal(workspace, found, repo))
             continue
+        fix = (
+            "move it out of the workspace, then run "
+            f"`epc convert <its new path> --dir {shlex.quote(str(root))}`"
+        )
+        if layout.is_home(root):
+            fix = "leave it out; to add a new clone of its repo, run `epc repo add <url>`"
         out.append(
-            Refusal(
-                f"{found} is inside the workspace {root} but is not one of its checkouts",
-                "move it out of the workspace, then run "
-                f"`epc convert <its new path> --dir {shlex.quote(str(root))}`",
-            )
+            Refusal(f"{found} is inside the workspace {root} but is not one of its checkouts", fix)
         )
     return out
 

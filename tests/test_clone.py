@@ -342,10 +342,25 @@ class CloneTest(CloneCase):
         self.clone(self.configured(), "--dir", ws)
         env = dict(self.env, HOME=str(ws.resolve()))
         remote = self.remote(name="web")
+        # A project of the user's own, which the workspace leaves alone.
+        project = ws / "code" / "web"
+        run("git", "clone", "-q", remote, project, cwd=self.dir)
         for args in (("repo", "add", remote), ("sync",), ("convert", "--dry-run")):
             with self.subTest(args=args):
-                run(sys.executable, "-B", EPC, *args, cwd=ws, env=env)
+                said = run(sys.executable, "-B", EPC, *args, cwd=ws, env=env)
+                self.assertNotIn(str(project), said.stdout)
         self.assertTrue((ws / "main" / "web" / ".git").is_dir())
+        self.assertTrue((project / ".git").is_dir())
+        with self.subTest("a conversion of the project names no move"):
+            said = run(
+                sys.executable, "-B", EPC, "convert", cwd=project, env=env, check=False
+            ).stderr
+            self.assertIn(str(project.resolve()), said)
+            self.assertNotIn("move it", said)
+        with self.subTest("a step stays in the home folder"):
+            project.rename(ws / "main" / "copy")
+            said = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=env).stdout
+            self.assertIn(f"move it out of {ws.resolve() / 'main'}", said)
 
     def test_a_home_folder_that_is_a_repository_counts_for_no_folder_below_it(self) -> None:
         home = (self.dir / "home").resolve()

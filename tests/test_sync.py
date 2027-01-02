@@ -559,7 +559,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout.splitlines()
         lines = {}
         for folder, named in (
-            (second, ("app", f"move it out of {main}", "worktree repair")),
+            (second, ("app", f"move it out of {ws},", "worktree repair")),
             (bare, (f"`git -C {bare} remote add origin <url>`",)),
             (tree, (f"`git -C {main / 'app'} worktree move {tree} <new path>`",)),
             (of_bare, (f"`git -C {library} worktree move {of_bare} <new path>`",)),
@@ -601,7 +601,7 @@ class SyncTest(WorktreeTestCase):
                 self.assertNotIn("rename it", out)
                 app.unlink()
         out = self.epc("sync", cwd=ws, check=False).stdout
-        self.assertIn("rename it to app" if folds else f"move it out of {ws / 'main'}", out)
+        self.assertIn("rename it to app" if folds else f"move it out of {ws}", out)
         if not folds:
             shutil.rmtree(app)
         shutil.rmtree(ws / "main" / "App")
@@ -613,7 +613,8 @@ class SyncTest(WorktreeTestCase):
             if found.startswith(f"epc: {ws / 'main' / 'App'} ") and "does not list" in found
         ]
         self.assertIn("app", line.split("does not list")[1])
-        self.assertIn(f"move it out of {ws / 'main'}", line)
+        self.assertIn(f"move it out of {ws}", line)
+        self.assertNotIn(f"move it out of {ws / 'main'}", line)
         self.assertNotIn("rename", line)
         self.assertNotIn("epc repo add", line)
 
