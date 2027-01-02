@@ -15,10 +15,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cases import HostCase
 from cases import WorktreeTestCase
 from hoststub import HOOKLESS
+from hoststub import Handler
 from kit import ENV
 from kit import EPC
+from kit import REPO
 from kit import ROOT
 from kit import git
 
@@ -362,6 +365,74 @@ class HostFailureTest(unittest.TestCase):
             with self.subTest(type(error).__name__), contextlib.redirect_stderr(err):
                 self.assertEqual(cli.dispatch(args, "pr view"), 1)
                 self.assertEqual(err.getvalue(), f"epc pr view: {error}\n")
+
+
+class ApiTest(HostCase):
+    RUNS = "/repos/owner/repo/actions/runs"
+
+    def api(self, *args: str) -> str:
+        return self.epc("api", *args).stdout
+
+    def paged_object(self) -> None:
+        """Serves RUNS as two pages of an object with one list."""
+        runs, port = self.RUNS, self.host.server.server_port
+
+        class Paged(Handler):
+            def do_GET(self) -> None:
+                path, _, query = self.path.partition("?")
+                if path != runs:
+                    super().do_GET()
+                elif query == "page=2":
+                    self.answer(200, {"total_count": 3, "workflow_runs": [3]})
+                else:
+                    link = (
+                        f'<http://127.0.0.1:{port}/repositories/1/actions/runs?page=2>; rel="next"'
+                    )
+                    page = {"total_count": 3, "workflow_runs": [1, 2]}
+                    self.answer(200, page, {"Link": link})
+
+        self.host.server.RequestHandlerClass = Paged
+
+    def test_the_answer_prints_as_github_sent_it_and_pages_joins_the_pages_of_its_list(
+        self,
+    ) -> None:
+        releases = f"/repos/{REPO}/releases"
+        self.host.server.answers[releases] = [1, 2, 3]
+        self.assertEqual(self.api(f"{releases}?per_page=2"), "[1, 2]\n")
+        self.assertEqual(json.loads(self.api(releases[1:] + "?per_page=2", "--pages")), [1, 2, 3])
+        self.paged_object()
+        self.assertEqual(
+            json.loads(self.api(self.RUNS[1:], "--pages")),
+            {"total_count": 3, "workflow_runs": [1, 2, 3]},
+        )
+        # The host sends both as JSON escapes; UTF-8 has no form for a lone surrogate.
+        self.host.server.answers[releases] = ["café", "\ud800"]
+        self.assertEqual(self.api(releases, "--pages"), '["café", "\\ud800"]\n')
+        self.host.server.texts["/repos/owner/repo/log"] = "\x1b[31mred\x1b[0m line\n"
+        self.assertEqual(self.api("repos/owner/repo/log"), "red line\n")
+
+    def test_pages_refuses_an_answer_without_one_list_and_a_refusal_gives_githubs_reason(
+        self,
+    ) -> None:
+        self.host.server.answers["/repos/owner/repo/compare"] = {"commits": [], "files": []}
+        self.host.server.texts["/repos/owner/repo/log"] = "a line\n"
+        for path in ("repos/owner/repo", "repos/owner/repo/compare", "repos/owner/repo/log"):
+            with self.subTest(path):
+                self.assertIn(path, self.refused("api", path, "--pages"))
+        self.host.deny("/repos/owner/repo/releases", 403, "Blocked for a reason")
+        self.assertIn("Blocked for a reason", self.refused("api", "repos/owner/repo/releases"))
+
+    def test_a_url_graphql_and_a_line_break_are_refused_and_nothing_is_sent(self) -> None:
+        for path in (
+            f"{self.host.url}/repos/{REPO}",
+            f"//{self.host.url.partition('//')[2]}/repos/{REPO}",
+            "graphql",
+            "/graphql?query=x",
+            f"repos/{REPO}\nreleases",
+        ):
+            with self.subTest(path):
+                self.refused("api", path)
+        self.assertEqual(self.host.authorizations, [])
 
 
 class RepoFolderTest(unittest.TestCase):

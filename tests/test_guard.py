@@ -1611,7 +1611,8 @@ class RuleTest(unittest.TestCase):
                     command,
                     cwd,
                     "`epc pr view <pr>`",
-                    "`gh pr diff <pr>`",
+                    "`git fetch origin pull/<pr>/head <base>`",
+                    "`git diff origin/<base>...FETCH_HEAD`",
                     "if the user asks",
                     "`epc feature take <branch>`",
                 )

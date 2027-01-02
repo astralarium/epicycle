@@ -1011,9 +1011,8 @@ def targets_of(
 ) -> list[tuple[provider.GitHub, Target]]:
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if repo_option is not None:
-        if not items.REPO.fullmatch(repo_option):
-            raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
-        return [(provider.PROVIDERS[0], Target(repo_option))]
+        host, repo = items.chosen_repo(repo_option, cwd)
+        return [(host, Target(repo))]
     held = layout.find_workspace(Path(cwd))
     if held is not None:
         try:

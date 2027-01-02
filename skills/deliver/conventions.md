@@ -10,11 +10,11 @@ such as the host's rules, sign-off and merge style.
 Read upstream if the workspace's entry lists an `upstream` remote, else origin.
 Where sources disagree, the first in this list wins:
 
-1. The rules of the default branch: `gh api repos/<owner>/<repo>/rules/branches/<branch>`.
+1. The rules of the default branch: `epc api repos/<owner>/<repo>/rules/branches/<branch>`.
    They give message and author patterns, signatures, linear history,
    merge methods and required checks.
    Without push access you see no merge settings; read the merge style from the history.
-2. The community profile: `gh api repos/<owner>/<repo>/community/profile`.
+2. The community profile: `epc api repos/<owner>/<repo>/community/profile`.
    It leads to the contributing guide, the PR template and the code of conduct.
    If the repo has none, look in the owner's `.github` repo.
 3. The files of the default branch: commit tooling, DCO config and `CODEOWNERS`.

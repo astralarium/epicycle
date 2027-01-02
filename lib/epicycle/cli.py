@@ -277,6 +277,11 @@ A check is pending, passed, failed, skipped or cancelled,
 with GitHub's word where it differs, and its page.
 --log adds the log of each failed check of GitHub Actions:
 the failed step up to its error, in at most 300 lines."""
+API = """Print what GitHub's REST API answers to a GET of <path>,
+such as `repos/<owner>/<repo>/releases`, read with the token of the agents' login.
+--pages joins the pages of a list.
+The output has no trust levels:
+read what people wrote with `epc issue view` and `epc pr view`."""
 RERUN = """Ask GitHub to run again the failed jobs of each workflow run of an open PR
 that has a failed or a cancelled check.
 The PR's author must be core, and the PR this orchestrator's to change."""
@@ -1257,6 +1262,16 @@ def parser() -> Root:
         AUTOPILOT,
         run=lambda a: epicycle.autopilot.main(),
     )
+    command = add_command(
+        top,
+        "api",
+        "Read any path of GitHub's REST API",
+        API,
+        run=lambda a: epicycle.items.show_api(a.path, a.pages),
+        writes=False,
+    )
+    command.argument("path", metavar="<path>", help="a path of the API, with its query")
+    command.argument("--pages", action="store_true", help="join the pages of a list")
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
     for actions, noun, kind in ((pr, "PR", "pr"), (issue, "issue", "issue")):

@@ -1906,15 +1906,18 @@ class Session:
         token: environment.Secret | None = None,
         accept: str | None = None,
         secret: str | None = None,
+        read: Callable[[bytes], Any] = json.loads,
     ) -> tuple[Any, str | None]:
-        """(the decoded answer, None for a 204; the next page's URL, or None).
+        """(the answer as read decodes it, None for a 204; the next page's URL, or None).
         That URL is url with the query of the host's link, which names the repo by its number:
         the proxy of a cloud session refuses such a path.
         repo: the repo of a request whose URL names none.
         secret: a secret in url, which an error's text leaves out, as it does the token.
         A 401 renews a token of gh or of the app, and the request runs once more with another.
         Refuses a next page on another origin."""
-        answer, headers, secrets = self.request(url, method, data, repo, token, accept, secret)
+        answer, headers, secrets = self.request(
+            url, method, data, repo, token, accept, secret, read
+        )
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
         if link is None:
             return answer, None

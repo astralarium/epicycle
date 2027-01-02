@@ -281,7 +281,8 @@ and GitHub refuses a write with it to any other repo.
 In an agent's session `gh` reads no other private repo with it.
 
 An account's token opens each repo the account can reach.
-So `epc` gives it to the repos the workspace lists alone,
+So, except in `epc api`, which reads any repo as the agents' login,
+`epc` gives it to the repos the workspace lists alone,
 refuses a write to any other repo, and reads one with the user's token.
 Where `gh` holds no login of the user, as in a cloud session,
 `epc` reads the `upstream` of a listed repo with the account's token.

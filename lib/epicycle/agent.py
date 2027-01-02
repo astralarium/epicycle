@@ -403,7 +403,8 @@ def default_repo(cwd: str | Path, data: dict[str, Any]) -> str:
         return found
     listed = filter(None, map(config.entry_origin, repos.values()))
     if all(provider.provider(url)[0] is None for url in listed):
-        raise Failure("the workspace lists no repo on GitHub")
+        step = style.ask("run `epc repo add <url>`")
+        raise Failure(f"the workspace lists no repo on GitHub; {step}")
     raise Failure(f"the origin {urls[0]} is not on GitHub; pass -R <owner>/<repo>")
 
 
@@ -822,6 +823,39 @@ def listed_token(
     return held
 
 
+def app_token(
+    who: App,
+    named: Callable[[], str],
+    cwd: str | Path,
+    root: str | Path,
+    write: bool = False,
+    refused: environment.Secret | None = None,
+) -> environment.Secret:
+    """The app's token for a command run in cwd, of the repo that named gives.
+    A read for which named fails,
+    or of a repo that the workspace root does not list or the installation leaves out,
+    takes the first token that the checkout's origin, then each listed repo, gives.
+    refused: as for listed_token."""
+    repo = ""
+    try:
+        repo = named()
+        return listed_token(who, repo, root, refused).token
+    except Failure as error:
+        if write or (repo and not isinstance(error, NotInstalled)):
+            raise
+        refusals: dict[str, Failure] = {repo.lower(): error} if repo else {}
+        for other in filter(None, (checkout_repo(cwd), *listed_repos(root))):
+            if other.lower() in refusals:
+                continue
+            try:
+                return listed_token(who, other, root, refused).token
+            except Failure as refusal:
+                refusals[other.lower()] = refusal
+        # Listing the repo is no fix for a read, so the reason of a listed one comes first.
+        listed = (held for held in refusals.values() if not isinstance(held, Unlisted))
+        raise next(listed, next(iter(refusals.values()), error)) from None
+
+
 def host_error(error: Failure) -> provider.HostError:
     text, cause = str(error), error.error
     if cause is None or isinstance(cause, provider.Refused):
@@ -1114,6 +1148,41 @@ class Tokens:
     def owner(self) -> str | None:
         names = self.identity()
         return names[1] if names is not None else None
+
+
+class ReadingTokens(Tokens):
+    """The Tokens of `epc api`: each request takes the token of the agents' login,
+    of the repo that its path names, else of default_repo, also where the workspace lists neither.
+    Without a login of the agents, as Tokens.
+    Refuses a workspace config that breaks its schema: it may name that login."""
+
+    def __init__(self, host: provider.GitHub, cwd: str | Path, repo: str | None) -> None:
+        workspace_config(cwd)
+        self.repo = repo
+        self.dropped: environment.Secret | None = None  # the app's token that the host refused
+        super().__init__(host, cwd)
+
+    def resolve(self, repo: str | None, write: bool) -> environment.Secret:
+        if self.who is None:
+            return super().resolve(repo, write)
+        try:
+            if isinstance(self.who, Account):
+                return self.account_token()
+            return app_token(
+                self.who,
+                lambda: self.repo or default_repo(self.cwd, self.data),
+                self.cwd,
+                self.root or self.cwd,
+                refused=self.dropped,
+            )
+        except Failure as error:
+            raise host_error(error) from None
+
+    def renew(self, repo: str | None, refused: environment.Secret | None) -> bool:
+        if isinstance(self.who, App) and refused is not None:
+            self.dropped = refused
+            return True
+        return super().renew(repo, refused)
 
 
 def token(repo: str, cwd: str | Path) -> environment.Secret:

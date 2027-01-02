@@ -3640,8 +3640,15 @@ FAILING = stamped(
     "##[error]Process completed with exit code 1.",
     "Post job cleanup.",
 )
+
+
+def left(count: str, job: int) -> str:
+    """The note on a log that leaves lines out."""
+    whole = f"`epc api repos/{REPO}/actions/jobs/{job}/logs` gives the whole log"
+    return f"[{count} of the log left out; {whole}]"
+
+
 EXCERPT = [
-    "[4 lines of the log left out]",
     "##[group]Run make test",
     "make test",
     "##[endgroup]",
@@ -3680,8 +3687,8 @@ class CheckLogTest(HostCase):
         self.host.log(
             REPO, 4, stamped("##[group]Run make", *long, "##[error]exit 1", "Post job cleanup.")
         )
-        step = ["[13 lines of the log left out]", *long[11:], "##[error]exit 1"]
-        end = ["[10 lines of the log left out]", *(f"line {n}" for n in range(10, 310))]
+        step = [left("13 lines", 4), *long[11:], "##[error]exit 1"]
+        end = [left("10 lines", 2), *(f"line {n}" for n in range(10, 310))]
         self.assertEqual(
             self.checks(f"{REPO}#8", "--log"),
             [
@@ -3692,6 +3699,7 @@ class CheckLogTest(HostCase):
                 "failed build (failure)",
                 "",
                 "failed test (failure)",
+                left("4 lines", 1),
                 *EXCERPT,
                 "",
                 "failed lint (failure)",
@@ -3705,7 +3713,7 @@ class CheckLogTest(HostCase):
         found = json.loads(printed)["checks"]
         self.assertEqual(
             [check.get("log") for check in found],
-            ["\n".join(EXCERPT), "\n".join(end), None, "\n".join(step)],
+            ["\n".join([left("4 lines", 1), *EXCERPT]), "\n".join(end), None, "\n".join(step)],
         )
         # The log is on another origin, which gets no token.
         sent = {path: token for _, path, token in self.host.authorizations}
@@ -3723,7 +3731,7 @@ class CheckLogTest(HostCase):
         block = [
             "`````",
             "failed test (failure)",
-            "[1 line of the log left out]",
+            left("1 line", 1),
             "````",
             "##[error]printed by the job",
             f"ab\tc{'x' * 1996} [{3_000_000 - 1996} characters left out]",

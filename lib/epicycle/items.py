@@ -42,6 +42,9 @@ if TYPE_CHECKING:
     from epicycle import tracking
 
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# The start of a URL, and the repo that a path of the host's REST API names.
+API_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+API_REPO = re.compile(rf"repos/({REPO.pattern})(?=[/?#]|$)")
 # A commit's SHA, whole or short.
 COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
 # The Needs attention line of a feature whose draft waits for another PR,
@@ -573,6 +576,67 @@ def show_list(
     return 0
 
 
+def answer_text(body: bytes) -> str:
+    return body.decode(errors="replace")
+
+
+def joined_pages(session: provider.Session, url: str, path: str) -> str:
+    """The pages of the list at url as one JSON answer:
+    a list, or the first page's object with its one list taking the entries of every page.
+    path: what a refusal names."""
+    refusal = f"the answer of {path} has no one list to join; run it without --pages"
+    entries: list[Any] = []
+    first, key = None, None
+    following: str | None = url
+    while following:
+        text, following = session.get(following, read=answer_text)
+        try:
+            data = json.loads(text or "")
+        except (ValueError, RecursionError):
+            raise Failure(refusal) from None
+        if first is None:
+            first = data
+            if isinstance(data, dict):
+                lists = [name for name, value in data.items() if isinstance(value, list)]
+                key = lists[0] if len(lists) == 1 else None
+        page = data if key is None else data.get(key) if isinstance(data, dict) else None
+        if not isinstance(page, list):
+            raise Failure(refusal)
+        entries += page
+    joined = entries if key is None else {**(first or {}), key: entries}
+    # A lone surrogate, which UTF-8 cannot hold, stays as its JSON escape.
+    return json.dumps(joined, ensure_ascii=False).encode(errors="backslashreplace").decode()
+
+
+def show_api(
+    path: str, pages: bool = False, cwd: str | Path = ".", out: TextIO = sys.stdout
+) -> int:
+    """Prints what the host's REST API answers to a GET of path, without escape sequences,
+    as the agents' login reads it. pages: as joined_pages gives it."""
+    from epicycle import agent
+
+    bare = path.removeprefix("/")
+    if "\n" in path or "\r" in path:
+        raise Failure(f"<path> has a line break: {path!r}")
+    if bare.startswith("/") or API_URL.match(bare):
+        raise Failure(f"{path!r} is not a path of GitHub's REST API, such as repos/<owner>/<repo>")
+    if re.split("[?#]", bare)[0].strip("/").lower() == "graphql":
+        raise Failure("GraphQL is not a path of GitHub's REST API")
+    host = provider.PROVIDERS[0]
+    named = API_REPO.match(bare)
+    url = f"{host.base()}/{bare}"
+    try:
+        tokens = agent.ReadingTokens(host, cwd, named[1] if named else None)
+        session = provider.Session(host, tokens=tokens)
+        text = joined_pages(session, url, path) if pages else session.read_text(url)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    text = style.ESCAPES.sub("", text)
+    if text:
+        print(text.removesuffix("\n"), file=out)
+    return 0
+
+
 def check_line(run: provider.Check) -> str:
     """One check on one line: state, name, GitHub's word where it differs, link."""
     word = f"({run.shown})" if run.shown != run.state else ""
@@ -588,7 +652,8 @@ def job_log(session: provider.Session, repo: str, run: provider.Check) -> str:
             why = f"cannot read the log: {error}"
         else:
             left, lines = session.host.log_excerpt(log)
-            note = [f"[{plural(left, 'line')} of the log left out]"] if left else []
+            whole = f"`epc api repos/{repo}/actions/jobs/{run.job}/logs` gives the whole log"
+            note = [f"[{plural(left, 'line')} of the log left out; {whole}]"] if left else []
             return "\n".join(note + lines)
     elif run.run:
         why = "no log: the workflow run has no job of this check"
@@ -982,7 +1047,7 @@ def opened(
         shown = "pr (fork)" if details.fork else details.kind
         raise Failure(
             f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-            "outside the core trust level; ask the user to make the change"
+            "outside the core trust level; ask the user to do it"
         )
     return details
 
