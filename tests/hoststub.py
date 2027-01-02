@@ -443,6 +443,9 @@ class HostStub:
         self.stored, self.stored_host, self.revoked = None, "github.com", set()
         # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
         self.nodes, self.repo_ids = {}, {}
+        # The teams a PR asks that the token cannot see, by (repo, number).
+        self.hidden_teams: dict[tuple[str, int], list[str]] = {}
+        self.reviews_refused = False
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
         self.now, self.dateless = None, False
         self.answers["/user"] = lambda params: {
@@ -1096,6 +1099,8 @@ sys.exit(answer["status"])
         }
 
     def mutation(self, data: Json) -> Reply:
+        if "requestReviews" in data["query"]:
+            return self.replace_reviewers(data["variables"])
         draft = "convertPullRequestToDraft" in data["query"]
         found = self.nodes.get(data["variables"].get("id"))
         if found is None:
@@ -1107,6 +1112,22 @@ sys.exit(answer["status"])
         self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = draft
         name = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
         return 200, {"data": {name: {"pullRequest": {"isDraft": draft}}}}
+
+    def replace_reviewers(self, variables: Json) -> Reply:
+        """requestReviews with union false: the PR keeps the users, bots and visible teams
+        whose node ids variables give, and each hidden team."""
+        if self.reviews_refused:
+            error = {"type": "FORBIDDEN", "message": "Resource not accessible by integration"}
+            return 200, {"data": None, "errors": [error]}
+        repo, number = self.nodes[variables["id"]]
+        asked = self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]
+        asked["users"] = self.pulls[repo][number]["requested_reviewers"] = [
+            held
+            for held in asked["users"]
+            if held["node_id"] in variables["bots" if held["type"] == "Bot" else "users"]
+        ]
+        asked["teams"] = [team for team in asked["teams"] if team["node_id"] in variables["teams"]]
+        return 200, {"data": {"requestReviews": {"pullRequest": {"isDraft": True}}}}
 
     def proxy_draft(self, repo: str, number: int, draft: bool) -> Reply:
         """POST of a proxy's route that marks a PR ready or a draft; 404 without the proxy."""
@@ -1238,7 +1259,10 @@ sys.exit(answer["status"])
         return 201, pull
 
     def unrequest_review(self, repo: str, number: int, data: Json) -> Reply:
-        """DELETE /repos/<repo>/pulls/<n>/requested_reviewers: drops data's logins."""
+        """DELETE /repos/<repo>/pulls/<n>/requested_reviewers: drops data's logins;
+        422 where the PR also asks a hidden team, as GitHub does."""
+        if self.hidden_teams.get((repo, number)):
+            return 422, {"message": "Validation Failed"}
         pull = self.pulls[repo][number]
         key = f"/repos/{repo}/pulls/{number}/requested_reviewers"
         self.answers[key]["users"] = pull["requested_reviewers"] = [

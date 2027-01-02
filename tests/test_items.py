@@ -2812,6 +2812,8 @@ class DraftTest(WriteCase):
 
     def test_epc_pr_draft_returns_a_ready_pr_without_its_review_request(self) -> None:
         self.ready_pull()
+        # No step replaces the whole list, which drops a request made at the same time.
+        self.host.reviews_refused = True
         run = self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.host.reviewers(REPO, 8), [])
@@ -2871,14 +2873,38 @@ class DraftTest(WriteCase):
         self.assertIn("owner/repo#18: cannot set its status", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
-    def test_epc_pr_draft_says_nothing_where_the_pr_also_asks_a_team_the_app_cannot_see(
-        self,
-    ) -> None:
-        self.ready_pull()
-        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
+    def test_epc_pr_draft_removes_the_users_review_request_alone(self) -> None:
+        self.pull(8, title="feat: x")
+        asked = self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]
+        asked["users"] += [
+            {"login": "alice", "node_id": "U_alice", "type": "User"},
+            {"login": "bob", "node_id": "U_bob", "type": "User"},
+            {"login": "helper[bot]", "node_id": "BOT_helper", "type": "Bot"},
+        ]
+        asked["teams"].append({"slug": "seen", "node_id": "T_seen"})
+        self.host.hidden_teams[REPO, 8] = ["unseen"]
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertEqual(run.stdout, "owner/repo#8 returned to draft\n")
+        self.assertEqual(self.host.reviewers(REPO, 8), ["bob", "helper[bot]"])
+        self.assertEqual([team["slug"] for team in asked["teams"]], ["seen"])
+        self.assertIn("owner/repo#8 removed the review request of alice", run.stdout)
+
+    def test_epc_pr_draft_says_where_the_review_request_stays(self) -> None:
+        # (the session is a cloud one, GraphQL refuses, what the line says)
+        for cloud, refused, reason in (
+            (False, True, "Resource not accessible by integration"),
+            (True, False, "Validation Failed"),
+        ):
+            with self.subTest(cloud=cloud):
+                self.ready_pull()
+                self.host.cloud, self.host.reviews_refused = cloud, refused
+                self.host.hidden_teams[REPO, 8] = ["unseen"]
+                run = self.draft_run()
+                self.assertTrue(self.draft())
+                self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
+                self.assertRegex(
+                    run.stdout, f"owner/repo#8 keeps the review request of alice: .*{reason}"
+                )
 
     def test_epc_pr_draft_whose_second_write_fails_leaves_a_draft_and_a_rerun_does_the_rest(
         self,

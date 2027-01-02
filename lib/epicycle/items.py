@@ -1382,9 +1382,9 @@ def draft(
     or whose body fails tracking.owned_body.
     The PR turns draft first, so a failed write leaves it a draft; a rerun does the rest.
     The feature issue loses its waiting lines.
-    Removes the user's review request, which stays where the PR also asks a team
-    that the app cannot see;
-    turns the feature issue's status to In progress, best effort:
+    Removes the user's review request and no other;
+    where the host refuses that, prints one line that the request stays.
+    Turns the feature issue's status to In progress, best effort:
     a refused write prints one line."""
     host, repo, number = resolve(item, repo_option, cwd)
     try:
@@ -1413,14 +1413,13 @@ def draft(
                 f"{details.reference} left the review request alone: {session.no_user()}", file=out
             )
         elif user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
-            # GitHub refuses the removal with 422
-            # where the PR also asks a team that the app cannot see.
             try:
-                session.unrequest_review(repo, number, user)
+                session.unrequest_review(repo, number, details.node, user)
                 print(f"{details.reference} removed the review request of {user}", file=out)
             except provider.HostError as error:
-                if error.status != 422:
+                if not (error.lasting or error.status == 422):
                     raise
+                print(f"{details.reference} keeps the review request of {user}: {error}", file=out)
         if feature is not None:
             resume(session, feature, out)
     except provider.HostError as error:
