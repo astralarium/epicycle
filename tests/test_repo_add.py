@@ -445,6 +445,10 @@ class RepoAddTest(RepoAddCase):
             clone_there()
             git("remote", "remove", "origin", cwd=extra)
 
+        def without_url() -> None:
+            clone_there()
+            git("config", "--unset", "remote.origin.url", cwd=extra)
+
         def clone_of_upstream() -> None:
             clone_there()
             git("remote", "set-url", "origin", UPSTREAM, cwd=extra)
@@ -454,6 +458,12 @@ class RepoAddTest(RepoAddCase):
 
         for case, place, args, step in (
             ("no origin", without_origin, (named,), f"`git -C {extra} remote add origin <url>`"),
+            (
+                "an origin without a URL",
+                without_url,
+                (named,),
+                f"`git -C {extra} remote set-url origin <url>`",
+            ),
             ("a linked worktree", linked, (named,), f"`git -C {app} worktree move {extra} "),
             (
                 "a clone under --fork",
@@ -496,6 +506,18 @@ class RepoAddTest(RepoAddCase):
             run("git", "clone", "-q", other, ws / "main" / "extra", cwd=self.dir)
             self.refused(f"extra={lib}", cwd=app)
             self.assertNotIn("extra", self.config()["repos"])
+
+    def test_epc_repo_add_lists_no_remote_without_a_url_of_a_clone_in_place(self) -> None:
+        ws = self.workspace("app")
+        extra = self.unlisted(ws)
+        git("config", "remote.mirror.prune", "true", cwd=extra)
+        git("config", "remote.backup.pushurl", "https://example.invalid/b.git", cwd=extra)
+        personal = self.dir / "gitconfig"
+        personal.write_text('[remote "upstream"]\n\tprune = true\n')
+        self.env["GIT_CONFIG_GLOBAL"] = str(personal)
+        origin = str(self.dir / "lib.git")
+        self.epc("repo", "add", f"extra={origin}", cwd=ws)
+        self.assertEqual(self.config()["repos"]["extra"]["remotes"], {"origin": origin})
 
     def test_epc_repo_add_of_a_clone_on_a_work_branch_gives_the_steps_that_move_it(self) -> None:
         ws = self.workspace("app")

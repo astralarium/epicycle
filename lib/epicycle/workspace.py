@@ -51,18 +51,29 @@ def repo_name(url: str) -> str:
 
 
 def remote_url(checkout: str | Path, remote: str) -> str | None:
-    """layout.listed_url of the remote of checkout; None where it has no such remote."""
+    """layout.listed_url of the remote of checkout; None where it has no such remote with a URL."""
+    # For a remote without a URL, `git remote get-url` prints the remote's name.
+    if not read_git("config", "--get", f"remote.{remote}.url", cwd=checkout):
+        return None
     url = read_git("remote", "get-url", remote, cwd=checkout)
     return layout.listed_url(checkout, url) if url else url
 
 
 def listed_remotes(checkout: str | Path) -> dict[str, str]:
-    """remote -> layout.listed_url of each remote of checkout, origin first."""
-    names = git("remote", cwd=checkout).splitlines()
+    """remote -> layout.listed_url of each remote of checkout that has a fetch URL, origin first."""
+    urls = hooks.fetch_urls(checkout)
     return {
-        name: layout.listed_url(checkout, git("remote", "get-url", name, cwd=checkout))
-        for name in sorted(names, key=lambda name: name != "origin")
+        name: layout.listed_url(checkout, urls[name])
+        for name in sorted(urls, key=lambda name: name != "origin")
     }
+
+
+def origin_command(checkout: str | Path) -> str:
+    """The command that gives checkout, which has no origin, one."""
+    # git refuses to add a name that the clone's own config has without a URL.
+    own = ("config", "--local", "--get-regexp", r"^remote\.origin\.")
+    verb = "set-url" if read_git(*own, cwd=checkout) else "add"
+    return f"git -C {shlex.quote(str(checkout))} remote {verb} origin <url>"
 
 
 def worktree_move(folder: Path, sub: Path) -> str | None:

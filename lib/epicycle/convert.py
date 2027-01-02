@@ -38,7 +38,9 @@ from .workspace import feature_starts
 from .workspace import hosted
 from .workspace import listed_remotes
 from .workspace import merged_config
+from .workspace import origin_command
 from .workspace import own_settings_line
+from .workspace import remote_url
 from .workspace import repo_name
 from .workspace import same_path
 from .workspace import spec
@@ -79,7 +81,7 @@ class NoOrigin(Failure):
 
     def __init__(self, checkout: str | Path) -> None:
         self.reason = f"{checkout} has no origin"
-        self.fix = f"run `git -C {shlex.quote(str(checkout))} remote add origin <url>`"
+        self.fix = f"run `{origin_command(checkout)}`"
         super().__init__(f"{self.reason}; {self.fix}")
 
 
@@ -161,10 +163,9 @@ def rmdir_made(folder: Path) -> None:
 
 
 def origin_of(checkout: str | Path) -> str:
-    try:
-        return git("remote", "get-url", "origin", cwd=checkout)
-    except Failure:
-        raise NoOrigin(checkout) from None
+    if url := remote_url(checkout, "origin"):
+        return url
+    raise NoOrigin(checkout)
 
 
 def remotes_of(checkout: str | Path) -> dict[str, str]:
@@ -208,7 +209,7 @@ def fresh_fix(clone: Path, project: Path) -> str:
     It takes the workspace as a condition, as one workspace takes several such repos."""
     quoted = shlex.quote(str(clone))
     push, origin = "", "<its origin's URL>"
-    if not read_git("remote", "get-url", "origin", cwd=clone):
+    if not remote_url(clone, "origin"):
         push = f"run `git -C {quoted} push <url> --all` to push its branches to a new repo, then "
         origin = "<url>"
     return (

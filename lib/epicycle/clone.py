@@ -47,6 +47,7 @@ from .workspace import merged_config
 from .workspace import move_out
 from .workspace import named_spec
 from .workspace import not_primary
+from .workspace import origin_command
 from .workspace import own_settings_line
 from .workspace import remote_url
 from .workspace import same_origin
@@ -120,8 +121,7 @@ def unlisted_step(workspace: layout.Workspace, folder: Path) -> tuple[str | None
         return None, f"its name is not a valid repo name ({rule}); {move_out(folder)}"
     url = remote_url(folder, "origin")
     if not url:
-        add = f"git -C {shlex.quote(str(folder))} remote add origin <url>"
-        return None, f"it has no origin; run `{add}`"
+        return None, f"it has no origin; run `{origin_command(folder)}`"
     for held, entry in workspace.repos.items():
         if same_origin(url, config.origin(entry), workspace.root):
             return None, f"it is a second clone of the listed repo {held}; {move_out(folder)}"
@@ -645,9 +645,7 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     """Adds and fetches each listed remote of repo that its checkout at primary lacks,
     and prints a line on each remote that differs from the list; returns the failures."""
     listed, failed = ws.repos[repo]["remotes"], []
-    held = {
-        name: fetched[0] for name, (fetched, _) in hooks.remote_urls(primary).items() if fetched
-    }
+    held = hooks.fetch_urls(primary)
     for name, url in listed.items():
         if name not in held:
             section = f"remote.{name}"
