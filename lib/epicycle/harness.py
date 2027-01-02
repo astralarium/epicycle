@@ -564,7 +564,7 @@ class Harness:
     def primaries(self) -> Iterator[tuple[str, Path]]:
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
-            if (primary / ".git").exists():
+            if layout.has_checkout(primary):
                 yield repo, primary
 
     def rel(self, path: str | Path) -> str:

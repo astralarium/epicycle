@@ -153,6 +153,11 @@ def remote_urls(root: str | Path, *options: str) -> dict[str, tuple[list[str], l
     return out
 
 
+def fetch_urls(root: str | Path) -> dict[str, str]:
+    """remote -> its first fetch URL, as remote_urls gives it, of each remote that has one."""
+    return {name: fetched[0] for name, (fetched, _) in remote_urls(root).items() if fetched}
+
+
 def to_upstream(root: str | Path, url: str) -> bool:
     """Whether url, where git pushes, is among the fetch and push URLs of the remote upstream,
     or is the upstream that the workspace lists for the repo."""

@@ -41,6 +41,7 @@ from epicycle import cli
 from epicycle import config
 from epicycle import environment
 from epicycle import guard
+from epicycle import items
 from epicycle import layout
 from epicycle import lock
 from epicycle import provider
@@ -228,6 +229,21 @@ class TokenTest(AgentCase):
                 (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
                 with self.assertRaisesRegex(agent.Failure, "lists no repo on GitHub"):
                     self.default_repo(ws)
+
+    def test_below_a_home_folder_that_is_a_repository_the_default_repo_is_the_workspaces(
+        self,
+    ) -> None:
+        ws = self.workspace("one")
+        home = ws.parent
+        for args in (("init", "-q"), ("remote", "add", "origin", "https://github.com/me/dot.git")):
+            subprocess.run(["git", *args], cwd=home, check=True, env=self.env)
+        with mock.patch.dict(os.environ, dict(self.env, HOME=str(home)), clear=True):
+            self.assertEqual(agent.default_repo(ws, agent.workspace_config(ws)[1]), "owner/one")
+            self.assertEqual(items.default_repo(ws)[1], "owner/one")
+            self.assertEqual(items.default_repo(home)[1], "me/dot")
+            plain = home / "plain"
+            plain.mkdir()
+            self.assertIsNone(layout.checkout_root(plain))
 
     def test_the_default_repo_is_the_workspace_entrys_where_the_checkouts_origin_is_a_proxy(
         self,

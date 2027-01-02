@@ -20,6 +20,7 @@ from typing import Literal
 from typing import overload
 
 from . import config
+from . import environment
 from . import harness
 from . import hooks
 from . import layout
@@ -31,6 +32,7 @@ from .git import git
 from .git import has_ref
 from .git import is_bare
 from .git import read_git
+from .git import worktree_entries
 
 CONFIG = layout.CONFIG
 # Origin has a ref here for each send, named by it, at the commit of the feature it sent.
@@ -48,13 +50,86 @@ def repo_name(url: str) -> str:
     return name
 
 
-def is_relative_path(url: str) -> bool:
-    colon, slash = url.find(":"), url.find("/")
+def remote_url(checkout: str | Path, remote: str) -> str | None:
+    """layout.listed_url of the remote of checkout; None where it has no such remote with a URL."""
+    # For a remote without a URL, `git remote get-url` prints the remote's name.
+    if not read_git("config", "--get", f"remote.{remote}.url", cwd=checkout):
+        return None
+    url = read_git("remote", "get-url", remote, cwd=checkout)
+    return layout.listed_url(checkout, url) if url else url
+
+
+def listed_remotes(checkout: str | Path) -> dict[str, str]:
+    """remote -> layout.listed_url of each remote of checkout that has a fetch URL, origin first."""
+    urls = hooks.fetch_urls(checkout)
+    return {
+        name: layout.listed_url(checkout, urls[name])
+        for name in sorted(urls, key=lambda name: name != "origin")
+    }
+
+
+def origin_command(checkout: str | Path) -> str:
+    """The command that gives checkout, which has no origin, one."""
+    # git refuses to add a name that the clone's own config has without a URL.
+    own = ("config", "--local", "--get-regexp", r"^remote\.origin\.")
+    verb = "set-url" if read_git(*own, cwd=checkout) else "add"
+    return f"git -C {shlex.quote(str(checkout))} remote {verb} origin <url>"
+
+
+def worktree_move(folder: Path, sub: Path) -> str | None:
+    """The step that moves the linked worktree sub out of folder; None where sub is none."""
+    gitdir = layout.gitdir_of(sub)
+    if gitdir is None or not layout.is_linked(gitdir):
+        return None
+    common = layout.common_dir(gitdir)
+    repo = common.parent if common.name == ".git" else common
     return (
-        "://" not in url
-        and not (colon != -1 and (slash == -1 or colon < slash))
-        and not os.path.isabs(url)
+        f"run `git -C {shlex.quote(str(repo))} worktree move {shlex.quote(str(sub))} <new path>`, "
+        f"with <new path> outside {folder}"
     )
+
+
+def mend_worktrees(folder: Path, place: str) -> str | None:
+    """The command that mends the linked worktrees of the repo at folder once it is at place;
+    None where it has none."""
+    if not ((folder / ".git").exists() or is_bare(folder)):
+        return None
+    try:
+        linked = worktree_entries(folder)[1:]
+    except Failure:
+        return None
+    return f"`git -C {place} worktree repair <path of each worktree>`" if linked else None
+
+
+def move_out(folder: Path) -> str:
+    """The step that takes folder out of main/, and a clone out of the workspace."""
+    at = folder.parent
+    if not folder.is_symlink() and (folder / ".git").is_dir() and not layout.is_home(at.parent):
+        at = at.parent
+    step = f"move it out of {at}"
+    mend = None if folder.is_symlink() else mend_worktrees(folder, "<its new path>")
+    return f"{step}, then run {mend}" if mend else step
+
+
+def not_primary(folder: Path) -> tuple[str, str]:
+    """(what folder is, the step that frees its place), for a folder of main/
+    that is not a primary checkout of its own."""
+    if folder.is_symlink():
+        return "is a link", move_out(folder)
+    if move := worktree_move(folder.parent, folder):
+        return "is a linked worktree", move
+    if (folder / ".git").is_file():
+        return "has a .git file in place of a folder", move_out(folder)
+    return "is not a git checkout", move_out(folder)
+
+
+def blocked_primary(primary: Path, repo: str) -> str | None:
+    """The line on what is at primary in place of the checkout of repo, and the step to take;
+    None where the checkout is there or nothing is."""
+    if layout.has_checkout(primary) or not (primary.exists() or primary.is_symlink()):
+        return None
+    what, step = not_primary(primary)
+    return f"the primary checkout of {repo} is missing: {primary} {what}; {step}"
 
 
 def repo_key(host: str, repo: str) -> str:
@@ -70,18 +145,20 @@ def url_key(url: str, cwd: str | Path) -> str:
     host, repo = provider.provider(url)
     if host is not None and repo is not None:
         return repo_key(host.name, repo)
-    local = Path(cwd) / url
-    return str(local.resolve()) if is_relative_path(url) or local.exists() else url
+    local = Path(cwd) / os.path.expanduser(url)
+    return str(local.resolve()) if layout.is_relative_path(url) or local.exists() else url
+
+
+def url_keys(url: str, cwd: str | Path) -> set[str]:
+    """url_key of url as typed in cwd, and as git's insteadOf rewrites it."""
+    return {url_key(u, cwd) for u in (url, read_git("ls-remote", "--get-url", url, cwd=cwd) or url)}
 
 
 def same_origin(url: str, origin: str, cwd: str | Path) -> bool:
     """url, as typed in cwd, names the repo of origin, a URL git or the config holds:
     as typed, or as git's insteadOf rewrites it."""
     held = url_key(origin, cwd)
-    if url_key(url, cwd) == held:
-        return True
-    rewritten = read_git("ls-remote", "--get-url", url, cwd=cwd)
-    return rewritten is not None and url_key(rewritten, cwd) == held
+    return url_key(url, cwd) == held or held in url_keys(url, cwd)
 
 
 def write_config(
@@ -219,7 +296,7 @@ def write_hooks(workspace: layout.Workspace) -> list[str]:
     with harness.alone_where_possible(workspace.root):
         for repo in workspace.repos:
             primary = layout.path(workspace, repo)
-            if (primary / ".git").exists():
+            if layout.has_checkout(primary):
                 try:
                     hooks.write_entries(primary)
                 except Failure as error:
@@ -238,7 +315,7 @@ def finish(root: str | Path) -> int:
     primaries = {
         repo: layout.path(workspace, repo)
         for repo in workspace.repos
-        if (layout.path(workspace, repo) / ".git").exists()
+        if layout.has_checkout(layout.path(workspace, repo))
     }
     failed = write_hooks(workspace)
     try:
@@ -273,6 +350,32 @@ class Named(Spec):
     """A Spec whose name is known."""
 
     name: str
+
+
+def named_spec(name: str, url: str) -> Named:
+    """The argument of `epc repo add` that names the repo of url as name."""
+    url = layout.bare_url(url)
+    try:
+        own = repo_name(url)
+    except Failure:
+        own = None
+    return Named(url if own == name else f"{name}={url}", name, url)
+
+
+def add_command(specs: list[Named], fork: bool) -> str:
+    """The `epc repo add` of specs, as a message names it."""
+    flags = ["--fork"] if fork else []
+    return shlex.join(["epc", "repo", "add", *flags, *(found.given for found in specs)])
+
+
+def restore_command(ws: layout.Workspace, names: Iterable[str]) -> str:
+    """The command that clones the missing checkouts of the listed repos names:
+    an agent's `epc sync` only names them, since the user is asked before a repo is cloned.
+    Where an entry has no origin, it is `epc sync`, which says what is wrong with the config."""
+    urls = {name: config.entry_origin(ws.repos[name]) for name in names}
+    if not environment.agent_session() or not all(urls.values()):
+        return "epc sync"
+    return add_command([named_spec(name, url) for name, url in urls.items() if url], False)
 
 
 def stored_url(name: str, url: str) -> str:
@@ -515,14 +618,10 @@ def keep_sends(primary: str | Path) -> None:
 
 
 def clone_into(url: str, path: str | Path, cwd: str | Path, *options: str) -> str:
-    """Clones url into path and returns its origin as git reads it.
-    A failure leaves no clone."""
+    """Clones url into path, in a folder that the caller removes,
+    and returns its origin as git reads it."""
     git("clone", "-q", *options, "--", url, str(path), cwd=cwd)
-    try:
-        return git("remote", "get-url", "origin", cwd=path)
-    except BaseException:
-        shutil.rmtree(path, ignore_errors=True)
-        raise
+    return git("remote", "get-url", "origin", cwd=path)
 
 
 def cannot_join(name: str, url: str, why: object) -> Failure:
@@ -549,23 +648,6 @@ def add_to_config(root: str | Path, repos: dict[str, dict[str, str]]) -> None:
     with harness.alone(root):
         data = merged_config(root, repos)
         layout.write_whole(Path(root) / CONFIG, json.dumps(data, indent=2) + "\n")
-
-
-def checked_clone(
-    url: str,
-    path: Path,
-    name: str,
-    cwd: str | Path,
-    *options: str,
-) -> None:
-    """Clones url into path as the repo name, which the workspace lists;
-    a clone that check_clone refuses is removed."""
-    origin = clone_into(url, path, cwd, *options)
-    try:
-        check_clone(url, path, name, origin, {})
-    except BaseException:
-        shutil.rmtree(path)
-        raise
 
 
 def check_clone(
