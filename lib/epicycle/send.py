@@ -245,6 +245,7 @@ def ready(
     else refuses and writes nothing."""
     cwd = Path(cwd or Path.cwd())
     ws, repo, host, own = chosen(repos, cwd, "run `epc pr ready <pr>`")
+    worktree.check_takes_branch(ws, branch)
     named = ["--repo", repo] if len(ws.repos) > 1 else []
     again = shlex.join(["epc", "feature", "ready", branch, *named])
     try:
@@ -410,6 +411,7 @@ def send(
         raise Failure(f"`{command}` needs a terminal")
     cwd = Path(cwd or Path.cwd())
     ws, repo, host, own = chosen(repos, cwd, f"read and merge the PR of {branch}")
+    worktree.check_takes_branch(ws, branch)
     primary, upstream = layout.path(ws, repo), tracking.upstream_of(ws, repo)
     assert upstream is not None
     named = ["--repo", repo] if len(ws.repos) > 1 else []
@@ -439,9 +441,9 @@ def send(
             start = git("merge-base", base, files, cwd=primary)
             parents = [start]
             if tip:
-                feature = replace(issue, head=branch, sha=files)
+                sending = replace(issue, head=branch, sha=files)
                 ask = "ask the agents to run {}"
-                if held := unmerged(host, ws, feature, base, primary, pull, ask):
+                if held := unmerged(host, ws, sending, base, primary, pull, ask):
                     raise Failure(held)
                 # Upstream's newest commit in the feature, where the feature took one since.
                 if not is_ancestor(primary, tip, start):

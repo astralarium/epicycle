@@ -222,7 +222,10 @@ class UsageErrorTest(unittest.TestCase):
             (("task", "--bogus", "view", "1.1"), "epc task", ("--bogus", "`epc task -h`")),
             (("doctor", "--bogus"), "epc doctor", ("--bogus", "`epc doctor -h`")),
             (("help",), "epc", ("`help`", "`epc`")),
-            (("task", "nope"), "epc task", ("`nope`", "`epc task`", "`epc task -h`")),
+            (("task", "nope"), "epc task", ("`nope`", "`epc task -h`")),
+            (("task", "cancel", "1.1", "--reas", "x"), "epc task cancel", ("--reas",)),
+            (("--bogus",), "epc", ("--bogus", "`epc -h`")),
+            (("task", "finish", "-m", "-n is the dry run"), "epc task finish", ("<task>",)),
             (("task finish", "-h"), "epc", ("`epc task finish`",)),
         ):
             with self.subTest(args=args):
@@ -236,13 +239,34 @@ class UsageErrorTest(unittest.TestCase):
 
 
 class ItemForBranchTest(WorktreeTestCase):
-    def test_epc_feature_check_of_an_issue_asks_for_the_features_branch(self) -> None:
+    def test_a_command_of_a_branch_refuses_an_issue_but_takes_a_branch_named_like_one(self) -> None:
         ws = self.workspace("app")
-        for item in ("12", "#12", "app#12", "https://github.com/owner/app/issues/12"):
-            with self.subTest(item):
-                said = self.refused(item, cwd=ws, action="check")
-                self.assertIn("feature's branch", said)
+        git("branch", "34", cwd=ws / "main" / "app")
+        url = "https://github.com/owner/app"
+        for action, *args in (
+            ("check", "12"),
+            ("check", "#12"),
+            ("check", "app#12"),
+            ("check", "owner/app#12"),
+            ("check", f"{url}/issues/12"),
+            ("check", f"{url}/pull/12"),
+            ("merge", "12"),
+        ):
+            with self.subTest(action=action, args=args):
+                said = self.refused(*args, cwd=ws, action=action)
+                self.assertIn(args[0], said)
                 self.assertNotIn("epc feature start", said)
+        for name in ("12", "app#12"):
+            with self.subTest(command="epc worktree remove", name=name):
+                said = self.refused(name, cwd=ws, action="remove")
+                self.assertIn(f"{name} names an issue or a PR", said)
+        for args, value in (
+            (("feat/c#-support",), "`epc feature start feat/c#-support`"),
+            (("34",), str(ws / "34" / "app")),
+            (("12", "--repo", "nope"), "nope"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(value, self.refused(*args, cwd=ws, action="check"))
 
 
 class OptionPrefixTest(WorktreeTestCase):

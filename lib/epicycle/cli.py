@@ -456,6 +456,12 @@ class Parser(argparse.ArgumentParser):
     # Each gives a part of the help at the help, so that no other command imports its module.
     usage_of: Optional[Callable[[], str]] = None
     description_of: Optional[Callable[[], str]] = None
+    # The words being parsed.
+    _words: Optional[list[str]] = None
+
+    def __init__(self, **options: Any) -> None:
+        """A shortened option is an unknown one."""
+        super().__init__(allow_abbrev=False, **options)
 
     def format_help(self) -> str:
         if self.usage_of:
@@ -465,22 +471,37 @@ class Parser(argparse.ArgumentParser):
         return super().format_help()
 
     def error(self, message: str) -> NoReturn:
+        # argparse reports a missing argument ahead of the option that was meant to give it.
+        if option := self.unknown_option():
+            message = f"unrecognized arguments: {option}"
         self.refuse(f"{message}; run `{self.prog} -h` for its usage")
 
     def refuse(self, message: str) -> NoReturn:
         """Prints message as the one line of a usage error, and exits 2.
-        Unlike style.error, it does not print doctor's as a finding of `epc doctor`."""
+        style.error would print a usage error of `epc doctor` as a finding, with `failed:`."""
         style.emit(f"{self.prog}: {style.escaped(message)}", style.FAILED, sys.stderr)
         self.exit(2)
+
+    def unknown_option(self) -> Optional[str]:
+        """The first word being parsed that is an option this parser lacks.
+        A group reads only the words ahead of its command."""
+        for word in self._words or ():
+            if word == "--" or self._subparsers is not None and not word.startswith("-"):
+                break
+            name = word.partition("=")[0] if word.startswith("--") else word[:2]
+            # argparse reads a negative number and a word with a space as values.
+            if not re.match(r"-[^0-9]", word) or " " in word:
+                continue
+            if name not in self._option_string_actions:
+                return word
+        return None
 
     def _check_value(self, action: argparse.Action, value: object) -> None:
         """Refuses an unknown command in a shorter line than argparse, which lists every command."""
         if not isinstance(action, argparse._SubParsersAction) or value in (action.choices or ()):
             return super()._check_value(action, value)
-        of, listing = "", self.prog
-        if self.prog != "epc":
-            of, listing = f" of `{self.prog}`", f"{self.prog} -h"
-        self.refuse(f"`{value}` is not a command{of}; run `{listing}` for the list")
+        listing = "epc" if self.prog == "epc" else f"{self.prog} -h"
+        self.refuse(f"`{value}` is not a command; run `{listing}` for the list")
 
     def parse_known_args(
         self, args: Optional[Iterable[str]] = None, namespace: object = None
@@ -489,20 +510,19 @@ class Parser(argparse.ArgumentParser):
         Intermixed: an option may come between a command's positionals.
         A `--` keeps argparse's own parse, which ends the options there."""
         # parse_known_intermixed_args calls back into this method on some Pythons.
-        if getattr(self, "_parsing", False):
+        if self._words is not None:
             return super().parse_known_args(args, namespace)
         args = None if args is None else list(args)
-        words = sys.argv[1:] if args is None else args
-        self._parsing = True
+        self._words = sys.argv[1:] if args is None else args
         try:
-            if self._subparsers is not None or "--" in words:
+            if self._subparsers is not None or "--" in self._words:
                 parsed, left = super().parse_known_args(args, namespace)
             else:
                 parsed, left = self.parse_known_intermixed_args(args, namespace)
+            if left:
+                self.error(f"unrecognized arguments: {' '.join(left)}")
         finally:
-            self._parsing = False
-        if left:
-            self.error(f"unrecognized arguments: {' '.join(left)}")
+            self._words = None
         return parsed, left
 
 
@@ -581,7 +601,7 @@ def add_parser(
     **options: Any,
 ) -> Command:
     """options pass to argparse's parser."""
-    options = {"formatter_class": Formatter, "allow_abbrev": False, **options}
+    options = {"formatter_class": Formatter, **options}
     parser = parent.add_parser(
         name,
         help=nonblank(summary, f"the summary of {name}"),
@@ -631,7 +651,6 @@ def since_time(text: str) -> str:
 
 # The forms of an issue, a PR or an epic that name its repo, as an argument's help gives them.
 ITEM_FORMS = "`<repo>#<n>` or `<owner>/<repo>#<n>`"
-FOLDER_ITEM = re.compile(r"([^/#\s]+)(#[0-9]+)")
 
 
 def full_repo(name: str, tail: str = "") -> str:
@@ -646,7 +665,7 @@ def full_repo(name: str, tail: str = "") -> str:
 
 def item_name(text: str) -> str:
     """The type of an argument for an issue, a PR or an epic."""
-    match = FOLDER_ITEM.fullmatch(text)
+    match = layout.FOLDER_ITEM.fullmatch(text)
     return full_repo(match[1], match[2]) + match[2] if match else text
 
 
@@ -697,7 +716,7 @@ def served_ahead(args: argparse.Namespace) -> int:
 
 
 def parser() -> Root:
-    root = Root(prog="epc", allow_abbrev=False)
+    root = Root(prog="epc")
     top = root.add_subparsers(
         dest="command", required=True, metavar="<command>", parser_class=Parser
     )
