@@ -294,10 +294,7 @@ def ready(
                 print(f"{issue.reference}: {gate}", file=out)
             return 0
         if found or unread:
-            raise Failure(
-                f"{issue.reference} stays as it is: {'; '.join(found + unread)}; run `{again}` "
-                "again once these clear"
-            )
+            raise Failure(f"{issue.reference} stays as it is: {'; '.join(found + unread)}")
         edit = items.Edit(issue.reference, put, item(ws, repo, change, host), again)
         written = session.edit_body(own, issue.number, edit)
         print(
@@ -474,7 +471,8 @@ def send(
                 print("sent nothing", file=out)
                 return 1
             refs = (f"{made}:refs/heads/{sent}", f"{files}:{workspace.SENT}{made}")
-            git("push", "-q", "--atomic", "origin", *refs, cwd=primary, limited=False)
+            args = ("push", "-q", "--atomic", "origin", *refs)
+            git(*args, cwd=primary, limited=False)
             print(f"pushed {made[:12]} to {sent} of {own}", file=out)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again") from None

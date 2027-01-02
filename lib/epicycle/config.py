@@ -145,7 +145,8 @@ CHECKOUT = Field(
     (
         Field(
             "setup",
-            "run after a checkout is created, and before `epc feature check` runs check.feature",
+            "run in each worktree that epc adds, and before `epc feature check` runs check.feature; "
+            "a setup keeps each file that exists",
             OPTIONAL,
         ),
         Field("teardown", "run before a checkout is removed", OPTIONAL),

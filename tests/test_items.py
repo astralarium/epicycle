@@ -67,13 +67,20 @@ class HostCase(unittest.TestCase):
         self.workspace("repo", "second")
 
     def epc(
-        self, *args: str, cwd: Path | None = None, env: Mapping[str, str] | None = None
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        input: str | None = None,
+        pass_fds: Sequence[int] = (),
     ) -> subprocess.CompletedProcess[str]:
         env = {**ENV, **self.host.env(), **(env or {})}
         return subprocess.run(
             [sys.executable, "-B", str(ROOT / "bin" / "epc"), *args],
             cwd=cwd or self.scratch,
             env=epc_env(env),
+            input=input,
+            pass_fds=pass_fds,
             capture_output=True,
             text=True,
             timeout=60,
@@ -1985,12 +1992,6 @@ class PrEditTest(WriteCase):
         self.refused("--title", "feat: a parser", "fix: a slip")
         self.assertEqual(self.host.issues[REPO][8]["title"], "feat: my parser")
 
-    def test_epc_pr_edit_names_the_title_its_write_replaced_unread(self) -> None:
-        self.host.between(PULL, self.retitled)
-        run = self.edit("--title", "feat: a parser", "fix: a slip")
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("'feat: my parser' that alice (core)", run.stderr)
-
     def test_epc_pr_edit_refuses_the_title_of_a_pr_another_orchestrator_owns(self) -> None:
         self.host.app(installed=[REPO])
         self.host.edit(REPO, 7, body="- Owner: `other[bot]/22222222`\n\n## Tasks\n")
@@ -2314,8 +2315,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(
             self.ready("8", "-R", REPO, ok=False).stderr,
             "epc pr ready: owner/repo#8 stays as it is: unchecked under Needs attention of "
-            "owner/repo#108: **name.** Choose the name; checks failed: lint failure; "
-            "run `epc pr ready 8 -R owner/repo` again once these clear\n",
+            "owner/repo#108: **name.** Choose the name; checks failed: lint failure\n",
         )
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
@@ -2880,11 +2880,25 @@ class DraftTest(WriteCase):
         self.assertTrue(self.draft())
         self.assertEqual(run.stdout, "owner/repo#8 returned to draft\n")
 
-    def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
-        self.ready_pull()
-        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
-        self.draft_run(ok=False)
-        self.assertFalse(self.draft())
+    def test_epc_pr_draft_whose_second_write_fails_leaves_a_draft_and_a_rerun_does_the_rest(
+        self,
+    ) -> None:
+        self.host.issue(
+            REPO,
+            18,
+            "alice",
+            title="`feat/x`: a feature",
+            body=f"{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges",
+        )
+        self.host.set_status(REPO, 18, "In review")
+        self.ready_pull(head="feat/x", body="- Closes #18")
+        self.host.fail_write(2)
+        self.assertRegex(self.draft_run(ok=False).stderr, "run `epc pr draft '?owner/repo#8'?`")
+        self.assertTrue(self.draft())
+        self.draft_run()
+        self.assertNotIn("Ready once", self.body(f"/repos/{REPO}/issues/18"))
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
 
     def test_epc_pr_draft_refuses_a_pr_opened_outside_core(self) -> None:
         self.ready_pull(author="mallory")
@@ -3035,6 +3049,12 @@ class ReadyRecordsTest(ReviewCase):
         self.host.end_tasks(REPO, 12)
         return self.epc("pr", "ready", "13", env={"PATH": self.path})
 
+    def ready_refused(self) -> subprocess.CompletedProcess[str]:
+        self.host.end_tasks(REPO, 12)
+        run = self.epc("pr", "ready", "13", env={"PATH": self.path}, ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        return run
+
     def own_check(self) -> str:
         """Gives the feature an epicycle.json naming its check."""
         (self.feature / "epicycle.json").write_text('{"check": "true"}')
@@ -3046,6 +3066,23 @@ class ReadyRecordsTest(ReviewCase):
         head = self.commit(self.primary, "chore: main moves", name=name)
         git("push", "-q", "origin", "main", cwd=self.primary)
         return head
+
+    def test_epc_pr_ready_holds_a_conflict_that_only_the_drafts_own_attributes_settle(
+        self,
+    ) -> None:
+        (self.feature / ".gitattributes").write_text("log.txt merge=union\n")
+        self.commit(self.feature, "feat: log", name="log.txt")
+        self.rounds_at(self.commit(self.feature, "feat: more"))
+        self.moved()
+        self.main_moves("log.txt")
+        run = self.ready_refused()
+        self.assertIn("log.txt", run.stderr)
+        self.assertIn("`epc feature merge feat/x`", run.stderr)
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.epc("feature", "merge", "feat/x")
+        self.moved()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
     def test_epc_pr_ready_names_a_task_line_it_cannot_read_and_the_pr_stays_a_draft(self) -> None:
         self.finished(2, [])
@@ -3177,12 +3214,12 @@ class ReadyRecordsTest(ReviewCase):
         none = ("no feature review round: run `epc review record 12 --commit <sha> --lg <file> ",)
         cases: dict[str, tuple[list[list[Json]], tuple[str, ...]]] = {
             "no round": ([], none),
-            "unruled": ([[unruled]], ("(finding 1 unruled)", ruling, *review.RULINGS)),
-            "fixed": ([[fixed]], ("(finding 1 ruled fixed)", again, ruling, "<n>. confirmed:")),
+            "unruled": ([[unruled]], ("finding 1 has no ruling", ruling, *review.RULINGS)),
+            "fixed": ([[fixed]], ("finding 1 ruled fixed", again, ruling, "`confirmed`")),
             "fixed, then a clean round": ([[fixed], []], ()),
             "a clean round, then a defect": ([[], [unruled]], ("round 2 of the", "finding 1")),
             "refuted": ([[defect("refuted")]], ()),
-            "documented": ([[defect("documented")]], ()),
+            "documented": ([[defect("documented")]], ("finding 1 ruled documented",)),
             "answered": ([[defect("answered")]], ()),
             "confirmed": ([[defect("confirmed")]], ()),
         }
@@ -3202,7 +3239,7 @@ class ReadyRecordsTest(ReviewCase):
         with self.case("records with a finding of no kind"):
             for kind in ([], {}):
                 self.rounds([{"kind": kind}])
-            self.assert_gates()
+            self.assert_gates(("written by another release of epc",))
 
     def test_a_task_finished_past_the_feature_review_passes_by_its_own_review(self) -> None:
         refuted, fixed = ({"kind": "defect", "ruling": ruled} for ruled in ("refuted", "fixed"))
@@ -3218,8 +3255,7 @@ class ReadyRecordsTest(ReviewCase):
             self.moved()
             self.assert_gates(
                 (
-                    f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: "
-                    "finding 1 ruled fixed",
+                    f"{third[:12]} (repo#12.3, round 1 of its task review: finding 1 ruled fixed",
                     "`epc review record repo#12.3 --round 1 --file <rulings>`",
                 ),
                 (
@@ -3340,7 +3376,7 @@ class ReadyRecordsTest(ReviewCase):
         found = self.file("lg", FINDINGS)
         second = self.file("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n")
         self.epc("review", "record", "12", "--lg", found, "--md", second)
-        self.rule("12", "1. refuted: out of scope\n3. answered: kept\n")
+        self.rule("12", "1. refuted: out of scope\n2. refuted: no\n3. answered: kept\n")
         self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = head
@@ -3860,6 +3896,22 @@ GIVEN = (
 )
 
 
+@contextlib.contextmanager
+def piped(*texts: str) -> Generator[tuple[list[str], list[int]]]:
+    """A name of a pipe for each of texts, and the descriptors the reading run takes."""
+    ends = []
+    for text in texts:
+        read, write = os.pipe()
+        ends.append(read)
+        os.write(write, text.encode())
+        os.close(write)
+    try:
+        yield [f"/dev/fd/{end}" for end in ends], ends
+    finally:
+        for end in ends:
+            os.close(end)
+
+
 class PrivateTermTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()
@@ -3873,14 +3925,133 @@ class PrivateTermTest(WriteCase):
     def files(self) -> dict[Path, bytes]:
         return {path: path.read_bytes() for path in self.scratch.rglob("*") if path.is_file()}
 
-    def refused(self, *args: str) -> str:
+    def refused(self, *args: str, **options: Any) -> str:
         """The refusal, one line, of a command that reached no host and left each file."""
         before = self.files()
-        run = self.epc(*args, env={"PATH": self.path})
+        run = self.epc(*args, env={"PATH": self.path}, **options)
         self.assertEqual((run.returncode, run.stdout, self.host.requests), (1, "", []), run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertEqual(self.files(), before)
         return run.stderr
+
+    @contextlib.contextmanager
+    def sources(self, source: str, *texts: str) -> Generator[tuple[list[str], dict[str, Any]]]:
+        """A name of source, a file, a pipe or stdin, for each of texts, and what the run of epc
+        that reads them takes."""
+        if source == "stdin":
+            [text] = texts
+            yield ["/dev/stdin"], {"input": text}
+        elif source == "file":
+            names = [f"given{at}.md" for at in range(len(texts))]
+            for name, text in zip(names, texts):
+                (self.scratch / name).write_bytes(text.encode())
+            yield names, {}
+        else:
+            with piped(*texts) as (names, ends):
+                yield names, {"pass_fds": ends}
+
+    def test_a_text_from_a_file_a_pipe_or_stdin_is_posted_whole(self) -> None:
+        for listed, prose in ((True, "Caf\u00e9."), (False, "For acme.")):
+            if not listed:
+                (self.scratch / privacy.LIST).unlink()
+            for source in ("file", "pipe", "stdin"):
+                name = f"{source}-{'listed' if listed else 'unlisted'}"
+                feature = (
+                    f"`feat/{name}`: one\r\n\r\n- Base: `main`\r\n\r\n{prose}\rMore.\r\n\r\n"
+                    "## #N.1 The first\r\n"
+                )
+                with self.subTest(name):
+                    with self.sources(source, f"{prose}\r\nMore.\r\n") as ([path], options):
+                        run = self.epc(
+                            *("issue", "decide", f"{REPO}#7", name, "--file", path),
+                            env={"PATH": self.path},
+                            **options,
+                        )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn(f"{prose}\n  More.", self.body(ISSUE))
+                    with self.sources(source, feature) as ([path], options):
+                        run = self.epc(
+                            "plan", "add", "--backlog", path, env={"PATH": self.path}, **options
+                        )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    posted = self.host.issues[REPO][max(self.host.issues[REPO])]
+                    self.assertIn(f"{prose}\nMore.\n", posted["body"])
+
+    def test_a_private_term_from_a_file_a_pipe_or_stdin_is_refused(self) -> None:
+        term, clean = "For acme.\n", "Text.\n"
+        # (command, each @ a source of the next text; texts; the option of the refused one)
+        cases: list[tuple[str, str, tuple[str, ...], str]] = [
+            (source, command, (term,), option)
+            for source in ("file", "pipe", "stdin")
+            for command, option in (
+                ("issue decide 7 name --file @", "--file"),
+                ("plan add --backlog @", "<file>"),
+            )
+        ]
+        cases += [
+            ("pipe", "plan add --epic 33 @ @", (clean, term), "<file>"),
+            ("pipe", "review record 8 --md @ --xl @ --commit x", (clean, term), "--xl"),
+            ("pipe", "review record 8 --round 1 --file @", (term,), "--file"),
+            ("pipe", "issue edit 7 --old file.md --new @", (term,), "--new"),
+            ("pipe", "task add feat/x --title x --file @", (term,), "--file"),
+        ]
+        for source, command, texts, option in cases:
+            with self.subTest(f"{command} from a {source}"), self.sources(source, *texts) as given:
+                names, options = given
+                words = iter(names)
+                args = [next(words) if word == "@" else word for word in command.split()]
+                said = self.refused(*args, **options)
+                self.assertIn(f": {option} {names[-1]} has ", said)
+                self.assertIn("'acme'", said)
+
+    def test_a_term_of_two_words_is_found_across_any_white_space(self) -> None:
+        (self.scratch / privacy.LIST).write_text("eternal moon\n")
+        patch = mock.patch.dict(os.environ, ENV, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        repo = self.scratch / "main" / "repo"
+        repo.mkdir(parents=True)
+        git("init", "-q", "-b", "main", cwd=repo)
+        (repo / "doc.md").write_text("keep\n")
+        git("add", "-A", cwd=repo)
+        git("commit", "-q", "-m", "chore: start", cwd=repo)
+        git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=repo)
+        # (gap, text of the message, the file and the command's file, whether the term is in it)
+        rows = (
+            ("two spaces", "ok\nEternal  Moon\n", True),
+            ("a tab", "ok\nEternal\tMoon\n", True),
+            ("a line break", "ok\nEternal\nMoon\n", True),
+            ("reversed words", "ok\nMoon Eternal\n", False),
+            # The file's added lines are apart, with a line of before between them.
+            ("a line between", "Eternal\nkeep\nMoon\n", False),
+        )
+        decide = ("issue", "decide", f"{REPO}#7", "name", "--file", "given.md")
+        for name, text, held in rows:
+            with self.subTest(name):
+                (repo / "doc.md").write_text(text)
+                git("commit", "-q", "-a", "-m", f"feat: x\n\n{text}", cwd=repo)
+                commit = git("rev-parse", "--short=12", "HEAD", cwd=repo)
+                (self.scratch / "given.md").write_text(text)
+                found = [line.partition(" has ")[0] for line in privacy.scan(repo, ["HEAD"])]
+                places = [f"the message of {commit}", f"doc.md:2 in {commit}"]
+                self.assertEqual(found, places if held else [])
+                if held:
+                    self.assertIn("'eternal moon'", self.refused(*decide))
+                else:
+                    run = self.epc(*decide, env={"PATH": self.path})
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                git("reset", "-q", "--hard", "refs/remotes/origin/main", cwd=repo)
+
+    def test_a_missing_or_non_utf_8_file_gets_the_commands_own_message(self) -> None:
+        (self.scratch / "bytes.md").write_bytes(b"\xff\n")
+        for command, said in (
+            ("issue decide 7 name --file missing.md", "--file missing.md: cannot read the file: "),
+            ("issue decide 7 name --file bytes.md", "--file bytes.md: cannot read the file: "),
+            ("plan add --backlog missing.md", "missing.md: No such file or directory; "),
+            ("plan add --backlog bytes.md", "bytes.md: it is not UTF-8"),
+        ):
+            with self.subTest(command):
+                self.assertIn(said, self.refused(*command.split()))
 
     def test_each_command_is_refused_for_a_private_term_in_the_text_it_is_given(self) -> None:
         for command, place in GIVEN:
@@ -3929,6 +4100,47 @@ class PrivateTermTest(WriteCase):
         listed.unlink()
         run = self.epc(*decide, env={"PATH": self.path})
         self.assertEqual(run.returncode, 0, run.stderr)
+
+
+class PipedTextTest(ReviewCase):
+    def test_each_reader_of_a_file_posts_the_text_of_a_pipe_whole(self) -> None:
+        self.feature_pull()
+        (self.ws / privacy.LIST).parent.mkdir(exist_ok=True)
+        (self.ws / privacy.LIST).write_text("acme\n")
+        comment = self.host.review_comment(REPO, 13, "bob", "Why this?", T1)
+
+        def posted(command: str, *texts: str) -> str:
+            """Runs command, each @ a pipe of the next of texts; returns what it wrote."""
+            before = len(self.host.writes)
+            with piped(*texts) as (names, ends):
+                words = iter(names)
+                run = subprocess.run(
+                    [sys.executable, "-B", str(ROOT / "bin" / "epc")]
+                    + [next(words) if word == "@" else word for word in command.split()],
+                    cwd=self.ws,
+                    env=epc_env({**ENV, **self.host.env()}),
+                    capture_output=True,
+                    text=True,
+                    pass_fds=ends,
+                    timeout=120,
+                )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return json.dumps(self.host.writes[before:])
+
+        head = self.head("feat/x")
+        for command, texts, wanted in (
+            (f"pr reply {REPO}#13 {comment} --file @", ["Replied."], "Replied."),
+            (
+                f"issue edit {REPO}#12 --old @ --new @",
+                ["The feature decides.", "The feature chooses."],
+                "The feature chooses.",
+            ),
+            ("task add feat/x --title More --file @", ["The section."], "The section."),
+            (f"review record 12 --md @ --commit {head}", [FINDINGS], "lib/x.py"),
+            ("review record 12 --round 1 --file @", ["1. refuted: as planned"], "as planned"),
+        ):
+            with self.subTest(command):
+                self.assertIn(wanted, posted(command, *texts))
 
 
 class FooterTest(unittest.TestCase):
@@ -4050,12 +4262,22 @@ class PutWaitingTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
-    def test_a_suggestion_left_unruled_is_no_defect_left(self) -> None:
-        suggestion = {"kind": "suggestion"}
-        self.assertEqual(review.defects_left([{"findings": [suggestion, suggestion]}]), [])
-        self.assertEqual(
-            review.defects_left([{"findings": [suggestion, {"kind": "defect"}]}]), [(2, None)]
-        )
+    def test_a_finding_is_left_without_a_ruling_and_a_defect_without_one_that_passes(self) -> None:
+        for kind, ruling, left in (
+            ("suggestion", None, True),
+            ("suggestion", "fixed", False),
+            ("suggestion", "refuted", False),
+            ("defect", None, True),
+            ("defect", "fixed", True),
+            ("defect", "documented", True),
+            ("defect", "refuted", False),
+            ("defect", "answered", False),
+            ("defect", "confirmed", False),
+        ):
+            with self.subTest(kind=kind, ruling=ruling):
+                finding = {"kind": kind, **({"ruling": ruling} if ruling else {})}
+                found = review.findings_left([{"findings": [finding]}])
+                self.assertEqual(found, [(1, ruling)] if left else [])
 
     def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(
         self,
@@ -4070,6 +4292,7 @@ class GateTest(unittest.TestCase):
 
 class FeatureWaitsTest(unittest.TestCase):
     """items.feature_waits of the issue a#1, over issues given as {reference: (state, tasks)},
+    or as (state, tasks, author) for an issue by another than core's alice;
     a task as (whether cancelled, the entries it waits for).
     A state that is a number is the status the host refuses the read with;
     one that is an error is what the read raises."""
@@ -4077,7 +4300,7 @@ class FeatureWaitsTest(unittest.TestCase):
     def judged(self, issues: dict[str, Any]) -> tuple[list[list[str]], list[str], list[str]]:
         """(the issues and commands each gate names, those that merge together, those read)."""
         found = {}
-        for reference, (state, waits) in issues.items():
+        for reference, (state, waits, *author) in issues.items():
             repo, number = reference.split("#")
             lines, sections = [], []
             for k, (cancelled, entries) in enumerate(waits, 1):
@@ -4091,6 +4314,7 @@ class FeatureWaitsTest(unittest.TestCase):
                 number=int(number),
                 reference=f"o/{reference}",
                 state=state,
+                author=author[0] if author else "alice",
                 body="\n\n".join(["## Tasks", "\n".join(lines), *sections]),
             )
         read = []
@@ -4104,7 +4328,9 @@ class FeatureWaitsTest(unittest.TestCase):
                 raise provider.HostError(f"{issue.state} from {repo}#{number}", issue.state)
             return issue
 
-        session: Any = SimpleNamespace(details=details)
+        session: Any = SimpleNamespace(
+            details=details, trusted=lambda repo, author: author == "alice"
+        )
         issue: Any = found["o/a", 1]
         gates, together = items.feature_waits(session, issue)
         named = [re.findall(r"epc issue edit(?: o/\w+#\d+)?|o/\w+#\d+", gate) for gate in gates]
@@ -4128,6 +4354,23 @@ class FeatureWaitsTest(unittest.TestCase):
         for case, issues, gates, together in (
             ("open", {"a#1": on_b, "b#2": ("open", [])}, [held_by_b], []),
             ("closed", {"a#1": on_b, "b#2": ("closed", [])}, [], []),
+            (
+                "each open issue of another repo, none of its own",
+                {
+                    "a#1": ("open", [(False, "o/b#2.1, o/c#3.1, #4.1")]),
+                    "b#2": ("open", []),
+                    "c#3": ("open", []),
+                    "a#4": ("open", []),
+                },
+                [held_by_b, ["o/c#3", "o/a#1"]],
+                [],
+            ),
+            (
+                "the wait back by an author outside core",
+                {"a#1": on_b, "b#2": ("open", [(False, "o/a#1.1")], "mallory")},
+                [held_by_b],
+                [],
+            ),
             ("the two wait for each other", {"a#1": on_b, "b#2": on_a}, [], ["o/b#2"]),
             (
                 "the wait back in another letter case",

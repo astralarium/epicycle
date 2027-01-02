@@ -51,7 +51,6 @@ from kit import unannounced
 from epicycle import agent
 from epicycle import environment
 from epicycle import feature
-from epicycle import hooks
 from epicycle import layout
 from epicycle import listing
 from epicycle import lock
@@ -137,11 +136,9 @@ exec "$real" "$@"
 
     def rerun(self, command: tuple[str, ...], ws: Path) -> str:
         """Runs command, and where it refuses, the last command it names and command again.
-        A merge that was made has nothing left to run.
         Returns the refusal."""
         result = self.epc(*command, cwd=ws, check=False)
-        made = re.compile(" already has (?!the base )")
-        if result.returncode and not made.search(result.stderr):
+        if result.returncode:
             self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
             named = re.findall("`([^`]+)`", result.stderr)[-1]
             argv = shlex.split(named)
@@ -149,9 +146,7 @@ exec "$real" "$@"
                 self.epc(*argv[1:], cwd=ws)
             else:
                 run(*argv, cwd=ws, env=self.env)
-            result = self.epc(*command, cwd=ws, check=False)
-            if not made.search(result.stderr):
-                self.assertEqual(result.returncode, 0, result.stderr)
+            self.epc(*command, cwd=ws)
         return result.stderr
 
     def assert_done(self, command: tuple[str, ...], ws: Path, folder: Path) -> None:
@@ -1298,12 +1293,18 @@ class FeatureStartTest(WorktreeTestCase):
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["plain"].update(check="true", checkout={"setup": SETUP})
         (ws / "epicycle.json").write_text(json.dumps(data))
-        self.log.unlink()
         self.epc("feature", "start", "feat/x", "--repo", "app", "--repo", "plain", cwd=ws)
         self.assertEqual(
             self.log.read_text().splitlines(),
             [f"setup {ws / 'feat/x' / 'app'}", f"setup {ws / 'feat/x' / 'plain'}"],
         )
+        with self.subTest("the command is named on one line ahead of its output"):
+            data["repos"]["plain"]["checkout"] = {"setup": "echo ran-setup\n# \x1b[2K"}
+            (ws / "epicycle.json").write_text(json.dumps(data))
+            said = self.epc("feature", "start", "feat/y", "--repo", "plain", cwd=ws).stderr
+            folder = ws / "feat/y" / "plain"
+            named = f"epc: running checkout.setup of {folder}: echo ran-setup\\n# \\x1b[2K\n"
+            self.assertIn(named + "ran-setup\n", said)
 
     def test_epc_task_start_adds_its_worktree_beside_one_git_named_alike(self) -> None:
         ws = self.workspace("app")
@@ -2035,7 +2036,6 @@ class PeerTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app", "lib", "docs")
         tips = {repo: self.push_commit(repo) for repo in ("lib", "docs")}
-        self.log.unlink()
         out = self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws).stdout
         for repo in ("lib", "docs"):
             peer = ws / "feat/x" / repo
@@ -2195,35 +2195,17 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertEqual(sorted(p.name for p in (ws / "feat/y").iterdir()), ["app"])
 
-    def test_epc_repo_add_whose_setup_fails_still_gives_each_open_folder_a_peer_of_the_new_repo(
+    def test_epc_repo_add_whose_peers_setup_fails_keeps_that_peer_unfinished(
         self,
     ) -> None:
         ws = self.workspace("app")
         self.epc("feature", "start", "feat/x", cwd=ws)
         result = self.epc("repo", "add", self.remote("lib", setup="exit 3"), cwd=ws, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
+        self.assertIn(f"checkout.setup exited 3 in {ws / 'feat/x' / 'lib'}", result.stderr)
+        self.assertIn("lib names the setup `exit 3`", result.stdout)
         held = layout.read_mark(self.peer_lock(ws / "feat/x" / "lib"))
         self.assertTrue(held.peer and held.unfinished, held)
-
-    def test_epc_repo_add_writes_the_kits_hooks_of_every_new_repo_when_a_setup_fails(self) -> None:
-        ws = self.workspace("app")
-        result = self.epc(
-            "repo",
-            "add",
-            self.remote("lib", setup="exit 3"),
-            self.remote("zed", setup="exit 4"),
-            cwd=ws,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        for repo, code in (("lib", 3), ("zed", 4)):
-            with self.subTest(repo=repo):
-                self.assertIn(
-                    f"checkout.setup exited {code} in {ws / 'main' / repo}", result.stderr
-                )
-                self.assertEqual(hooks.problems(ws / "main" / repo), [])
-                self.assertIn(f"@main/{repo}/AGENTS.md", (ws / "AGENTS.md").read_text())
 
     def test_epc_worktree_remove_unlocks_and_removes_a_feature_folders_peers_after_their_teardown(
         self,
@@ -2654,7 +2636,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         lines = "".join(f"{number}\n" for number in range(20))
         ours = lines.replace("3\n", "feature\n", 1)
         theirs = lines.replace("3\n", "task\n", 1)
-        # (the task's files, the feature's, what it renames, the attribute in the default branch,
+        # (the task's files, the feature's, what it renames, the attribute the feature commits,
         # config, whether the feature has the task's change)
         changed = {"d/a": theirs}, {"d/a": ours}
         cases = {
@@ -2747,7 +2729,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
                 if renamed:
                     git("mv", *renamed, cwd=feature)
                 commit(feature, own_files)
-                commit(primary, {".gitattributes": f"{driven}\n"})
+                commit(feature, {".gitattributes": f"{driven}\n"})
                 shutil.rmtree(task.parent)
                 # Without git's record of the folder, the task's branch alone tells what is left.
                 git("worktree", "prune", cwd=primary)
@@ -5019,8 +5001,9 @@ class AgentCommitTest(HostCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(
             run.stderr,
-            r"^epc task finish: GitHub has no app 1, the agents' app in .*agent\.json; .*"
-            r"`epc agent setup`$",
+            r"^epc task finish: cannot read owner/repo#18: GitHub has no app 1, the agents' app "
+            r"in .*agent\.json; .*`epc agent setup`, "
+            r"then run `epc task finish repo#18\.1 feat/x -m <message>` again$",
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertEqual(self.host.writes, [])
@@ -5056,7 +5039,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("cannot get a token for owner/repo", run.stderr)
-        self.assertIn("then run `epc feature merge feat/x --repo repo` again", run.stderr)
+        self.assertIn("run `epc feature merge feat/x --repo repo` again", run.stderr)
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertFalse((self.ws / ".tasks").exists())
 
@@ -5220,7 +5203,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.git_requests, [])
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
-    def test_epc_task_finish_of_a_feature_another_bot_takes_mid_write_finishes_warning_with_the_refusal(
+    def test_epc_task_finish_of_a_feature_another_bot_takes_mid_write_fails_with_the_refusal(
         self,
     ) -> None:
         self.app()
@@ -5231,26 +5214,27 @@ class AgentCommitTest(HostCase):
             f"/repos/{REPO}/issues/18",
             lambda: self.host.edit(REPO, 18, editor="other[bot]", body=taken),
         )
-        run = self.finish()
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
-            "epc: feat/x is owned by other[bot]; leave the branch, or if the user "
+            "epc task finish: feat/x is owned by other[bot]; leave the branch, or if the user "
             "asks, run `epc feature take feat/x`\n",
-            run.stdout,
+            run.stderr,
         )
-        self.assertNotIn("cannot write", run.stdout)
+        self.assertNotIn("cannot write", run.stderr)
         self.assertEqual(self.body(), taken)
         self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_epc_task_finish_with_an_app_warns_where_the_owner_line_goes_unread_and_finishes(
+    def test_epc_task_finish_with_an_app_pushes_nothing_where_the_owner_line_goes_unread(
         self,
     ) -> None:
         self.app()
         self.task()
         self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
-        run = self.finish()
-        self.assertIn("epc: cannot read the Owner line of feat/x: ", run.stdout)
-        self.assertIn("; going on as its owner\n", run.stdout)
-        self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
+        run = self.finish(ok=False)
+        self.assertIn("cannot read the Owner line of feat/x: ", run.stderr)
+        self.assertIn("`epc task finish repo#18.1 feat/x -m <message>` again", run.stderr)
+        self.assertIsNone(self.pushed())
 
     def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_workspace_in_another_case(
         self,

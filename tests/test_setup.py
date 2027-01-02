@@ -443,6 +443,30 @@ class WorkspaceTest(SetupTest):
         self.assertEqual(questions(out), [])
         self.is_set_up(steps(out))
 
+    def test_an_agents_setup_doctor_and_sync_name_epc_sync_for_missing_checkouts(self) -> None:
+        self.add("app")
+        self.add("lib")
+        ws = self.laid_out()
+        for name in ("app", "lib"):
+            shutil.rmtree(ws / "main" / name)
+        self.host.stored = "token"
+        env = dict(self.env, EPICYCLE_AGENT="1")
+        out = self.printed(ws, env)
+        (line,) = [t for t in steps(out) if "epc sync`" in t]
+        self.assertTrue(line.startswith("user: app, lib: "), line)
+        self.assertIn(f"`cd {ws} && epc sync`", line)
+        self.assertEqual([t for t in steps(out) if "adopt" in t], [])
+        for command in ("doctor", "sync"):
+            with self.subTest(command):
+                result = run(EPC, command, cwd=ws, env=env, check=False)
+                said = result.stdout + result.stderr
+                self.assertIn("ask the user to run `epc sync`", said)
+        # Without the start hook, which the workspace has only after a sync.
+        out = self.printed(ws, dict(self.env, CLAUDE_CODE_CHILD_SESSION="1"))
+        missing, _, session = steps(out)
+        self.assertEqual(missing, line)
+        self.assertIn("open a new session", session)
+
     def test_a_merged_adoption_of_a_repo_the_login_cannot_push_to_gets_its_step(self) -> None:
         self.add("read", push=False)
         self.host.file("alice/read", "epicycle.json", "{}")

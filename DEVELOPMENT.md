@@ -207,8 +207,7 @@ It judges its own repo's files, so it stands after another repo of the feature c
 Where the repo's own `epicycle.json` names the check,
 `epc feature check` runs nothing on a head with the files of a recorded pass.
 It records its passes, and where `check.feature` and `check.task` are one command,
-so do `epc task finish`, for a commit holding the files it checked,
-and `epc feature merge --continue`.
+so do `epc task finish` and `epc feature merge --continue`.
 Where a repo names no `check.feature`, has a workflow file in the commit and has no upstream,
 those two record none, and GitHub's checks on a PR's head are its full check:
 they pass once each workflow run, check run and commit status has finished,
@@ -306,7 +305,7 @@ To give `gh`, 2.40 or later, the account's login beside yours:
 | Hook | Refuses |
 | -- | -- |
 | `pre-commit` | a commit while `check.commit` (`epicycle.json`) fails, taking no check turn; a repo without a `check.commit` passes silently |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, a push of a branch while the remote's default branch cannot be read, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref, a push of a branch while the remote's default branch cannot be read, or a term of `<ws>/.epicycle/private-terms` in a new branch or tag name, an annotated tag, or a commit, its author, committer and merged signed tags included, that the repo pushed to lacks, or in a tagged file or folder; in an agent's session also a push to the URL of the repo's `upstream`, to a `send/` branch or a `refs/epicycle/sent/` ref, or of a tag, which the user pushes, and any push while the remote `upstream` cannot be read |
 
 `epc doctor` names the problems of each primary checkout's `epicycle.json`,
 and `epc pr ready` refuses a PR for those of its head.
@@ -320,8 +319,8 @@ The scan for private terms leaves out what the repo pushed to holds:
 the commits under the tracking refs of each remote whose fetch URL or first push URL git pushes to,
 and under the hashes it reports for the refs pushed.
 `origin` and `upstream` count together.
-The private terms bind each clone of the workspace;
-the other rules bind a checkout that holds an `epicycle.json`.
+In an agent's session every rule of `pre-push` binds each clone of the workspace.
+For a person the private terms do, and the other rules bind a checkout that holds an `epicycle.json`.
 So where git finds no `epc` on its `PATH`, every push is refused,
 and each commit in a checkout that holds an `epicycle.json`.
 Another git older than 2.54, or a client without git, runs none of the hooks:
@@ -615,6 +614,10 @@ a `!` raises the major, or the minor below 1.0, a `feat` the minor, and anything
 From v0.2.0 on, a release still reads a field of `epicycle.json` that it drops or renames,
 until the next minor release:
 all repos meet a new release at once, and an unknown field stops every commit.
+
+From v0.2.0 on, a change of a review record, a task line,
+an Owner, Base or Waits line, or `refs/epicycle/sent/` takes a `!`,
+and its edit is a higher `minimum_version`.
 
 ### Try the wheel
 

@@ -1408,8 +1408,10 @@ class HarnessTest(unittest.TestCase):
             path = f"{failing}{os.pathsep}{self.env['PATH']}"
             run("sh", "-c", hooks[2][2], cwd=ws, env=dict(self.env, PATH=path))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        # The note on the list of private terms names its path.
+        said = (doctor.stdout + doctor.stderr).replace(".epicycle/private-terms", "")
         for folder in (".claude/", ".epicycle/"):
-            self.assertNotIn(folder, doctor.stdout + doctor.stderr)
+            self.assertNotIn(folder, said)
         shim.chmod(0o644)
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertIn(".epicycle/shims/gh is not executable", doctor.stdout + doctor.stderr)
