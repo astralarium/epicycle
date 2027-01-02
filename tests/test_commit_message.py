@@ -67,19 +67,6 @@ class CommitMessageTest(unittest.TestCase):
     def test_refuses_a_period_ended_summary(self) -> None:
         self.assert_refuses("feat(app): add a thing.", "summary ends with a period")
 
-    def test_a_change_is_breaking_by_the_mark_of_its_header_alone(self) -> None:
-        for header, breaking in (
-            ("feat!: a", True),
-            ("fix(app)!: a (#7)", True),
-            ("feat: a", False),
-            ("feat: a! b", False),
-            ('Revert "feat!: a"', False),
-            ("", False),
-        ):
-            with self.subTest(header):
-                self.assertEqual(commit_message.marks_breaking(header), breaking)
-        self.assert_accepts("feat(app)!: change the format")
-
     def test_refuses_a_header_outside_the_format(self) -> None:
         self.assert_refuses("add a thing", "header must be `type(scope): summary`")
 

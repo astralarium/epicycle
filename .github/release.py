@@ -51,10 +51,12 @@ def git(*args: str) -> str:
 
 
 def bump(subject: str) -> int:
-    if commit_message.marks_breaking(subject):
+    header = commit_message.HEADER.fullmatch(subject)
+    if not header:
+        return PATCH
+    if header["breaking"]:
         return MAJOR
-    header = commit_message.LOOSE_HEADER.fullmatch(subject)
-    return MINOR if header and header["type"] == "feat" else PATCH
+    return MINOR if header["type"] == "feat" else PATCH
 
 
 def next_version(last: tuple[int, ...], part: int) -> tuple[int, ...]:

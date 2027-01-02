@@ -29,21 +29,14 @@ SCOPE = r"[A-Za-z0-9._@/-]+"
 SCOPE_WORDS = "letters, digits, `.`, `_`, `-`, `@` and `/`"
 # Any scope text, so check names each bad scope beside the header's other errors,
 # and a title with a bad scope keeps its `!` or `feat`.
-LOOSE_HEADER = re.compile(
-    r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)"
-)
-
-
-def marks_breaking(header: str) -> bool:
-    match = LOOSE_HEADER.fullmatch(header)
-    return bool(match and match["breaking"])
+HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>.*?)\))?(?P<breaking>!)?: (?P<summary>\S.*)")
 
 
 def check(header: str, suffix: str = "") -> list[str]:
     """The errors of header; suffix counts toward the length alone."""
     if header.startswith('Revert "'):  # the header that git and the host give a revert
         return []
-    match = LOOSE_HEADER.fullmatch(header)
+    match = HEADER.fullmatch(header)
     if not match:
         return [f"header must be `type(scope): summary`, got: {header}"]
     scopes = match["scopes"].split(",") if match["scopes"] is not None else []
