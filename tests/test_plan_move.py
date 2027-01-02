@@ -643,7 +643,12 @@ class PlanCancelTest(InProcessCase):
         self.host.refuse(comments)
         run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
         line = self.line_of(run)
-        for value in ("owner/repo#13", "cannot post", "500", "`epc plan cancel 13 --reason x`"):
+        for value in (
+            "owner/repo#13",
+            "cannot post",
+            "500 Internal Server Error",
+            "`epc plan cancel 13 --reason x`",
+        ):
             self.assertIn(value, line)
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
         self.host.refuse(comments, None)

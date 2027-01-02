@@ -841,7 +841,7 @@ class AccountTest(AgentCase):
                     session.get(host.base() + path)
                 line = str(caught.exception)
                 self.assertEqual(caught.exception.status, 401)
-                self.assertEqual((line.count("401"), line.count(step)), (1, 1), line)
+                self.assertEqual((line.count("401 Unauthorized"), line.count(step)), (1, 1), line)
                 self.assertNotIn("gho_", line)
                 self.assertEqual(self.gh_calls() - before, 1)
 
