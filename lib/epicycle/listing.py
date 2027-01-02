@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from . import agent
+from . import config
 from . import epic
 from . import history
 from . import items
@@ -265,9 +266,7 @@ def finish_step(ws: layout.Workspace, place: layout.Place, peer: bool) -> str:
     folder, repo = place.folder, repo_of(place)
     assert folder is not None
     if peer:
-        held = [
-            primary.name for primary, _ in worktree.held_configs(ws, folder, worktree.PEERS_KEY)
-        ]
+        held = [primary.name for primary, _ in worktree.held_configs(ws, folder, config.PEERS_KEY)]
         if not held:
             return "run `epc sync`"
         # A start in a repo whose worktree is finished leaves the peers as they are.

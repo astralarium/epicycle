@@ -279,7 +279,7 @@ class UpstreamTest(PilotCase):
         """The commit of feat/x, whose issue asks the user to send it."""
         add_upstream(self)
         _, sha = self.make("feat/x", 12)
-        git("config", "branch.feat/x.epc-checked", sha, cwd=self.primary)
+        git("config", "branch.feat/x.epicycleChecked", sha, cwd=self.primary)
         self.host.review_record(REPO, 12, sha)
         self.host.end_tasks(REPO, 12)
         message = "## Upstream\n\n```\nAdd a feature.\n```\n\n## Tasks"
@@ -329,7 +329,7 @@ class UpstreamTest(PilotCase):
         checkout, sha = self.make("feat/x", 12)
 
         def passed(sha: str) -> None:
-            git("config", "branch.feat/x.epc-checked", sha, cwd=self.primary)
+            git("config", "branch.feat/x.epicycleChecked", sha, cwd=self.primary)
             self.host.review_record(REPO, 12, sha)
 
         def issue() -> dict[str, Any]:
@@ -1557,7 +1557,7 @@ class WaitingCase(PilotCase):
             sha=head,
             body="- Closes #14",
         )
-        git("config", "branch.feat/b.epc-checked", head, cwd=self.primary)
+        git("config", "branch.feat/b.epicycleChecked", head, cwd=self.primary)
         self.host.review_record(REPO, 14, head)
         return checkout, head
 
@@ -1768,7 +1768,7 @@ class WaitingTest(WaitingCase):
         self.host.pulls[REPO][13]["head"]["sha"] = moved
         self.host.pulls[REPO][13]["draft"] = True
         self.host.commit(REPO, moved, BEFORE)
-        git("config", "branch.feat/a.epc-checked", moved, cwd=self.primary)
+        git("config", "branch.feat/a.epicycleChecked", moved, cwd=self.primary)
         self.host.review_record(REPO, 12, moved)
         self.epc("pr", "ready", "15")
         self.epc("pr", "ready", "13")
@@ -2175,7 +2175,7 @@ class MergedParentTest(WaitingCase):
         head = self.commit(checkout, "feat: log", name="log.txt")
         git("push", "-q", "origin", "feat/b", cwd=checkout)
         self.pushed_b()
-        git("config", "branch.feat/b.epc-checked", head, cwd=self.primary)
+        git("config", "branch.feat/b.epicycleChecked", head, cwd=self.primary)
         self.host.review_record(REPO, 14, head)
         self.epc("pr", "ready", "15")
         self.squash_first("echo main >log.txt", method="merge")
@@ -2207,7 +2207,7 @@ class MergedParentTest(WaitingCase):
         git("push", "-q", "origin", "feat/b", cwd=checkout)
         self.pushed_b()
         head = git("rev-parse", "feat/b", cwd=self.primary)
-        git("config", "branch.feat/b.epc-checked", head, cwd=self.primary)
+        git("config", "branch.feat/b.epicycleChecked", head, cwd=self.primary)
         self.host.review_record(REPO, 14, head)
         self.epc("pr", "ready", "15")
         lines = ("- Ready once #13 merges", "- Ready once #17 merges")

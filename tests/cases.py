@@ -792,7 +792,7 @@ class ReadyCase(UpstreamCase):
         self.pass_gates(self.work())
 
     def pass_gates(self, sha: str) -> None:
-        git("config", "branch.feat/x.epc-checked", sha, cwd=self.primary)
+        git("config", "branch.feat/x.epicycleChecked", sha, cwd=self.primary)
         self.host.review_record(REPO, 12, sha)
 
     def text(self) -> str:
@@ -1856,7 +1856,7 @@ class MergedCase(WorktreeTestCase):
         )
 
 
-CHECKED = "epc-checked"
+CHECKED = "epicycleChecked"
 
 
 def starts(line: str) -> bool:

@@ -32,7 +32,7 @@ from . import style
 from . import tasks
 from . import tracking
 from . import worktree
-from .feature import CHECKED_KEY
+from .config import CHECKED_KEY
 from .feature import change_id
 from .feature import diverged
 from .feature import pushed

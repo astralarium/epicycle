@@ -204,14 +204,14 @@ What a repo may tell the agents in its `AGENTS.md` and its checks:
 `skills/deliver/project.md`.
 
 A clean base merge runs no `check.task`.
-A pass of `check.feature` counts for each head that holds the same files.
+Only a pass of `epc feature check` counts for the feature:
+`epc task finish` and `epc feature merge --continue` record none.
+Such a pass counts for each head that holds the same files.
 It judges its own repo's files, so it stands after another repo of the feature changes.
 Where the repo's own `epicycle.json` names the check,
 `epc feature check` runs nothing on a head with the files of a recorded pass.
-It records its passes, and where `check.feature` and `check.task` are one command,
-so do `epc task finish` and `epc feature merge --continue`.
 Where a repo names no `check.feature`, has a workflow file in the commit and has no upstream,
-those two record none, and GitHub's checks on a PR's head are its full check:
+GitHub's checks on a PR's head are its full check:
 they pass once each workflow run, check run and commit status has finished,
 none has failed and at least one check has succeeded.
 A PR is ready while they run, and returns to draft if they fail or none succeeds.

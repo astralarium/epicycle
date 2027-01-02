@@ -195,7 +195,7 @@ One fix review of the feature then covers every fix that needs one.
 1. Move each Decision that outlives the feature into the repo's docs, through a task.
    If the docs do not fit, move it to the epic with `epc issue decide`.
 2. Run `epc feature check <branch>`;
-   where the repo names no `check.feature`, only if `epc pr ready` or `epc feature ready` names it.
+   where GitHub's checks are the full check, only if `epc pr ready` or `epc feature ready` names it.
 3. Unless its feature review `left no defect`, have the feature reviewed.
    Settle the findings.
    A patch's task review counts as its feature review,

@@ -2521,7 +2521,7 @@ class ReadyTest(WriteCase):
         if found == 100 + number:
             fields = {"body": "## Tasks\n", **(issue or {})}
             self.host.issue(REPO, found, "alice", title=f"{titled}a feature", **fields)
-        git("config", f"branch.{head}.epc-checked", self.sha, cwd=self.primary)
+        git("config", f"branch.{head}.epicycleChecked", self.sha, cwd=self.primary)
         self.host.review_record(REPO, found, self.sha)
 
     def ready(self, *args: str, ok: bool = True, **env: str) -> subprocess.CompletedProcess[str]:
@@ -2609,7 +2609,7 @@ class ReadyTest(WriteCase):
         self.sha = git("rev-parse", "HEAD", cwd=self.primary)
         self.host.now = minutes(0)
         self.pull(8, draft=True)
-        git("config", "--unset", "branch.feat/one.epc-checked", cwd=self.primary)
+        git("config", "--unset", "branch.feat/one.epicycleChecked", cwd=self.primary)
         self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.activity(REPO, "feat/one", self.sha, minutes(5))
         self.host.answers[f"/repos/{REPO}/actions/runs"] = {"total_count": 0, "workflow_runs": []}
@@ -3608,7 +3608,7 @@ class ReadyRecordsTest(ReviewCase):
         """Makes pushed the PR's head and checked the commit its check passed on,
         each the head of feat/x by default; returns that head."""
         head = self.head("feat/x")
-        git("config", "branch.feat/x.epc-checked", checked or head, cwd=self.primary)
+        git("config", "branch.feat/x.epicycleChecked", checked or head, cwd=self.primary)
         self.host.pulls[REPO][13]["head"]["sha"] = pushed or head
         self.host.commit(REPO, pushed or head, T1)
         checks = self.host.answers[f"/repos/{REPO}/commits/{pushed or head}/check-runs"]
@@ -3754,7 +3754,7 @@ class ReadyRecordsTest(ReviewCase):
         again = "run `epc feature check feat/x`"
         work, start = self.work[:12], self.start[:12]
         with self.case("no pass"):
-            git("config", "--unset", "branch.feat/x.epc-checked", cwd=self.primary)
+            git("config", "--unset", "branch.feat/x.epicycleChecked", cwd=self.primary)
             self.assert_gates((f"no local check passed on the head {work}: {again}",))
         with self.case("a pass on other files"):
             self.moved(checked=self.start)
@@ -3991,22 +3991,20 @@ class ReadyRecordsTest(ReviewCase):
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
         self.assert_read_once()
 
-    def test_the_pass_of_a_finish_is_the_feature_check_of_its_files(self) -> None:
-        self.own_check()
-        self.task("2", number=12)
-        self.epc("task", "finish", "repo#12.2", "-m", "feat: task 2")
-        finished = self.head("feat/x")
-        self.rounds_at(finished)
+    def test_a_feature_check_on_the_files_of_a_pass_records_the_head_without_a_run(self) -> None:
+        checked = self.own_check()
+        self.rounds_at(checked)
+        self.epc("feature", "check", "feat/x")
         git("commit", "-q", "--allow-empty", "-m", "chore: empty", cwd=self.feature)
         out = self.epc("feature", "check", "feat/x").stdout
-        self.assertIn(finished[:12], out)
+        self.assertIn(checked[:12], out)
         self.assertIn("epc check --feature", out)
         self.assertNotIn("running the check", out)
         # The skipped check records the head it judged, which origin lacks.
-        self.host.pulls[REPO][13]["head"]["sha"] = finished
-        self.host.commit(REPO, finished, T1)
+        self.host.pulls[REPO][13]["head"]["sha"] = checked
+        self.host.commit(REPO, checked, T1)
         self.assert_gates((f"git -C {self.feature} push origin feat/x",))
-        git("reset", "-q", "--hard", finished, cwd=self.feature)
+        git("reset", "-q", "--hard", checked, cwd=self.feature)
         self.assert_gates()
 
 
