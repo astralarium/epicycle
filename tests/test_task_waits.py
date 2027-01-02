@@ -484,21 +484,16 @@ class TaskStartWaitsTest(TaskWaitsCase):
 
 
 class TaskAddWaitsTest(TaskWaitsCase):
-    def test_epc_task_add_refuses_a_wait_on_the_epic_of_its_feature(self) -> None:
+    def test_epc_task_add_and_edit_refuse_a_wait_on_their_own_feature_and_its_epic(self) -> None:
         self.waiting(None)
         self.host.epic(REPO, 40, (REPO, 12))
-        path = self.section("fix.md", "The x.\n\n- **Waits for**: #40\n")
-        line = self.refused(
-            "task",
-            "add",
-            "12",
-            "--title",
-            "Fix x",
-            "--file",
-            path,
-        )
-        for value in (f"--file {path}", "'#40'", "the epic of"):
-            self.assertIn(value, line)
+        for args in (("add", "12", "--title", "Fix x"), ("edit", "repo#12.3")):
+            for waited in ("#40", "#12"):
+                with self.subTest(command=args[0], waited=waited):
+                    path = self.section("fix.md", f"The x.\n\n- **Waits for**: {waited}\n")
+                    line = self.refused("task", *args, "--file", path)
+                    for value in (f"--file {path}", repr(waited)):
+                        self.assertIn(value, line)
         self.unwritten()
 
 

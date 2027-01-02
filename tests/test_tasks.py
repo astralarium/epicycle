@@ -446,12 +446,19 @@ class TaskTextTest(unittest.TestCase):
                 held = BODY.replace(LINES, f"{LINES}\n{line}")
                 self.assertEqual(self.added(held)[1], "repo#12.4")
 
-    def test_added_numbers_past_a_cancelled_task(self) -> None:
+    def test_added_numbers_past_a_cancelled_task_and_takes_an_ended_tasks_title_again(
+        self,
+    ) -> None:
         lines = LINES + "\n- ~~`#12.3` Third~~: Cancelled: the second covers it"
         self.assertEqual(
             self.added(BODY.replace(LINES, lines)),
             (BODY.replace(LINES, lines + "\n- [ ] `#12.4` Fix x: Planned"), "repo#12.4"),
         )
+        for title in ("First", "Third"):
+            with self.subTest(title=title):
+                self.assertEqual(
+                    self.added(BODY.replace(LINES, lines), title=title)[1], "repo#12.4"
+                )
 
     def test_edited_rewrites_an_in_progress_tasks_section_and_keeps_its_status_line(self) -> None:
         self.assertEqual(

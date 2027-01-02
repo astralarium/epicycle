@@ -4972,6 +4972,9 @@ class AgentCommitTest(HostCase):
         self.app()
         self.host.deny("/users/agents%5Bbot%5D", 503, "unavailable")
         head = git("rev-parse", "feat/x", cwd=self.primary)
+        checkout = self.ws / ".tasks" / "feat/x" / "repo-18.1" / "repo"
+        # Each move of HEAD and each commit on it, those a finish takes back too.
+        moves = git("reflog", "--format=%H %gs", cwd=checkout)
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         [line] = run.stderr.splitlines()
@@ -4980,9 +4983,8 @@ class AgentCommitTest(HostCase):
             "unavailable; run `epc task finish repo#18.1 feat/x -m <message>` again",
         ):
             self.assertIn(part, line)
-        self.assertNotIn("git commit", run.stdout)
+        self.assertEqual(git("reflog", "--format=%H %gs", cwd=checkout), moves)
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
-        checkout = self.ws / ".tasks" / "feat/x" / "repo-18.1" / "repo"
         self.assertEqual(
             git("rev-parse", "--abbrev-ref", "HEAD", cwd=checkout), "task/feat/x/repo-18.1"
         )

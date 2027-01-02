@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import importlib.machinery
 import importlib.util
 import os
@@ -22,11 +21,6 @@ from kit import git
 
 LINT = ROOT / "tests" / "lint"
 SKIPPED = os.environ.get("KIT_LINT") == "skip"
-MODEL_NAME = re.compile(
-    r"\b(?:opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
-    r"|\b(?:claude(?!-code\b)|gpt|o[134]|codex)-[\w.]+",
-    re.IGNORECASE,
-)
 
 
 def load_lint() -> types.ModuleType:
@@ -159,6 +153,25 @@ class ToolTest(unittest.TestCase):
         self.passes(self.project.lint(str(compact)))
         padded = self.project.write("b.md", "| a     | b   |\n| ----- | --- |\n| value | c   |\n")
         self.fails_naming(self.project.lint(str(padded)), "b.md", "tests/lint --fix")
+
+    def test_the_lint_fails_naming_the_line_that_breaks_a_rule_on_a_module_docstring_or_a_kit_text(
+        self,
+    ) -> None:
+        # (the file, its text, the line that breaks a rule)
+        table = (
+            ("lib/a.py", '"""One.\n\nTwo."""\n', 1),
+            ("README.md", "Ask opus.\n", 1),
+            ("lib/a.md", "Text.\nAsk sonnet.\n", 2),
+            ("skills/a/a.md.tmpl", "Ask gpt-5.\n", 1),
+            ("skills/b/SKILL.md", "---\nname: b\ndescription: >-\n  One line.\n---\n\nText.\n", 4),
+            ("skills/c/SKILL.md", "---\nname: c\ndescription: Use: this.\n---\n\nText.\n", 3),
+            ("agents/d.md", "---\nmodel: inherit\n---\n\nText.\n", 2),
+        )
+        inside = [str(self.project.write(name, text)) for name, text, _ in table]
+        result = self.project.lint(*inside)
+        self.fails_naming(result, *(f"{name}:{line}: " for name, _, line in table))
+        outside = [str(self.project.write(f"docs/{name}", text)) for name, text, _ in table]
+        self.passes(self.project.lint(*outside))
 
     def test_the_lint_refuses_an_option_or_a_folder_with_its_usage_and_skips_a_missing_path(
         self,
@@ -306,37 +319,6 @@ class WorkflowTest(unittest.TestCase):
         for name, job in running.items():
             with self.subTest(job=name):
                 self.assertRegex(job, r"KIT_LINT(: |=)skip\b")
-
-
-class KitTextTest(unittest.TestCase):
-    def test_the_kits_texts_name_no_model_and_agent_and_skill_front_matter_keeps_each_field_on_one_line(
-        self,
-    ) -> None:
-        texts = [ROOT / name for name in ("README.md", "DEVELOPMENT.md", "AGENTS.md")]
-        for folder in ("skills", "agents", "lib"):
-            texts += sorted(p for p in (ROOT / folder).rglob("*") if p.suffix in (".md", ".tmpl"))
-        for path in texts:
-            name = path.relative_to(ROOT).as_posix()
-            text = path.read_text(encoding="utf-8")
-            with self.subTest(path=name):
-                self.assertIsNone(MODEL_NAME.search(text))
-                if name.startswith(("agents/", "skills/")) and text.startswith("---\n"):
-                    front = text.split("\n---\n", 1)[0].splitlines()[1:]
-                    self.assertEqual([x for x in front if x.startswith((" ", "\t"))], [])
-                    # YAML reads a second ": " in an unquoted value as an error.
-                    self.assertEqual([x for x in front if re.match(r"[\w-]+: [^\"'].*: ", x)], [])
-                    if name.startswith("agents/"):
-                        self.assertEqual([x for x in front if re.match(r"model\s*:", x)], [])
-
-
-class DocstringTest(unittest.TestCase):
-    def test_the_docstring_of_each_lib_module_is_one_line(self) -> None:
-        modules = sorted((ROOT / "lib").rglob("*.py"))
-        self.assertTrue(modules)
-        for path in modules:
-            with self.subTest(path=str(path.relative_to(ROOT))):
-                doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8")))
-                self.assertNotIn("\n", doc or "")
 
 
 class ToolVersionTest(unittest.TestCase):
