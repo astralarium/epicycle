@@ -69,6 +69,20 @@ class StyleTest(unittest.TestCase):
         out, _ = self.printed(style.say, "\033[2Jtitle\033]0;x\007\x9b2J \r; run `epc sync`")
         self.assertEqual(out, "title2J ; run `\033[1mepc sync\033[0m`\n")
 
+    def test_an_escape_sequence_without_an_end_stays_in_the_text(self) -> None:
+        # (the text, what is left of it without its escape sequences)
+        for text, left in (
+            ("a\x1b]0;title\x07b\x1b]8;;url\x1b\\c\x1b[31md", "abcd"),
+            ("a\x1b]one\nsecond", "a]one\nsecond"),
+            ("a\x1b]one\nsecond\x07", "a]one\nsecond"),
+            ("start \x1b]rest of the line", "start ]rest of the line"),
+            ("a\x1b\nsecond", "a\nsecond"),
+            ("x \x1b[12\nnext", "x [12\nnext"),
+            ("cut \x1b[", "cut ["),
+        ):
+            with self.subTest(text):
+                self.assertEqual(style.ESCAPES.sub("", text), left)
+
     def test_a_pipe_and_an_agent_session_get_the_text_unchanged(self) -> None:
         text = "title\033[2J run `epc sync`"
         for name, env, terminal in (

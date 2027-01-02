@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
+import enum
 import fnmatch
 import functools
 import json
@@ -44,6 +45,8 @@ if TYPE_CHECKING:
 
     from epicycle import agent
 
+    Decode = Callable[[bytes], Any]  # reads the answer's body
+
 WRITES = 3
 # The references of the edits that overwrote another writer's or went unchecked;
 # bin/epc's exit status reads it.
@@ -57,10 +60,10 @@ LOOKUPS = 8
 # Seconds a head with no checks and a workflow file stays pending, from the latest of its commit,
 # the PR's creation, each reopening and the push of the head.
 QUIET = 600
+# The most lines of a job's log that epc gives, and the most characters of one of them.
+LOG_LINES, LOG_WIDTH = 300, 2000
 # The variables that give gh a github.com token in place of its stored login.
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
-PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
-FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # The host's least wait after a rate limit that names no time, in seconds.
 UNNAMED = 60
@@ -72,6 +75,27 @@ MERGED: dict[tuple[str, str], tuple[list[Any], str | None]] = {}
 STATUSES = ("Draft", "Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
+
+
+class State(enum.StrEnum):
+    """The state of a check."""
+
+    PENDING = "pending"
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True)
+class Ref:
+    """An issue or PR as a name gives it; repo is empty where the name has none."""
+
+    repo: str  # owner/repo
+    number: int
+
+    def __str__(self) -> str:
+        return f"{self.repo}#{self.number}"
 
 
 @dataclass(frozen=True)
@@ -105,18 +129,66 @@ class Details:
     updated: str = field(default="", compare=False)  # the last change, ISO 8601 UTC
     # The owner/repo of a PR's head; empty where head is, and for a deleted fork.
     head_repo: str = field(default="", compare=False)
+    # That repository's id; 0 where head is empty, and for a deleted fork.
+    head_id: int = field(default=0, compare=False)
     # (owner/repo, number) of the issue whose sub-issue it is
     parent: tuple[str, int] | None = None
     subs: int = 0  # how many sub-issues an issue has, closed ones included
     completed_subs: int = 0  # how many of them the host counts as completed
+    url: str = field(default="", compare=False)  # the item's page
+    labels: tuple[str, ...] = field(default=(), compare=False)
+    type: str = field(default="", compare=False)  # an issue's type; empty where it has none
+    # Who a PR asks for a review: logins, and teams as <org>/<slug>.
+    asked: tuple[str, ...] = field(default=(), compare=False)
+    # A PR's count of commits, changed files and lines, from its own read:
+    # None for an issue and in a list's entry.
+    commits: int | None = field(default=None, compare=False)
+    changed_files: int | None = field(default=None, compare=False)
+    added: int | None = field(default=None, compare=False)
+    removed: int | None = field(default=None, compare=False)
+    milestone: str = field(default="", compare=False)  # its title; empty where it has none
 
     @property
     def reference(self) -> str:
-        return f"{self.repo}#{self.number}"
+        return str(Ref(self.repo, self.number))
 
     @property
     def key(self) -> tuple[str, int]:
         return self.repo.lower(), self.number
+
+
+@dataclass(frozen=True)
+class Filters:
+    """Which items of a repo a list gives; None and empty leave a field open."""
+
+    kind: str  # pr or issue
+    state: str = "open"  # open, draft, closed, merged or all
+    labels: tuple[str, ...] = ()  # each of them is on the item
+    author: str | None = None
+    assignee: str | None = None
+    words: tuple[str, ...] = ()  # each of them is in the title or the description
+    base: str | None = None
+    head: str | None = None  # a PR's head branch, in the repo or in a fork
+
+    def meets(self, item: Details) -> bool:
+        """Logins, labels and words match in any case, branches in their own.
+        The open state has drafts, and the closed state no merged PR."""
+        states = {"open": ("open", "draft"), "all": ("open", "draft", "closed", "merged")}
+        text = f"{item.title}\n{item.body}".casefold()
+        return (
+            item.kind == self.kind
+            and item.state in states.get(self.state, (self.state,))
+            and {label.casefold() for label in self.labels}
+            <= {label.casefold() for label in item.labels}
+            and (self.author is None or self.author.casefold() == item.author.casefold())
+            and (
+                self.assignee is None
+                or self.assignee.casefold() in (login.casefold() for login in item.assignees)
+            )
+            and all(word.casefold() in text for word in self.words)
+            and self.base in (None, item.base)
+            and self.head in (None, item.head)
+        )
 
 
 @dataclass(frozen=True)
@@ -129,7 +201,7 @@ class Part:
     association: str = ""  # the author's relation to the repo, as Details.association
     id: int = 0  # a review comment's id; else 0
     reply_to: int = 0  # the id of the thread's first comment, for a review comment replying in it
-    review: int = 0  # a review's id; else 0
+    host_id: int = 0  # the id of the comment or review, of any kind
 
 
 @dataclass(frozen=True)
@@ -158,11 +230,27 @@ class TextEdit:
 @dataclass(frozen=True)
 class Check:
     name: str
-    result: str  # one of PENDING while it runs, then its conclusion
+    # GitHub's word: the status of a run that has not ended, else the run's conclusion
+    # or the commit status's state; empty where GitHub gives none.
+    result: str
+    state: State
     time: str  # when it finished; empty while pending
     suite: int = 0  # the check suite of a check run; 0 for a commit status
     app: int = 0  # the app of GitHub Actions, for a check run of it; else 0
     started: str = ""  # when a check run started
+    link: str = ""  # the page of the check; empty where GitHub gives none
+    job: int = 0  # the job of a check run of GitHub Actions, which has the log; else 0
+    run: int = 0  # the id of the workflow run that the Check stands for; else 0
+
+    @property
+    def holds(self) -> bool:
+        """Whether a gate holds on the check."""
+        return self.state in (State.FAILED, State.CANCELLED)
+
+    @property
+    def shown(self) -> str:
+        """result as a line gives it."""
+        return self.result or "without a result"
 
 
 @dataclass(frozen=True)
@@ -182,9 +270,13 @@ class Checks:
     workflows: tuple[str, ...]  # the workflow files of a head with no checks
     # When the last check finished, a head with none passed, or its conflict began; else empty.
     finished: str
-    # Whether they are the PR's full check (review.head_checks); runs then has workflow runs too.
+    # Whether they are the PR's full check (review.head_checks).
     counted: bool = False
-    unread: str = ""  # why the host refused to list the workflow runs of counted checks
+    # What could not be read of the checks (review.whole_checks), and why:
+    # the configuration of the head, the workflow runs, or both.
+    unread: str = ""
+    # Whether unread has the configuration, so that the PR's full check is unknown.
+    unconfigured: bool = False
     local: bool = True  # whether `epc feature check` has a check to run on the head
 
     def described(self) -> str:
@@ -193,9 +285,8 @@ class Checks:
         if not self.workflows:
             return "none; the head has no workflow file"
         files = style.escaped(f"; workflows {', '.join(self.workflows)}")
-        return (
-            "none so far" if self.verdict == "pending" else f"none in {QUIET // 60} minutes"
-        ) + files
+        waited = {"pending": "none so far", "conflicting": "none"}
+        return waited.get(self.verdict, f"none in {QUIET // 60} minutes") + files
 
 
 @dataclass(frozen=True)
@@ -215,13 +306,14 @@ class Change:
 
 
 def listed(runs: Iterable[Check]) -> str:
-    return style.escaped(", ".join(f"{run.name} {run.result}" for run in runs))
+    return style.escaped(", ".join(f"{run.name} {run.shown}" for run in runs))
 
 
-# {check suite: (series, run number, result)} of a head's workflow runs, a series being the
-# (workflow, event, head branch, head repository) within which a later run replaces an earlier one.
+# {check suite: (series, run number, the run as a Check)} of a head's workflow runs, a series being
+# the (workflow, event, head branch, head repository) within which a later run replaces
+# an earlier one.
 # Two PRs of one branch share a series: a run does not always name its PR.
-Placed = dict[int, tuple[tuple[int, str, str, int], int, str]]
+Placed = dict[int, tuple[tuple[int, str, str, int], int, Check]]
 
 
 def standing_runs(
@@ -237,14 +329,14 @@ def standing_runs(
     for run in runs:
         suites.setdefault(run.name, set()).add(run.suite)
     if not any(
-        run.result == "cancelled" or run.result in FAILED and len(suites[run.name]) > 1
+        run.state == State.CANCELLED or run.state == State.FAILED and len(suites[run.name]) > 1
         for run in runs
     ):
         return runs
     placed = workflow_runs()
     newest: dict[tuple[str, tuple[int, str, str, int]], int] = {}
     for run in runs:
-        if run.suite in placed and run.result != "skipped":
+        if run.suite in placed and run.state != State.SKIPPED:
             series, number, _ = placed[run.suite]
             newest[run.name, series] = max(number, newest.get((run.name, series), 0))
 
@@ -255,12 +347,17 @@ def standing_runs(
         return number >= newest.get((run.name, series), 0)
 
     def awaited(run: Check) -> Check:
-        if run.result != "cancelled" or run.suite not in placed:
+        if run.state != State.CANCELLED or run.suite not in placed:
             return run
         (series, number, _), held = placed[run.suite], suites[run.name]
-        for suite, (other, later, result) in placed.items():
-            if other == series and later > number and result in PENDING and suite not in held:
-                return Check(run.name, result, "", suite)
+        for suite, (other, later, found) in placed.items():
+            if (
+                other == series
+                and later > number
+                and found.state == State.PENDING
+                and suite not in held
+            ):
+                return replace(found, name=run.name)
         return run
 
     return tuple(awaited(run) for run in runs if stands(run))
@@ -273,17 +370,22 @@ def unreported(
     where no check among runs, those of the same head, says so for it."""
 
     def said(found: Check) -> bool:
-        kinds = [kind for kind in (PENDING, FAILED) if found.result in kind]
-        return not kinds or any(run.suite == found.suite and run.result in kinds[0] for run in runs)
+        if found.state != State.PENDING and not found.holds:
+            return True
+        return any(
+            run.suite == found.suite
+            and (run.state == State.PENDING if found.state == State.PENDING else run.holds)
+            for run in runs
+        )
 
     return tuple(run for run in standing_runs(workflow_runs, lambda: placed) if not said(run))
 
 
 def ran(sha: str, runs: tuple[Check, ...]) -> Checks:
     """The Checks of a head with runs."""
-    if any(run.result in PENDING for run in runs):
+    if any(run.state == State.PENDING for run in runs):
         return Checks(sha, runs, "pending", (), "")
-    verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
+    verdict = "failed" if any(run.holds for run in runs) else "passed"
     return Checks(sha, runs, verdict, (), max(run.time for run in runs))
 
 
@@ -583,8 +685,28 @@ class GitHub:
     # API statuses meaning the token or the repo is wrong; a rate-limited 403 is none of them.
     FATAL = (401, 403, 404, 410, 422)
 
+    # The names of an item without a URL: <n>, #<n> and <owner>/<repo>#<n>.
+    NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
+
+    # The state of each word of a run or a status that has ended; any other word has failed.
+    CHECK_STATES = {
+        "success": State.PASSED,
+        "neutral": State.PASSED,
+        "failure": State.FAILED,
+        "error": State.FAILED,
+        "timed_out": State.FAILED,
+        "startup_failure": State.FAILED,
+        "action_required": State.FAILED,
+        "skipped": State.SKIPPED,
+        "cancelled": State.CANCELLED,
+    }
+
+    # The time that GitHub puts ahead of each line of a job's log.
+    LOG_TIME = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+    # The start of a URL, which a path of the REST API does not have.
+    SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
     ITEM_URL = re.compile(
-        r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
+        rf"^https://github\.com/({layout.OWNER_REPO})/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
     )
     WRITE_ROLES = ("admin", "maintain", "write")
     # The author associations of the team trust level: a relation to the repo,
@@ -601,9 +723,28 @@ class GitHub:
         match = self.URL.fullmatch(url)
         return match.group(1) if match else None
 
-    def item_page(self, url: str) -> tuple[str, int] | None:
-        match = self.ITEM_URL.match(url)
-        return (match.group(1), int(match.group(2))) if match else None
+    def api_path(self, path: str) -> tuple[str, str | None]:
+        """(the URL of a GET of path, a path of the REST API, what a URL cannot hold encoded;
+        the repo that path names, or None).
+        Raises HostError for any other text."""
+        bare = path.removeprefix("/")
+        if "".join(path.splitlines()) != path:
+            raise HostError(f"<path> has a line break: {path!r}")
+        if bare.startswith("/") or self.SCHEME.match(bare):
+            raise HostError(
+                f"{path!r} is not a path of GitHub's REST API, such as repos/<owner>/<repo>"
+            )
+        if re.split("[?#]", bare)[0].strip("/").lower() == "graphql":
+            raise HostError("GraphQL is not a path of GitHub's REST API")
+        # Every character that a request can hold stays, and so does each %xx.
+        quoted = urllib.parse.quote(bare, safe="%:/?[]@!$&'()*+,;=", errors="surrogateescape")
+        url = f"{self.base()}/{re.sub('%(?![0-9A-Fa-f]{2})', '%25', quoted)}"
+        return url, self.request_repo(url)
+
+    def ref(self, text: str) -> Ref | None:
+        """The item that text, a name of it or its URL, names; None for any other text."""
+        match = self.NAME.fullmatch(text) or self.ITEM_URL.match(text)
+        return Ref(match[1] or "", int(match[2])) if match else None
 
     def ready_mutation(self, node: str, ready: bool) -> tuple[str, dict[str, Any]]:
         """(the GraphQL URL, the mutation marking the PR of node ready where ready, else draft)."""
@@ -649,8 +790,15 @@ class GitHub:
         return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
 
     def request_repo(self, url: str) -> str | None:
-        match = re.match(re.escape(self.base()) + r"/repos/([^/?#]+/[^/?#]+)", url)
-        return match.group(1) if match else None
+        """The repo that url names, None for a URL outside /repos/.
+        Raises HostError for a URL below it whose repo is not plain <owner>/<repo>."""
+        start = f"{self.base()}/repos/"
+        if not url.startswith(start):
+            return None
+        match = re.match(rf"({layout.OWNER_REPO})(?![^/?#])", url.removeprefix(start))
+        if match is None:
+            raise HostError(f"{url} does not name its repo as <owner>/<repo>")
+        return match.group(1)
 
     def request_writes(self, url: str, method: str, data: dict[str, Any] | None) -> bool:
         if url.partition("?")[0] == f"{self.base()}/graphql":
@@ -724,6 +872,41 @@ class GitHub:
 
     def events_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
+
+    def log_url(self, repo: str, job: int) -> str:
+        return f"{self.api(repo)}/actions/jobs/{job}/logs"
+
+    def rerun_url(self, repo: str, run: int) -> str:
+        return f"{self.api(repo)}/actions/runs/{run}/rerun-failed-jobs"
+
+    def log_excerpt(self, log: str) -> tuple[int, list[str]]:
+        """(how many lines of the job's log are left out, the lines that show its failure):
+        the failed step up to its last error, else the end of the log.
+        The lines are without their times and escape sequences."""
+        lines = [
+            style.ESCAPES.sub("", self.LOG_TIME.sub("", line, count=1))
+            for line in log.removesuffix("\n").split("\n")
+        ]
+        end, start = len(lines), 0
+        errors = [at for at, line in enumerate(lines) if line.startswith("##[error]")]
+        if errors:
+            end = errors[-1] + 1
+            steps = (at for at in reversed(range(end)) if lines[at].startswith("##[group]Run"))
+            start = next(steps, 0)
+        shown = lines[max(start, end - LOG_LINES) : end]
+        return len(lines) - len(shown), [self.log_line(line) for line in shown]
+
+    def log_line(self, line: str) -> str:
+        """line cut to LOG_WIDTH, its characters that do not print as escapes, tabs aside."""
+        cut = len(line) - LOG_WIDTH
+        held = "\t".join(style.escaped(part) for part in line[:LOG_WIDTH].split("\t"))
+        return f"{held} [{cut} characters left out]" if cut > 0 else held
+
+    def lacks_right(self, error: HostError) -> bool:
+        """Whether GitHub refused a request since the login has no right to make it."""
+        return error.status == 403 and error.reason.startswith(
+            ("Resource not accessible by", "Must have admin rights")
+        )
 
     def check_runs_url(self, repo: str, sha: str) -> str:
         return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
@@ -1204,6 +1387,20 @@ class GitHub:
         """How many more features an epic takes whose sub-issues, closed ones included, are subs."""
         return max(0, 100 - len(subs))
 
+    def files_url(self, repo: str, number: int) -> str:
+        return f"{self.api(repo)}/pulls/{number}/files?per_page=100"
+
+    def changed_file(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A PR's changed file as --json of a view gives it;
+        previous is a renamed file's old path."""
+        return {
+            "path": data.get("filename", ""),
+            "previous": data.get("previous_filename"),
+            "status": data.get("status", ""),
+            "added": data.get("additions", 0),
+            "removed": data.get("deletions", 0),
+        }
+
     def sub_issues_base(self, repo: str, number: int) -> str:
         return f"{self.item_url(repo, number)}/sub_issues"
 
@@ -1236,6 +1433,27 @@ class GitHub:
 
     def open_pulls_url(self, repo: str) -> str:
         return f"{self.api(repo)}/pulls?state=open&per_page=100"
+
+    def list_url(self, repo: str, filters: Filters) -> str:
+        """The list of repo's issues or PRs, newest first, that has each item filters meet.
+        It names the filters that the host takes in the same sense, and may give other items too."""
+        state = {"draft": "open", "merged": "closed"}.get(filters.state, filters.state)
+        query = {"state": state, "sort": "created", "direction": "desc", "per_page": "100"}
+        if filters.kind == "pr":
+            # Its head takes an owner too, and then leaves out the forks.
+            named = {"base": filters.base}
+        else:
+            # A comma separates labels.
+            # No login: the host's filters know Copilot and a deleted account by other names
+            # than its entries have.
+            named = {"labels": ",".join(label for label in filters.labels if "," not in label)}
+        query.update((name, value) for name, value in named.items() if value)
+        listed = "pulls" if filters.kind == "pr" else "issues"
+        return f"{self.api(repo)}/{listed}?{urllib.parse.urlencode(query)}"
+
+    def list_entry(self, repo: str, kind: str, data: dict[str, Any]) -> Details:
+        """The Details of an entry of the list that list_url names for kind."""
+        return self.pull_details(repo, data) if kind == "pr" else self.details(repo, data, None)
 
     def repo_url(self, repo: str) -> str:
         return self.api(repo)
@@ -1446,12 +1664,16 @@ class GitHub:
                 status=self.status_name(issue) if "pull_request" not in issue else "",
                 association=association(issue),
                 updated=issue.get("updated_at") or "",
+                url=self.html_url(issue),
+                labels=label_names(issue),
+                milestone=milestone_title(issue),
             )
         )
         # What only the issues entry holds.
         return replace(
             found,
             dropped=issue.get("state_reason") in ("not_planned", "duplicate"),
+            type=(issue.get("type") or {}).get("name") or "",
             id=issue.get("id") or 0,
             parent=self.parent_issue(issue.get("parent_issue_url")),
             subs=(issue.get("sub_issues_summary") or {}).get("total", 0),
@@ -1490,6 +1712,7 @@ class GitHub:
             # By id, which a rename keeps; a head whose repo is gone is a fork's.
             fork=head_repo.get("id") is None or head_repo["id"] != base_repo.get("id"),
             head_repo=head_repo.get("full_name", ""),
+            head_id=head_id(pull),
             sha=head.get("sha", ""),
             base_sha=(pull.get("base") or {}).get("sha", ""),
             created=pull.get("created_at", ""),
@@ -1498,6 +1721,20 @@ class GitHub:
             node=pull.get("node_id") or "",
             association=association(pull),
             conflicts=conflict_of(pull),
+            url=self.html_url(pull),
+            labels=label_names(pull),
+            milestone=milestone_title(pull),
+            asked=(
+                *(login(user) for user in pull.get("requested_reviewers") or ()),
+                *(
+                    f"{repo.split('/')[0]}/{team['slug']}"
+                    for team in pull.get("requested_teams") or ()
+                ),
+            ),
+            commits=pull.get("commits"),
+            changed_files=pull.get("changed_files"),
+            added=pull.get("additions"),
+            removed=pull.get("deletions"),
         )
 
     def field(self, data: dict[str, Any], name: str) -> object:
@@ -1524,7 +1761,7 @@ class GitHub:
                 self.text(data),
                 self.VERDICTS.get(data.get("state"), (data.get("state") or "").lower()),
                 association(data),
-                review=data.get("id") or 0,
+                host_id=data.get("id") or 0,
             )
         note = ""
         if kind == "review comment":
@@ -1539,6 +1776,7 @@ class GitHub:
             association(data),
             data.get("id") or 0 if kind == "review comment" else 0,
             data.get("in_reply_to_id") or 0,
+            host_id=data.get("id") or 0,
         )
 
     def writes(self, data: dict[str, Any]) -> bool:
@@ -1564,21 +1802,39 @@ class GitHub:
         name, suite = data.get("name", ""), (data.get("check_suite") or {}).get("id", 0)
         by = data.get("app") or {}
         app = by.get("id", 0) if by.get("slug") == "github-actions" else 0
-        started = data.get("started_at") or ""
+        started, link = data.get("started_at") or "", data.get("html_url") or ""
+        job = data.get("id", 0) if app else 0
         if data.get("status") != "completed":
-            return Check(name, data.get("status") or "queued", "", suite, app, started)
-        result, time = data.get("conclusion") or "neutral", data.get("completed_at") or ""
-        return Check(name, result, time, suite, app, started)
+            word = data.get("status") or "queued"
+            return Check(name, word, State.PENDING, "", suite, app, started, link, job)
+        word, time = data.get("conclusion") or "", data.get("completed_at") or ""
+        state = self.CHECK_STATES.get(word, State.FAILED)
+        return Check(name, word, state, time, suite, app, started, link, job)
 
     def workflow_check(self, data: dict[str, Any]) -> Check:
         """A workflow run as a Check, its suite the one that holds its check runs."""
-        return self.check_run(
+        check = self.check_run(
             dict(
                 data,
                 check_suite={"id": data["check_suite_id"]},
                 completed_at=data.get("updated_at"),
             )
         )
+        return replace(check, run=data.get("id", 0))
+
+    def of_head(self, data: list[Any], head: int | None) -> tuple[list[Any], set[int]]:
+        """(those of the workflow runs of data whose head repository is head,
+        the check suites of the others).
+        head: the repository's id; None: the repo that lists the runs;
+        0: a deleted one, whose id no PR gives, so that every run counts."""
+        own, others = [], set()
+        for run in data:
+            wanted = run["repository"]["id"] if head is None else head
+            if wanted in (0, head_repository(run)):
+                own.append(run)
+            else:
+                others.add(run["check_suite_id"])
+        return own, others
 
     def workflow_runs(self, data: list[Any]) -> Placed:
         return {
@@ -1587,17 +1843,21 @@ class GitHub:
                     run["workflow_id"],
                     run["event"],
                     run["head_branch"] or "",
-                    (run.get("head_repository") or {}).get("id", 0),
+                    head_repository(run),
                 ),
                 run["run_number"],
-                self.workflow_check(run).result,
+                self.workflow_check(run),
             )
             for run in data
         }
 
     def status(self, data: dict[str, Any]) -> Check:
-        name, state = data.get("context", ""), data.get("state", "pending")
-        return Check(name, state, "" if state == "pending" else data.get("updated_at", ""))
+        name, word = data.get("context", ""), data.get("state") or ""
+        link = data.get("target_url") or ""
+        if word == "pending":
+            return Check(name, word, State.PENDING, "", link=link)
+        state = self.CHECK_STATES.get(word, State.FAILED)
+        return Check(name, word, state, data.get("updated_at", ""), link=link)
 
     def commit_time(self, data: dict[str, Any]) -> str:
         return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
@@ -1619,6 +1879,10 @@ class GitHub:
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
 
 
+# An answer as text, such as a job's log.
+answer_text = partial(bytes.decode, errors="replace")
+
+
 def cli_env() -> dict[str, str]:
     env = environment.copy()
     env["PATH"] = os.pathsep.join(
@@ -1634,9 +1898,27 @@ def merge_commit(pull: dict[str, Any] | None) -> str:
     return found if isinstance(found, str) else ""
 
 
+def head_id(pull: dict[str, Any]) -> int:
+    """The id of the head repository of a PR's pulls entry; 0 where it is deleted."""
+    return ((pull.get("head") or {}).get("repo") or {}).get("id") or 0
+
+
+def head_repository(run: dict[str, Any]) -> int:
+    """The id of a workflow run's head repository, a deleted fork included; 0 where it has none."""
+    return (run.get("head_repository") or {}).get("id") or 0
+
+
 def login(user: object) -> str:
     found = user.get("login") if isinstance(user, dict) else None
     return found if isinstance(found, str) and found else "ghost"
+
+
+def milestone_title(data: dict[str, Any]) -> str:
+    return (data.get("milestone") or {}).get("title") or ""
+
+
+def label_names(data: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(label.get("name") or "" for label in data.get("labels") or ())
 
 
 def association(data: dict[str, Any]) -> str:
@@ -1649,20 +1931,15 @@ def conflict_of(pull: dict[str, Any] | None) -> bool | None:
     return None if not isinstance(mergeable, bool) else not mergeable
 
 
-NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
-
-
 def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
     """(host, owner/repo, number) of an item's name; host and repo are None for a bare number,
     host None for <owner>/<repo>#<n>.
     Raises ValueError for any other text."""
-    match = NAME.fullmatch(text.strip())
-    if match:
-        return None, match.group(1), int(match.group(2))
+    name = text.strip()
     for host in PROVIDERS:
-        found = host.item_page(text.strip())
-        if found:
-            return (host, *found)
+        if found := host.ref(name):
+            # Of the two forms, a URL alone has a scheme.
+            return host if "://" in name else None, found.repo or None, found.number
     raise ValueError(
         f"{text!r} does not name an issue or PR; give <n>, <owner>/<repo>#<n> or its URL"
     )
@@ -1692,6 +1969,8 @@ class Session:
             {},
         )
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
+        # (repo, check suite) -> its workflow run, whose head repository never changes
+        self.suites: dict[tuple[str, int], dict[str, Any]] = {}
 
     def get(
         self,
@@ -1702,15 +1981,18 @@ class Session:
         token: environment.Secret | None = None,
         accept: str | None = None,
         secret: str | None = None,
+        read: Callable[[bytes], Any] = json.loads,
     ) -> tuple[Any, str | None]:
-        """(the decoded answer, None for a 204; the next page's URL, or None).
+        """(the answer as read decodes it, None for a 204; the next page's URL, or None).
         That URL is url with the query of the host's link, which names the repo by its number:
         the proxy of a cloud session refuses such a path.
         repo: the repo of a request whose URL names none.
         secret: a secret in url, which an error's text leaves out, as it does the token.
         A 401 renews a token of gh or of the app, and the request runs once more with another.
         Refuses a next page on another origin."""
-        answer, headers, secrets = self.request(url, method, data, repo, token, accept, secret)
+        answer, headers, secrets = self.request(
+            url, method, data, repo, token, accept, secret, read
+        )
         link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link") or "")
         if link is None:
             return answer, None
@@ -1732,9 +2014,10 @@ class Session:
         token: environment.Secret | None = None,
         accept: str | None = None,
         secret: str | None = None,
+        read: Callable[[bytes], Any] = json.loads,
     ) -> tuple[Any, Mapping[str, str] | Message[str, str], list[str]]:  # ty: ignore[invalid-implicit-return]
-        """(the decoded answer, its headers, what hide leaves out of an error's text:
-        the token and secret).
+        """(the answer as read decodes it, its headers,
+        what hide leaves out of an error's text: the token and secret).
         Raises outside each except, so that the error holds no exception with the answer's text."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import email.message
@@ -1760,7 +2043,7 @@ class Session:
                     method=method,
                     data=None if data is None else json.dumps(data).encode(),
                 )
-                return *self.exchange(request, not writes), secrets
+                return *self.exchange(request, not writes, read), secrets
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode(errors="replace")
@@ -1822,10 +2105,16 @@ class Session:
                 failure = HostError(hide(f"{url}: the request could not be made", secrets))
             raise failure
 
+    def read_text(self, url: str) -> str:
+        """The answer of a GET of url as text, such as a job's log."""
+        return self.request(url, "GET", None, None, read=answer_text)[0] or ""
+
     def exchange(
-        self, request: Request, again: bool
+        self, request: Request, again: bool, read: Callable[[bytes], Any]
     ) -> tuple[Any, Mapping[str, str] | Message[str, str]]:
-        """(the decoded answer, its headers); where again, a request with no answer
+        """(the answer as read decodes it, None for a 204; its headers).
+        read raises ValueError for a malformed answer.
+        Where again, a request with no answer
         or a malformed one, or a server error naming no wait, is sent once more, a second later."""
         import http.client
         import urllib.error
@@ -1833,7 +2122,7 @@ class Session:
         try:
             with opener(self.follow).open(request, timeout=TIMEOUT) as response:
                 self.clock(response.headers)
-                body = b"null" if response.status == 204 else response.read()
+                body = None if response.status == 204 else response.read()
         except (OSError, http.client.HTTPException) as error:
             if isinstance(error, urllib.error.HTTPError):
                 again = again and error.code >= 500 and waited(error.headers) is None
@@ -1841,11 +2130,11 @@ class Session:
                 raise
         else:
             with contextlib.suppress(ValueError):
-                return json.loads(body), response.headers
+                return None if body is None else read(body), response.headers
             if not again:
                 raise HostError(f"{request.full_url}: malformed answer")
         time.sleep(1)
-        return self.exchange(request, False)
+        return self.exchange(request, False, read)
 
     def graphql(
         self, repo: str, request: tuple[str, dict[str, Any]], again: bool = True
@@ -1888,14 +2177,51 @@ class Session:
             self.started = self.now
 
     def pages(self, url: str, key: str | None = None, repo: str | None = None) -> list[Any]:
-        """Every entry of a paged list; key names the list inside each page's object.
-        repo: the repo of a url that names none."""
-        out = []
+        """Every entry of a paged list, as paged takes url, key and repo."""
+        return [entry for entries, _ in self.paged(url, key, repo) for entry in entries]
+
+    def paged(
+        self, url: str, key: str | None = None, repo: str | None = None, read: Decode = json.loads
+    ) -> Generator[tuple[Any, bool]]:
+        """(the entries of a page, whether another page follows) of each page of a paged list,
+        reading a page only when the caller asks for it.
+        key names the list inside each page's object; repo: the repo of a url that names none;
+        read: how a page is decoded, as for get."""
         next_url: str | None = url
         while next_url:
-            data, next_url = self.get(next_url, repo=repo)
-            out += data if key is None else data.get(key) or []
-        return out
+            data, next_url = self.get(next_url, repo=repo, read=read)
+            yield data if key is None else data.get(key) or [], next_url is not None
+
+    def joined(self, url: str, path: str) -> str:
+        """The pages of the list at url as one JSON answer:
+        a list, or the first page's object with its one list taking the entries of every page.
+        path: what a refusal names."""
+        refusal = f"the answer of {path} has no one list to join; run it without --pages"
+        entries: list[Any] = []
+        first, key = None, None
+        for text, _ in self.paged(url, read=answer_text):
+            try:
+                data = json.loads(text or "")
+            except (ValueError, RecursionError):
+                raise HostError(refusal) from None
+            if first is None:
+                first = data
+                held = data.items() if isinstance(data, dict) else ()
+                lists = [name for name, value in held if isinstance(value, list)]
+                key = lists[0] if len(lists) == 1 else None
+            page = data if key is None else data.get(key) if isinstance(data, dict) else None
+            if not isinstance(page, list):
+                raise HostError(refusal)
+            entries += page
+        joined = entries if key is None else {**(first or {}), key: entries}
+        # A lone surrogate, which UTF-8 cannot hold, stays as its JSON escape.
+        return json.dumps(joined, ensure_ascii=False).encode(errors="backslashreplace").decode()
+
+    def listed(self, repo: str, filters: Filters) -> Generator[tuple[list[Details], bool]]:
+        """paged of GitHub.list_url, its entries as Details;
+        the caller leaves out those that do not meet filters."""
+        for entries, following in self.paged(self.host.list_url(repo, filters)):
+            yield [self.host.list_entry(repo, filters.kind, data) for data in entries], following
 
     def entry(self, repo: str, number: int) -> dict[str, Any]:
         """The host's issues entry of the number.
@@ -2005,10 +2331,10 @@ class Session:
     def checks(self, repo: str, pull: Details, whole: bool = False) -> Checks:
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
         with none, passed where the head holds no workflow file;
-        else conflicting where the PR conflicts with its base, read anew,
-        pending while the host has yet to judge it and for QUIET seconds, then passed.
+        else conflicting where an open or draft PR conflicts with its base, read anew,
+        pending while the host has yet to judge that and for QUIET seconds, then passed.
         whole: as for commit_checks."""
-        runs = self.commit_checks(repo, pull.sha, whole=whole)
+        runs = self.commit_checks(repo, pull.sha, whole=whole, head=pull.head_id)
         if runs:
             return ran(pull.sha, runs)
         committed, workflows = self.head(repo, pull.sha)
@@ -2018,7 +2344,9 @@ class Session:
             event.time for event in self.events(repo, pull.number) if event.kind == "reopened"
         ]
         began = max([committed, pull.created, *reopened, self.pushed(pull)])
-        conflicts = self.pull(repo, pull.number).conflicts
+        read = self.pull(repo, pull.number)
+        # GitHub does not judge the conflict of a merged or closed PR.
+        conflicts = read.conflicts if read.state in ("open", "draft") else False
         if conflicts:
             return Checks(pull.sha, (), "conflicting", workflows, began)
         until = quiet_until(began)
@@ -2052,7 +2380,8 @@ class Session:
 
     def branch_checks(self, repo: str, branch: str) -> Checks | None:
         """The Checks of the head the host holds for branch; None where it holds none.
-        A head with no checks is pending for QUIET seconds where it holds a workflow file."""
+        A head with no checks is pending for QUIET seconds where it holds a workflow file.
+        The checks are the whole ones of commit_checks, less what GitHub refuses of the runs."""
         url = self.host.statuses_url(repo, urllib.parse.quote(branch, safe=""))
         try:
             status = self.get(url)[0]
@@ -2060,8 +2389,25 @@ class Session:
             if error.status not in (404, 409, 422):
                 raise
             return None
-        sha = status["sha"]
-        runs = self.commit_checks(repo, sha, status)
+        try:
+            return self.commit_verdict(repo, status["sha"], status, whole=True)
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            # A refusal of another read repeats here and raises.
+            return self.commit_verdict(repo, status["sha"], status)
+
+    def commit_sha(self, repo: str, sha: str) -> str:
+        """The full SHA of the commit that sha, whole or short, names."""
+        return self.get(self.host.commit_url(repo, sha))[0]["sha"]
+
+    def commit_verdict(
+        self, repo: str, sha: str, status: dict[str, Any] | None = None, whole: bool = False
+    ) -> Checks:
+        """The Checks of a commit: with none,
+        pending for QUIET seconds where it holds a workflow file, else passed.
+        status, whole: as for commit_checks."""
+        runs = self.commit_checks(repo, sha, status, whole)
         if runs:
             return ran(sha, runs)
         committed, workflows = self.head(repo, sha)
@@ -2125,20 +2471,18 @@ class Session:
         sha: str,
         status: dict[str, Any] | None = None,
         whole: bool = False,
+        head: int | None = None,
     ) -> tuple[Check, ...]:
         """status: the host's combined status of sha, where already read.
-        whole: also the workflow runs that unreported gives; raises where the host refuses them."""
+        whole: also the workflow runs that unreported gives; raises where the host refuses them.
+        head: as for check_runs."""
         listed = (
-            self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else []
+            self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs") if whole else None
         )
-        reported = tuple(self.host.workflow_check(data) for data in listed)
-        placed = partial(self.host.workflow_runs, listed) if whole else None
-        runs = self.check_runs(repo, sha, placed)
-        runs += unreported(
-            runs,
-            reported,
-            self.host.workflow_runs(listed),
-        )
+        runs = self.check_runs(repo, sha, head, listed)
+        own = self.host.of_head(listed or [], head)[0]
+        reported = tuple(map(self.host.workflow_check, own))
+        runs += unreported(runs, reported, self.host.workflow_runs(own))
         if status is None:
             status = self.get(self.host.statuses_url(repo, sha))[0]
         return runs + tuple(self.host.status(data) for data in status.get("statuses") or ())
@@ -2147,18 +2491,42 @@ class Session:
         self,
         repo: str,
         sha: str,
-        placed: Callable[[], Placed] | None = None,
+        head: int | None = None,
+        listed: list[Any] | None = None,
         before: str = "",
     ) -> tuple[Check, ...]:
-        """The standing check runs of sha; with before, of those started by that time.
-        placed gives the workflow runs of sha, where already read."""
-        runs = (
+        """The standing check runs of sha, less those of another head repository's workflow runs.
+        head: the id of the head repository whose checks they are, as for GitHub.of_head.
+        listed: the workflow runs of sha, where already read.
+        before: only those started by that time.
+        Where the host refuses the workflow runs, none is left out."""
+        runs = tuple(
             self.host.check_run(data)
             for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs")
         )
+        key = repo.lower()
+        # Only a check run of GitHub Actions has a workflow run.
+        if listed is None and any(run.job and (key, run.suite) not in self.suites for run in runs):
+            listed = self.workflow_runs(repo, sha)
+        self.suites.update({(key, data["check_suite_id"]): data for data in listed or ()})
+        known = [
+            self.suites[key, suite]
+            for suite in {run.suite for run in runs}
+            if (key, suite) in self.suites
+        ]
+        others = self.host.of_head(known, head)[1]
+
+        def placed() -> Placed:
+            found = self.workflow_runs(repo, sha) if listed is None else listed
+            return self.host.workflow_runs(self.host.of_head(found, head)[0])
+
         return standing_runs(
-            tuple(run for run in runs if not before or run.started <= before),
-            placed or (lambda: self.workflow_runs(repo, sha)),
+            tuple(
+                run
+                for run in runs
+                if run.suite not in others and (not before or run.started <= before)
+            ),
+            placed,
         )
 
     def merged_last(self, repo: str, branch: str) -> list[dict[str, Any]]:
@@ -2174,7 +2542,7 @@ class Session:
         """The checks to require on branch, judged on the five PRs merged last into it:
         none where GitHub Actions ran nothing on one of them."""
         heads = [
-            self.check_runs(repo, entry["head"]["sha"], before=entry["merged_at"])
+            self.check_runs(repo, entry["head"]["sha"], head_id(entry), before=entry["merged_at"])
             for entry in self.merged_last(repo, branch)[:5]
         ]
         if not heads:
@@ -2199,7 +2567,8 @@ class Session:
         if not merged:
             return None
         last = merged[0]
-        return last["number"], bool(self.commit_checks(repo, last["head"]["sha"]))
+        checks = self.commit_checks(repo, last["head"]["sha"], head=head_id(last))
+        return last["number"], bool(checks)
 
     def requires_check(self, repo: str, branch: str) -> bool:
         """Whether a ruleset or the classic protection of branch requires a check or a workflow."""
@@ -2228,15 +2597,36 @@ class Session:
             return self.host.plan_lacks(error)
         return False
 
-    def workflow_runs(self, repo: str, sha: str) -> Placed:
-        """GitHub.workflow_runs of sha; none where the host refuses the list."""
+    def workflow_runs(self, repo: str, sha: str) -> list[Any]:
+        """The workflow runs of sha; none where the host refuses the list."""
         try:
-            found = self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs")
+            return self.pages(self.host.workflow_runs_url(repo, sha), "workflow_runs")
         except HostError as error:
             if error.status not in (403, 404):
                 raise
-            return {}
-        return self.host.workflow_runs(found)
+            return []
+
+    def runs_of(self, repo: str, sha: str, checks: Sequence[Check]) -> dict[int, list[Check]]:
+        """{workflow run: those of checks that are its own}, checks being of sha;
+        a check that GitHub Actions does not run is in none.
+        Refuses where GitHub does not list the workflow run of a job."""
+        ids: dict[int, int] = {}
+        if any(check.job for check in checks):
+            url = self.host.workflow_runs_url(repo, sha)
+            ids = {data["check_suite_id"]: data["id"] for data in self.pages(url, "workflow_runs")}
+        out: dict[int, list[Check]] = {}
+        for check in checks:
+            if check.job and check.suite not in ids:
+                name = style.escaped(check.name)
+                raise Refused(f"GitHub lists no workflow run for the check {name} of {sha}")
+            if run := ids[check.suite] if check.job else check.run:
+                out.setdefault(run, []).append(check)
+        return out
+
+    def rerun_failed(self, repo: str, run: int) -> None:
+        """Asks GitHub to run the failed jobs of the workflow run again."""
+        # The body of the 201 is empty or an empty object.
+        self.request(self.host.rerun_url(repo, run), "POST", {}, None, read=lambda body: None)
 
     def head(self, repo: str, sha: str) -> tuple[str, tuple[str, ...]]:
         """(the commit's time, its workflow files), each read once."""
@@ -2640,6 +3030,11 @@ class Session:
             self.host.details(self.host.entry_repo(data), data, None)
             for data in self.pages(self.host.sub_issues_url(repo, number))
         ]
+
+    def changed_files(self, repo: str, number: int) -> list[dict[str, Any]]:
+        """The PR's files, as GitHub.changed_file gives each; the host lists at most 3000."""
+        url = self.host.files_url(repo, number)
+        return [self.host.changed_file(data) for data in self.pages(url)]
 
     def open_issues(self, repo: str) -> list[Details]:
         return [

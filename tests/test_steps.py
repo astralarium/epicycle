@@ -1212,7 +1212,11 @@ class DefaultBranchTest(StepsCase):
             self.host.workflow_run("owner/repo", sha, number, 7, number, "pull_request", "feat/x")
         head = self.default_head()
         self.host.check_run("owner/repo", head, "lint", conclusion="failure", time="2026-01-01")
-        self.host.deny("/repos/owner/repo/actions/runs", headers={"Retry-After": "60"})
+        # The PR head's runs alone: the default branch's are read too.
+        self.host.deny(
+            f"/repos/owner/repo/actions/runs?head_sha={sha}&per_page=100",
+            headers={"Retry-After": "60"},
+        )
         run = self.epc("next", ok=False)
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertNotIn("build failure", run.stdout)
@@ -2268,7 +2272,11 @@ class FeatureLineTest(StepsCase):
         comments = [{"id": 1, "body": record, "user": {"login": "alice"}} for record in records]
         session = mock.Mock(
             host=provider.GitHub(),
-            **{"trusted.return_value": True, "pages.return_value": comments},
+            **{
+                "trusted.return_value": True,
+                "pages.return_value": comments,
+                "checks.return_value": provider.Checks(head, (), "passed", (), ""),
+            },
         )
         ws = config.load_workspace(self.ws)
         root = self.ws / "feat/x" / "repo"

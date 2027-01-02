@@ -12,9 +12,11 @@ import sys
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Callable
 from typing import NamedTuple
 from typing import TextIO
 from typing import TypeGuard
@@ -1641,7 +1643,7 @@ def worded(
 
 def head_blob(primary: Path, pull: provider.Details) -> bytes | None:
     """The bytes of the epicycle.json that pull's head commit holds; None without one,
-    and for a head primary lacks, which ready_gates names.
+    and for a head primary lacks, as one head_checks could not fetch.
     A link leads to the file of the same commit, as it does in a checkout."""
     if not pull.sha:
         return None
@@ -1670,37 +1672,74 @@ def config_gate(primary: Path, pull: provider.Details) -> list[str]:
     return [f"the head {short(pull.sha)}: {problem}" for problem in found]
 
 
-def head_checks(
-    session: provider.Session, pull: provider.Details, cwd: str | Path
-) -> provider.Checks:
-    """The Checks of pull's head, counted where the workspace holding cwd
-    takes the host's checks as the full check: by the config of the head, else the repo's entry.
+def unfetched(ws: layout.Workspace, repo: str, pull: provider.Details) -> str:
+    """Empty once the primary checkout of repo has the head of pull, fetched where it lacked it;
+    else why it does not."""
+    primary = layout.path(ws, repo)
+    if not pull.sha or has_commit(primary, pull.sha):
+        return ""
+    try:
+        history.fetch_head(ws, repo, pull)
+    except history.Unread as error:
+        return str(error)
+    if has_commit(primary, pull.sha):
+        return ""
+    return f"pull/{pull.number}/head does not bring it to {primary}"
+
+
+def full_check_source(pull: provider.Details, cwd: str | Path) -> tuple[bool, bool, str]:
+    """(counted, local, unread) of pull's head, as Checks holds them.
+    Counted where the workspace holding cwd takes the host's checks as the full check:
+    by the config of the head, else the repo's entry.
+    Fetches a head that the primary checkout lacks; unread says why where that fails.
     None count for a config with problems, which config_gate names,
     and for a repo without its primary checkout."""
+    not_counted = False, True, ""
     root = layout.find_workspace(Path(cwd))
     if root is None:
-        return session.checks(pull.repo, pull)
+        return not_counted
     ws = config.load_workspace(root)
     repo = listed_repo(ws, pull.repo)
     if repo is None or not layout.has_checkout(primary := layout.path(ws, repo)):
-        return session.checks(pull.repo, pull)
+        return not_counted
+    if why := unfetched(ws, repo, pull):
+        return False, True, f"cannot read the configuration of the head {short(pull.sha)}: {why}"
     try:
         held = head_config(primary, pull)
         commands = config.entry_commands(ws, repo) if held is None else config.Config(held)
     except config.ConfigError:
-        return session.checks(pull.repo, pull)
+        return not_counted
     if not takes_host_checks(ws, repo, commands, pull.sha):
-        return session.checks(pull.repo, pull)
-    local = commands.check_feature is not None
+        return not_counted
+    return True, commands.check_feature is not None, ""
+
+
+def whole_checks(
+    read: Callable[..., provider.Checks], sha: str, unread: str = ""
+) -> provider.Checks:
+    """read(whole=True): the checks of sha, with the workflow runs that have no check.
+    Where GitHub refuses to list the runs, read() and why, after unread.
+    Checks of which something is unread are never passed."""
     try:
-        return replace(session.checks(pull.repo, pull, whole=True), counted=True, local=local)
+        found = read(whole=True)
     except provider.HostError as error:
         if error.status not in (403, 404):
             raise
         # A refusal of another read repeats here and raises.
-        return replace(
-            session.checks(pull.repo, pull), counted=True, unread=str(error), local=local
-        )
+        why = f"cannot read the workflow runs of {short(sha)} on GitHub: {error}"
+        found, unread = read(), "; ".join(filter(None, (unread, why)))
+    if unread and found.verdict == "passed":
+        found = replace(found, verdict="pending", finished="")
+    return replace(found, unread=unread)
+
+
+def head_checks(
+    session: provider.Session, pull: provider.Details, cwd: str | Path
+) -> provider.Checks:
+    """The whole_checks of pull's head, its fields as full_check_source gives them."""
+    counted, local, unread = full_check_source(pull, cwd)
+    found = whole_checks(partial(session.checks, pull.repo, pull), pull.sha, unread)
+    return replace(found, counted=counted, local=local, unconfigured=bool(unread))
 
 
 def draft_checks(
@@ -1799,7 +1838,10 @@ def ready_gates(
     feature = layout.path(ws, repo, pull.head)
     at = feature if (feature / ".git").exists() else None
     named = shlex.quote(pull.head)
-    if pushable:
+    if checks and checks.unconfigured:
+        # Nothing says what the full check of this head is.
+        held.append(checks.unread)
+    elif pushable:
         ahead = (
             f"the local check passed on {short(checked)}, the head of {pull.head} here, not origin's "
             f"{short(pull.sha)}"
@@ -1817,7 +1859,7 @@ def ready_gates(
         )
         fix = f"name a check.feature in {place}"
         held.append(
-            f"cannot read the workflow runs of {short(pull.sha)} on GitHub: {checks.unread}; {fix}"
+            f"{checks.unread}; {fix}"
             if checks.unread
             else f"GitHub has no passed check on {short(pull.sha)} ({checks.described()}): "
             f"a check must pass there, or {fix}"
@@ -1851,7 +1893,7 @@ def ready_gates(
         )
         if checks and counted:
             passed += (
-                f", and the checks on GitHub do not count: cannot read their workflow runs: {checks.unread}"
+                f", and the checks on GitHub do not count: {checks.unread}"
                 if checks.unread
                 else f", and GitHub has no passed check on {short(pull.sha)}"
             )

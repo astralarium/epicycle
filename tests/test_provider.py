@@ -596,6 +596,128 @@ class ScopeFixTest(unittest.TestCase):
         self.assertIsNone(self.fix(403, "", "admin:org"))
 
 
+class CheckStateTest(unittest.TestCase):
+    def test_each_word_of_a_run_and_of_a_status_has_one_state(self) -> None:
+        host = provider.GitHub()
+        # (GitHub's word, the state of a completed run with it)
+        ended: dict[str | None, str] = {
+            "success": "passed",
+            "neutral": "passed",
+            "failure": "failed",
+            "error": "failed",
+            "timed_out": "failed",
+            "startup_failure": "failed",
+            "action_required": "failed",
+            "stale": "failed",
+            "invented": "failed",
+            None: "failed",
+            "skipped": "skipped",
+            "cancelled": "cancelled",
+        }
+        for word, state in ended.items():
+            with self.subTest(word):
+                run = host.check_run({"status": "completed", "conclusion": word})
+                self.assertEqual((run.state, run.result), (state, word or ""))
+                self.assertEqual(host.status({"state": word}).state, state)
+        for word in ("queued", "in_progress", "waiting", "requested", "pending", "invented"):
+            with self.subTest("not ended", word=word):
+                self.assertEqual(host.check_run({"status": word}).state, "pending")
+        self.assertEqual(host.status({"state": "pending"}).state, "pending")
+
+
+class FiltersTest(unittest.TestCase):
+    def test_each_filter_keeps_the_items_that_have_what_it_names(self) -> None:
+        item = provider.Details(
+            repo="owner/repo",
+            number=7,
+            kind="pr",
+            state="draft",
+            author="Alice",
+            title="A stale check",
+            body="Of the Gate.",
+            assignees=("Bob",),
+            base="main",
+            head="feature",
+            fork=True,
+            labels=("Bug", "ui"),
+        )
+        # (the filters beside kind pr and state all, whether the item meets them)
+        rows: tuple[tuple[dict[str, Any], bool], ...] = (
+            ({"kind": "issue"}, False),
+            ({"state": "open"}, True),
+            ({"state": "draft"}, True),
+            ({"state": "closed"}, False),
+            ({"state": "merged"}, False),
+            ({"labels": ("bug", "UI")}, True),
+            ({"labels": ("bug", "docs")}, False),
+            ({"author": "alice"}, True),
+            ({"author": "bob"}, False),
+            ({"assignee": "bob"}, True),
+            ({"assignee": "alice"}, False),
+            ({"words": ("STALE", "gate")}, True),
+            ({"words": ("stale", "merge")}, False),
+            ({"base": "main"}, True),
+            ({"base": "Main"}, False),
+            ({"head": "feature"}, True),
+            ({"head": "feat"}, False),
+        )
+        for filters, met in rows:
+            with self.subTest(filters):
+                held = replace(provider.Filters(kind="pr", state="all"), **filters)
+                self.assertEqual(held.meets(item), met)
+        # (the state asked for, the items' states that meet it)
+        for state, states in (
+            ("open", {"open", "draft"}),
+            ("draft", {"draft"}),
+            ("closed", {"closed"}),
+            ("merged", {"merged"}),
+            ("all", {"open", "draft", "closed", "merged"}),
+        ):
+            with self.subTest(state=state):
+                held = provider.Filters(kind="pr", state=state)
+                every = ("open", "draft", "closed", "merged")
+                self.assertEqual({s for s in every if held.meets(replace(item, state=s))}, states)
+
+    def test_the_request_names_only_filters_that_the_host_takes_in_the_same_sense(self) -> None:
+        # (the filters, what the query names beside its sort and page)
+        rows: tuple[tuple[dict[str, Any], dict[str, str]], ...] = (
+            ({"kind": "issue"}, {"state": "open"}),
+            (
+                {"kind": "issue", "labels": ("bug", "a,b"), "author": "bob", "assignee": "eve"},
+                {"state": "open", "labels": "bug"},
+            ),
+            (
+                {"kind": "pr", "state": "merged", "base": "main", "head": "f", "author": "bob"},
+                {"state": "closed", "base": "main"},
+            ),
+            ({"kind": "pr", "state": "draft", "labels": ("bug",)}, {"state": "open"}),
+        )
+        for filters, named in rows:
+            with self.subTest(filters):
+                url = provider.GitHub().list_url("owner/repo", provider.Filters(**filters))
+                query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+                shared = {"sort": "created", "direction": "desc", "per_page": "100"}
+                self.assertEqual(query, {**shared, **named})
+
+
+class RefTest(unittest.TestCase):
+    def test_each_form_of_an_items_name_gives_the_ref_that_prints_it(self) -> None:
+        url = "https://github.com/owner/repo"
+        for text, printed in (
+            ("7", "#7"),
+            ("#7", "#7"),
+            ("owner/repo#7", "owner/repo#7"),
+            (f"{url}/pull/7", "owner/repo#7"),
+            (f"{url}/issues/7#issuecomment-1", "owner/repo#7"),
+            (url, None),
+            ("repo#7", None),
+            ("https://github.com/owner/rep%6f/issues/7", None),
+        ):
+            with self.subTest(text):
+                ref = provider.GitHub().ref(text)
+                self.assertEqual(None if ref is None else str(ref), printed)
+
+
 class LastMergedTest(SessionCase):
     def test_the_pr_merged_last_is_read_with_whether_its_head_has_a_check(self) -> None:
         self.assertIsNone(self.session.last_merged(REPO, "main"))
@@ -606,7 +728,10 @@ class LastMergedTest(SessionCase):
         self.host.pulls[REPO][1]["updated_at"] = "2026-03-01T00:00:00Z"
         self.host.pulls[REPO][2]["merged_at"] = "2026-02-01T00:00:00Z"
         self.assertEqual(self.session.last_merged(REPO, "main"), (2, False))
-        self.host.check_run(REPO, f"{2:040x}", "ci")
+        self.host.check_run(REPO, f"{2:040x}", "ci", suite=1)
+        # GitHub's runs still name a deleted fork; its PR does not.
+        self.host.workflow_run(REPO, f"{2:040x}", 1, 7, 1, "pull_request", "x", head_repo="m/r")
+        self.host.pulls[REPO][2]["head"]["repo"] = None
         self.host.pull(REPO, 4, "alice", base="release", merged=True)
         self.host.pulls[REPO][4]["merged_at"] = "2026-04-01T00:00:00Z"
         self.assertEqual(self.session.last_merged(REPO, "main"), (2, True))
@@ -732,6 +857,46 @@ class RecordTest(SessionCase):
         self.assertEqual(sorted(item.number for item, _ in found), list(range(1, 151)))
         self.assertEqual(dict((item.number, stamp) for item, stamp in found)[30], at(400))
         self.assertEqual(read, at(300))
+
+    def test_a_read_of_a_head_or_branch_goes_by_the_workflow_runs_of_its_own_repository(
+        self,
+    ) -> None:
+        sha = f"{7:040x}"
+        self.host.pull(REPO, 7, "alice", head="feat/one")
+        self.host.pull(REPO, 8, "mallory", head="feat/one", head_repo="m/r", sha=sha)
+        self.host.commit(REPO, sha, at(0))
+        status = self.host.answers[f"/repos/{REPO}/commits/{sha}/status"]
+        self.host.answers[f"/repos/{REPO}/commits/main/status"] = status
+        self.host.check_run(REPO, sha, "build", time=at(0), suite=1)
+        self.host.workflow_run(REPO, sha, 1, 7, 1, "push", "main")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="success")
+        self.host.check_run(REPO, sha, "title", conclusion="failure", time=at(0), suite=2)
+        self.host.workflow_run(REPO, sha, 2, 7, 2, "pull_request", "feat/one", head_repo="m/r")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="failure")
+        # The watch's read of a PR, which is not the whole one.
+        for number, verdict in ((7, "passed"), (8, "failed")):
+            with self.subTest(number=number):
+                found = self.session.checks(REPO, self.session.pull(REPO, number))
+                self.assertEqual(found.verdict, verdict)
+        found = self.session.branch_checks(REPO, "main")
+        assert found is not None
+        self.assertEqual(found.verdict, "passed")
+        self.host.workflow_run(REPO, sha, 3, 8, 1, "push", "main")
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure"
+        )
+        # (the refusal of the workflow runs, the verdict, the checks)
+        for denied, verdict, names in (
+            (None, "failed", ["build", "tests"]),
+            (403, "failed", ["build", "title"]),
+        ):
+            with self.subTest(denied=denied):
+                self.host.deny(f"/repos/{REPO}/actions/runs", denied)
+                found = self.session.anew().branch_checks(REPO, "main")
+                assert found is not None
+                self.assertEqual(
+                    (found.verdict, [run.name for run in found.runs]), (verdict, names)
+                )
 
     def test_a_push_dates_a_head_unless_the_host_lists_none_or_refuses_the_read(self) -> None:
         sha = f"{7:040x}"

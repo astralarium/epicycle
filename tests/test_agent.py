@@ -499,6 +499,77 @@ class OpenedTest(AgentCase):
                 self.assertEqual(tokens.token(self.ONE, True).reveal(), "ghs_minted1")
 
 
+class ApiTokenTest(AgentCase):
+    """The token that `epc api` reads with."""
+
+    LISTED, OTHER = "owner/repo", "other/tools"
+
+    def read(self, ws: Path, path: str) -> str:
+        """The token that the host gets with a GET of path."""
+        self.host.answers[f"/{path}"] = []
+        agent.ACCOUNT_USERS.clear()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            items.show_api(path, cwd=ws, out=io.StringIO())
+        _, _, header = self.host.authorizations[-1]
+        return str(header).removeprefix("Bearer ")
+
+    def test_a_repo_that_the_workspace_does_not_list_is_read_with_the_apps_token(self) -> None:
+        self.configure()
+        self.host.app(installed=[self.LISTED])
+        ws = self.workspace("repo")
+        for path in (f"repos/{self.OTHER}/releases", f"repos/{self.LISTED}/releases", "meta"):
+            with self.subTest(path):
+                self.assertEqual(self.read(ws, path), "ghs_minted1")
+        # A token that the host refuses gives way to a new one.
+        self.host.revoked.add("ghs_minted1")
+        self.assertEqual(self.read(ws, "meta"), "ghs_minted2")
+
+    def test_a_repo_that_the_workspace_does_not_list_is_read_with_the_accounts_token(
+        self,
+    ) -> None:
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        self.env["PATH"] = self.host.cli(tools)
+        self.host.stored = "gho_stored"
+        self.host.account()
+        ws = self.workspace("repo", agent={"account": "octo-agent"})
+        self.assertEqual(self.read(ws, f"repos/{self.OTHER}/releases"), "gho_account")
+
+    def test_an_account_without_a_token_is_refused_and_not_read_with_the_users(self) -> None:
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        self.env["PATH"] = self.host.cli(tools)
+        self.host.stored = "gho_stored"
+        ws = self.workspace("repo", agent={"account": "octo-agent"})
+        with self.assertRaisesRegex(items.Failure, "octo-agent.*gh auth login"):
+            self.read(ws, f"repos/{self.OTHER}/releases")
+        sent = [path for _, path, _ in self.host.authorizations]
+        self.assertNotIn(f"/repos/{self.OTHER}/releases", sent)
+
+    def test_a_path_that_names_no_repo_is_read_with_the_token_of_a_listed_repo_on_github(
+        self,
+    ) -> None:
+        self.configure()
+        self.host.app(installed=[self.LISTED])
+        ws = self.workspace("repo")
+        away = {"remotes": {"origin": "https://gitlab.com/owner/away.git"}}
+        config_file = ws / "epicycle.json"
+        listed = json.loads(config_file.read_text())["repos"]
+        config_file.write_text(json.dumps({"repos": {"away": away, **listed}}))
+        self.assertEqual(self.read(ws, "meta"), "ghs_minted1")
+        config_file.write_text(json.dumps({"repos": {"away": away}}))
+        with self.assertRaisesRegex(items.Failure, "epc repo add"):
+            self.read(ws, "meta")
+
+    def test_a_workspace_config_that_breaks_its_schema_gives_no_token(self) -> None:
+        ws = self.workspace("repo")
+        path = ws / "epicycle.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "other": 1}))
+        with self.assertRaises(config.ConfigError):
+            self.read(ws, "meta")
+        self.assertEqual(self.host.authorizations, [])
+
+
 class CacheFolderTest(AgentCase):
     def setUp(self) -> None:
         super().setUp()
@@ -1438,6 +1509,8 @@ class ListedTest(AgentCase):
                 self.assertIn(
                     f"run `epc repo add {argument}`", str(agent.unlisted(self.ws, self.OTHER))
                 )
+        with self.subTest("no folder name is left for it"):
+            self.assertIn("../..", str(agent.unlisted(self.ws, "../..")))
 
     def test_an_unlisted_repo_takes_the_users_token_for_a_read_and_refuses_a_write_naming_epc_repo_add_but_for_an_upstream(
         self,

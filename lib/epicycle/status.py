@@ -71,6 +71,8 @@ def checks_words(session: provider.Session, pull: provider.Details, root: Path) 
     # session.checks reads the conflict only for a head without checks.
     if checks.verdict == "conflicting" or session.pull(pull.repo, pull.number).conflicts:
         return CHECKS["conflicting"]
+    if checks.verdict == "pending" and checks.unread:
+        return "checks unknown"
     if checks.verdict == "passed" and not checks.runs:
         return "no checks"
     return CHECKS[checks.verdict]

@@ -426,7 +426,7 @@ def read(root: str | Path) -> tuple[str, Any]:
 def parse(text: str | bytes) -> object:
     try:
         return json.loads(text, object_pairs_hook=layout.unique_keys)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
 

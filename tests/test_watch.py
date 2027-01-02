@@ -625,7 +625,10 @@ class WatchTest(WatchCase):
         self,
     ) -> None:
         self.host.pull(REPO, 3, "alice", created=at(-60))
-        self.host.check_run(REPO, f"{3:040x}", "build", time=at(-50))
+        sha = f"{3:040x}"
+        self.host.check_run(REPO, sha, "build", time=at(-50))
+        # Its workflow run, which says whose head repository the check is of.
+        self.host.workflow_run(REPO, sha, 0, 7, 1, "pull_request", "feature")
 
         def requests(polls: int) -> int:
             before = len(self.host.requests)

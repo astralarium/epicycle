@@ -289,12 +289,15 @@ def placed_in(plans: list[Plan], cwd: str | Path) -> list[Plan]:
     for plan in plans:
         repo = plan.repo
         if not repo:
+            step = (
+                "start each task with ## <owner>/<repo>#N.<k> <title>, "
+                "or run `epc plan add` in a checkout of the repo"
+            )
             try:
-                repo = items.default_repo(cwd)[1]
+                repo = items.default_repo(cwd, step)[1]
             except items.Failure as error:
                 raise items.Failure(
-                    f"{plan.path}: its task ids do not name a repo: {str(error).split('; ')[0]}; start each "
-                    "task with ## <owner>/<repo>#N.<k> <title>, or run `epc plan add` in a checkout of the repo"
+                    f"{plan.path}: its task ids do not name a repo: {error}"
                 ) from None
         # One spelling for each repo, which later comparisons read.
         placed.append(dataclasses.replace(plan, repo=spelled.setdefault(repo.lower(), repo)))

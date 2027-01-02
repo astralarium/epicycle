@@ -1962,6 +1962,32 @@ class HostChecksTest(WaitingCase):
         self.assertIn("slow cancelled", "\n".join(run.lines))
         self.assertTrue(self.draft())
 
+    def test_a_pr_with_a_local_check_goes_by_its_workflow_runs_without_a_check(self) -> None:
+        (self.checkout / "epicycle.json").write_text('{"check": {"feature": "true"}}')
+        sha = self.commit(self.checkout, "chore: name the check", name="local.txt")
+        git("push", "-q", "origin", "feat/b", cwd=self.checkout)
+        self.judged(sha, T0)
+        self.epc("feature", "check", "feat/b")
+        self.check_run("completed")
+        self.workflow(2, 8, "slow", status="pending", conclusion=None)
+        self.host.deny(f"/repos/{REPO}/actions/runs", 403)
+        found = json.loads(self.epc("pr", "checks", "15", "--json").stdout)
+        self.assertEqual(found["verdict"], "pending")
+        self.assertIn("workflow runs", found["unread"])
+        self.epc("pr", "ready", "15")
+        self.assertFalse(self.draft())
+        run = self.pilot(polls=4)
+        self.assertEqual((run.status, run.lines), (None, []), run.err)
+        self.assertFalse(self.draft())
+        self.host.deny(f"/repos/{REPO}/actions/runs", None)
+        run = self.pilot(
+            lambda: self.host.workflow_runs[-1].update(
+                status="completed", conclusion="startup_failure"
+            )
+        )
+        self.assertEqual((run.status, run.ran()), (0, ["epc pr draft 15"]), run.err)
+        self.assertIn("slow startup_failure", "\n".join(run.lines))
+
     def test_epc_autopilot_keeps_a_pr_ready_whose_mark_started_a_run_that_cancelled_the_last(
         self,
     ) -> None:

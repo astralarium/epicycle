@@ -39,7 +39,7 @@ A flaw older than the feature is a suggestion, with the fix that you propose.
 ## Plan
 
 Review the issues against the code at their base, the host's API and the epic's Decisions.
-Read the host's API with `gh api` GET requests only; write nothing to the host.
+Read the host's API with `epc api`; write nothing to the host.
 Run no check.
 
 For a new epic, review the order of its features and its Decisions.

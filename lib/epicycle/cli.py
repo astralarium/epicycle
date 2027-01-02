@@ -7,6 +7,7 @@ import re
 import sys
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from textwrap import fill
@@ -253,12 +254,45 @@ a step or failure that its last output did not show,
 or a read that cannot succeed, which ends each run until it is fixed.
 After each exit, do what it printed, then start it again: it goes on where the last run stopped.
 A workspace has one at a time."""
-VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
-core (who can write to the repo, and the bots of their apps),
-team (the repo's other members and collaborators) or community (everyone else).
-In a repo that the workspace does not list, core is only the agents' login and the owner
-of its app; for a machine account, the user's own login, where gh has it, replaces the owner.
-Team and community text is fenced.{more}"""
+VIEW = """Print each {noun} with its state{parts}.
+Each author has a trust level: core can write to the repo,
+team is the repo's other members and collaborators, and community is everyone else.
+In a repo that the workspace does not list, core is only the agents and whom they work for.
+Text that team or community wrote, or edited last, is fenced{but}.{more}
+--body takes one {noun} and prints its description alone,
+fenced also where GitHub does not say who edited it.
+--json prints one JSON object a line for each {noun}, and fences nothing:
+`trust` beside a text is its author's, and in `edits` that of its last editor.
+`unread` names what GitHub did not give in full."""
+LIST = """List a repo's {noun}s, newest first: the open ones, unless --state says otherwise.
+A line has the reference, the state, the author with their trust level{head},
+the milestone if it has one, and the title.
+An item must meet each filter. --label and --search can stand more than once.
+Logins, labels and the words of --search match in any case,
+and each word is in the title or the description.
+To search comments: `epc api 'search/issues?q=repo:<owner>/<repo>+in:comments+<word>'`.{more}
+--json prints one JSON object a line, as `{view} --json` does,
+without {left}.
+`{view}` also names who edited a text."""
+CHECKS = """Print each check of a PR, or of a commit that GitHub has, and the verdict on them:
+for a PR, the checks and the verdict that `epc pr ready` goes by.
+A check is pending, passed, failed, skipped or cancelled,
+with GitHub's word where it differs, and its page.
+A workflow run that failed without a check counts as one.
+Checks of which something could not be read are never passed.
+--log adds the log of each failed check of GitHub Actions, in a fence:
+the failed step up to its error, in at most 300 lines.
+--json fences nothing: `trust` is the level of the PR's author, null for a commit;
+`unread` says what could not be read,
+and of a failed check with --log, `log` is what its job printed and `note` is epc's line on it."""
+API = """Print what GitHub's REST API answers to a GET of <path>,
+such as `repos/<owner>/<repo>/releases`, read with the token of the agents' login.
+--pages joins the pages of a list.
+The output has no trust levels:
+read what people wrote with `epc issue view` and `epc pr view`."""
+RERUN = """Ask GitHub to run again the failed jobs of each workflow run of an open PR
+that has a failed or a cancelled check.
+The PR's author must be core, and the PR this orchestrator's to change."""
 NEEDS = """Raise an item on an issue for the user, or check one off.
 --ask <name> with <text> adds `- [ ] **<name>.** <text>` under Needs attention,
 further lines of the text as sub-bullets, and assigns the user.
@@ -708,6 +742,96 @@ def account_login(text: str) -> str:
     if not config.LOGIN.fullmatch(text):
         raise argparse.ArgumentTypeError(f"{text!r} is not a GitHub login")
     return text
+
+
+def filter_login(text: str) -> str:
+    if not config.LOGIN.fullmatch(text.removesuffix("[bot]")):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a GitHub login; give <login>, or <name>[bot] for an app"
+        )
+    return text
+
+
+class Once(argparse.Action):
+    """Stores an option's value, and refuses a second one, which would drop the first."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"pass {option_string} once")
+        setattr(namespace, self.dest, values)
+
+
+def filter_value(text: str) -> str:
+    if not text.strip():
+        raise argparse.ArgumentTypeError("a filter takes a value")
+    return text
+
+
+def filter_branch(text: str) -> str:
+    if ":" in text:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a branch; give <branch> alone, also for a fork's"
+        )
+    return filter_value(text)
+
+
+def item_limit(text: str) -> int:
+    if not (text.isascii() and text.isdigit()) or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of at least 1")
+    return int(text)
+
+
+def run_list(args: argparse.Namespace) -> int:
+    from epicycle import items
+    from epicycle import provider
+
+    state = args.state or "open"
+    if getattr(args, "draft", False):
+        if state != "open":
+            raise items.Failure(f"--draft lists open drafts; drop --draft or --state {state}")
+        state = "draft"
+    filters = provider.Filters(
+        kind=args.command,
+        state=state,
+        labels=tuple(args.label or ()),
+        author=args.author,
+        assignee=args.assignee,
+        words=tuple(word for given in args.search or () for word in given.split()),
+        base=getattr(args, "base", None),
+        head=getattr(args, "head", None),
+    )
+    return items.show_list(filters, args.limit or 30, args.json, args.repo)
+
+
+def list_options(command: Command, noun: str, states: Sequence[str]) -> None:
+    command.argument(
+        "--state",
+        action=Once,
+        choices=states,
+        help=f"which {noun}s; default: open",
+    )
+    for flag, metavar, help, action, kind in (
+        ("--label", "<label>", "a label it has", "append", filter_value),
+        ("--author", "<login>", "who opened it", Once, filter_login),
+        ("--assignee", "<login>", "who it is assigned to", Once, filter_login),
+        ("--search", "<words>", "words of its title or description", "append", filter_value),
+    ):
+        command.argument(flag, action=action, type=kind, metavar=metavar, help=help)
+    command.argument(
+        "--limit",
+        action=Once,
+        type=item_limit,
+        metavar="<n>",
+        help="the most to list; default: 30",
+    )
+    command.argument("--json", action="store_true", help="print JSON objects")
+    repo_option(command, f"the repo of the {noun}s")
 
 
 def edit_options(command: Command, noun: str) -> Exclusive:
@@ -1163,35 +1287,109 @@ def parser() -> Root:
         AUTOPILOT,
         run=lambda a: epicycle.autopilot.main(),
     )
+    command = add_command(
+        top,
+        "api",
+        "Read any path of GitHub's REST API",
+        API,
+        run=lambda a: epicycle.items.show_api(a.path, a.pages),
+        writes=False,
+    )
+    command.argument("path", metavar="<path>", help="a path of the API, with its query")
+    command.argument("--pages", action="store_true", help="join the pages of a list")
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
-    for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
+    for actions, noun, kind in ((pr, "PR", "pr"), (issue, "issue", "issue")):
         command = add_command(
             actions,
             "view",
-            f"View {noun}",
+            f"View {noun}s",
             VIEW.format(
                 noun=noun,
-                reviews=" and reviews" if kind == "PR" else "",
-                more="\nIt names who last edited the title and the description,"
-                " if not the agents' login;\ntext last edited by a login outside core is fenced."
+                parts=", comments and reviews" if kind == "pr" else ", sub-issues and comments",
+                but="" if kind == "pr" else ";\na sub-issue's title follows its author instead",
+                more="\nA line names who last edited the title or the description,"
+                " if not the agents' login."
                 + (
                     "\nEach review comment's heading has its id, for `epc pr reply`;"
                     "\nreplies follow the first comment of their thread."
-                    if kind == "PR"
+                    if kind == "pr"
                     else ""
                 ),
             ),
-            run=lambda a: epicycle.items.view(a.command, a.item, a.repo),
+            run=lambda a: epicycle.items.view(
+                a.command, a.items, a.repo, body_only=a.body, as_json=a.json
+            ),
             writes=False,
         )
-        command.argument(
-            "item",
-            metavar=f"<{kind.lower()}>",
-            type=item_name,
-            help=f"the {kind}, {ITEM_FORMS}",
+        command.usage_of(
+            lambda kind=kind: (
+                f"epc {kind} view <{kind}>... [--body | --json] [-R <repo>|<owner>/<repo>]"
+            )
         )
-        repo_option(command, f"the {kind}'s repo")
+        command.argument(
+            "items",
+            nargs="+",
+            metavar=f"<{kind}>",
+            type=item_name,
+            help=f"the {noun}s, {ITEM_FORMS}",
+        )
+        command.argument("--body", action="store_true", help="print the description alone")
+        command.argument("--json", action="store_true", help="print JSON objects")
+        repo_option(command, f"the {noun}s' repo")
+        command = add_command(
+            actions,
+            "list",
+            f"List {noun}s",
+            LIST.format(
+                noun=noun,
+                view=f"epc {kind} view",
+                head=", its head branch" if kind == "pr" else "",
+                more="\n--state closed leaves merged PRs out; --draft lists the open drafts."
+                if kind == "pr"
+                else "",
+                left="comments, reviews, edits, files, size and conflicts"
+                if kind == "pr"
+                else "comments, edits and sub-issues",
+            ),
+            run=run_list,
+            writes=False,
+        )
+        merged = ("merged",) if kind == "pr" else ()
+        list_options(command, noun, ("open", "closed", *merged, "all"))
+        if kind == "pr":
+            command.argument("--draft", action="store_true", help="the open drafts alone")
+            for flag, help in (("--base", "the branch it merges into"), ("--head", "its branch")):
+                command.argument(
+                    flag, action=Once, type=filter_branch, metavar="<branch>", help=help
+                )
+    command = add_command(
+        pr,
+        "checks",
+        "View the checks of a PR or a commit",
+        CHECKS,
+        run=lambda a: epicycle.items.show_checks(a.item, a.commit, a.json, a.repo, log=a.log),
+        writes=False,
+    )
+    command.usage_of(
+        lambda: "epc pr checks (<pr> | --commit <sha>) [--log] [--json] [-R <repo>|<owner>/<repo>]"
+    )
+    command.argument(
+        "item", nargs="?", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}"
+    )
+    command.argument("--commit", metavar="<sha>", help="a commit, whole or short, in place of a PR")
+    command.argument("--log", action="store_true", help="add the log of each failed check")
+    command.argument("--json", action="store_true", help="print one JSON object")
+    repo_option(command, "the repo of the PR or the commit")
+    command = add_command(
+        pr,
+        "rerun",
+        "Run the failed checks of a PR again",
+        RERUN,
+        run=lambda a: epicycle.items.rerun(a.item, a.repo),
+    )
+    command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")
+    repo_option(command, "the PR's repo")
     command = add_command(
         issue,
         "create",
@@ -1248,7 +1446,7 @@ def parser() -> Root:
         issue,
         "edit",
         "Change an issue's body, title, state or epic",
-        EDIT.format(text="an issue's body", read="epc issue view <issue>") + EDIT_ISSUE,
+        EDIT.format(text="an issue's body", read="epc issue view <issue> --body") + EDIT_ISSUE,
         run=partial(run_edit, "issue"),
     )
     command.argument("item", metavar="<issue>", type=item_name, help=f"the issue, {ITEM_FORMS}")
@@ -1261,7 +1459,7 @@ def parser() -> Root:
         pr,
         "edit",
         "Change a PR's description, title, state or base",
-        EDIT.format(text="a PR's description", read="epc pr view <pr>") + EDIT_PULL,
+        EDIT.format(text="a PR's description", read="epc pr view <pr> --body") + EDIT_PULL,
         run=partial(run_edit, "pr"),
     )
     command.argument("item", metavar="<pr>", type=item_name, help=f"the PR, {ITEM_FORMS}")

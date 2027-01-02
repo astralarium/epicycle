@@ -283,7 +283,8 @@ and GitHub refuses a write with it to any other repo.
 In an agent's session `gh` reads no other private repo with it.
 
 An account's token opens each repo the account can reach.
-So `epc` gives it to the repos the workspace lists alone,
+So, except in `epc api`, which reads any repo as the agents' login,
+`epc` gives it to the repos the workspace lists alone,
 refuses a write to any other repo, and reads one with the user's token.
 Where `gh` holds no login of the user, as in a cloud session,
 `epc` reads the `upstream` of a listed repo with the account's token.
@@ -293,7 +294,8 @@ It refuses every other command, such as `gh auth token`, `gh gist create`, a Gra
 and a GraphQL query that `gh` reads from a file.
 `epc` takes the token that `gh` holds for the account,
 else `GH_TOKEN` where it is that account's.
-Without one, `epc` refuses to write, and reads only where it has the user's token.
+Without one, `epc` refuses to write, and `epc api` refuses;
+its other reads go on only where it has the user's token.
 To give `gh`, 2.40 or later, the account's login beside yours:
 
 1. Run `gh auth login`, and log in as the account in the browser.

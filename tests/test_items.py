@@ -45,6 +45,7 @@ from epicycle import privacy
 from epicycle import provider
 from epicycle import review
 from epicycle import tracking
+from epicycle.git import has_commit
 
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 CLEAN = "Defects: 0, suggestions: 0\n"
@@ -174,6 +175,9 @@ class ItemsTest(HostCase):
                 "title: A change",
                 "base: main",
                 "head: feature",
+                "head commit: 0000000000000000000000000000000000000008",
+                "conflicts with its base: no",
+                f"checks: run `epc pr checks {REPO}#8`",
                 "",
                 "The body.",
                 "",
@@ -207,6 +211,10 @@ class ItemsTest(HostCase):
                 "title: A change",
                 "base: main",
                 "head: feat/change",
+                "head commit: 0000000000000000000000000000000000000008",
+                "conflicts with its base: no",
+                f"review: carol (core) approved at {T3}",
+                f"checks: run `epc pr checks {REPO}#8`",
                 "",
                 f"review comment by mallory (community) at {T1}:",
                 "```",
@@ -609,6 +617,156 @@ class ItemsTest(HostCase):
         self.assertIn("comment 149", out)
 
 
+class ListTest(HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.repo(REPO)
+
+    def listed(self, kind: str, *args: str) -> subprocess.CompletedProcess[str]:
+        run = self.epc(kind, "list", *args, "-R", REPO)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run
+
+    def numbers(self, kind: str, *args: str) -> list[int]:
+        lines = self.listed(kind, *args).stdout.splitlines()
+        return [int(line.split()[0].partition("#")[2]) for line in lines]
+
+    def test_a_list_reads_no_page_past_its_limit_and_says_where_there_are_more(self) -> None:
+        for number in range(1, 251):
+            self.host.issue(REPO, number, "alice")
+        # (--limit, the pages read, the note on stderr)
+        for limit, pages, said in (
+            (150, 2, "there are more"),
+            (200, 2, "there may be more"),
+            (250, 3, ""),
+        ):
+            with self.subTest(limit=limit):
+                self.host.requests.clear()
+                run = self.listed("issue", "--limit", str(limit))
+                lines = run.stdout.splitlines()
+                self.assertEqual(
+                    (len(lines), lines[0].split()[0], lines[-1].split()[0]),
+                    (limit, f"{REPO}#250", f"{REPO}#{251 - limit}"),
+                )
+                read = [path for path in self.host.requests if f"/repos/{REPO}/issues" in path]
+                self.assertEqual(len(read), pages)
+                self.assertIn(said, run.stderr)
+                self.assertEqual(bool(run.stderr), bool(said), run.stderr)
+        self.assertEqual(len(self.listed("issue").stdout.splitlines()), 30)
+
+    def test_a_line_labels_its_author_and_keeps_an_outsiders_text_on_it(self) -> None:
+        self.host.issue(REPO, 7, "mallory", title="Two\nlines")
+        self.host.pull(REPO, 8, "alice", head="feature", title="A change")
+        self.host.pull(
+            REPO, 9, "mallory", head="a`b", head_repo="mallory/repo", draft=True, title="Theirs"
+        )
+        self.assertEqual(
+            self.listed("issue").stdout.splitlines(),
+            [f"{REPO}#7 open by mallory (community): Two\\nlines"],
+        )
+        self.assertEqual(
+            self.listed("pr").stdout.splitlines(),
+            [
+                f"{REPO}#9 draft by mallory (community), fork head a`b: Theirs",
+                f"{REPO}#8 open by alice (core), head feature: A change",
+            ],
+        )
+
+    def test_the_states_of_a_pr_list_and_the_head_of_a_fork(self) -> None:
+        self.host.pull(REPO, 7, "alice", head="done", merged=True)
+        self.host.pull(REPO, 8, "alice", head="dropped", state="closed")
+        self.host.pull(REPO, 9, "alice", head="early", draft=True)
+        self.host.pull(REPO, 10, "alice", head="theirs", head_repo="mallory/repo")
+        for args, numbers in (
+            ((), [10, 9]),
+            (("--state", "closed"), [8]),
+            (("--state", "merged"), [7]),
+            (("--state", "all"), [10, 9, 8, 7]),
+            (("--draft",), [9]),
+            (("--head", "theirs"), [10]),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.numbers("pr", *args), numbers)
+
+    def test_a_list_is_the_same_where_the_host_ignores_the_filters_of_the_request(self) -> None:
+        self.host.issue(REPO, 1, "alice", assignees=["bob"])
+        self.host.issue(REPO, 2, "bob", body="The Stale check.", state="closed")
+        self.host.issue(REPO, 3, "bob", title="Stale check")
+        self.host.edit(REPO, 3, labels=[{"name": "Bug"}, {"name": "a,b"}])
+        self.host.pull(REPO, 4, "alice", base="next")
+        self.host.pull(REPO, 5, "alice", merged=True)
+        cases: tuple[tuple[str, tuple[str, ...], list[int]], ...] = (
+            ("issue", (), [3, 1]),
+            ("issue", ("--state", "closed"), [2]),
+            ("issue", ("--label", "bug", "--label", "A,B"), [3]),
+            ("issue", ("--author", "BOB", "--state", "all"), [3, 2]),
+            ("issue", ("--assignee", "Bob"), [1]),
+            ("issue", ("--assignee", "none"), []),
+            ("issue", ("--search", "check stale", "--state", "all"), [3, 2]),
+            ("pr", ("--base", "next"), [4]),
+            ("pr", ("--state", "closed"), []),
+        )
+        for filterless in (False, True):
+            self.host.filterless = filterless
+            for kind, args, numbers in cases:
+                with self.subTest(kind=kind, args=args, filterless=filterless):
+                    self.assertEqual(self.numbers(kind, *args), numbers)
+
+    def test_a_list_with_nothing_says_so(self) -> None:
+        run = self.listed("issue")
+        self.assertEqual(run.stdout, "")
+        self.assertIn(REPO, run.stderr)
+        self.assertIn("'bug,ui'", self.listed("issue", "--label", "bug,ui").stderr)
+        for word in ("is:open", '"two'):
+            self.assertIn("search/issues", self.listed("issue", "--search", word).stderr)
+
+    def test_a_pr_that_moves_to_the_next_page_is_listed_once(self) -> None:
+        for number in range(1, 121):
+            self.host.pull(REPO, number, "alice", head=f"feat/{number}")
+        self.host.server.after[f"/repos/{REPO}/pulls"] = [
+            lambda: self.host.pull(REPO, 121, "alice", head="feat/121")
+        ]
+        self.assertEqual(self.numbers("pr", "--limit", "200"), list(range(120, 0, -1)))
+
+    def test_what_was_found_stands_where_a_later_page_fails(self) -> None:
+        for number in range(1, 121):
+            self.host.issue(REPO, number, "alice")
+        self.host.deny(f"/repos/{REPO}/issues", 502, after=1)
+        run = self.epc("issue", "list", "--limit", "200", "-R", REPO)
+        self.assertEqual((run.returncode, len(run.stdout.splitlines())), (1, 100), run.stderr)
+        self.assertIn("502", run.stderr)
+
+    def test_json_gives_the_views_fields_that_the_lists_entry_has(self) -> None:
+        self.host.issue(REPO, 33, "alice", state="closed")
+        self.host.issue(REPO, 7, "mallory", title="An issue", body="Text.")
+        self.host.edit(REPO, 7, type={"name": "Bug"}, labels=[{"name": "bug"}])
+        self.host.edit(REPO, 7, milestone={"title": "01 Kit"})
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.host.pull(REPO, 8, "alice", title="A change", draft=True)
+        self.host.pulls[REPO][8]["milestone"] = {"title": "02 Next"}
+        # kind, what takes a request of its own
+        for kind, left in (
+            ("issue", {"edits", "comments", "subs", "unread"}),
+            (
+                "pr",
+                {"edits", "comments", "unread", "conflicts", "reviews", "files"}
+                | {"commits", "added", "removed", "changed_files"},
+            ),
+        ):
+            with self.subTest(kind):
+                (held,) = map(json.loads, self.listed(kind, "--json").stdout.splitlines())
+                number = held["ref"].partition("#")[2]
+                viewed = json.loads(self.view(kind, number, "--json", "-R", REPO))
+                self.assertEqual(
+                    held, {name: value for name, value in viewed.items() if name not in left}
+                )
+                self.assertEqual(set(viewed) - set(held), left)
+                title = {"issue": "01 Kit", "pr": "02 Next"}[kind]
+                self.assertEqual(held["milestone"], title)
+                (line,) = self.listed(kind).stdout.splitlines()
+                self.assertIn(f", milestone {title}: ", line)
+
+
 NEEDS = "## Needs attention\n\n"
 PULL = f"/repos/{REPO}/issues/8"
 ISSUE = f"/repos/{REPO}/issues/7"
@@ -653,6 +811,210 @@ class WriteCase(HostCase):
 
     def held(self, *numbers: int) -> list[list[str]]:
         return [self.assignees(f"/repos/{REPO}/issues/{number}") for number in numbers]
+
+
+class ViewTest(WriteCase):
+    def test_two_prs_print_past_a_missing_one_between_them_and_the_exit_status_is_1(self) -> None:
+        self.host.pull(REPO, 8, "alice", title="One", body="Text.")
+        self.host.pull(REPO, 10, "alice", title="Two")
+        run = self.epc("pr", "view", f"{REPO}#8", f"{REPO}#9", f"{REPO}#10")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn(f"{REPO}#9", run.stderr)
+        self.assertTrue(run.stdout.startswith(f"{REPO}#8 pr open\n"), run.stdout)
+        self.assertIn(f"\nText.\n\n{REPO}#10 pr open\n", run.stdout)
+
+    def test_a_missing_item_named_by_a_number_is_named_ahead_of_an_error_that_starts_so(
+        self,
+    ) -> None:
+        run = self.epc("issue", "view", "404", "40", "-R", REPO)
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        first, second = run.stderr.splitlines()
+        self.assertIn(" 404: 404 ", first)
+        self.assertIn(" 40: ", second)
+
+    def test_the_body_alone_is_the_descriptions_bytes_which_issue_edit_finds(self) -> None:
+        text = "The `first` line.  \r\n\r\n```\r\ncode\r\n```\r\n\r\nThe last, without a newline"
+        self.host.issue(REPO, 7, "alice", body=text)
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "bin" / "epc"),
+                "issue",
+                "view",
+                f"{REPO}#7",
+                "--body",
+            ],
+            cwd=self.scratch,
+            env=epc_env({**ENV, **self.host.env()}),
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual((run.returncode, run.stdout), (0, text.encode()), run.stderr)
+        (self.scratch / "old").write_bytes(run.stdout)
+        (self.scratch / "new").write_text("New text.")
+        files = ("--old", str(self.scratch / "old"), "--new", str(self.scratch / "new"))
+        edited = self.epc("issue", "edit", f"{REPO}#7", *files, env={"PATH": self.path})
+        self.assertEqual(edited.returncode, 0, edited.stderr)
+        self.assertEqual(self.body(ISSUE), "New text.")
+
+    def test_the_body_alone_is_fenced_under_a_name_outside_core(self) -> None:
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.edit(REPO, 7, body="Theirs.", editor="mallory", time=T3)
+        self.assertEqual(
+            self.view("issue", f"{REPO}#7", "--body"),
+            f"description last edited by mallory (community), {T3}\n"
+            "description by mallory (community):\n```\nTheirs.\n```\n",
+        )
+        self.host.issue(REPO, 9, "mallory", body="Mine.")
+        self.assertEqual(
+            self.view("issue", f"{REPO}#9", "--body"),
+            "description by mallory (community):\n```\nMine.\n```\n",
+        )
+
+    def test_the_body_takes_one_item_and_goes_without_json(self) -> None:
+        for args in (("7", "9", "--body"), ("7", "--body", "--json")):
+            with self.subTest(args):
+                run = self.epc("issue", "view", *args)
+                self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+                self.assertIn("--body", run.stderr)
+
+    def test_the_head_of_a_merged_and_of_an_open_pr_says_how_its_merge_stands(self) -> None:
+        self.host.pull(REPO, 8, "alice", merged=True, merge_commit="c" * 40)
+        self.host.edit(REPO, 8, closed_at=T2)
+        self.host.pull(REPO, 9, "alice", mergeable=False)
+        self.host.pull(REPO, 10, "alice", mergeable=None)
+        for number, said, unsaid in (
+            (8, [f"merged: {T2}", f"merge commit: {'c' * 40}"], "conflicts with"),
+            (9, ["conflicts with its base: yes"], "merge"),
+            (10, ["conflicts with its base: GitHub has not said"], "merge"),
+        ):
+            with self.subTest(number):
+                lines = self.view("pr", f"{REPO}#{number}").splitlines()
+                for line in (
+                    *said,
+                    f"head commit: {number:040x}",
+                    f"checks: run `epc pr checks {REPO}#{number}`",
+                ):
+                    self.assertIn(line, lines)
+                self.assertFalse([line for line in lines if line.startswith(unsaid)], lines)
+
+    def test_the_head_gives_the_standing_reviews_who_is_asked_the_size_and_the_labels(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "mallory", title="A \x1b title")
+        self.host.edit(REPO, 8, labels=[{"name": "bug"}, {"name": "two\nlines"}])
+        self.host.pulls[REPO][8]["milestone"] = {"title": "01 Two\nlines"}
+        for author, state, time in (
+            ("carol", "APPROVED", T1),
+            ("bob", "CHANGES_REQUESTED", T1),
+            ("bob", "APPROVED", T2),
+            ("bob", "COMMENTED", T3),
+            ("carol", "DISMISSED", T3),
+        ):
+            self.host.review(REPO, 8, author, "Seen.", time, state=state)
+        self.host.request_review(REPO, 8, {"reviewers": ["alice"]})
+        self.host.pulls[REPO][8].update(
+            requested_teams=[{"slug": "people"}],
+            commits=2,
+            changed_files=1,
+            additions=1,
+            deletions=3,
+        )
+        lines = self.view("pr", f"{REPO}#8").splitlines()
+        self.assertEqual(
+            [line for line in lines if line.startswith(("labels", "review:", "asked", "size"))],
+            [
+                "labels: bug, two\\nlines",
+                f"review: bob (core) approved at {T2}",
+                "asked to review: alice, owner/people",
+                "size: 2 commits, 1 file, 1 line added, 3 removed",
+            ],
+        )
+        self.assertIn("title: A \\x1b title", lines)
+        self.assertIn("milestone: 01 Two\\nlines", lines)
+
+    def test_the_head_of_a_dropped_issue_gives_its_type_and_when_it_closed(self) -> None:
+        self.host.issue(REPO, 7, "alice")
+        self.host.edit(
+            REPO,
+            7,
+            state="closed",
+            closed_at=T2,
+            state_reason="not_planned",
+            type={"name": "Bug"},
+        )
+        lines = self.view("issue", f"{REPO}#7").splitlines()
+        self.assertIn("type: Bug", lines)
+        self.assertIn(f"closed: {T2}, not planned", lines)
+
+    def test_an_epic_lists_its_open_and_closed_sub_issues_in_their_order(self) -> None:
+        self.host.issue(REPO, 33, "alice")
+        self.host.issue(REPO, 9, "alice", title="Done", state="closed")
+        self.host.issue(REPO, 7, "mallory", title="Their\tidea")
+        # bob can write to the epic's repo, and not to the other sub-issue's.
+        self.host.permission("owner/second", "bob", "read")
+        self.host.issue("owner/second", 5, "bob", title="Elsewhere")
+        self.host.sub_issues(REPO, 33, (REPO, 9), (REPO, 7), ("owner/second", 5))
+        lines = self.view("issue", f"{REPO}#33").splitlines()
+        self.assertEqual(
+            [line for line in lines if line.startswith("sub-issue:")],
+            [
+                f"sub-issue: {REPO}#9 closed: Done",
+                f"sub-issue: {REPO}#7 open by mallory (community): Their\\tidea",
+                "sub-issue: owner/second#5 open by bob (community): Elsewhere",
+            ],
+        )
+        held = json.loads(self.view("issue", f"{REPO}#33", "--json"))
+        self.assertEqual([sub["trust"] for sub in held["subs"]], ["core", "community", "community"])
+
+    def test_json_labels_each_author_of_an_issue_and_of_a_pr_with_a_trust_level(self) -> None:
+        self.host.issue(REPO, 33, "alice")
+        self.host.issue(REPO, 7, "alice", title="An issue", body="Text.")
+        self.host.edit(REPO, 7, type={"name": "Bug"})
+        self.host.sub_issues(REPO, 33, (REPO, 7))
+        self.host.comment(REPO, 7, "mallory", "Do this.", T1)
+        self.host.comment(REPO, 33, "bob", "Fine.", T1)
+        self.host.pull(REPO, 8, "alice", title="A change", draft=True)
+        self.host.review_comment(REPO, 8, "mallory", "Delete it.", T1, path="a.py", line=4)
+        self.host.review(REPO, 8, "carol", "", T2, state="APPROVED")
+        first = self.host.review_comment(REPO, 8, "alice", "Why?", T2)
+        self.host.review_comment(REPO, 8, "bob", "Because.", T3, reply_to=first)
+        self.host.pulls[REPO][8]["changed_files"] = 2
+        self.host.answers[f"/repos/{REPO}/pulls/8/files"] = [
+            {"filename": "a.py", "status": "added", "additions": 4, "deletions": 0}
+        ]
+        issues = self.view("issue", f"{REPO}#7", f"{REPO}#33", "--json").splitlines()
+        issue, epic = map(json.loads, issues)
+        pull = json.loads(self.view("pr", f"{REPO}#8", "--json"))
+        self.assertEqual(
+            (issue["ref"], issue["trust"], issue["parent"], issue["body"], issue["unread"]),
+            (f"{REPO}#7", "core", f"{REPO}#33", "Text.", []),
+        )
+        self.assertEqual((issue["type"], epic["type"]), ("Bug", None))
+        self.assertEqual([held["trust"] for held in issue["comments"]], ["community"])
+        self.assertEqual([held["ref"] for held in epic["subs"]], [f"{REPO}#7"])
+        self.assertEqual((pull["state"], pull["draft"], pull["kind"]), ("open", True, "pr"))
+        self.assertEqual(
+            [(held["trust"], held["place"], held["text"]) for held in pull["comments"]],
+            [
+                ("community", "a.py:4", "Delete it."),
+                ("core", None, ""),
+                ("core", "file.py:1", "Why?"),
+                ("core", "file.py:1", "Because."),
+            ],
+        )
+        self.assertEqual(
+            [(held["state"], held["reply_to"]) for held in pull["comments"]],
+            [(None, None), ("approved", None), (None, None), (None, first)],
+        )
+        # GitHub counts two changed files and lists one.
+        self.assertEqual((pull["unread"], pull["changed_files"]), (["files"], 2))
+        self.assertEqual(
+            [(held["author"], held["state"]) for held in pull["reviews"]], [("carol", "approved")]
+        )
+        self.assertEqual([held["path"] for held in pull["files"]], ["a.py"])
+        self.assertTrue(all(held["id"] for held in issue["comments"] + pull["comments"]))
 
 
 class NeedsTest(WriteCase):
@@ -2557,6 +2919,11 @@ class ReadyTest(WriteCase):
             "passed": ({"build": passed}, {"deploy": "success"}, None),
             "failed": ({"build": running, "lint": ("completed", "failure")}, {}, "lint failure"),
             "cancelled": ({"build": ("completed", "cancelled")}, {}, "build cancelled"),
+            "neutral and skipped": (
+                {"build": ("completed", "neutral"), "lint": ("completed", "skipped")},
+                {},
+                None,
+            ),
             "a failed status": ({"build": passed}, {"deploy": "failure"}, "deploy failure"),
         }
         for name, (runs, statuses, failed) in cases.items():
@@ -2567,6 +2934,71 @@ class ReadyTest(WriteCase):
                 for context, state in statuses.items():
                     self.host.status(REPO, self.sha, context, state, T1)
                 self.assertEqual(self.judged()[0], [f"checks failed: {failed}"] if failed else [])
+
+    def full_check_head(self) -> None:
+        """Gives the head a workflow file, so that GitHub's checks are the full check."""
+        workflow = self.primary / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.primary)
+        git("commit", "-q", "-m", "ci: add a workflow", cwd=self.primary)
+        self.sha = git("rev-parse", "HEAD", cwd=self.primary)
+
+    def test_a_check_with_a_result_epc_does_not_know_keeps_a_pr_a_draft(self) -> None:
+        for name in ("beside a local check", "GitHub's checks as the full check"):
+            with self.subTest(name):
+                if name != "beside a local check":
+                    self.full_check_head()
+                self.fresh()
+                self.host.check_run(REPO, self.sha, "build", conclusion="stale", time=T1)
+                run = self.ready(f"{REPO}#8", ok=False)
+                self.assertIn("checks failed: build stale", run.stderr)
+                self.assertTrue(self.draft())
+
+    def test_epc_pr_checks_lists_a_failed_workflow_run_without_a_check(self) -> None:
+        self.full_check_head()
+        self.fresh()
+        self.host.commit(REPO, self.sha, T1)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        self.host.workflow_run(REPO, self.sha, 2, 7, 1, "pull_request", "feat/one")
+        link = f"https://github.com/{REPO}/actions/runs/1"
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure", html_url=link
+        )
+        run = self.epc("pr", "checks", f"{REPO}#8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(),
+            [
+                "owner/repo#8 checks failed",
+                "passed build (success)",
+                f"failed tests (startup_failure) {link}",
+            ],
+        )
+
+    def test_checks_with_unread_workflow_runs_are_not_passed_by_any_command(self) -> None:
+        self.full_check_head()
+        self.fresh()
+        git("config", "--unset", "branch.feat/one.epc-checked", cwd=self.primary)
+        self.host.commit(REPO, self.sha, T1)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        self.host.deny(f"/repos/{REPO}/actions/runs")
+        unread = f"cannot read the workflow runs of {self.sha[:12]}"
+        run = self.epc("pr", "checks", f"{REPO}#8")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            run.stdout.splitlines(),
+            ["owner/repo#8 checks pending", "```", "passed build (success)", "```"],
+        )
+        self.assertIn(unread, run.stderr)
+        run = self.epc("pr", "checks", f"{REPO}#8", "--json")
+        found = json.loads(run.stdout)
+        self.assertEqual(found["verdict"], "pending")
+        self.assertIn(unread, found["unread"])
+        self.assertIn(unread, self.ready(f"{REPO}#8", ok=False).stderr)
+        self.assertTrue(self.draft())
+        self.host.edit(REPO, 8, draft=False)
+        self.assertIn("checks unknown", self.epc("status", env={"PATH": self.path}).stdout)
 
     def test_a_head_without_a_check_is_pending_for_10_minutes_where_it_has_a_workflow(self) -> None:
         started, over = "none so far; workflows ", "none in 10 minutes; workflows "
@@ -3129,6 +3561,474 @@ class ReadyTest(WriteCase):
         )
 
 
+class ChecksTest(HostCase):
+    SHA = "ab12" * 10
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.commit(REPO, self.SHA, T1)
+
+    def checks(self, *args: str) -> list[str]:
+        run = self.epc("pr", "checks", *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.splitlines()
+
+    def test_epc_pr_checks_prints_each_check_with_its_state_of_a_pr_and_of_a_commit(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        link = f"https://github.com/{REPO}/runs/1"
+        self.host.check_run(REPO, self.SHA, "build", status="in_progress")
+        self.host.check_run(REPO, self.SHA, "docs", conclusion="skipped", time=T1)
+        self.host.check_run(REPO, self.SHA, "lint", conclusion="stale", time=T1, link=link)
+        self.host.check_run(REPO, self.SHA, "test", conclusion="cancelled", time=T2)
+        self.host.status(REPO, self.SHA, "deploy", "success", T1)
+        lines = [
+            "pending build (in_progress)",
+            "skipped docs",
+            f"failed lint (stale) {link}",
+            "cancelled test",
+            "passed deploy (success)",
+        ]
+        self.assertEqual(self.checks(f"{REPO}#8"), ["owner/repo#8 checks pending", *lines])
+        short = self.SHA[:7]
+        answers = self.host.answers
+        answers[f"/repos/{REPO}/commits/{short}"] = answers[f"/repos/{REPO}/commits/{self.SHA}"]
+        for sha in (self.SHA, short):
+            with self.subTest(sha):
+                self.assertEqual(
+                    self.checks("--commit", sha),
+                    [f"owner/repo commit {self.SHA} checks pending", "```", *lines, "```"],
+                )
+        lacked = "cd34" * 10
+        self.host.deny(f"/repos/{REPO}/commits/{lacked}", 422, "No commit found")
+        run = self.epc("pr", "checks", "--commit", lacked)
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        self.assertIn(f"no commit {lacked} in {REPO}", run.stderr)
+        (printed,) = self.checks(f"{REPO}#8", "--json")
+        found = json.loads(printed)
+        self.assertEqual(
+            (found["ref"], found["sha"], found["verdict"], len(found["checks"])),
+            ("owner/repo#8", self.SHA, "pending", 5),
+        )
+        self.assertEqual(
+            found["checks"][2],
+            {"name": "lint", "state": "failed", "word": "stale", "link": link, "finished": T1},
+        )
+
+    def test_a_failed_workflow_run_without_a_check_fails_a_commit_and_a_pr_that_is_not_counted(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.host.check_run(REPO, self.SHA, "build", time=T1)
+        self.host.workflow_run(REPO, self.SHA, 2, 7, 1, "push", "main")
+        link = f"https://github.com/{REPO}/actions/runs/1"
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure", html_url=link
+        )
+        lines = ["passed build (success)", f"failed tests (startup_failure) {link}"]
+        commit = ("--commit", self.SHA)
+        self.assertEqual(self.checks(f"{REPO}#8"), ["owner/repo#8 checks failed", *lines])
+        self.assertEqual(
+            self.checks(*commit),
+            [f"owner/repo commit {self.SHA} checks failed", "```", *lines, "```"],
+        )
+        self.host.deny(f"/repos/{REPO}/actions/runs")
+        for args in ((f"{REPO}#8",), commit):
+            with self.subTest(args):
+                (printed,) = self.checks(*args, "--json")
+                found = json.loads(printed)
+                self.assertEqual(found["verdict"], "pending")
+                self.assertIn(f"workflow runs of {self.SHA[:12]}", found["unread"])
+
+    def test_the_checks_of_a_pr_or_commit_are_those_of_its_own_head_repository(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.host.pull(REPO, 9, "mallory", sha=self.SHA, head_repo="mallory/repo")
+        self.host.check_run(REPO, self.SHA, "build", time=T1, suite=1)
+        self.host.workflow_run(REPO, self.SHA, 1, 7, 1, "pull_request", "feature")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="success")
+        self.host.check_run(REPO, self.SHA, "title", conclusion="failure", time=T1, suite=2)
+        self.host.workflow_run(
+            REPO, self.SHA, 2, 7, 2, "pull_request", "feature", head_repo="mallory/repo"
+        )
+        self.host.workflow_runs[-1].update(status="completed", conclusion="failure")
+        # A fork's run that waits for approval has no check run.
+        self.host.workflow_run(
+            REPO, self.SHA, 3, 8, 1, "pull_request", "feature", head_repo="mallory/repo"
+        )
+        self.host.workflow_runs[-1].update(
+            name="waits", status="completed", conclusion="action_required"
+        )
+        self.host.check_run(REPO, self.SHA, "scan", time=T1, app="scanner")
+        self.host.status(REPO, self.SHA, "deploy", "success", T1)
+        others = ["passed scan (success)", "passed deploy (success)"]
+        own = ["passed build (success)", *others]
+        self.assertEqual(self.checks(f"{REPO}#8"), ["owner/repo#8 checks passed", *own])
+        self.assertEqual(self.checks("--commit", self.SHA)[2:-1], own)
+        self.assertEqual(
+            self.checks(f"{REPO}#9")[2:-1],
+            ["failed title (failure)", others[0], "failed waits (action_required)", others[1]],
+        )
+
+    def test_the_checks_of_a_pr_whose_fork_is_deleted_are_all_those_of_its_head(self) -> None:
+        fork = "mallory/repo"
+        self.host.pull(REPO, 8, "mallory", sha=self.SHA, head_repo=fork)
+        self.host.check_run(REPO, self.SHA, "test", conclusion="failure", time=T1, suite=1)
+        self.host.workflow_run(REPO, self.SHA, 1, 7, 1, "pull_request", "x", head_repo=fork)
+        self.host.workflow_runs[-1].update(status="completed", conclusion="failure")
+        self.host.workflow_run(REPO, self.SHA, 2, 8, 1, "pull_request", "x", head_repo=fork)
+        self.host.workflow_runs[-1].update(
+            name="waits", status="completed", conclusion="action_required"
+        )
+        # A later run on the same commit, of another repository, replaces none of the fork's.
+        self.host.check_run(REPO, self.SHA, "test", time=T1, suite=3)
+        self.host.workflow_run(REPO, self.SHA, 3, 7, 2, "pull_request", "x", head_repo="eve/repo")
+        self.host.workflow_runs[-1].update(status="completed", conclusion="success")
+        # GitHub's runs still name a deleted fork; its PR does not.
+        self.host.pulls[REPO][8]["head"]["repo"] = None
+        printed = self.checks(f"{REPO}#8")
+        self.assertEqual(printed[0], "owner/repo#8 checks failed")
+        self.assertIn("failed test (failure)", printed)
+        self.assertIn("failed waits (action_required)", printed)
+
+    def test_epc_pr_checks_reads_a_pr_where_the_primary_checkout_is_a_plain_folder(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        (self.scratch / "main" / "repo").mkdir(parents=True)
+        self.assertEqual(self.checks(f"{REPO}#8")[0], "owner/repo#8 checks passed")
+
+    def test_epc_pr_checks_refuses_a_commit_that_does_not_start_with_the_given_sha(self) -> None:
+        # GitHub takes a tag's name in the place of a SHA.
+        answers = self.host.answers
+        for name in ("cafe", self.SHA[:7].upper()):
+            answers[f"/repos/{REPO}/commits/{name}"] = answers[f"/repos/{REPO}/commits/{self.SHA}"]
+        run = self.epc("pr", "checks", "--commit", "cafe")
+        self.assertEqual((run.returncode, run.stdout), (1, ""), run.stderr)
+        self.assertIn(self.SHA, run.stderr)
+        self.checks("--commit", self.SHA[:7].upper())
+
+    def test_epc_pr_checks_of_a_pr_without_checks_says_what_the_head_has(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.assertEqual(
+            self.checks(f"{REPO}#8"),
+            ["owner/repo#8 checks passed", "none; the head has no workflow file"],
+        )
+        self.host.commit(REPO, self.SHA, minutes(0), workflows=["ci.yml"])
+        files = "; workflows .github/workflows/ci.yml"
+        merged: dict[str, Any] = {"merged": True}
+        closed: dict[str, Any] = {"state": "closed"}
+        # (the PR's state, its mergeable, minute of the read, the verdict, its words)
+        cases: list[tuple[dict[str, Any], bool | None, int, str, str]] = [
+            (merged, None, 9, "checks pending", "none so far"),
+            (merged, None, 10, "checks passed", "none in 10 minutes"),
+            (closed, None, 10, "checks passed", "none in 10 minutes"),
+            ({}, None, 10, "checks pending", "none so far"),
+            ({"draft": True}, False, 10, "conflicts with its base", "none"),
+        ]
+        for number, (state, mergeable, now, verdict, words) in enumerate(cases, start=9):
+            with self.subTest(state=state, mergeable=mergeable, now=now):
+                self.host.now = minutes(0)
+                self.host.pull(REPO, number, "alice", sha=self.SHA, mergeable=mergeable, **state)
+                self.host.now = minutes(now)
+                self.assertEqual(
+                    self.checks(f"{REPO}#{number}"),
+                    [f"{REPO}#{number} {verdict}", words + files],
+                )
+
+    def test_epc_pr_checks_keeps_a_name_with_a_line_break_on_one_line_in_the_fence(self) -> None:
+        self.host.check_run(REPO, self.SHA, "a\n```\nb", conclusion="failure", time=T1)
+        for number, (author, head_repo) in enumerate(
+            (("mallory", "mallory/repo"), ("mallory", None), ("alice", "alice/repo")), start=8
+        ):
+            with self.subTest(author=author, head_repo=head_repo):
+                self.host.pull(REPO, number, author, sha=self.SHA, head_repo=head_repo)
+                self.assertEqual(
+                    self.checks(f"{REPO}#{number}"),
+                    [
+                        f"{REPO}#{number} checks failed",
+                        "````",
+                        "failed a\\n```\\nb (failure)",
+                        "````",
+                    ],
+                )
+
+
+def stamped(*lines: str) -> str:
+    """A job's log as GitHub gives it, each line behind its time."""
+    return "\ufeff" + "".join(f"2026-12-01T00:00:00.1234567Z {line}\n" for line in lines)
+
+
+FAILING = stamped(
+    "##[group]Run actions/checkout@v4",
+    "checked out",
+    "##[endgroup]",
+    "##[group]Run make test",
+    "\x1b[36;1mmake test\x1b[0m",
+    "##[endgroup]",
+    "##[error]one test failed",
+    "\x1b[31m2 != 3\x1b[0m",
+    "##[error]Process completed with exit code 1.",
+    "Post job cleanup.",
+)
+
+
+def left(count: str, job: int) -> str:
+    """The note on a log that leaves lines out."""
+    whole = f"`epc api repos/{REPO}/actions/jobs/{job}/logs` gives the whole log"
+    return f"[{count} of the log left out; {whole}]"
+
+
+EXCERPT = [
+    "##[group]Run make test",
+    "make test",
+    "##[endgroup]",
+    "##[error]one test failed",
+    "2 != 3",
+    "##[error]Process completed with exit code 1.",
+]
+
+
+class CheckLogTest(HostCase):
+    SHA = "ab12" * 10
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.commit(REPO, self.SHA, T1)
+        self.link = f"https://github.com/{REPO}/runs/1"
+
+    def failed(self, name: str, link: str = "", app: str = "github-actions") -> None:
+        self.host.check_run(REPO, self.SHA, name, conclusion="failure", link=link, app=app)
+
+    def checks(self, *args: str) -> list[str]:
+        run = self.epc("pr", "checks", *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.splitlines()
+
+    def test_log_gives_the_failed_step_of_each_failed_check(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("test")
+        self.failed("lint")
+        self.host.check_run(REPO, self.SHA, "docs")
+        self.failed("build")
+        self.host.log(REPO, 1, FAILING)
+        self.host.log(REPO, 2, stamped(*(f"line {n}" for n in range(310))))
+        long = [f"line {n}" for n in range(310)]
+        self.host.log(
+            REPO, 4, stamped("##[group]Run make", *long, "##[error]exit 1", "Post job cleanup.")
+        )
+        step = [*long[11:], "##[error]exit 1"]
+        end = [f"line {n}" for n in range(10, 310)]
+        self.assertEqual(
+            self.checks(f"{REPO}#8", "--log"),
+            [
+                "owner/repo#8 checks failed",
+                "failed test (failure)",
+                "failed lint (failure)",
+                "passed docs (success)",
+                "failed build (failure)",
+                "",
+                left("4 lines", 1),
+                "```",
+                "failed test (failure)",
+                *EXCERPT,
+                "```",
+                "",
+                left("10 lines", 2),
+                "```",
+                "failed lint (failure)",
+                *end,
+                "```",
+                "",
+                left("13 lines", 4),
+                "```",
+                "failed build (failure)",
+                *step,
+                "```",
+            ],
+        )
+        (printed,) = self.checks(f"{REPO}#8", "--log", "--json")
+        self.assertEqual(json.loads(printed)["trust"], "core")
+        found = json.loads(printed)["checks"]
+        self.assertEqual(
+            [(check.get("note"), check.get("log")) for check in found],
+            [
+                (left("4 lines", 1), "\n".join(EXCERPT)),
+                (left("10 lines", 2), "\n".join(end)),
+                (None, None),
+                (left("13 lines", 4), "\n".join(step)),
+            ],
+        )
+        # The log is on another origin, which gets no token.
+        sent = {path: token for _, path, token in self.host.authorizations}
+        self.assertIsNotNone(sent[f"/repos/{REPO}/actions/jobs/1/logs"])
+        self.assertIsNone(sent["/logs/1"])
+
+    def test_the_log_of_an_outsiders_pr_and_of_a_commit_is_in_a_fence_it_does_not_end(
+        self,
+    ) -> None:
+        self.failed("test")
+        lines = ("````", "##[error]printed by the job", "\x1b]0;title\x07a\rb\tc" + "x" * 3_000_000)
+        self.host.log(REPO, 1, stamped(*lines, "##[error]exit 1", "Post job cleanup."))
+        self.host.pull(REPO, 8, "mallory", sha=self.SHA)
+        self.host.pull(REPO, 9, "alice", sha=self.SHA, head_repo="alice/repo")
+        block = [
+            left("1 line", 1),
+            "`````",
+            "failed test (failure)",
+            "````",
+            "##[error]printed by the job",
+            f"ab\tc{'x' * 1996} [{3_000_000 - 1996} characters left out]",
+            "##[error]exit 1",
+            "`````",
+        ]
+        for args in ((f"{REPO}#8",), (f"{REPO}#9",), ("--commit", self.SHA)):
+            with self.subTest(args):
+                self.assertEqual(self.checks(*args, "--log")[-len(block) :], block)
+        for args, trust in (((f"{REPO}#8",), "community"), (("--commit", self.SHA), None)):
+            with self.subTest(args):
+                (printed,) = self.checks(*args, "--json")
+                self.assertEqual(json.loads(printed)["trust"], trust)
+
+    def test_a_log_that_epc_cannot_give_leaves_the_next_one_printed(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("gone", link=self.link)
+        self.failed("deploy", link=self.link, app="other")
+        self.failed("test")
+        self.host.deny(f"/repos/{REPO}/actions/jobs/1/logs", 410, "Server Error")
+        self.host.log(REPO, 3, FAILING)
+        lines = self.checks(f"{REPO}#8", "--log")
+        gone, deploy = (
+            lines[lines.index(f"failed {name} (failure) {self.link}", 4) - 2]
+            for name in ("gone", "deploy")
+        )
+        self.assertIn("410", gone)
+        self.assertIn(self.link, gone)
+        self.assertIn("not of GitHub Actions", deploy)
+        self.assertIn(self.link, deploy)
+        self.assertEqual(lines[-len(EXCERPT) - 1 : -1], EXCERPT)
+
+
+class RerunTest(WriteCase):
+    SHA = "ab12" * 10
+    RUNS = f"/repos/{REPO}/actions/runs"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.commit(REPO, self.SHA, T1)
+
+    def failed(self, name: str, suite: int, conclusion: str = "failure") -> None:
+        """A check of the workflow run of the suite, which is run 500 and the suite."""
+        self.host.check_run(REPO, self.SHA, name, conclusion=conclusion, suite=suite)
+        if not any(run["check_suite_id"] == suite for run in self.host.workflow_runs):
+            self.host.workflow_run(REPO, self.SHA, suite, suite, 1, "pull_request", "feature")
+
+    def rerun(
+        self, number: int = 8, ok: bool = True, env: Mapping[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        run = self.epc("pr", "rerun", f"{REPO}#{number}", env={"PATH": self.path, **(env or {})})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        return run
+
+    def asked(self) -> list[str]:
+        return [path for path, _ in self.host.writes if "/actions/runs/" in path]
+
+    def test_rerun_asks_once_for_each_workflow_run_with_a_failed_or_cancelled_check(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.assertIn("no failed or cancelled check", self.rerun().stdout)
+        self.host.status(REPO, self.SHA, "deploy", "failure", T1)
+        self.assertIn("deploy failure", self.rerun().stdout)
+        self.assertEqual(self.asked(), [])
+        self.failed("test", 1)
+        self.failed("lint", 1, "cancelled")
+        self.failed("docs", 2, "success")
+        # GitHub's answer can have no body.
+        self.host.rerun(REPO, 501, (201, b""))
+        out = self.rerun().stdout
+        self.assertEqual(self.asked(), [f"{self.RUNS}/501/rerun-failed-jobs"])
+        self.assertIn("runs again: test failure, lint cancelled", out)
+        self.assertIn("deploy failure", out)
+
+    def test_a_rerun_that_github_refuses_gives_the_users_command_only_for_the_missing_right(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("test", 1)
+        self.failed("lint", 2)
+        message = "Resource not accessible by integration"
+        self.host.rerun(REPO, 501, (403, {"message": message}))
+        self.host.rerun(REPO, 502, (403, {"message": "This workflow is already running"}))
+        missing, other = self.rerun(ok=False).stderr.splitlines()
+        self.assertIn(f"`gh run rerun 501 --failed -R {REPO}`", missing)
+        self.assertIn("This workflow is already running", other)
+        self.assertNotIn("gh run", other)
+
+    def test_rerun_of_a_pr_of_an_outsider_or_of_another_orchestrator_asks_for_nothing(
+        self,
+    ) -> None:
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        self.failed("test", 1)
+        self.host.rerun(REPO, 501)
+        self.host.pull(REPO, 8, "mallory", sha=self.SHA)
+        self.host.feature(REPO, 18, "feat/x", pull=9, draft=False, sha=self.SHA, owner="other[bot]")
+        env = self.host.app_env()
+        self.assertIn("outside the core trust level", self.rerun(8, False, env).stderr)
+        self.assertIn("owned by other[bot]", self.rerun(9, False, env).stderr)
+        self.assertEqual(self.asked(), [])
+
+    def test_rerun_of_a_closed_pr_or_of_a_check_without_a_listed_run_asks_for_nothing(
+        self,
+    ) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.host.pull(REPO, 9, "alice", sha=self.SHA, state="closed")
+        self.failed("docs", 1, "success")
+        self.host.check_run(REPO, self.SHA, "test", conclusion="failure", suite=2)
+        self.assertIn("closed", self.rerun(9, False).stderr)
+        self.assertIn("no workflow run for the check test", self.rerun(ok=False).stderr)
+        self.assertEqual(self.asked(), [])
+
+    def test_rerun_asks_for_no_run_of_another_head_repository(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA)
+        self.failed("test", 1)
+        self.host.check_run(REPO, self.SHA, "title", conclusion="failure", suite=2)
+        for suite in (2, 3):
+            self.host.workflow_run(
+                REPO, self.SHA, suite, suite, 1, "pull_request", "feature", "mallory/repo"
+            )
+        self.host.workflow_runs[-1].update(
+            name="waits", status="completed", conclusion="action_required"
+        )
+        self.host.rerun(REPO, 501)
+        self.rerun()
+        self.assertEqual(self.asked(), [f"{self.RUNS}/501/rerun-failed-jobs"])
+
+    def test_rerun_refuses_a_pr_whose_head_repository_is_deleted(self) -> None:
+        self.host.pull(REPO, 8, "alice", sha=self.SHA, head_repo="alice/repo")
+        self.failed("test", 1)
+        self.host.pulls[REPO][8]["head"]["repo"] = None
+        self.assertIn("owner/repo#8", self.rerun(ok=False).stderr)
+        self.assertEqual(self.asked(), [])
+
+    def test_rerun_refuses_where_the_workflow_runs_of_counted_checks_cannot_be_read(
+        self,
+    ) -> None:
+        # The host's checks count for a head with a workflow in a repo without check.feature.
+        self.sync_workspace()
+        primary = self.scratch / "main" / "repo"
+        (primary / ".github" / "workflows").mkdir(parents=True)
+        (primary / ".github" / "workflows" / "ci.yml").write_text("on: pull_request\n")
+        git("add", ".github", cwd=primary)
+        git("commit", "-q", "-m", "ci: add a workflow", cwd=primary)
+        sha = git("rev-parse", "HEAD", cwd=primary)
+        self.host.commit(REPO, sha, T1, workflows=["ci.yml"])
+        self.host.pull(REPO, 8, "alice", sha=sha)
+        self.host.check_run(REPO, sha, "test", suite=1)
+        self.host.deny(self.RUNS)
+        run = self.rerun(ok=False)
+        self.assertIn(f"cannot read the workflow runs of {sha[:12]}", run.stderr)
+        self.assertEqual((run.stdout, self.asked()), ("", []))
+
+
 class IssueCreateTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()
@@ -3191,7 +4091,7 @@ class IssueCreateTest(WriteCase):
         command = ("issue", "create", "--title", "A question", "--file", "question.md")
         run = self.epc(*command, env={"PATH": self.path})
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("pass -R <repo>", run.stderr)
+        self.assertIn("pass -R ", run.stderr)
 
     def test_epc_issue_create_refuses_a_full_epic_ahead_of_the_post(self) -> None:
         done = [(REPO, number) for number in range(100, 200)]
@@ -3690,6 +4590,78 @@ class ReadyRecordsTest(ReviewCase):
         git("push", "-q", "origin", "main", cwd=self.primary)
         return head
 
+    def pushed_elsewhere(self, number: int | None = 13) -> str:
+        """Makes PR 13's head a commit that the primary lacks, made in another clone,
+        with a passed check and a failed workflow run that no check reports.
+        number: the PR whose ref alone, as for a fork, brings it to origin;
+        None pushes it nowhere."""
+        clone = Path(tempfile.mkdtemp(dir=self.ws))
+        origin = str(self.ws / ".remotes" / "repo.git")
+        git("clone", "-q", "--branch", "feat/x", origin, str(clone), cwd=self.ws)
+        sha = self.commit(clone, "feat: elsewhere", name=f"{clone.name}.txt")
+        if number is not None:
+            git("push", "-qf", "origin", f"HEAD:refs/pull/{number}/head", cwd=clone)
+        self.host.pulls[REPO][13]["head"]["sha"] = sha
+        self.host.commit(REPO, sha, T1)
+        self.host.check_run(REPO, sha, "build", time=T1)
+        self.host.workflow_run(REPO, sha, 2, 7, 1, "pull_request", "feat/x")
+        self.host.workflow_runs[-1].update(
+            name="tests", status="completed", conclusion="startup_failure"
+        )
+        return sha
+
+    def full_check_on_github(self) -> None:
+        workflow = self.feature / ".github" / "workflows" / "ci.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: pull_request\n")
+        git("add", ".github", cwd=self.feature)
+        git("commit", "-qm", "ci: add a workflow", cwd=self.feature)
+        git("push", "-q", "origin", "feat/x", cwd=self.feature)
+
+    def test_a_failed_workflow_run_is_named_on_a_head_that_the_primary_lacks(self) -> None:
+        self.full_check_on_github()
+        self.host.end_tasks(REPO, 12)
+        for command in (("pr", "checks", "13"), ("next",), ("pr", "ready", "13")):
+            with self.subTest(command):
+                self.host.workflow_runs.clear()
+                # A new commit each time, which no earlier command fetched.
+                sha = self.pushed_elsewhere()
+                self.assertFalse(has_commit(self.primary, sha))
+                run = self.epc(*command, env={"PATH": self.path}, ok=None)
+                self.assertRegex(run.stdout + run.stderr, r"tests \(?startup_failure")
+                self.assertTrue(has_commit(self.primary, sha))
+
+    def test_epc_next_judges_a_ready_pr_with_a_new_head_after_the_sync(self) -> None:
+        self.full_check_on_github()
+        self.host.end_tasks(REPO, 12)
+        self.host.pulls[REPO][13]["draft"] = False
+        sha = self.pushed_elsewhere()
+        origin = self.ws / ".remotes" / "repo.git"
+        git("update-ref", "refs/heads/feat/x", sha, cwd=origin)
+        said = self.epc("next", env={"PATH": self.path}).stdout
+        self.assertIn("`epc sync`", said)
+        self.assertNotIn("epc pr draft", said)
+        self.epc("sync", env={"PATH": self.path})
+        said = self.epc("next", env={"PATH": self.path}).stdout
+        self.assertIn("startup_failure", said)
+        self.assertIn("`epc pr draft 13`", said)
+
+    def test_no_command_passes_the_checks_of_a_head_that_cannot_be_fetched(self) -> None:
+        self.full_check_on_github()
+        sha = self.pushed_elsewhere(number=None)
+        self.host.workflow_runs.clear()
+        unread = f"cannot read the configuration of the head {sha[:12]}"
+        run = self.epc("pr", "checks", "13")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("checks pending", run.stdout)
+        self.assertIn(unread, run.stderr)
+        self.assertIn(unread, self.ready_refused().stderr)
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        self.host.end_tasks(REPO, 12)
+        self.host.pulls[REPO][13]["draft"] = False
+        self.assertIn("checks unknown", self.epc("status", env={"PATH": self.path}).stdout)
+        self.assertNotIn("epc pr draft", self.epc("next", env={"PATH": self.path}).stdout)
+
     def test_epc_pr_ready_holds_a_conflict_that_only_the_drafts_own_attributes_settle(
         self,
     ) -> None:
@@ -3789,7 +4761,7 @@ class ReadyRecordsTest(ReviewCase):
         with self.case("a head that the primary does not have"):
             self.moved(pushed="2" * 40)
             self.assert_gates(
-                (f"passed on {work}, not the head {'2' * 12}: {again}",),
+                (f"cannot read the configuration of the head {'2' * 12}",),
                 (f"no head of feat/x, {'2' * 12}", f"`git -C {self.primary} fetch origin`"),
             )
 
@@ -4256,6 +5228,13 @@ class AppTest(WriteCase):
         self.assertIn("\nAnother text.\n", out)
         self.assertIn("comment by helper[bot] (community)", out)
         self.assertNotIn("Generated by", out)
+        alone = self.cloud(*view, "--body").stdout
+        self.assertIn(unread, alone)
+        self.assertIn("description by octo-agent (core):\n```\nAnother text.\n```\n", alone)
+        held = json.loads(self.cloud(*view, "--json").stdout)
+        self.assertEqual(
+            (held["unread"], held["edits"]["description"]), (["edits.description"], None)
+        )
 
     def test_a_pr_the_proxys_route_left_as_it_was_is_an_error_that_names_its_page(self) -> None:
         self.host.permission(REPO, "octo-agent", "write")
@@ -4801,18 +5780,24 @@ class FooterTest(unittest.TestCase):
 
 class StandingRunsTest(unittest.TestCase):
     def test_a_run_gives_way_only_to_a_later_run_of_its_series(self) -> None:
+        host = provider.GitHub()
+
         def run(suite: int, result: str, name: str = "test") -> provider.Check:
-            return provider.Check(name, result, "", suite)
+            ended = result not in ("pending", "in_progress")
+            data = {"name": name, "check_suite": {"id": suite}}
+            data["status"] = "completed" if ended else result
+            if ended:
+                data["conclusion"] = result
+            return host.check_run(data)
 
         pulls = (7, "pull_request", "feat/x", 1)
-        # check suite: (series, run number, result)
+        # check suite: (series, run number, the run)
         placed = {
-            1: (pulls, 1, "failure"),
-            2: (pulls, 2, "success"),
-            3: ((8, "pull_request", "feat/x", 1), 1, "success"),
-            4: ((7, "push", "feat/x", 1), 3, "in_progress"),
-            5: ((7, "pull_request", "release/2.x", 1), 4, "in_progress"),
-            6: ((7, "pull_request", "feat/x", 2), 5, "in_progress"),
+            1: (pulls, 1, run(1, "failure")),
+            2: (pulls, 2, run(2, "success")),
+            3: ((8, "pull_request", "feat/x", 1), 1, run(3, "success")),
+            4: ((7, "push", "feat/x", 1), 3, run(4, "in_progress")),
+            5: ((7, "pull_request", "release/2.x", 1), 4, run(5, "in_progress")),
         }
         failed, passed = run(1, "failure"), run(2, "success")
         # (the runs, those kept by index, whether the workflow runs are read)
@@ -4827,7 +5812,6 @@ class StandingRunsTest(unittest.TestCase):
             "a later skipped run": ([failed, run(2, "skipped")], [0, 1], True),
             "push and pull_request": ([failed, run(4, "success")], [0, 1], True),
             "two branches": ([failed, run(5, "success")], [0, 1], True),
-            "one branch name of two repositories": ([failed, run(6, "success")], [0, 1], True),
             "failure, then success": ([failed, passed], [1], True),
             "success, then failure": ([run(1, "success"), run(2, "failure")], [1], True),
             "a later run pending": ([failed, run(2, "in_progress")], [1], True),
@@ -4867,7 +5851,7 @@ class StandingRunsTest(unittest.TestCase):
             ),
         }.items():
             with self.subTest(case):
-                later = {**placed, 2: (pulls, 2, result)}
+                later = {**placed, 2: (pulls, 2, run(2, result))}
                 found = provider.standing_runs(tuple(runs), lambda: later)
                 self.assertEqual(found, tuple(stand))
 

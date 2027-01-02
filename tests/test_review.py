@@ -236,6 +236,10 @@ class PrCheckTest(unittest.TestCase):
     def test_the_hosts_checks_let_a_pr_be_ready_unless_none_started_or_none_succeeded(self) -> None:
         host = provider.GitHub()
 
+        def check(word: str) -> provider.Check:
+            status = word if word == "in_progress" else "completed"
+            return host.check_run({"status": status, "conclusion": word})
+
         def workflow(suite: int, status: str, conclusion: str | None = None) -> dict[str, Any]:
             return {
                 "name": "tests",
@@ -251,7 +255,9 @@ class PrCheckTest(unittest.TestCase):
 
         def head(results: list[str], *workflows: dict[str, Any]) -> provider.Checks:
             """The counted checks of a head with a check of each result, all in suite 1."""
-            runs = tuple(provider.Check(f"check {n}", r, "", 1) for n, r in enumerate(results))
+            runs = tuple(
+                replace(check(r), name=f"check {n}", suite=1) for n, r in enumerate(results)
+            )
             listed = tuple(map(host.workflow_check, workflows))
             runs += provider.unreported(runs, listed, host.workflow_runs(list(workflows)))
             found = (

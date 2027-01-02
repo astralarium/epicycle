@@ -124,9 +124,7 @@ def written_repos(args: list[str], cwd: str | Path) -> list[str]:
 
 def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> environment.Secret:
     """The token the gh shim of the workspace root gives `gh <args>` run in cwd:
-    of the repo the command names, else of the checkout's origin, else of the first listed repo.
-    A read of a repo the workspace does not list or the installation leaves out
-    takes the first token that the checkout's origin, then each listed repo, gives.
+    of the repo the command names, as agent.app_token takes it.
     With the agents' account: its token, for a command that passes account_check."""
     held, data = agent.workspace_config(root)
     app = agent.find_identity(held, data)
@@ -137,24 +135,13 @@ def shim_token(args: list[str], cwd: str | Path, root: str | Path) -> environmen
         else:
             account_check(args, cwd, root)
         return agent.account_user(app.login).token
-    named = ""
-    try:
-        named = command_repo(args) or agent.default_repo(cwd, data)
-        return agent.listed_token(app, named, root).token
-    except agent.NotInstalled as error:
-        if guard.gh_write(args):
-            raise
-        refusals: dict[str, agent.Failure] = {named.lower(): error}
-        for repo in filter(None, (agent.checkout_repo(cwd), *agent.listed_repos(root))):
-            if repo.lower() in refusals:
-                continue
-            try:
-                return agent.listed_token(app, repo, root).token
-            except agent.Failure as refusal:
-                refusals[repo.lower()] = refusal
-        # Listing the repo is no fix for a read, so the reason of a listed one comes first.
-        listed = (held for held in refusals.values() if not isinstance(held, agent.Unlisted))
-        raise next(listed, error) from None
+    return agent.app_token(
+        app,
+        lambda: command_repo(args) or agent.default_repo(cwd, data),
+        cwd,
+        root,
+        write=bool(guard.gh_write(args)),
+    )
 
 
 def local(args: list[str]) -> bool:

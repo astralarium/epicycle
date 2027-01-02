@@ -19,7 +19,7 @@ MARKS = {FAILED: ("✗", "x", "31"), NEEDS: ("!", "!", "33"), OK: ("✓", "+", "
 BOLD = "1"
 # A terminal's escape sequences and control characters, newline and tab aside.
 ESCAPES = re.compile(
-    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)?|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)|[^\[\]\n])?|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
 )
 COMMAND = re.compile(r"`([^`\n]+)`")
 # The step that follows from the running command alone (next_step); empty for none.

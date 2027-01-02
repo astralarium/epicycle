@@ -200,7 +200,8 @@ STASH_FIXES = {
 }
 START_FIX = "run `epc feature start <branch> --title <title>`"
 CHECKOUT_FIX = (
-    "run `epc pr view <pr>` or `gh pr diff <pr>` to read the pull request; "
+    "run `epc pr view <pr>` to read the pull request, and `git fetch origin pull/<pr>/head <base>` "
+    "then `git diff origin/<base>...FETCH_HEAD` for its diff; "
     "if the user asks you to take over its feature, run `epc feature take <branch>`"
 )
 BASE_FIX = "run `epc feature merge <feature> [<base>]`"

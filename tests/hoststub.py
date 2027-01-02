@@ -183,6 +183,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if path in self.server.redirects:
+            self.send_response(302)
+            self.send_header("Location", self.server.redirects[path])
+            self.end_headers()
+            return
+        if path in self.server.texts:
+            body = self.server.texts[path].encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.send_body(body)
+            return
         if path not in self.server.answers:
             self.send_response(404)
             self.end_headers()
@@ -335,8 +348,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def answer(self, status: int, data: object, headers: dict[str, str] | None = None) -> None:
         """Answers status and data as JSON, with headers.
-        204 has an empty body, as on GitHub."""
-        body = b"" if status == 204 else json.dumps(data).encode()
+        204 has an empty body, as on GitHub, and so has data of b""."""
+        body = b"" if status == 204 or data == b"" else json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -381,6 +394,9 @@ class Server(HTTPServer):
     # path -> the media type a GET needs for an answer with a body.
     media: dict[str, str]
     unanswered: set[str]
+    # path -> the URL a GET of it is redirected to; path -> the text a GET of it gives.
+    redirects: dict[str, str]
+    texts: dict[str, str]
     ignored: set[str]
 
 
@@ -405,6 +421,7 @@ class HostStub:
         self.server.failing, self.server.unanswered = None, set()
         self.server.ignored = set()
         self.server.unserved, self.server.media = {}, {}
+        self.server.redirects, self.server.texts = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
         self.answers, self.requests, self.writes = (
@@ -450,6 +467,8 @@ class HostStub:
         self.nodes, self.repo_ids = {}, {}
         # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
         self.now, self.dateless = None, False
+        # Whether the lists of issues and PRs give every entry, whatever a request filters by.
+        self.filterless = False
         self.answers["/user"] = lambda params: {
             "login": self.login,
             "type": "Bot" if self.login.endswith("[bot]") else "User",
@@ -468,6 +487,8 @@ class HostStub:
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
         self.workflow_runs: list[Json] = []
+        # The id of the last check run made.
+        self.jobs = 0
         # owner/repo -> its activity list, newest first.
         self.activities: dict[str, list[Json]] = {}
         # owner/repo of a fork -> (its bare repo, its upstream's),
@@ -957,6 +978,7 @@ sys.exit(answer["status"])
             "user": user(author),
             "assignees": [user(login) for login in assignees],
             "labels": [],
+            "html_url": f"https://github.com/{repo}/issues/{number}",
             "comments": 0,
             "created_at": created,
             "updated_at": created,
@@ -995,11 +1017,15 @@ sys.exit(answer["status"])
         return self.answers[f"/repos/{repo}/issues/{number}"]["status"]["name"]
 
     def listed_issues(self, repo: str, params: dict[str, str]) -> list[Json]:
+        narrows = {} if self.filterless else params
         state = params.get("state", "open")
+        labels = [name.lower() for name in narrows.get("labels", "").split(",") if name]
         found = [
             entry
             for _, entry in sorted(self.issues.get(repo, {}).items(), reverse=True)
-            if state in ("all", entry["state"]) and entry["updated_at"] >= params.get("since", "")
+            if (self.filterless or state in ("all", entry["state"]))
+            and entry["updated_at"] >= params.get("since", "")
+            and set(labels) <= {label["name"].lower() for label in entry["labels"]}
         ]
         if params.get("sort") == "updated":
             found.sort(
@@ -1184,7 +1210,11 @@ sys.exit(answer["status"])
         self.issue(repo, number, author, **fields)
         entry = self.answers[f"/repos/{repo}/issues/{number}"]
         merged_at = "2026-01-02T00:00:00Z" if merged else None
-        entry.update(pull_request={"merged_at": merged_at}, draft=draft)
+        entry.update(
+            pull_request={"merged_at": merged_at},
+            draft=draft,
+            html_url=f"https://github.com/{repo}/pull/{number}",
+        )
         sha = sha or f"{number:040x}"
         node = f"PR_{len(self.nodes) + 1}"
         self.nodes[node] = (repo, number)
@@ -1206,6 +1236,8 @@ sys.exit(answer["status"])
                     "body",
                     "user",
                     "assignees",
+                    "labels",
+                    "html_url",
                     "created_at",
                     "updated_at",
                     "author_association",
@@ -1218,6 +1250,7 @@ sys.exit(answer["status"])
             )
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
+        self.answers.setdefault(f"/repos/{repo}/pulls/{number}/files", [])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
         self.answers[requested] = {"users": [], "teams": []}
         self.server.posts[requested] = lambda data: self.request_review(repo, number, data)
@@ -1281,6 +1314,7 @@ sys.exit(answer["status"])
         self.answers.setdefault(
             f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []}
         )
+        self.answers.setdefault(f"/repos/{repo}/actions/runs", self.listed_runs(repo))
         self.answers.setdefault(
             f"/repos/{repo}/commits/{sha}/status",
             {"sha": sha, "state": "pending", "statuses": []},
@@ -1333,24 +1367,38 @@ sys.exit(answer["status"])
         suite: int = 0,
         app: str = "github-actions",
         started: str = "2026-01-01T00:00:00Z",
+        link: str = "",
     ) -> None:
         """Updates the run of name in the check suite, else adds one.
         app: the slug of the app that ran it.
-        started: by default before a merged PR's merge."""
+        started: by default before a merged PR's merge.
+        The run's id, which is its job's, counts up from 1 over the stub."""
         runs = self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["check_runs"]
         held: Json = {"name": name, "check_suite": {"id": suite}}
         run: Json | None = next((run for run in runs if held.items() <= run.items()), None)
         if run is None:
-            run = held
+            self.jobs += 1
+            run = dict(held, id=self.jobs)
             runs.append(run)
             self.answers[f"/repos/{repo}/commits/{sha}/check-runs"]["total_count"] = len(runs)
         run.update(
             app={"id": 15368 if app == "github-actions" else 99, "slug": app},
             started_at=started,
+            html_url=link,
             status=status,
             conclusion=conclusion if status == "completed" else None,
             completed_at=(time or self.now) if status == "completed" else None,
         )
+
+    def listed_runs(self, repo: str) -> Callable[[dict[str, str]], Json]:
+        """The answer to a list of repo's workflow runs: those of the head_sha asked for."""
+
+        def listed(params: dict[str, str]) -> Json:
+            sought = (repo, params.get("head_sha"))
+            found = [run for run in self.workflow_runs if (run["repo"], run["head_sha"]) == sought]
+            return {"total_count": len(found), "workflow_runs": found}
+
+        return listed
 
     def workflow_run(
         self,
@@ -1361,17 +1409,16 @@ sys.exit(answer["status"])
         number: int,
         event: str,
         branch: str,
+        head_repo: str | None = None,
     ) -> None:
-        """A run of workflow on sha, the head of branch of repo, whose check runs stand in suite."""
+        """A run of workflow on sha, the head of branch, whose check runs stand in suite.
+        head_repo: the repo of the head (default: repo).
+        Its id is 500 and the suite."""
 
-        def listed(params: dict[str, str]) -> Json:
-            sought = (repo, params.get("head_sha"))
-            found = [run for run in self.workflow_runs if (run["repo"], run["head_sha"]) == sought]
-            return {"total_count": len(found), "workflow_runs": found}
-
-        self.answers[f"/repos/{repo}/actions/runs"] = listed
+        self.answers[f"/repos/{repo}/actions/runs"] = self.listed_runs(repo)
         self.workflow_runs.append(
             {
+                "id": 500 + suite,
                 "repo": repo,
                 "head_sha": sha,
                 "check_suite_id": suite,
@@ -1379,16 +1426,45 @@ sys.exit(answer["status"])
                 "run_number": number,
                 "event": event,
                 "head_branch": branch,
-                "head_repository": {"id": 1},
+                "repository": {"full_name": repo, "id": self.repo_id(repo)},
+                "head_repository": {
+                    "full_name": head_repo or repo,
+                    "id": self.repo_id(head_repo or repo),
+                },
             }
         )
 
+    def log(self, repo: str, job: int, text: str) -> None:
+        """The job's log, served as text on another origin, where GitHub redirects to."""
+        path = f"/logs/{job}"
+        elsewhere = f"http://localhost:{self.server.server_port}{path}"
+        self.server.redirects[f"/repos/{repo}/actions/jobs/{job}/logs"] = elsewhere
+        self.server.texts[path] = text
+
+    def rerun(self, repo: str, run: int, answer: Reply = (201, {})) -> None:
+        """GitHub's answer to a rerun of the failed jobs of the workflow run."""
+        path = f"/repos/{repo}/actions/runs/{run}/rerun-failed-jobs"
+        self.server.posts[path] = lambda data: answer
+
     def status(
-        self, repo: str, sha: str, context: str, state: str, time: str | None = None
+        self,
+        repo: str,
+        sha: str,
+        context: str,
+        state: str,
+        time: str | None = None,
+        link: str = "",
     ) -> None:
         statuses = self.answers[f"/repos/{repo}/commits/{sha}/status"]["statuses"]
         statuses[:] = [status for status in statuses if status["context"] != context]
-        statuses.append({"context": context, "state": state, "updated_at": time or self.now})
+        statuses.append(
+            {
+                "context": context,
+                "state": state,
+                "updated_at": time or self.now,
+                "target_url": link,
+            }
+        )
 
     def settings(
         self,
@@ -1535,7 +1611,8 @@ sys.exit(answer["status"])
         return status, dict(data, id=number, source_type="Repository")
 
     def listed_pulls(self, repo: str, params: dict[str, str]) -> list[Json]:
-        state = params.get("state", "open")
+        state = "all" if self.filterless else params.get("state", "open")
+        narrows = {} if self.filterless else params
         held = sorted(self.pulls.get(repo, {}).items(), reverse=True)
         if params.get("sort") == "updated":
             held.sort(key=lambda found: found[1].get("updated_at", ""), reverse=True)
@@ -1543,7 +1620,7 @@ sys.exit(answer["status"])
             entry
             for _, entry in held
             if state in ("all", entry["state"])
-            and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
+            and narrows.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
             and (
                 "head" not in params
                 or params["head"]

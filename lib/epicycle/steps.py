@@ -655,11 +655,11 @@ def judged(
     unpassed: list[Unpassed],
 ) -> list[str]:
     """The gates that epc pr ready refuses pull on.
-    unpassed gets the PR's head where its counted checks are pending or failed."""
+    unpassed gets the PR's head where its checks are pending or failed."""
     session = feature.session
     gates, checks, *_ = items.held(reading.issues(session, feature.own), pull, ws.root)
-    if checks.counted and not checks.unread and checks.verdict in ("pending", "failed"):
-        # The watch reads no workflow runs, which the full check has.
+    if not checks.unread and checks.verdict in ("pending", "failed"):
+        # The watch reads no workflow runs, which head_checks has.
         read = functools.partial(session.checks, feature.own, pull, whole=True)
         unpassed.append((read, checks))
     return gates
@@ -740,9 +740,8 @@ def broken(
             unpassed_branches.append(
                 (functools.partial(session.branch_checks, repo, branch), found)
             )
-            failed = [run for run in found.runs if run.result in provider.FAILED]
             # A cancelled run is no fault of the branch: a later run of its workflow cancels one.
-            failed = [run for run in failed if run.result != "cancelled"]
+            failed = [run for run in found.runs if run.state == provider.State.FAILED]
             if found.verdict == "failed" and failed:
                 held = f"checks failed on {branch} at {found.head[:12]}: {provider.listed(failed)}"
                 out.append(Step(STANDING, repo, held, [], True))
@@ -1319,7 +1318,7 @@ def failed_checks(feature: Feature, pull: provider.Details) -> str:
     checks = review.draft_checks(feature.session, pull, feature.ws.root)
     if checks is None or checks.verdict != "failed":
         return ""
-    failed = [run for run in checks.runs if run.result in provider.FAILED]
+    failed = [run for run in checks.runs if run.holds]
     return f", checks failed: {provider.listed(failed)}"
 
 

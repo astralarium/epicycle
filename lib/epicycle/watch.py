@@ -329,7 +329,7 @@ class Watch:
         which can be before any window that holds the review."""
         if part.kind != "review" or part.note != "approved" or part.body.strip():
             return False
-        url = self.session.host.inline_comments_url(pull.repo, pull.number, part.review)
+        url = self.session.host.inline_comments_url(pull.repo, pull.number, part.host_id)
         return not self.session.get(url)[0]
 
     def sent_checks(
@@ -498,6 +498,7 @@ class Watch:
             base=pull.base,
             head=pull.head,
             head_repo=pull.head_repo,
+            head_id=pull.head_id,
         )
 
     def examine(
@@ -905,7 +906,7 @@ class Watch:
         if trusted:
             jobs = checks.described()
         else:
-            counts = collections.Counter(run.result for run in checks.runs)
+            counts = collections.Counter(run.shown for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
         fix = ""
         if details.state == "open" and self.trusted(details, details.author):
@@ -1011,9 +1012,8 @@ def targets_of(
 ) -> list[tuple[provider.GitHub, Target]]:
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if repo_option is not None:
-        if not items.REPO.fullmatch(repo_option):
-            raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
-        return [(provider.PROVIDERS[0], Target(repo_option))]
+        host, repo = items.chosen_repo(repo_option, cwd)
+        return [(host, Target(repo))]
     held = layout.find_workspace(Path(cwd))
     if held is not None:
         try:
