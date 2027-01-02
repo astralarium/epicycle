@@ -32,8 +32,19 @@ IDENTITY = " (from `git config user.name` and `user.email`)"
 NAMES_FORMAT = "--format=%x01%H%n%an <%ae>%n%cn <%ce>%n%B"
 
 
-# (commit, path, numbered added lines) of one file of a commit.
-Added = tuple[str, str, list[tuple[int, bytes]]]
+# What stands between two words of a term: white space, with one line break at most,
+# and after a break what opens the line, such as `//`, `#` or `>`.
+GAP = r"(?:[^\S\n]+|[^\S\n]*\n[^\w\n]*)"
+
+
+class Hunks(NamedTuple):
+    """What the diffs of one file with each parent show of the new file."""
+
+    lines: dict[int, bytes]
+    # For each parent, what its diff changes: 2n is line n, which it adds, and 2n-1 the place
+    # before line n, where it removes lines; without unchanged lines, git names the line before.
+    # Empty for a file read whole.
+    changes: list[set[int]]
 
 
 class Term(NamedTuple):
@@ -46,14 +57,14 @@ def composed(text: str) -> str:
 
 
 def term(text: str) -> Term:
-    """The matcher of text, whose white space matches any run of white space, line breaks too."""
+    """The matcher of text, whose white space matches GAP."""
     name = composed(text)
     head, *words = map(re.escape, name.split())
     # A term's end that is a letter or digit must not run on into another.
     # The literal leads the pattern, which lets re skip through the text to it.
     before = rf"(?<![^\W_]{head})" if name[0].isalnum() else ""
     after = r"(?![^\W_])" if name[-1].isalnum() else ""
-    rest = r"\s+".join(["", *words])
+    rest = GAP.join(["", *words])
     return Term(text, re.compile(head + before + rest + after, re.IGNORECASE))
 
 
@@ -235,6 +246,8 @@ def output(
     command = ["git", "--no-replace-objects", *args]
     # The scan reads each commit's own parents.
     env = {**config.project_env(), "GIT_GRAFT_FILE": os.devnull}
+    # It would win over --unified.
+    env.pop("GIT_DIFF_OPTS", None)
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(
             command, cwd=checkout, stdout=subprocess.PIPE, stderr=errors, env=env
@@ -265,66 +278,95 @@ def unquoted(path: bytes) -> bytes:
     return codecs.escape_decode(path[1:-1])[0] if path.startswith(b'"') else path
 
 
-def added_files(lines: Iterable[bytes], merged: Mapping[str, set[bytes]]) -> Iterator[Added]:
-    """(commit, path, numbered added lines) of each file in
-    `log -p --diff-merges=separate --unified=0 --format=%x00%H %P`,
-    or with --diff-merges=off where merged is empty.
-    A merge adds the lines that its diff with each parent adds, in the paths of merged alone.
-    A file whose added lines hold a NUL is binary and left out."""
-    commit, path = "", b""
-    parents, number, hunks, wanted = 1, 0, False, True
-    added: dict[int, bytes] = {}
-    # For each path of a merge: its diffs that add lines, and the lines that all of them add.
-    files: dict[bytes, tuple[int, dict[int, bytes]]] = {}
+def binary(hunks: Hunks) -> bool:
+    """Whether a line that is added against every parent holds a NUL."""
+    return any(
+        b"\0" in text and all(2 * number in changes for changes in hunks.changes)
+        for number, text in hunks.lines.items()
+    )
 
-    def whole(name: bytes, held: dict[int, bytes]) -> Iterator[Added]:
-        if held and not any(b"\0" in text for text in held.values()):
-            yield commit, lossy(name), list(held.items())
+
+def changed_files(
+    lines: Iterable[bytes], merged: Mapping[str, set[bytes]]
+) -> Iterator[tuple[str, str, Hunks]]:
+    """(commit, path, hunks) of each file of a commit in
+    `log -p --diff-merges=separate --unified=<n> --format=%x00%H %P`,
+    or with --diff-merges=off where merged is empty.
+    A merge yields a file once, from its diffs with all parents, and only a path of merged.
+    A binary file is left out."""
+    commit, path = "", b""
+    parents, number, inside, wanted = 1, 0, False, True
+    shown: dict[int, bytes] = {}
+    changes: set[int] = set()
+    # The paths of a merge.
+    files: dict[bytes, Hunks] = {}
+
+    def whole(name: bytes, hunks: Hunks) -> Iterator[tuple[str, str, Hunks]]:
+        if hunks.lines and not binary(hunks):
+            yield commit, lossy(name), hunks
 
     for line in itertools.chain(lines, [b"\0"]):
         if line.startswith((b"\0", b"diff ")):
-            if added and parents == 1:
-                yield from whole(path, added)
-            elif added:
-                diffs, common = files.get(path, (0, added))
-                files[path] = diffs + 1, {at: text for at, text in common.items() if at in added}
-            added, hunks = {}, False
+            if changes and parents == 1:
+                yield from whole(path, Hunks(shown, [changes]))
+            elif changes:
+                held = files.setdefault(path, Hunks({}, []))
+                held.lines.update(shown)
+                held.changes.append(changes)
+            shown, changes, inside = {}, set(), False
             if line.startswith(b"\0"):
                 made, *above = line[1:].decode().split() or [""]
                 if made[:12] != commit:
-                    for name, (diffs, common) in files.items():
-                        if diffs == parents:
-                            yield from whole(name, common)
+                    for name, held in files.items():
+                        # A parent without a diff has the file as the merge does.
+                        if len(held.changes) == parents:
+                            yield from whole(name, held)
                     commit, parents, files = made[:12], max(len(above), 1), {}
         elif line.startswith(b"@@"):
             number = int(re.findall(rb"\+(\d+)", line)[0])
-            hunks = True
-        elif not hunks:
+            inside = True
+        elif not inside:
             if line.startswith(b"+++ "):
                 path = line[4:].rstrip(b"\t")
                 wanted = parents == 1 or unquoted(path)[2:] in merged.get(commit, ())
                 path = path.replace(b"b/", b"", 1)
-        elif not line.startswith((b"-", b"\\")):
-            if line.startswith(b"+") and wanted:
-                added[number] = line[1:]
+        # A line that starts with \ says that the line above has no newline.
+        elif wanted and not line.startswith(b"\\"):
+            if line.startswith(b"-"):
+                changes.add(2 * number - 1)
+                continue
+            shown[number] = line[1:]
+            if line.startswith(b"+"):
+                changes.add(2 * number)
                 # A merge's file is binary only where the NUL is in a line of its own.
                 if parents == 1 and b"\0" in line:
-                    added, wanted = {}, False
+                    shown, changes, wanted = {}, set(), False
             number += 1
 
 
-def first_lines(terms: Sequence[Term], added: list[tuple[int, bytes]]) -> list[tuple[Term, int]]:
-    """(term, number) of the first added line at which each term of terms begins,
-    the added lines that follow each other in the file read as one text."""
+def first_lines(terms: Sequence[Term], hunks: Hunks) -> list[tuple[Term, int]]:
+    """(term, number) of the first line at which each term of terms begins, where the change
+    puts it there: against every parent, the term touches an added line
+    or runs over the place of a removed one.
+    The lines that follow each other in the file are read as one text."""
     first: dict[Term, int] = {}
-    for _, group in itertools.groupby(enumerate(added), lambda pair: pair[1][0] - pair[0]):
-        run = [line for _, line in group]
-        texts = [*map(composed, readings(b"\n".join(text for _, text in run)))]
-        for term in terms:
-            if term not in first:
-                found = [(text, term.pattern.search(text)) for text in texts]
-                if starts := [text.count("\n", 0, at.start()) for text, at in found if at]:
-                    first[term] = run[0][0] + min(starts)
+    for _, group in itertools.groupby(
+        enumerate(sorted(hunks.lines)), lambda pair: pair[1] - pair[0]
+    ):
+        run = [number for _, number in group]
+        texts = [*map(composed, readings(b"\n".join(hunks.lines[number] for number in run)))]
+        for term, text in itertools.product(terms, texts):
+            number, counted = run[0], 0
+            at = term.pattern.search(text)
+            while at:
+                number += text.count("\n", counted, at.start())
+                counted = at.start()
+                last = number + at[0].count("\n")
+                places = range(2 * number, 2 * last + 1)
+                if all(not changes.isdisjoint(places) for changes in hunks.changes):
+                    first[term] = min(number, first.get(term, number))
+                    break
+                at = term.pattern.search(text, at.start() + 1)
     return sorted(first.items(), key=lambda pair: pair[1])
 
 
@@ -362,27 +404,31 @@ def scan(
 
     for place, text in named:
         read(place, text)
-    # The options of each patch that added_files reads.
-    patched = ["-p", "--text", "--unified=0", "--no-textconv", "--submodule=short"]
+    # A term of n words that touches a change goes on for n-1 lines at most.
+    beside = max((len(term.text.split()) for term in held), default=1) - 1
+    # The options of each patch that changed_files reads.
+    patched = ["-p", "--text", f"--unified={beside}", "--no-textconv", "--submodule=short"]
     patched += ["--dst-prefix=b/"]
 
-    def keep_lines(added: list[tuple[int, bytes]], before: str, after: str) -> None:
-        """Keeps the terms of the added lines of a file.
+    def keep_lines(hunks: Hunks, before: str, after: str) -> None:
+        """Keeps the terms that a file's changes put there.
         before and after stand around the number of a line in its place."""
         # One pass over the file drops the terms no line of it can hold, which most are.
-        near = found(held, decoded(b"\n".join(text for _, text in added)))
+        near = found(
+            held, decoded(b"\n".join(hunks.lines[number] for number in sorted(hunks.lines)))
+        )
         if near:
             # The first line of a file that holds a term stands for the rest.
-            for term, at in first_lines(near, added):
+            for term, at in first_lines(near, hunks):
                 keep(term, f"{before}{at}{after}", before + after)
 
     for ref, kind, tip in whole:
         name = f"{tip}^{{}}"
         if kind == "blob":
             blob = output(checkout, ["cat-file", "blob", name], lines_of)
-            added = list(enumerate(blob, 1))
-            if not any(b"\0" in text for _, text in added):
-                keep_lines(added, "line ", f" of {ref}")
+            hunks = Hunks(dict(enumerate(blob, 1)), [])
+            if not binary(hunks):
+                keep_lines(hunks, "line ", f" of {ref}")
             continue
         empty = b"".join(output(checkout, ["hash-object", "-t", "tree", os.devnull], chunks))
         trees = [empty.decode().strip(), name]
@@ -390,8 +436,8 @@ def scan(
         for path in filter(None, b"".join(paths).split(b"\0")):
             read(f"the file name {lossy(path)!r} in {ref}", decoded(path))
         patch = log(checkout, trees, lines_of, "-r", *patched, walk="diff-tree")
-        for _, file, added in added_files(patch, {}):
-            keep_lines(added, f"{file}:", f" in {ref}")
+        for _, file, hunks in changed_files(patch, {}):
+            keep_lines(hunks, f"{file}:", f" in {ref}")
     # -z ends a path with a NUL, so the names are read whole, which lines_of would cut.
     names = log(
         checkout,
@@ -416,8 +462,8 @@ def scan(
         f"--diff-merges={'separate' if merged else 'off'}",
         "--format=%x00%H %P",
     )
-    for commit, path, added in added_files(patch, merged):
-        keep_lines(added, f"{path}:", f" in {commit}")
+    for commit, path, hunks in changed_files(patch, merged):
+        keep_lines(hunks, f"{path}:", f" in {commit}")
     # One identity can have two readings, which print the same.
     return list(dict.fromkeys(out.values()))
 

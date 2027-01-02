@@ -279,7 +279,8 @@ and its source control view shows only the repos and feature worktrees:
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
 A line matches what it says, as a whole word, ignoring capitals;
-white space in it matches any run of white space, line breaks too.
+white space in it matches any white space with at most one line break,
+and then also what opens the next line, such as `//` or `>`.
 A push from any clone of the workspace is refused for a term in a commit,
 a new branch or tag name, a tag's message, or a tagged file or folder;
 the names and emails of author, committer and tagger count.
