@@ -42,6 +42,11 @@ TERMS = [
         ],
     ),
     ("@acme", ["to user@acme."], ["@acmes", "acme"]),
+    (
+        "acme co",
+        ["Acme \t co", "acme\nco", "acme \r\n  co", "// acme\n// co", "> acme\n> co", "acme\n* co"],
+        ["acme\n\nco", "acme\n>\n> co", "acme, co", "acme x\nco", "acmeco"],
+    ),
     ("c#", ["in C#.", "c#x"], ["abc#"]),
     ("/home/dev", ["HOME=/home/dev/x"], ["/home/devon"]),
     ("Stra\u00dfe", ["STRA\u1e9eE"], ["STRASSE"]),
@@ -228,6 +233,11 @@ class ScanTest(unittest.TestCase):
         (self.repo / ".git" / "info" / "grafts").write_text(f"{head} {base}\n")
         return commit
 
+    def after_a_blank_line(self) -> str:
+        self.commit("chore: blank", {"new.txt": "\n"})
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        return self.commit("feat: x", {"new.txt": "\nacme\n"})
+
     def merged(self, sides: int = 1) -> str:
         """A merge that adds a line to a file, of sides whose own lines origin has."""
         names = [f"side{side}" for side in range(sides)]
@@ -249,10 +259,13 @@ class ScanTest(unittest.TestCase):
         return self.merged(sides)
 
     def test_a_scan_reads_a_commit_whole_under_each_git_setting(self) -> None:
+        # The term of two words makes the scan read the lines beside a change.
+        self.list.write_text("acme\nacme co\n")
         line, message = "new.txt:1 in {}", "the message of {}"
         # (setting, its value or None where unset, the commit, the places found in it)
         rows: list[tuple[str, str | None, Callable[[], str], list[str]]] = [
             ("color.ui", "always", self.added, [line]),
+            ("diff.suppressBlankEmpty", "true", self.after_a_blank_line, ["new.txt:2 in {}"]),
             ("log.showRoot", "false", self.first, [line]),
             ("log.showSignature", "true", self.signed, [message]),
             ("diff.none.textconv", "true", self.converted, [line]),
@@ -337,6 +350,83 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(found[0].startswith(f"the file name 'own-acme' in {commit}"), found)
         self.assertTrue(found[1].startswith(f"both.txt:2 in {commit}"), found)
 
+    def test_a_scan_reads_a_term_over_the_lines_beside_a_change(self) -> None:
+        self.list.write_text("acme co\nacme co and sons\nbob bob\n")
+        self.enterContext(mock.patch.dict(os.environ, {"GIT_DIFF_OPTS": "-u0"}))
+        # (name, the file before the commit, after it, the line the term is found at or None)
+        cases: list[tuple[str, str, str, int | None]] = [
+            ("an added line below", "for acme\nx\n", "for acme\nco\n", 1),
+            ("an added line above", "x\nco\n", "for acme\nco\n", 1),
+            ("three lines above", "acme\nco\nand\nx\n", "acme\nco\nand\nsons\n", 1),
+            ("a blank line between", "x\n\nco\n", "acme\n\nco\n", None),
+            ("a blank line removed", "acme\n\nco\n", "acme\nco\n", 1),
+            ("inside a comment", "# for acme\n# x\n", "# for acme\n# co\n", 1),
+            ("over itself", "bob\nbob\nx\n", "bob\nbob\nbob\n", 2),
+            ("a removal between", "a\nfor acme\n(see)\nco\n", "a\nfor acme\nco\n", 2),
+            ("unchanged lines alone", "acme\nco\nx\ny\n", "acme\nco\nx\nz\n", None),
+            ("below a removed line", "x\nacme\nco\n", "acme\nco\n", None),
+            ("beside a removed line", "acme\nco\nx\n", "acme\nco\n", None),
+            (
+                "a later one after an unchanged one",
+                "acme\nco\nacme\nx\n",
+                "acme\nco\nacme\nco\n",
+                3,
+            ),
+            (
+                "a second hunk",
+                "a\nb\nc\nd\ne\nf\ng\nh\nacme\nx\n",
+                "z\nb\nc\nd\ne\nf\ng\nh\nacme\nco\n",
+                9,
+            ),
+            ("no newline at the end", "acme\nx", "acme\nco", 1),
+            ("a newline added at the end", "acme\nco", "acme\nco\nx\n", 1),
+        ]
+        for name, before, after, line in cases:
+            with self.subTest(name):
+                self.commit("chore: before", {"new.txt": before})
+                self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+                commit = self.commit("feat: x", {"new.txt": after})
+                found = [found.partition(" has ")[0] for found in self.scan()]
+                self.assertEqual(found, [] if line is None else [f"new.txt:{line} in {commit}"])
+
+    def test_a_scan_reads_a_term_that_only_a_merge_puts_together(self) -> None:
+        self.list.write_text("acme co\n")
+        # (name, the file before, on each side, in the merge, the line found or None)
+        cases: list[tuple[str, str, str, str, str, int | None]] = [
+            ("a word from each side", "a\nb\n", "acme\nb\n", "a\nco\n", "acme\nco\n", 1),
+            (
+                "a removal of its own",
+                "acme\nx\nco\n",
+                "acme\nx\nco\n1\n",
+                "0\nacme\nx\nco\n",
+                "0\nacme\nco\n1\n",
+                2,
+            ),
+            (
+                "a removal of one side",
+                "acme\nx\nco\n1\n2\n3\n",
+                "acme\nco\n1\n2\n3\n",
+                "acme\nx\nco\n1\n2\n4\n",
+                "acme\nco\n1\n2\n4\n",
+                None,
+            ),
+        ]
+        for number, (name, base, side, main, merge, line) in enumerate(cases):
+            with self.subTest(name):
+                file = f"{number}.txt"
+                self.commit("chore: base", {file: base})
+                self.git("switch", "-q", "-c", f"side{number}")
+                self.commit("feat: side", {file: side})
+                self.git("update-ref", f"refs/remotes/origin/side{number}", "HEAD")
+                self.git("switch", "-q", "main")
+                self.commit("feat: main", {file: main})
+                self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+                run = ["git", "merge", "-q", "--no-ff", "--no-commit", f"side{number}"]
+                subprocess.run(run, cwd=self.repo, capture_output=True)
+                commit = self.commit("merge", {file: merge})
+                found = [found.partition(" has ")[0] for found in self.scan()]
+                self.assertEqual(found, [] if line is None else [f"{file}:{line} in {commit}"])
+
     def test_a_scan_reads_as_latin_1_too_what_is_not_utf_8(self) -> None:
         self.list.write_text("z\u00f6rblatt\nqu\u00fcx\n", encoding="utf-8")
         latin = "Z\u00f6rblatt\n".encode("latin-1")
@@ -358,36 +448,38 @@ class ScanTest(unittest.TestCase):
     def test_a_commit_of_one_parent_yields_each_file_at_the_end_of_its_diff(self) -> None:
         patch = [b"\x00a b", b"diff 1", b"+++ b/one", b"@@ -0,0 +1 @@", b"+x", b"diff 2", b"more"]
         lines = iter(patch)
-        self.assertEqual(next(privacy.added_files(lines, {})), ("a", "one", [(1, b"x")]))
+        self.assertEqual(next(privacy.changed_files(lines, {})), ("a", "one", ({1: b"x"}, [{2}])))
         self.assertEqual(list(lines), [b"more"])
 
     def test_a_merge_yields_only_the_paths_that_differ_from_each_parent(self) -> None:
         diff = [b"diff 1", b"+++ b/one", b"@@ -0,0 +1 @@", b"+x"]
         diff += [b"diff 2", b'+++ "b/t\\tw"', b"@@ -0,0 +1 @@", b"+y"]
         patch = [b"\x00a b c", *diff, b"\x00a b c", *diff]
-        added = [*privacy.added_files(patch, {"a": {b"t\tw"}})]
-        self.assertEqual([lines for _, _, lines in added], [[(1, b"y")]])
+        changed = [*privacy.changed_files(patch, {"a": {b"t\tw"}})]
+        self.assertEqual([lines for _, _, (lines, _) in changed], [{1: b"y"}])
 
     def test_a_scan_reads_no_line_that_a_merge_only_brings(self) -> None:
         self.git("switch", "-q", "-c", "side")
         self.commit("feat: side", {"both.txt": "side\n"})
         self.git("update-ref", "refs/remotes/origin/side", "HEAD")
         self.git("switch", "-q", "main")
-        self.commit("feat: main", {"new.txt": "main\n"})
+        self.commit("feat: main", {"new.txt": "main\n", "old.txt": "acme\nkeep\nmore\n"})
         self.git("merge", "-q", "--no-edit", "side")
         seen: list[bytes] = []
-        real = privacy.added_files
+        real = privacy.changed_files
 
-        def added(
+        def changed(
             lines: Iterable[bytes], merged: Mapping[str, set[bytes]]
-        ) -> Iterator[privacy.Added]:
+        ) -> Iterator[tuple[str, str, privacy.Hunks]]:
             seen.extend(lines)
             return real(seen, merged)
 
-        with mock.patch.object(privacy, "added_files", added):
+        with mock.patch.object(privacy, "changed_files", changed):
             self.assertEqual(self.scan(), [])
         self.assertIn(b"+main", seen)
         self.assertNotIn(b"+side", seen)
+        # A list of single words needs no unchanged line.
+        self.assertEqual([line for line in seen if line.startswith(b" ")], [])
 
     def test_a_binary_file_is_not_held(self) -> None:
         def patch() -> Iterator[bytes]:
@@ -397,7 +489,7 @@ class ScanTest(unittest.TestCase):
 
         tracemalloc.start()
         self.addCleanup(tracemalloc.stop)
-        self.assertEqual([path for _, path, _ in privacy.added_files(patch(), {})], ["two"])
+        self.assertEqual([path for _, path, *_ in privacy.changed_files(patch(), {})], ["two"])
         self.assertLess(tracemalloc.get_traced_memory()[1], 8 * 2**20)
 
     def test_a_scan_leaves_out_the_commits_a_branch_of_upstream_holds(self) -> None:

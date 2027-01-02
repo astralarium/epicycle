@@ -32,6 +32,8 @@ TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})(?P<name>{NAME})")
 TYPED_TASK = re.compile(
     rf"(?:(?:(?P<own>{OWNER_REPO})|(?P<repo>{REPO_PATTERN}))?#)?(?P<digits>{NUMBERS})"
 )
+# An issue or a PR as a user types it with the repo's folder.
+FOLDER_ITEM = re.compile(r"([^/#\s]+)(#[0-9]+)")
 TASK_FORM = "<repo>#<n>.<k>"
 # The folder of epc's own files in the workspace.
 LOCAL = ".epicycle"

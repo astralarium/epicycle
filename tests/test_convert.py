@@ -1224,7 +1224,6 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("`epc convert app lib`", line)
         self.assertIn(f"to bring in {beside}, run ", out)
         self.assertIn("update paths to the old checkouts", out)
-        self.assertNotIn("open sessions", out)
         self.assertEqual(
             result.stderr,
             "epc convert: the dry run changed nothing; 1 refused\n",

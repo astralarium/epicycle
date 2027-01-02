@@ -54,5 +54,6 @@ class EssentialsTest(KitTest):
             timeout=60,
         )
         self.assertEqual((run.returncode, run.stdout), (2, ""))
-        self.assertIn("invalid choice: 'bogus'", run.stderr)
+        for value in ("`bogus`", "`epc`"):
+            self.assertIn(value, run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
