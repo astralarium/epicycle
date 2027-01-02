@@ -3143,8 +3143,8 @@ class ReadyChecksTest(ReadyCase):
         with self.subTest("a defect without a ruling, then a round on the commit"):
             found = self.file("g", FINDINGS)
             self.epc("review", "record", "repo#12.2", "--commit", commit, "--md", found)
-            refused("finding 1 has no ruling")
-            path = self.file("r", "1. confirmed: test_x\n")
+            refused("findings 1, 2 have no ruling")
+            path = self.file("r", "1. confirmed: test_x\n2. refuted: not taken\n")
             self.epc("review", "record", "repo#12.2", "--round", "2", "--file", path)
         self.epc("task", "finish", "repo#12.2")
         self.assertIn(commit, published())

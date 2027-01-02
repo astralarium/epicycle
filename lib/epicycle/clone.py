@@ -19,6 +19,7 @@ from typing import Any
 
 from . import config
 from . import harness
+from . import hooks
 from . import layout
 from . import style
 from . import worktree
@@ -645,17 +646,26 @@ def match_remotes(ws: layout.Workspace, repo: str, primary: Path) -> list[str]:
     and prints a line on each remote that differs from the list; returns the failures."""
     listed, failed = ws.repos[repo]["remotes"], []
     held = {
-        name: git("remote", "get-url", name, cwd=primary)
-        for name in git("remote", cwd=primary).splitlines()
+        name: fetched[0] for name, (fetched, _) in hooks.remote_urls(primary).items() if fetched
     }
     for name, url in listed.items():
         if name not in held:
-            git("remote", "add", name, url, cwd=primary)
-            print(f"epc: added the remote {name} {url} to {primary}")
+            section = f"remote.{name}"
+            own = ("config", "--local", "--get-regexp", rf"^{re.escape(section)}\.")
             try:
+                # git refuses to add a name that the clone's own config has without a URL.
+                if read_git(*own, cwd=primary):
+                    if not read_git("config", "--get-all", f"{section}.fetch", cwd=primary):
+                        refs = f"+refs/heads/*:refs/remotes/{name}/*"
+                        git("config", f"{section}.fetch", refs, cwd=primary)
+                    # Last: a run that stops ahead of it leaves the remote for the next one.
+                    git("config", f"{section}.url", url, cwd=primary)
+                else:
+                    git("remote", "add", name, url, cwd=primary)
+                print(f"epc: added the remote {name} {url} to {primary}")
                 fetch_remote(primary, name)
             except Failure as error:
-                failed.append(f"cannot fetch the remote {name} of {repo}: {error}")
+                failed.append(f"cannot set up the remote {name} of {repo}: {error}")
         elif url not in (held[name], layout.listed_url(primary, held[name])):
             print(
                 f"epc: the remote {name} of {primary} is {held[name]}, but the workspace's {layout.CONFIG} "

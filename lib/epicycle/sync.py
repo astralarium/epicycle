@@ -23,6 +23,7 @@ from . import environment
 from . import epic
 from . import harness
 from . import history
+from . import hooks
 from . import items
 from . import launcher
 from . import layout
@@ -159,7 +160,7 @@ def sync_fork(
     if config.upstream(entry) is None:
         return []
     failed = []
-    if config.UPSTREAM in git("remote", cwd=primary).splitlines():
+    if config.UPSTREAM in hooks.remote_urls(primary):
         try:
             history.fetch_upstream(primary)
         except Failure as error:
