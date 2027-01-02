@@ -562,6 +562,52 @@ class TwoWorkspacesTest(HostCase):
         self.assertRegex(opening(), rf"^orchestrator: {ID}\b.*cannot read its login")
 
 
+class OwnedTextTest(HostCase):
+    def test_anothers_feature_whose_title_lost_its_branch_takes_no_change_as_an_epic_does(
+        self,
+    ) -> None:
+        self.workspace("repo")
+        self.host.app(installed=True)
+        claimed(self.ws)
+        env = self.host.app_env()
+        body = (
+            "- Owner: `other[bot]`\n\n## Needs attention\n\n- [ ] **check.** Try it.\n\n"
+            "## Decisions\n\n- **kept.** Text.\n\n## Tasks\n\n- [ ] `#7.1` A part: Planned"
+        )
+        self.host.issue(REPO, 7, "alice", title="A parser", body=body)
+        self.host.feature(REPO, 9, "feat/y", pull=10, owner="other[bot]")
+        for name, text in (
+            ("old", "Try it."),
+            ("new", "Read it."),
+            ("no", "Gone."),
+            ("kept", "Text."),
+        ):
+            (self.ws / name).write_text(text)
+        rows = (
+            ("issue", "needs", "7", "--ask", "look", "At it."),
+            ("issue", "needs", "7", "--done", "check"),
+            ("issue", "decide", "7", "more", "--file", "new"),
+            ("issue", "decide", "7", "kept", "--file", "kept"),
+            ("issue", "decide", "10", "more", "--file", "new"),
+            ("issue", "edit", "7", "--old", "old", "--new", "new"),
+            ("issue", "edit", "7", "--old", "no", "--new", "new"),
+        )
+        for args in rows:
+            with self.subTest(" ".join(args)):
+                del self.host.writes[:]
+                run = self.epc(*args, ok=False, env=env)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("owned by other[bot]", run.stderr)
+                self.assertEqual([p for p, _ in self.host.writes if p.startswith("/repos/")], [])
+        self.host.epic(REPO, 33, (REPO, 7))
+        self.host.edit(REPO, 33, body="- Owner: `other[bot]`\n\nTry it.")
+        self.epc("issue", "decide", "33", "more", "--file", "new", env=env)
+        self.epc("issue", "edit", "33", "--old", "old", "--new", "new", env=env)
+        held = self.host.issues[REPO][33]["body"]
+        self.assertIn("**more.** Read it.", held)
+        self.assertIn("\n\nRead it.", held)
+
+
 class SetupTest(HostCase):
     def test_epc_convert_and_epc_sync_make_no_id_and_a_claim_does(self) -> None:
         self.host.app(installed=True)

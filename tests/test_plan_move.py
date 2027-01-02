@@ -695,7 +695,7 @@ class PlanCancelTest(InProcessCase):
         self.feature(
             13,
             "feat/y",
-            f"## Needs attention\n\n- [ ] **check.** Try it.\n\n{TASKS.format(n=13)}",
+            f"## Needs attention\n\n- [ ] **Send.** Send the report?\n\n{TASKS.format(n=13)}",
             "01 Kit",
         )
         self.host.pull(
@@ -704,7 +704,7 @@ class PlanCancelTest(InProcessCase):
         line = self.refused("plan", "cancel", "13", "--reason", "x")
         self.assertIn(f"{REPO}#40", line)
         self.assertIn("feat/y", line)
-        self.assertIn("`epc issue needs 13 --done <name>`", line)
+        self.assertIn("`epc issue needs 13 --done Send`", line)
         self.assertIn(f"`epc issue edit {REPO}#13 --close`", line)
         self.assertEqual(self.entry(13)["state"], "open")
 

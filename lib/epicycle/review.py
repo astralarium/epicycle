@@ -542,12 +542,26 @@ def feature_review(
     return review
 
 
+def unbranched(completed: Sequence[provider.Details]) -> Gap | None:
+    """What keeps the review of an epic from one of completed, its features that closed as
+    completed: a title that does not name a branch, by which the review finds a feature's PRs."""
+    for sub in completed:
+        if tracking.title_branch(sub.title) is None:
+            reason = f"the title of {sub.reference}, a closed feature, does not name a branch"
+            return Gap(reason, f"run `{tracking.retitle_command(sub)}`")
+    return None
+
+
 def epic_merges(session: provider.Session, held: provider.Details) -> list[provider.Details]:
-    """The merged PRs of the epic: those of its sub-issues' features."""
+    """The merged PRs of the epic: those of its sub-issues' features.
+    Refuses where unbranched names a feature, whose PRs would be left out."""
+    subs = session.sub_issues(held.repo, held.number)
+    if gap := unbranched(epic.completed(session, subs)):
+        raise Failure(f"{gap.reason}: {gap.fix}")
     return list(
         {
             pull.key: pull
-            for sub in session.sub_issues(held.repo, held.number)
+            for sub in subs
             for pull in epic.feature_pulls(session, sub)
             if pull.state == "merged"
         }.values()

@@ -924,6 +924,13 @@ def owned_body(
     )
 
 
+def corrects(issue: provider.Details, written: str | None = None) -> bool:
+    """Whether a change of the text of issue, to the body written where that changes too,
+    corrects a closed issue, which asks for no owner: one that keeps its Owner line."""
+    kept = written is None or owner_of(written) == owner_of(issue.body)
+    return issue.kind == "issue" and issue.state == "closed" and kept
+
+
 def check_owner(
     session: provider.Session, item: provider.Details, issues: Issues | None = None
 ) -> None:
@@ -1793,10 +1800,13 @@ def merged_work(
     return pull, issue
 
 
-def unanswered(issue: provider.Details) -> bool:
-    """Whether an item of issue stays open past its feature's merge,
-    which answers the item Send."""
-    return bool(body.pending(body.drop_need(issue.body, items.SEND)))
+def unanswered(session: provider.Session, issue: provider.Details) -> list[str]:
+    """The open items under Needs attention of issue that only an answer can check.
+    On a feature that goes upstream, the merge of its PR there answers the item Send."""
+    text = issue.body
+    if is_feature(issue) and goes_upstream(session, issue.repo):
+        text = body.drop_need(text, items.SEND)
+    return items.unchecked(text)
 
 
 def merged_issue(
@@ -1805,7 +1815,7 @@ def merged_issue(
     """(the merged PR of the feature of the open issue, the line on the issue);
     no line while an item of it waits. Raises HostError or Failure."""
     pull = merged_pull(session, issue)
-    if pull is None or unanswered(issue):
+    if pull is None or unanswered(session, issue):
         return pull, ""
     return pull, merged_line(session, issue, str(title_branch(issue.title)), pull)
 
@@ -1834,8 +1844,8 @@ def merged_line(
 
 
 def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> list[str]:
-    """Names each open feature issue whose feature merged and whose Needs attention holds no
-    unchecked item but Send; refuses two open issues for one branch in one repo.
+    """Names each open feature issue whose feature merged and that has no open item
+    (unanswered); refuses two open issues for one branch in one repo.
     Where its merged upstream PR lacks commits of the branch, names the commits.
     elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
     Returns the failures."""
@@ -1857,7 +1867,7 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
                 failed.append(then_rerun(error, "epc sync"))
             continue
         issue = held[0]
-        if (repo, branch) in elsewhere or unanswered(issue):
+        if (repo, branch) in elsewhere or unanswered(issues.session, issue):
             continue
         try:
             line = merged_issue(issues.session, issue)[1]

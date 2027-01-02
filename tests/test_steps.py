@@ -601,6 +601,10 @@ class OverTest(unittest.TestCase):
             body = f"- Owner: `{owner}`"
             return item(number, f"`feat/n{number}`: a feature", body=body, **ended, **more)
 
+        def unbranched(number: int, day: int = 0) -> provider.Details:
+            tasks = f"## Tasks\n\n- [ ] `#{number}.1` A part: Planned"
+            return replace(feature(number, day), title="A parser", body=tasks)
+
         asks = "## Needs attention\n\n- [{}] **release.** Cut v2?"
         record = '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": [], "size": "xl"}]} -->'
         reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
@@ -616,13 +620,16 @@ class OverTest(unittest.TestCase):
             "Needs attention",
             "`epc issue edit owner/repo#33 --close",
         )
-        parts = (look, own, close, ruling)
+        retitle = "`epc issue edit owner/repo#4 --title <old>"
+        parts = (look, own, close, ruling, retitle)
         # The parts of the line; none without a line.
         cases = (
             ("one merged, the rest dropped", item(33), (merged, dropped), [], {look, close}),
             ("an open question", item(33), (merged, question), [], {look, "#9", close}),
             ("all dropped", item(33), (dropped,), [], set()),
             ("one open", item(33), (merged, feature(4)), [], set()),
+            ("one open without a branch", item(33), (merged, unbranched(4)), [], set()),
+            ("one closed without a branch", item(33), (merged, unbranched(4, 5)), [], {retitle}),
             (
                 "an outside author's open",
                 item(33),

@@ -769,6 +769,23 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
+    def test_an_epic_review_refuses_a_closed_feature_whose_title_does_not_name_a_branch(
+        self,
+    ) -> None:
+        before, _ = self.squashed(14, 15)
+        self.epic()
+        self.host.sub_issues(REPO, 33, (REPO, 14), (REPO, 12))
+        self.host.edit(REPO, 14, title="A parser")
+        record = ("record", "33", "--md", self.file("f", FINDINGS))
+        for args in (("view", "33"), record):
+            with self.subTest(args[0]):
+                line = self.refused("review", *args)
+                self.assertIn(f"`epc issue edit {REPO}#14 --title <old>", line)
+        self.host.edit(REPO, 14, title="`feat/s14`: a feature")
+        self.epc("review", *record)
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
     def test_an_epic_review_leaves_out_a_feature_moved_to_another_epic_by_hand(self) -> None:
         self.squashed(14, 15)
         self.host.edit(REPO, 15, body="- Closes #14\n- Epic: #33")

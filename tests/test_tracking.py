@@ -2480,9 +2480,11 @@ class BaseRuleTest(HostCase):
     def test_check_open_keeps_a_merged_feature_with_an_unchecked_item_under_needs_attention(
         self,
     ) -> None:
-        self.feature_issue(body="## Needs attention\n\n- [x] Pick a name\n- [ ] Approve the design")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
-        self.assertNotIn(CLOSE_18, self.printed(tracking.check_open))
+        for item in ("Approve the design", "**Send.** Send the report?"):
+            with self.subTest(item):
+                self.feature_issue(body=f"## Needs attention\n\n- [x] Pick a name\n- [ ] {item}")
+                self.assertNotIn(CLOSE_18, self.printed(tracking.check_open))
 
 
 class StatusTest(HostCase):

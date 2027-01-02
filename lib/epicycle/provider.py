@@ -2286,8 +2286,8 @@ class Session:
         item = self.host.details(repo, data, None)
         before = item.body
         written = edit(before)
-        if correction and item.state == "closed":
-            claim = claim or tracking.owner_of(written) == tracking.owner_of(before)
+        if correction:
+            claim = claim or tracking.corrects(item, written)
         footed = footer and before != (data.get("body") or "")
         if normalised(written) == normalised(before) and not footed:
             return False

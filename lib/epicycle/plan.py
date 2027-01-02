@@ -1228,13 +1228,12 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         pulls = tracking.feature_pulls(session, issue, needed=True) if twin is None else []
         merged = next((pull for pull in pulls if pull.state == "merged"), None)
         if merged is not None:
-            fix = f"`{tracking.state_command(issue, 'closed')}`"
-            if body.pending(body.drop_need(issue.body, items.SEND)):
-                fix = (
-                    f"`epc issue needs {fix_ref(names, (issue.repo, issue.number))} --done <name>`, "
-                    f"then {fix}"
-                )
-            raise items.Failure(f"{merged.reference}, the PR of {branch}, is merged; run {fix}")
+            ref = fix_ref(names, (issue.repo, issue.number))
+            fixes = items.need_fixes(ref, tracking.unanswered(session, issue))
+            first, *rest = [*fixes, f"run `{tracking.state_command(issue, 'closed')}`"]
+            # "run `a`, then `b`": each later step leaves out its verb.
+            steps = ", then ".join([first, *(step.removeprefix("run ") for step in rest)])
+            raise items.Failure(f"{merged.reference}, the PR of {branch}, is merged; {steps}")
         name = held_repo(names, issue.repo)
         dropping = None
         if name:

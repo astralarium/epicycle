@@ -406,12 +406,12 @@ def refused_repo(reading: Reading) -> Failure | None:
 
 def over(held: Epic) -> Step | None:
     """The orchestrator's step for an open epic whose features are all closed, one as completed.
-    An open sub-issue whose title names a branch is a feature, whoever wrote it.
+    An open feature counts whoever wrote it.
     None for any other epic, and where another orchestrator owns the feature completed last."""
     session, issue = held.session, held.issue
     completed = epic.completed(session, held.subs)
     if (
-        any(sub.state == "open" and tracking.title_branch(sub.title) for sub in held.subs)
+        any(sub.state == "open" and tracking.is_feature(sub) for sub in held.subs)
         or not completed
         or tracking.other_owner(session, max(completed, key=lambda sub: sub.closed).body)
     ):
@@ -429,8 +429,11 @@ def epic_review(
 ) -> tuple[bool, review.Gap | None]:
     """(whether the epic issue still asks for its review, what its recorded review still needs),
     completed its features that closed as completed.
+    A feature that the review would leave out (review.unbranched) comes first.
     Raises review.Unknown and provider.HostError."""
     item = issue.reference
+    if left := review.unbranched(completed):
+        return False, left
     try:
         rounds = review.held_record(review.Review(session, issue, "epic", item)).rounds
     except review.Unknown:

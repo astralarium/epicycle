@@ -6,6 +6,7 @@ import contextlib
 import re
 import shlex
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -429,9 +430,11 @@ def takes_issue(
     command: str,
     rest: str = "",
     issues: tracking.Issues | None = None,
+    check: Callable[[provider.Details], None] | None = None,
 ) -> Failure:
     """The refusal of a PR's number, naming command with the PR's feature issue, then rest.
-    issues: as for tracking.pull_feature."""
+    issues: as for tracking.pull_feature.
+    check: raises where that command would refuse the feature issue."""
     from epicycle import tracking
 
     issues = issues or tracking.Issues(session, [pull.repo])
@@ -439,6 +442,8 @@ def takes_issue(
     if issue is None:
         lacked = tracking.no_feature(issues, pull, f"{command} <issue> {rest}".rstrip())
         return Failure(f"{pull.reference} {lacked}")
+    if check:
+        check(issue)
     named = f"{command} {fix_item(issue, cwd)} {rest}".rstrip()
     return Failure(f"{pull.reference} is a PR; run `{named}`")
 
@@ -461,6 +466,15 @@ def write_decision(
         correction=correction,
     )
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
+
+
+def check_correction(session: provider.Session, issue: provider.Details) -> None:
+    """Refuses a correction of the text of issue, ahead of its write,
+    where another orchestrator owns the issue and tracking.corrects does not let it through."""
+    from epicycle import tracking
+
+    if not tracking.corrects(issue):
+        tracking.check_owner(session, issue)
 
 
 def sends(text: str) -> list[str]:
@@ -558,9 +572,7 @@ def needs(
         details = opened(session, "issue", repo, number, other)
         if details.state != "open":
             raise Failure(f"{details.reference} is {details.state}")
-        refusal = tracking.owned_body(session, details)
-        if refusal:
-            raise tracking.Owned(refusal)
+        tracking.check_owner(session, details)
         if ask is not None:
             again = f"epc issue needs {fix_item(details, cwd)} {rest}"
             refuse_ready(session, details, cwd, again)
@@ -622,11 +634,13 @@ def decide(
 
     def other(pull: provider.Details) -> Failure:
         rest = shlex.join([name, "--file", str(path)])
-        return takes_issue(session, pull, cwd, "epc issue decide", rest)
+        check = partial(check_correction, session)
+        return takes_issue(session, pull, cwd, "epc issue decide", rest, check=check)
 
     try:
         session = provider.session_of(host, cwd)
         holder = opened(session, "issue", repo, number, other)
+        check_correction(session, holder)
         write_decision(session, holder, name, text, out, correction=True)
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -669,6 +683,8 @@ def edit(
             tracking.check_owner(session, details, issues)
             again = ["epc", "pr", "edit", fix_item(details, cwd), *options]
             check_draft(session, details, cwd, shlex.join(again), issues)
+        else:
+            check_correction(session, details)
         edited = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
         session.edit_body(repo, number, edited, correction=kind == "issue")
     except provider.HostError as error:
@@ -700,7 +716,9 @@ def change(
     options: an option of CHANGES as typed, then its values.
     Refuses an item of the other kind, one opened by an author outside the core trust level
     and one of another orchestrator. The reopening of an issue asks for no owner:
-    its work has ended, and epc feature take follows it."""
+    its work has ended, and epc feature take follows it.
+    A title that gives a branch back to an issue whose title lost it replaces nothing,
+    so on a closed issue it is a correction (check_correction)."""
     from epicycle import tracking
 
     option, *values = options
@@ -709,7 +727,9 @@ def change(
         session = provider.session_of(host, cwd)
         details = opened(session, kind, repo, number)
         issues = tracking.Issues(session, [repo])
-        if (kind, option) != ("issue", "--reopen"):
+        if (kind, option) == ("issue", "--title") and tracking.title_branch(details.title) is None:
+            check_correction(session, details)
+        elif (kind, option) != ("issue", "--reopen"):
             tracking.check_owner(session, details, issues)
         held = Changed(session, details, issues, cwd, repo_option, out)
         done = CHANGES[option](held, *values)
@@ -816,10 +836,24 @@ def close(held: Changed) -> str:
     return "closed"
 
 
+def need_fixes(name: str, open_items: Sequence[str]) -> list[str]:
+    """What checks each of open_items under Needs attention of the issue that name names."""
+    out = []
+    for held in open_items:
+        if need := body.name_of(held):
+            out.append(f"run `{shlex.join(['epc', 'issue', 'needs', name, '--done', need])}`")
+        else:
+            out.append(
+                f'give the item "{held}" a name with '
+                f"`epc issue edit {name} --old <file> --new <file>`, "
+                f"then run `epc issue needs {name} --done <name>`"
+            )
+    return out
+
+
 def open_work(session: provider.Session, issue: provider.Details, cwd: str | Path) -> list[str]:
     """What keeps the issue open, each with what settles it:
-    the items under Needs attention, but for SEND on a feature that goes upstream,
-    which the merge of its PR answers;
+    its open items (tracking.unanswered);
     for a feature, that no PR of it merged;
     for another issue, its open sub-issues
     and, once the features among them are closed, what the epic's review asks.
@@ -829,20 +863,8 @@ def open_work(session: provider.Session, issue: provider.Details, cwd: str | Pat
     from epicycle import tracking
 
     name = fix_item(issue, cwd)
-    feature = tracking.is_feature(issue)
-    text = issue.body
-    if feature and tracking.goes_upstream(session, issue.repo):
-        text = body.drop_need(text, SEND)
-    out = []
-    for held in unchecked(text):
-        if need := body.name_of(held):
-            out.append(f"run `{shlex.join(['epc', 'issue', 'needs', name, '--done', need])}`")
-        else:
-            out.append(
-                f'give the item "{held}" a name with `epc issue edit {name}`, '
-                f"then run `epc issue needs {name} --done <name>`"
-            )
-    if feature:
+    out = need_fixes(name, tracking.unanswered(session, issue))
+    if tracking.is_feature(issue):
         if tracking.title_branch(issue.title) is None:
             # Its PR is found by the branch.
             out.append(f"its title names no branch; run `{tracking.retitle_command(issue)}`")
@@ -863,7 +885,7 @@ def open_work(session: provider.Session, issue: provider.Details, cwd: str | Pat
     if left := [sub for sub in subs if sub.state == "open"]:
         named = ", ".join(tracking.short(sub.repo, sub.number, issue.repo) for sub in left)
         out.append(f"open sub-issues: {named}")
-    features = [sub for sub in subs if tracking.title_branch(sub.title)]
+    features = [sub for sub in subs if tracking.is_feature(sub)]
     if features and not any(sub.state == "open" for sub in features):
         asks_review, gap = steps.epic_review(session, issue, epic.completed(session, features))
         if asks_review:

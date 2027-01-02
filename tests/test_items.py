@@ -2021,6 +2021,32 @@ class IssueChangeTest(WriteCase):
                     f"`epc issue needs {number} --done Send`", self.refused(number, "--close")
                 )
 
+    def test_close_of_an_epic_asks_the_review_of_a_feature_whose_title_lost_its_branch(
+        self,
+    ) -> None:
+        tasks = "## Tasks\n\n- [x] `#31.1` A part: 000000000000\n"
+        body = f"- Owner: `other[bot]`\n\n{tasks}"
+        self.host.issue(REPO, 31, "alice", title="A parser", body=body, state="closed")
+        self.host.epic(REPO, 30, (REPO, 31))
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        env = self.host.app_env()
+        said = self.refused(30, "--close", env=env)
+        named = re.search(r"run `(epc issue edit .*')`", said)
+        assert named is not None, said
+        filled = {"<old>": "A parser", "`<type>/<slug>`: <summary>": "`feat/x`: a parser"}
+        args = [filled.get(arg, arg) for arg in shlex.split(named[1])]
+        self.assertEqual(args[:4], ["epc", "issue", "edit", f"{REPO}#31"])
+        # A closed feature of another takes its branch back; an open one does not.
+        self.host.edit(REPO, 31, state="open")
+        self.assertIn("owned by other[bot]", self.refused(*args[3:], env=env))
+        self.host.edit(REPO, 31, state="closed")
+        run = self.change(*args[3:], env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(f"`epc review view {REPO}#30`", self.refused(30, "--close"))
+        self.host.review_record(REPO, 30, "a" * 40, review="epic")
+        self.changed(30, "--close")
+
     def test_close_of_a_feature_with_an_open_pr_waits_for_the_merge(self) -> None:
         self.host.feature(REPO, 10, "feat/a", pull=11)
         said = self.refused(10, "--close")
