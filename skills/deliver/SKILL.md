@@ -68,15 +68,14 @@ Take the rest to its next step, the first in this list that fits:
   run `epc sync`, which names the cause or the fix.
 - `no review` with `0 commits`, or `uncommitted changes`: brief an implementer.
 - `no review`, with every change committed: have the task reviewed.
-- A finding `unruled`: have it answered, for a feature review in fix tasks, then rule on it.
+- A finding `unruled`: settle it, for a feature review in fix tasks, then rule on it.
 - A finding `ruled fixed`: the fix review, or `confirmed` if a test or a command shows the fix.
 - A merge whose conflict you or an agent resolved: a resolution review,
   a round of its own after the fix review; its defects take a fix review too.
 - Commits `since` a round: read them, then rule again on a finding of the last round that holds one.
   A task whose rounds hold no finding takes another round.
   For a feature review, `epc pr ready` names the commits that need a round.
-- A task whose round `left no defect`: fix the suggestions you take,
-  then run `epc task finish <task> -m <message>`.
+- A task whose round `left no defect`: run `epc task finish <task> -m <message>`.
 - `records of rounds`: `epc review view` names their comments; ask the user to delete all but one.
 - `planned`: What to work on says when to start it.
 - `sent as` an open PR, or `cannot read its upstream PR`,
@@ -172,18 +171,23 @@ raise the problem with `epc issue needs`.
 ## Findings
 
 A review has two rounds: the review, then one fix review.
+A third one reads only the fixes that no test or command confirms: name them in its brief.
 
-- Fix a suggestion that changes behaviour or makes the code clearer.
+- Rule on each finding, after the last commit of its fix.
+- Take a suggestion and rule it `fixed`, or rule it `refuted` with the reason.
 - A fix that a test or a command confirms is `confirmed`.
   Every other fix of a defect goes to the fix review.
 - If the implementer's evidence against a finding holds, rule the finding `refuted`;
-  else the defect is fixed.
+  else the defect is fixed, however small its harm.
+- Check each proposal of a report, and each flaw older than the feature, against the code.
+  Plan its fix before your next step, where Owners says,
+  and rule a finding on it `refuted` with the issue that plans it.
+  If you do not take a proposal, give the reason in a comment on the feature's issue.
 - If a finding or a default turns on the user's choice,
   take the sensible default and raise the item, as The user says.
-- A defect left after the fix review is `documented` if the docs can state it.
-  Otherwise, it is the user's choice.
-- Rule after the last commit of the fix.
-- A defect in the design goes back to the planner.
+  A defect stays only at the user's word: rule it `answered` with their answer.
+- A defect in the design goes back to the planner, and so does one that the third round finds.
+  The work on the new design starts a new review.
 
 Merge a feature review's findings by root cause into fix tasks, each with its own review.
 One fix review of the feature then covers every fix that needs one.
@@ -195,22 +199,25 @@ One fix review of the feature then covers every fix that needs one.
 2. Run `epc feature check <branch>`;
    where the repo names no `check.feature`, only if `epc pr ready` or `epc feature ready` names it.
 3. Unless its feature review `left no defect`, have the feature reviewed.
-   Settle the findings, suggestions too.
-   A patch's task review counts as its feature review.
+   Settle the findings.
+   A patch's task review counts as its feature review,
+   unless the feature's line in `epc next` names a round:
+   have the feature reviewed by a reviewer of each size in its command.
    If merges brought conflicts since the last review, one resolution review covers them all.
 4. With `epc pr edit`, mark the PR's title where its style marks a breaking change,
    and write its description as what the feature delivers and what users must edit;
+   list each defect ruled `answered`, with the user's answer;
    keep the Closes line.
    Name no other issue after a word such as "fixes": the merge would close that issue.
 5. If the user has steps after the merge, make their issue, as The user says.
 6. Run `epc pr ready <pr>` at once, while GitHub's checks still run.
 
 Once `epc next` tells you that an epic is over, have the epic reviewed where the line asks for it.
-Its defects become patches or features of the epic.
+Settle its findings in patches or features of the epic.
 Raise an item on each question that is left, or close it.
 Move each Decision that outlives the epic into the docs of the repo it binds,
 through a patch of the epic.
-Close the epic once no sub-issue is open.
+Close the epic once no sub-issue is open and its review has no open finding.
 
 ## The user
 

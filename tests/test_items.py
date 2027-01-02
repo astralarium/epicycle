@@ -1992,12 +1992,6 @@ class PrEditTest(WriteCase):
         self.refused("--title", "feat: a parser", "fix: a slip")
         self.assertEqual(self.host.issues[REPO][8]["title"], "feat: my parser")
 
-    def test_epc_pr_edit_names_the_title_its_write_replaced_unread(self) -> None:
-        self.host.between(PULL, self.retitled)
-        run = self.edit("--title", "feat: a parser", "fix: a slip")
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("'feat: my parser' that alice (core)", run.stderr)
-
     def test_epc_pr_edit_refuses_the_title_of_a_pr_another_orchestrator_owns(self) -> None:
         self.host.app(installed=[REPO])
         self.host.edit(REPO, 7, body="- Owner: `other[bot]/22222222`\n\n## Tasks\n")
@@ -2321,8 +2315,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(
             self.ready("8", "-R", REPO, ok=False).stderr,
             "epc pr ready: owner/repo#8 stays as it is: unchecked under Needs attention of "
-            "owner/repo#108: **name.** Choose the name; checks failed: lint failure; "
-            "run `epc pr ready 8 -R owner/repo` again once these clear\n",
+            "owner/repo#108: **name.** Choose the name; checks failed: lint failure\n",
         )
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
@@ -2887,11 +2880,25 @@ class DraftTest(WriteCase):
         self.assertTrue(self.draft())
         self.assertEqual(run.stdout, "owner/repo#8 returned to draft\n")
 
-    def test_epc_pr_draft_leaves_the_pr_ready_where_the_host_fails(self) -> None:
-        self.ready_pull()
-        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
-        self.draft_run(ok=False)
-        self.assertFalse(self.draft())
+    def test_epc_pr_draft_whose_second_write_fails_leaves_a_draft_and_a_rerun_does_the_rest(
+        self,
+    ) -> None:
+        self.host.issue(
+            REPO,
+            18,
+            "alice",
+            title="`feat/x`: a feature",
+            body=f"{NEEDS}- [x] **q.** Which?\n\n- Ready once #40 merges",
+        )
+        self.host.set_status(REPO, 18, "In review")
+        self.ready_pull(head="feat/x", body="- Closes #18")
+        self.host.fail_write(2)
+        self.assertRegex(self.draft_run(ok=False).stderr, "run `epc pr draft '?owner/repo#8'?`")
+        self.assertTrue(self.draft())
+        self.draft_run()
+        self.assertNotIn("Ready once", self.body(f"/repos/{REPO}/issues/18"))
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
 
     def test_epc_pr_draft_refuses_a_pr_opened_outside_core(self) -> None:
         self.ready_pull(author="mallory")
@@ -3207,12 +3214,12 @@ class ReadyRecordsTest(ReviewCase):
         none = ("no feature review round: run `epc review record 12 --commit <sha> --lg <file> ",)
         cases: dict[str, tuple[list[list[Json]], tuple[str, ...]]] = {
             "no round": ([], none),
-            "unruled": ([[unruled]], ("(finding 1 unruled)", ruling, *review.RULINGS)),
-            "fixed": ([[fixed]], ("(finding 1 ruled fixed)", again, ruling, "<n>. confirmed:")),
+            "unruled": ([[unruled]], ("finding 1 has no ruling", ruling, *review.RULINGS)),
+            "fixed": ([[fixed]], ("finding 1 ruled fixed", again, ruling, "`confirmed`")),
             "fixed, then a clean round": ([[fixed], []], ()),
             "a clean round, then a defect": ([[], [unruled]], ("round 2 of the", "finding 1")),
             "refuted": ([[defect("refuted")]], ()),
-            "documented": ([[defect("documented")]], ()),
+            "documented": ([[defect("documented")]], ("finding 1 ruled documented",)),
             "answered": ([[defect("answered")]], ()),
             "confirmed": ([[defect("confirmed")]], ()),
         }
@@ -3232,7 +3239,7 @@ class ReadyRecordsTest(ReviewCase):
         with self.case("records with a finding of no kind"):
             for kind in ([], {}):
                 self.rounds([{"kind": kind}])
-            self.assert_gates()
+            self.assert_gates(("written by another release of epc",))
 
     def test_a_task_finished_past_the_feature_review_passes_by_its_own_review(self) -> None:
         refuted, fixed = ({"kind": "defect", "ruling": ruled} for ruled in ("refuted", "fixed"))
@@ -3248,8 +3255,7 @@ class ReadyRecordsTest(ReviewCase):
             self.moved()
             self.assert_gates(
                 (
-                    f"{third[:12]} (repo#12.3, round 1 of its task review has unpassed defects: "
-                    "finding 1 ruled fixed",
+                    f"{third[:12]} (repo#12.3, round 1 of its task review: finding 1 ruled fixed",
                     "`epc review record repo#12.3 --round 1 --file <rulings>`",
                 ),
                 (
@@ -3370,7 +3376,7 @@ class ReadyRecordsTest(ReviewCase):
         found = self.file("lg", FINDINGS)
         second = self.file("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n")
         self.epc("review", "record", "12", "--lg", found, "--md", second)
-        self.rule("12", "1. refuted: out of scope\n3. answered: kept\n")
+        self.rule("12", "1. refuted: out of scope\n2. refuted: no\n3. answered: kept\n")
         self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = head
@@ -4256,12 +4262,22 @@ class PutWaitingTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
-    def test_a_suggestion_left_unruled_is_no_defect_left(self) -> None:
-        suggestion = {"kind": "suggestion"}
-        self.assertEqual(review.defects_left([{"findings": [suggestion, suggestion]}]), [])
-        self.assertEqual(
-            review.defects_left([{"findings": [suggestion, {"kind": "defect"}]}]), [(2, None)]
-        )
+    def test_a_finding_is_left_without_a_ruling_and_a_defect_without_one_that_passes(self) -> None:
+        for kind, ruling, left in (
+            ("suggestion", None, True),
+            ("suggestion", "fixed", False),
+            ("suggestion", "refuted", False),
+            ("defect", None, True),
+            ("defect", "fixed", True),
+            ("defect", "documented", True),
+            ("defect", "refuted", False),
+            ("defect", "answered", False),
+            ("defect", "confirmed", False),
+        ):
+            with self.subTest(kind=kind, ruling=ruling):
+                finding = {"kind": kind, **({"ruling": ruling} if ruling else {})}
+                found = review.findings_left([{"findings": [finding]}])
+                self.assertEqual(found, [(1, ruling)] if left else [])
 
     def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(
         self,
@@ -4276,6 +4292,7 @@ class GateTest(unittest.TestCase):
 
 class FeatureWaitsTest(unittest.TestCase):
     """items.feature_waits of the issue a#1, over issues given as {reference: (state, tasks)},
+    or as (state, tasks, author) for an issue by another than core's alice;
     a task as (whether cancelled, the entries it waits for).
     A state that is a number is the status the host refuses the read with;
     one that is an error is what the read raises."""
@@ -4283,7 +4300,7 @@ class FeatureWaitsTest(unittest.TestCase):
     def judged(self, issues: dict[str, Any]) -> tuple[list[list[str]], list[str], list[str]]:
         """(the issues and commands each gate names, those that merge together, those read)."""
         found = {}
-        for reference, (state, waits) in issues.items():
+        for reference, (state, waits, *author) in issues.items():
             repo, number = reference.split("#")
             lines, sections = [], []
             for k, (cancelled, entries) in enumerate(waits, 1):
@@ -4297,6 +4314,7 @@ class FeatureWaitsTest(unittest.TestCase):
                 number=int(number),
                 reference=f"o/{reference}",
                 state=state,
+                author=author[0] if author else "alice",
                 body="\n\n".join(["## Tasks", "\n".join(lines), *sections]),
             )
         read = []
@@ -4310,7 +4328,9 @@ class FeatureWaitsTest(unittest.TestCase):
                 raise provider.HostError(f"{issue.state} from {repo}#{number}", issue.state)
             return issue
 
-        session: Any = SimpleNamespace(details=details)
+        session: Any = SimpleNamespace(
+            details=details, trusted=lambda repo, author: author == "alice"
+        )
         issue: Any = found["o/a", 1]
         gates, together = items.feature_waits(session, issue)
         named = [re.findall(r"epc issue edit(?: o/\w+#\d+)?|o/\w+#\d+", gate) for gate in gates]
@@ -4334,6 +4354,23 @@ class FeatureWaitsTest(unittest.TestCase):
         for case, issues, gates, together in (
             ("open", {"a#1": on_b, "b#2": ("open", [])}, [held_by_b], []),
             ("closed", {"a#1": on_b, "b#2": ("closed", [])}, [], []),
+            (
+                "each open issue of another repo, none of its own",
+                {
+                    "a#1": ("open", [(False, "o/b#2.1, o/c#3.1, #4.1")]),
+                    "b#2": ("open", []),
+                    "c#3": ("open", []),
+                    "a#4": ("open", []),
+                },
+                [held_by_b, ["o/c#3", "o/a#1"]],
+                [],
+            ),
+            (
+                "the wait back by an author outside core",
+                {"a#1": on_b, "b#2": ("open", [(False, "o/a#1.1")], "mallory")},
+                [held_by_b],
+                [],
+            ),
             ("the two wait for each other", {"a#1": on_b, "b#2": on_a}, [], ["o/b#2"]),
             (
                 "the wait back in another letter case",

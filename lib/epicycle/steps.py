@@ -416,16 +416,32 @@ def over(held: Epic) -> Step | None:
         or tracking.other_owner(session, max(completed, key=lambda sub: sub.closed).body)
     ):
         return None
-    records = review.held_records(review.Review(session, issue, "epic", issue.reference))
-    # A feature sent upstream leaves no merged PR for a review to read.
-    asks_review = not any(record.rounds for record in records) and not all(
-        tracking.goes_upstream(session, sub.repo) for sub in completed
-    )
-    return Step(NOTE, issue.reference, ending(issue, held.subs, asks_review), [], True)
+    item, gap = issue.reference, None
+    try:
+        rounds = review.held_record(review.Review(session, issue, "epic", item)).rounds
+    except review.Unknown as error:
+        return Step(NOTE, item, str(error), [], True)
+    except Failure as error:
+        asks_review, gap = False, review.Gap(str(error))
+    else:
+        # A feature sent upstream leaves no merged PR for a review to read.
+        asks_review = not rounds and not all(
+            tracking.goes_upstream(session, sub.repo) for sub in completed
+        )
+        if rounds:
+            again = f"epc review record {item} {review.flags('epic', rounds)}"
+            gap = review.finding_gap("the epic review", item, rounds, again)
+    return Step(NOTE, item, ending(issue, held.subs, asks_review, gap), [], True)
 
 
-def ending(issue: provider.Details, subs: list[provider.Details], asks_review: bool) -> str:
-    """What is left to do for the epic issue, whose features are over, up to its close."""
+def ending(
+    issue: provider.Details,
+    subs: list[provider.Details],
+    asks_review: bool,
+    gap: review.Gap | None,
+) -> str:
+    """What is left to do for the epic issue, whose features are over,
+    up to its close, which waits for gap, that of its review."""
     left = ", ".join(
         short(sub.repo, sub.number, issue.repo)
         for sub in subs
@@ -436,11 +452,14 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
     )
     parts = [
         "its features are over",
-        f"have it reviewed with `epc review view {issue.reference}` and settle the defects"
+        f"have it reviewed with `epc review view {issue.reference}` and settle the findings"
         if asks_review
         else "",
+        ": ".join(filter(None, (gap.reason, gap.fix))) if gap else "",
         f"raise an item on or close {left}" if left else "",
-        f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
+        ""
+        if gap
+        else f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
     ]
     return "; ".join(filter(None, parts))
 
@@ -1159,11 +1178,11 @@ def plan(
 
 
 def review_words(rounds: list[list[dict[str, Any]]], commits: int | None) -> list[str]:
-    """The state of a review: its last round, the defects that round left, the commits since it.
+    """The state of a review: its last round, the findings that round left, the commits since it.
     rounds: those of each of its records, of which two machines can post one each."""
     if len(rounds) > 1:
         return [f"{len(rounds)} records of rounds"]
-    named, left = f"round {len(rounds[0])}", review.defects_left(rounds[0])
+    named, left = f"round {len(rounds[0])}", review.findings_left(rounds[0])
     return [
         *([named, review.left_words(left)] if left else [f"{named} left no defect"]),
         *([f"{items.plural(commits, 'commit')} since"] if commits is not None else []),
@@ -1209,22 +1228,24 @@ def sent_words(feature: Feature, issue: provider.Details) -> str:
 
 
 def task_fix(
-    feature: Feature,
-    tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
-    recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
+    feature: Feature, issue: provider.Details, comments: list[dict[str, Any]]
 ) -> str | None:
-    """What epc pr ready asks of the review of a feature's only task, finished, with its command;
-    None where that review passes, and where a feature review is due."""
-    left = [(task, line) for task, (_, line) in tasks.items() if line.rank != fields.CANCELLED]
-    if len(left) != 1:
-        return None
-    ((task, line),) = left
-    rounds, _ = recorded(task.name)
-    if len(rounds) != 1 or not has_commit(feature.primary, line.status):
-        return None
-    made = review.commit_change(feature.primary, line.status)
-    gap = review.task_gap(task, rounds[0], made)
-    return f"{task.name}, {gap.reason}: {gap.fix}" if gap and gap.fix else None
+    """What epc pr ready holds a feature of one task for, without a feature review round;
+    None where it holds nothing, and for several tasks."""
+    gated = review.Review(feature.session, issue, "feature", issue.reference, comments=comments)
+    try:
+        lines = review.patch_gaps(
+            feature.ws,
+            gated,
+            feature.repo,
+            feature.branch,
+            feature.pull,
+            issue.reference,
+            host=False,
+        )
+    except Failure as error:
+        return str(error)
+    return "; ".join(lines) if lines else None
 
 
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
@@ -1264,7 +1285,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = work.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append(task_fix(feature, tasks, recorded) or "no feature review")
+        states.append(task_fix(feature, issue, comments) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
         failed = "" if ready or opened else failed_checks(feature, feature.pull)
@@ -1286,13 +1307,18 @@ def failed_checks(feature: Feature, pull: provider.Details) -> str:
 
 
 def in_progress(reading: Reading) -> list[str]:
-    """The feature_line of each feature of this workspace with an open issue.
+    """The feature_line of each feature of this workspace with an open issue,
+    or the record of its review that this epc does not know.
     A host left unread raises Unread."""
     out = []
     for feature in reading.features:
         if feature.issue is not None and feature.owned:
             with unread(feature.session.host, reading.command):
-                out.append(feature_line(feature, feature.issue))
+                try:
+                    line = feature_line(feature, feature.issue)
+                except review.Unknown as error:
+                    line = f"{feature.branch} ({feature.repo}#{feature.issue.number}): {error}"
+                out.append(line)
     return [line for line in out if line]
 
 

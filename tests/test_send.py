@@ -56,6 +56,22 @@ class BaseTest(UpstreamCase):
         shown = self.epc("review", "view", "12").stdout
         self.assertIn(f"range: {taken[:12]}..{self.head()[:12]}\n", shown)
 
+    def test_upstreams_prs_left_unread_refuse_a_merge_and_not_a_task_start(self) -> None:
+        self.work()
+        self.advance(self.upstream, "up.txt")
+        self.host.deny("/repos/up/repo/pulls", 503, "unavailable")
+        head, origin = self.head(), git("rev-parse", "feat/x", cwd=self.origin)
+        stderr = self.epc("feature", "merge", "feat/x", ok=False).stderr
+        self.assertIn("cannot read the PR of feat/x: 503", stderr)
+        self.assertIn("run `epc feature merge --continue feat/x` again", stderr)
+        self.assertEqual((self.head(), git("rev-parse", "feat/x", cwd=self.origin)), (head, origin))
+        self.host.deny("/repos/up/repo/pulls", None)
+        self.epc("feature", "merge", "--continue", "feat/x")
+        self.assertNotEqual(git("rev-parse", "feat/x", cwd=self.origin), origin)
+        self.host.deny("/repos/up/repo/pulls", 503, "unavailable")
+        run = self.epc("task", "start", "repo#12.2", "feat/x")
+        self.assertIn("cannot read the upstream PR of feat/x: 503", run.stderr)
+
     def test_the_base_listed_for_work_is_upstreams_in_place_of_origins_default_branch_only(
         self,
     ) -> None:
@@ -1425,37 +1441,6 @@ class LandedTest(ReworkCase):
 
 
 class FinishTest(UpstreamCase):
-    def record(self, item: str, *args: str) -> None:
-        held = self.ws / "held.md"
-        held.write_text(args[-1])
-        self.epc("review", "record", item, *args[:-1], str(held))
-
-    def test_epc_review_view_of_the_feature_prints_the_fix_rules_after_a_reviewed_fix_task(
-        self,
-    ) -> None:
-        sha = self.work()
-        self.record(
-            "12",
-            "--commit",
-            sha,
-            "--md",
-            "1. defect  work.txt:1\nClaim: x.\n\nDefects: 1, suggestions: 0\n",
-        )
-        self.record("12", "--round", "1", "--file", "1. fixed\n")
-        self.task("2", number=12)
-        self.record(
-            "repo#12.2",
-            "--commit",
-            self.head("task/feat/x/repo-12.2"),
-            "--md",
-            "Defects: 0, suggestions: 0\n",
-        )
-        self.epc("task", "finish", "repo#12.2", "-m", "fix: work")
-        rules = "\n".join(review.rules("Fix"))
-        self.assertTrue(self.epc("review", "view", "12").stdout.startswith(rules))
-        self.work("more.txt")
-        self.assertFalse(self.epc("review", "view", "12").stdout.startswith(rules))
-
     def test_the_first_epc_task_finish_opens_no_pr_and_epc_sync_names_none_missing(self) -> None:
         self.task("1", number=12)
         run = self.epc("task", "finish", "repo#12.1", "-m", "feat: work")
