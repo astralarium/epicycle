@@ -41,7 +41,12 @@ from . import privacy
 from . import provider
 from . import tracking
 from . import workspace
+from .config import BASE_COMMIT_KEY
 from .config import BASE_KEY
+from .config import BUILT_KEY
+from .config import CHECKED_KEY
+from .config import MERGE_KEY
+from .config import PEERS_KEY
 from .config import START_KEY
 from .git import SECONDS
 from .git import Failure
@@ -76,10 +81,8 @@ from .turn import commands_at
 from .turn import refused
 from .turn import run_check
 from .turn import run_passing
-from .worktree import BUILT_KEY
 from .worktree import MERGE_TASK
 from .worktree import NO_PEERS
-from .worktree import PEERS_KEY
 from .worktree import Plan
 from .worktree import Removal
 from .worktree import abort_fix
@@ -131,9 +134,6 @@ from .worktree import tip_of
 from .worktree import uncommitted
 from .worktree import unfinished
 
-BASE_COMMIT_KEY = "epicycleBaseCommit"
-# Branch config key of a feature: the head its check.feature passed on, which epc pr ready reads.
-CHECKED_KEY = "epc-checked"
 # The file in git's record of a task worktree that its finish locks.
 FINISHING = "epicycle-finish.lock"
 # The descriptors of the FINISHING files this process has locked, which run_held passes on:
@@ -609,10 +609,6 @@ def past_commits(
     refs = [f"refs/heads/{branch}", f"refs/heads/{feature}", f"refs/remotes/origin/{feature}"]
     held = [ref for ref in refs if has_ref(primary, ref)]
     return git("rev-list", "--reverse", "HEAD", "--not", *held, *known, cwd=checkout).split()
-
-
-# The commit a finish builds of a task ahead of git commit, kept until the worktree is back.
-MERGE_KEY = "epicycleMerge"
 
 
 def forget_built(primary: Path, branch: str) -> None:
@@ -1679,7 +1675,6 @@ def finish_steps(
                     f"{error}; {feature} stays at {head[:12]}; {left}; then run `{rerun}` again"
                 ) from None
             print(f"epc: {error}; building the task again onto its new head", flush=True)
-    record_passed(ws, repo, feature, checkout, commit)
     print(f"epc: committed task {task} onto {feature} as {commit[:12]}", flush=True)
     return commit
 
@@ -2472,8 +2467,6 @@ def commit_merge(
         raise Failure(
             unmoved(primary, feature, feature_at, commit, error, continue_command(feature))
         ) from None
-    if not built:
-        record_passed(ws, repo, feature, checkout, commit)
     print(f"epc: merged {base} into {feature} as {commit[:12]}", flush=True)
     return {"base": base, "push": not remote}
 
@@ -2579,21 +2572,9 @@ def host_checks_usable(ws: layout.Workspace, repo: str, commit: str) -> bool:
     return any(name.endswith((".yml", ".yaml")) for name in (listed or "").split("\0"))
 
 
-def record_passed(
-    ws: layout.Workspace, repo: str, feature: str, checkout: Path, commit: str
-) -> None:
-    """Records commit, whose files passed checkout's check.task,
-    where that is the check.feature they hold and the host's checks are not the full check."""
-    commands, command = commands_at(ws, repo, checkout), own_feature_check(ws, repo, checkout)
-    if takes_host_checks(ws, repo, commands, commit):
-        return
-    if command and command == commands.check_task:
-        record_checked(ws, repo, feature, commit)
-
-
 def check(feature: str, repos: Sequence[str] = (), cwd: str | Path | None = None) -> int:
     """Runs checkout.setup, then check.feature, in the feature worktree of feature,
-    recording the head it passed on, read in the check turn, as branch.<feature>.epc-checked.
+    recording the head it passed on, read in the check turn, as branch.<feature>.epicycleChecked.
     Where the repo's own epicycle.json names check.feature and the record holds the head's files,
     records the head and runs neither.
     Refuses, before any check runs, a worktree missing, detached,

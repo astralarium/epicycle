@@ -279,7 +279,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         release.touch()
         self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
         self.assertEqual(
-            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"),
+            self.branch_config("branch.feat/x.epicycleChecked", self.ws / "main" / "plain"),
             self.head("HEAD", feature),
         )
 
@@ -295,7 +295,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         self.assertEqual(process.wait(timeout=TIMEOUT), 1, out.read_text() + err.read_text())
         self.assertIn(f"{feature} has uncommitted changes", err.read_text())
         self.assertEqual(
-            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+            self.branch_config("branch.feat/x.epicycleChecked", self.ws / "main" / "plain"), ""
         )
 
     def test_a_refusal_by_the_lock_in_epc_feature_check_leaves_the_head_unchecked_and_names_its_rerun(
@@ -331,7 +331,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
         )
         self.assertNotIn("finish a fix task", line)
         self.assertEqual(
-            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+            self.branch_config("branch.feat/x.epicycleChecked", self.ws / "main" / "plain"), ""
         )
         self.assertEqual(records(self.record), [])
 
@@ -355,7 +355,7 @@ class FeatureCheckTurnTest(MergeAndFinishCase):
             stderr,
         )
         self.assertEqual(
-            self.branch_config("branch.feat/x.epc-checked", self.ws / "main" / "plain"), ""
+            self.branch_config("branch.feat/x.epicycleChecked", self.ws / "main" / "plain"), ""
         )
         self.free()
 

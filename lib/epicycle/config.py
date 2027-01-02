@@ -380,11 +380,22 @@ def lacks_check(repo: str, kind: str) -> str:
     return f"{repo} has no check.{kind}"
 
 
-# Branch config key of a feature: the branch it was cut from and merges into.
+# The keys epc writes in a branch's config, as branch.<branch>.<key>.
+# Of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
-# Branch config key of a feature: its start commit;
-# epc feature start resumes a local branch that holds one.
+# Of a feature: its start commit; epc feature start resumes a local branch that holds one.
 START_KEY = "epicycleStart"
+# Of a feature: the --peers choice its folder was made with; unset for every repo.
+PEERS_KEY = "epicyclePeers"
+# Of a feature: the head `epc feature check` passed on, which epc pr ready reads.
+CHECKED_KEY = "epicycleChecked"
+# Of the branch of a merge's task folder: the commit of the base it merges.
+BASE_COMMIT_KEY = "epicycleBaseCommit"
+# Of a task: `<commit> <tip>`, the last task commit made
+# and the commit of the task's branch that it was built from.
+BUILT_KEY = "epicycleBuilt"
+# Of a task: the commit a finish builds ahead of git commit, kept until the worktree is back.
+MERGE_KEY = "epicycleMerge"
 
 
 def warn_no_check(prefix: str, repo: str, root: str | Path) -> None:

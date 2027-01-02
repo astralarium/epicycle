@@ -29,6 +29,8 @@ from . import style
 from . import tracking
 from . import workspace
 from .config import BASE_KEY
+from .config import BUILT_KEY
+from .config import PEERS_KEY
 from .config import START_KEY
 from .git import Failure
 from .git import WorktreeEntry
@@ -53,12 +55,7 @@ from .layout import TASK_FORM
 from .layout import folder_task
 from .layout import task_folder
 
-# Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
-PEERS_KEY = "epicyclePeers"
 NO_PEERS = "none"
-# Branch config key of a task: `<commit> <tip>`, the last task commit made
-# and the commit of the task's branch that it was built from.
-BUILT_KEY = "epicycleBuilt"
 MERGE_TASK = "merge"
 
 

@@ -137,11 +137,11 @@ Run it again to push a finished merge that origin does not have."""
 FEATURE_CHECK = """Run check.feature, by default check.task, in each feature worktree of <branch>
 that is clean and on that branch, and record the head that passed.
 Where the repo names that check, `checkout.setup` runs first.
-Where the repo's own epicycle.json names that check, epc only records a head
-whose files already passed it, in this command, a finish or `epc feature merge --continue`.
+Where the repo's own epicycle.json names that check,
+a head with the files of a recorded pass is recorded without a run.
+Of the runs on this machine, only a pass of this command counts for the feature.
 Where the repo names no check.feature, has a workflow file and has no upstream,
-only GitHub's checks and a pass of this command count,
-and a PR needs this command only if `epc pr ready` names it."""
+GitHub's checks count too, and a PR needs this command only if `epc pr ready` names it."""
 FEATURE_READY = """In a repo with an upstream, ask the user to send the feature upstream.
 The feature has no PR in this repo.
 epc adds the item `Send` to the issue, with a link to the change and the command to run,

@@ -50,8 +50,8 @@ and the repo names no `check.task` or `check.feature`.
   If `epc` can require checks that passed on the merged PRs,
   `epc doctor --recommended` names them to an admin of the repo in place of that warning.
 - Where `check.task` would be the full check,
-  name a `check.feature` if `check.task` runs only some of the tests or reads `EPICYCLE_CHECK_KIND`:
-  where both are one command, a finish's pass counts for the feature too.
+  name a `check.feature` if `check.task` runs only some of the tests:
+  only a pass of `epc feature check` counts for the feature, and it runs that check.
 - `check.task` and `check.feature` run one at a time on a machine; `check.commit` never waits.
 - `check.task` and `check.feature` leave no uncommitted file, and neither does `checkout.setup`:
   `epc task finish`, `epc feature merge --continue` and `epc feature check` fail

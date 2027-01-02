@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import tempfile
 from collections.abc import Mapping
@@ -56,8 +57,9 @@ class LifecycleTest(HostCase):
         self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
         self.path = self.host.cli(stubs)
 
-    def ready(self) -> tuple[int, int]:
-        """Takes a feature from its plan to its ready PR; returns their numbers."""
+    def reviewed(self, check: str | None = None) -> tuple[int, int]:
+        """Takes a feature from its plan to its reviewed draft PR; returns their numbers.
+        check: both checks of the epicycle.json that its task adds."""
         self.host.issue(REPO, 33, "alice", title="An epic")
         feature = self.ws / "feat/x" / "repo"
 
@@ -66,7 +68,12 @@ class LifecycleTest(HostCase):
         task = f"repo#{issue}.1"
         self.epc("feature", "start", str(issue))
         self.epc("task", "start", task)
-        self.commit(self.ws / ".tasks/feat/x" / task.replace("#", "-") / "repo", "wip")
+        checkout = self.ws / ".tasks/feat/x" / task.replace("#", "-") / "repo"
+        if check:
+            data = {"check": {"task": check, "feature": check}}
+            (checkout / "epicycle.json").write_text(json.dumps(data))
+            git("add", "epicycle.json", cwd=checkout)
+        self.commit(checkout, "wip")
         self.epc("task", "finish", task, "-m", "feat: x")
 
         head = git("rev-parse", "HEAD", cwd=feature)
@@ -86,10 +93,44 @@ class LifecycleTest(HostCase):
         self.assertEqual(described.removesuffix(FOOTER).strip(), f"It parses.\n\n{closes}")
         clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
+        return issue, pull
+
+    def ready(self) -> tuple[int, int]:
+        """Takes a feature from its plan to its ready PR; returns their numbers."""
+        issue, pull = self.reviewed()
         self.epc("feature", "check", "feat/x")
         self.epc("pr", "ready", str(pull), env={"PATH": self.path})
-        self.assertFalse(held["draft"])
+        self.assertFalse(self.host.pulls[REPO][pull]["draft"])
         return issue, pull
+
+    def test_only_epc_feature_check_records_the_pass_that_epc_pr_ready_takes(self) -> None:
+        green = self.ws / "green"
+        check = f'test "$EPICYCLE_CHECK_KIND" != feature || test -e {shlex.quote(str(green))}'
+        issue, pull = self.reviewed(check)
+        feature, held = self.ws / "feat/x" / "repo", self.host.pulls[REPO][pull]
+        again = "run `epc feature check feat/x`"
+
+        def ready(ok: bool) -> str:
+            return self.epc("pr", "ready", str(pull), ok=ok, env={"PATH": self.path}).stderr
+
+        self.assertIn(again, ready(False))
+        failed = self.epc("feature", "check", "feat/x", ok=False)
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("stays unchecked", failed.stderr)
+        green.touch()
+        self.epc("feature", "check", "feat/x")
+
+        self.commit(feature, "more")
+        git("push", "-q", "origin", "feat/x", cwd=feature)
+        head = git("rev-parse", "HEAD", cwd=feature)
+        held["head"]["sha"] = head
+        self.host.commit(REPO, head, "2026-01-01T00:00:00Z")
+        clean = self.write("review.txt", "Defects: 0, suggestions: 0\n")
+        self.epc("review", "record", str(issue), "--commit", head, "--md", clean)
+        self.assertIn(again, ready(False))
+        self.epc("feature", "check", "feat/x")
+        ready(True)
+        self.assertFalse(held["draft"])
 
     def test_a_planned_feature_reaches_its_merge_and_sync_removes_its_worktree(self) -> None:
         primary, feature = self.ws / "main" / "repo", self.ws / "feat/x" / "repo"

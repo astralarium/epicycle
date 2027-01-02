@@ -1191,7 +1191,7 @@ class LandedTest(ReworkCase):
 
     def ready_child(self) -> str:
         head = self.head("feat/y")
-        git("config", "branch.feat/y.epc-checked", head, cwd=self.primary)
+        git("config", "branch.feat/y.epicycleChecked", head, cwd=self.primary)
         self.host.review_record(REPO, 14, head)
         run = self.epc("feature", "ready", "feat/y", ok=None)
         return run.stdout + run.stderr
