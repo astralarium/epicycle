@@ -294,6 +294,24 @@ class FolderTest(SetupTest):
         self.assertTrue((folder / "lib" / ".git").is_dir())
         self.assertEqual(list(config.load_workspace(folder).repos), ["server"])
 
+    def test_below_a_home_folder_that_is_a_repository_the_step_is_that_of_any_folder(
+        self,
+    ) -> None:
+        home = self.dir / "dotfiles"
+        run("git", "init", "-q", "-b", "main", home, cwd=self.dir)
+        env = dict(self.env, HOME=str(home))
+        empty, held = home / "empty", home / "held"
+        empty.mkdir()
+        held.mkdir()
+        for name in ("lib", "web"):
+            self.clone(self.source(name), held / name)
+        for folder, command in ((empty, "`epc init`"), (held, "`epc convert`")):
+            with self.subTest(folder=folder.name):
+                out = self.printed(folder, env)
+                (line,) = steps(out)
+                self.assertIn(command, line)
+                self.assertNotRegex(" ".join(questions(out)), rf"(may|does) {home.name} ")
+
     def test_the_commands_epc_names_lead_from_a_clone_to_a_workspace(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")
         env = dict(self.env, PYTHONPATH=str(ROOT / "lib"))
@@ -343,6 +361,52 @@ class WorkspaceTest(SetupTest):
         self.harness(self.ws / "main" / "consumer")
         return self.ws
 
+    def test_an_unlisted_clone_is_a_step_that_names_its_epc_repo_add(self) -> None:
+        extra = self.clone(self.source("extra"), self.ws / "main" / "extra")
+        git(
+            "remote",
+            "set-url",
+            "origin",
+            "https://alice:s3cret@github.com/acme/extra.git",
+            cwd=extra,
+        )
+        ws = self.laid_out()
+        path = ws / "epicycle.json"
+        data = json.loads(path.read_text())
+        command = "`epc repo add https://github.com/acme/extra.git`"
+        for repos in (data["repos"], {}):
+            with self.subTest(repos=list(repos)):
+                if not repos:
+                    shutil.move(ws / "main" / "consumer", self.dir / "consumer-out")
+                path.write_text(json.dumps({**data, "repos": repos}))
+                out = self.printed(ws)
+                self.assertNotIn("s3cret", out)
+                first = steps(out)[0]
+                self.assertTrue(first.startswith("agent: "), out)
+                self.assertIn(command, first)
+                self.assertTrue(steps(out)[-1].endswith("`epc setup` again"), out)
+
+    def test_a_misplaced_clone_is_a_step_that_moves_it_and_stands_for_its_restore(self) -> None:
+        ws = self.laid_out()
+        primary = ws / "main" / "consumer"
+        stray = ws / "feat" / "x" / "consumer"
+        stray.parent.mkdir(parents=True)
+        primary.rename(stray)
+        listed = json.loads((ws / "epicycle.json").read_text())["repos"]["consumer"]["remotes"]
+        git("remote", "add", "origin", listed["origin"], cwd=stray)
+        [line] = [found for found in steps(self.printed(ws)) if str(stray) in found]
+        self.assertTrue(line.startswith("agent: "), line)
+        self.assertIn(f"mv {stray} {primary}", line)
+        self.assertNotIn("the checkout is missing", self.printed(ws))
+
+    def test_an_unlisted_folder_that_no_command_lists_is_the_users_step(self) -> None:
+        extra = self.clone(self.source("extra"), self.ws / "main" / "extra")
+        git("remote", "remove", "origin", cwd=extra)
+        out = self.printed(self.laid_out())
+        [line] = [found for found in steps(out) if str(extra) in found]
+        self.assertTrue(line.startswith("user: "), out)
+        self.assertEqual(steps(out)[-1], line)
+
     def test_a_login_gh_gives_is_written_and_any_other_is_asked_for(self) -> None:
         path = self.ws / "epicycle.json"
         data = json.loads(path.read_text())
@@ -363,13 +427,16 @@ class WorkspaceTest(SetupTest):
                     self.assertEqual(any("login" in found for found in asked), not given, out)
                     self.assertEqual(any("by URL" in found for found in asked), not repos, out)
                     self.assertEqual(len(asked), 2 * (not repos) + (not given), out)
-                    self.assertEqual(len(lines), 1 if repos else 2, out)
-                    self.assertTrue(all(line.startswith("agent: ") for line in lines), out)
+                    # With no repo listed, main/consumer is one that it does not list,
+                    # and has no origin: the user's step.
+                    self.assertEqual(len(lines), 1 if repos else 3, out)
+                    users = [line for line in lines if line.startswith("user: ")]
+                    self.assertEqual(len(users), 0 if repos else 1, out)
                     self.assertIn(str(path), lines[0])
                     self.assertIn('"user": ', lines[0])
                     self.assertEqual(f'"{login}"' in lines[0], given, out)
                     if not repos:
-                        self.assertIn("`epc repo add <url>...`", lines[1])
+                        self.assertIn("`epc repo add <url>...`", lines[-1])
 
     def test_github_decides_each_adoption_step(self) -> None:
         def pull(name: str, **fields: object) -> None:
@@ -443,7 +510,7 @@ class WorkspaceTest(SetupTest):
         self.assertEqual(questions(out), [])
         self.is_set_up(steps(out))
 
-    def test_an_agents_setup_doctor_and_sync_name_epc_sync_for_missing_checkouts(self) -> None:
+    def test_missing_checkouts_are_the_users_epc_sync_and_an_agents_epc_repo_add(self) -> None:
         self.add("app")
         self.add("lib")
         ws = self.laid_out()
@@ -452,15 +519,28 @@ class WorkspaceTest(SetupTest):
         self.host.stored = "token"
         env = dict(self.env, EPICYCLE_AGENT="1")
         out = self.printed(ws, env)
-        (line,) = [t for t in steps(out) if "epc sync`" in t]
-        self.assertTrue(line.startswith("user: app, lib: "), line)
-        self.assertIn(f"`cd {ws} && epc sync`", line)
+        command = (
+            "`epc repo add "
+            + " ".join(f"https://github.com/alice/{name}.git" for name in ("app", "lib"))
+            + "`"
+        )
+        (line,) = [t for t in steps(out) if command in t]
+        self.assertTrue(line.startswith("agent: app, lib: "), line)
         self.assertEqual([t for t in steps(out) if "adopt" in t], [])
-        for command in ("doctor", "sync"):
-            with self.subTest(command):
-                result = run(EPC, command, cwd=ws, env=env, check=False)
-                said = result.stdout + result.stderr
-                self.assertIn("ask the user to run `epc sync`", said)
+        (user,) = [t for t in steps(self.printed(ws)) if "epc sync`" in t]
+        self.assertTrue(user.startswith("user: app, lib: "), user)
+        self.assertIn(f"`cd {ws} && epc sync`", user)
+        for name, named in (
+            ("sync", [command]),
+            (
+                "doctor",
+                [f"`epc repo add https://github.com/alice/{n}.git`" for n in ("app", "lib")],
+            ),
+        ):
+            with self.subTest(name):
+                result = run(EPC, name, cwd=ws, env=env, check=False)
+                for fix in named:
+                    self.assertIn(fix, result.stdout + result.stderr)
         # Without the start hook, which the workspace has only after a sync.
         out = self.printed(ws, dict(self.env, CLAUDE_CODE_CHILD_SESSION="1"))
         missing, _, session = steps(out)
@@ -718,7 +798,7 @@ class WorkspaceTest(SetupTest):
         session = dict(self.env, CLAUDE_CODE_CHILD_SESSION="1")
         self.host.stored = "token"
         path.write_text(json.dumps({"repos": {}, "user": "alice"}))
-        (add,) = steps(self.printed(self.ws, session))
+        *_, add = steps(self.printed(self.ws, session))
         self.assertIn("`epc repo add <url>...`", add)
         path.write_text(listed)
         out = self.printed(self.ws, session)

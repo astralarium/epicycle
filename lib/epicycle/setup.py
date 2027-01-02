@@ -15,9 +15,13 @@ from . import harness
 from . import layout
 from . import provider
 from . import style
+from .clone import misplaced_clones
+from .clone import unlisted_lines
 from .git import Failure as GitFailure
 from .git import default_branch
 from .git import has_ref
+from .workspace import blocked_primary
+from .workspace import restore_command
 from .workspace import work_branch_line
 
 # The branch of the patch that adopts the workflow in a repo.
@@ -51,6 +55,9 @@ def login_question() -> None:
 def main() -> int:
     cwd = Path.cwd().resolve()
     root = layout.find_workspace(cwd)
+    # Ahead of the login: no step is worth taking for a folder that is refused.
+    if root is None:
+        layout.check_home(cwd)
     try:
         session = login(cwd)
         if session is not None:
@@ -98,8 +105,9 @@ def login(cwd: Path) -> provider.Session | None:
 def folder(cwd: Path) -> None:
     """The questions and the step that make cwd, outside a workspace, a workspace."""
     nameless = agent.gh_login(cwd) is None
+    top = layout.checkout_root(cwd)
     if not (
-        layout.checkout_root(cwd)
+        top
         or convert.held_checkouts(cwd)
         or convert.folder_refusals(cwd)
         or convert.bare_in_folder(cwd)
@@ -120,8 +128,7 @@ def folder(cwd: Path) -> None:
     # name -> (the clone, its move; None where a refusal leaves it none)
     clones: dict[str, tuple[Path, convert.Move | None]]
     clones = {move.name: (move.source, move) for move in plan.moves}
-    top = layout.checkout_root(cwd)
-    if not clones and top and convert.is_primary(top):
+    if not clones and top and layout.has_checkout(top):
         clones = {top.name: (top, None)}
     clone_questions(plan.root, clones)
     if nameless:
@@ -178,6 +185,7 @@ def clone_questions(root: Path | None, clones: dict[str, tuple[Path, convert.Mov
 
 def workspace(root: Path, session: provider.Session) -> None:
     """The steps that give the workspace its user and its repos,
+    then one for each checkout that it does not list, ahead of the step that adds repos,
     then one for the missing checkouts;
     then, in a session whose start hook did not run, the new session as the last step;
     else the step of each adoption under way, then a line on the repos without the kit,
@@ -198,20 +206,38 @@ def workspace(root: Path, session: provider.Session) -> None:
         text = f'add "{config.USER.name}": "{value}" to {root / config.CONFIG}'
         step(AGENT, rule + text, again=bool(held.repos))
         rule = ""
+    unlisted = unlisted_lines(held)
+    for agents, line in unlisted:
+        if agents:
+            step(AGENT, rule + line)
+            rule = ""
+        else:
+            step(USER, line)
     if not held.repos:
         step(AGENT, f"{rule}run `epc repo add <url>...`")
     if nameless or not held.repos:
         return
-    missing = [name for name in held.repos if not (layout.path(held, name) / ".git").exists()]
-    if missing:
-        step(
-            USER,
-            f"{', '.join(missing)}: the checkout is missing; run `{in_root(root, 'epc sync')}`",
-        )
+    missing = [name for name in held.repos if not layout.has_checkout(layout.path(held, name))]
+    absent = []
+    # A misplaced clone that is to be the checkout has its step above.
+    misplaced = {found.held for found in misplaced_clones(held).values() if found.moves}
+    for name in (name for name in missing if name not in misplaced):
+        if blocked := blocked_primary(layout.path(held, name), name):
+            step(USER, blocked)
+        else:
+            absent.append(name)
+    if absent:
+        what = f"{', '.join(absent)}: the checkout is missing"
+        if environment.agent_session():
+            step(AGENT, f"{what}; run `{restore_command(held, absent)}`")
+        else:
+            step(USER, f"{what}; run `{in_root(root, 'epc sync')}`")
     if harness.unhooked():
         new_session(root, held)
         return
-    pending, offered, kitless = bool(missing), [], []
+    # The setup is not done while a clone has a step.
+    pending = bool(missing or unlisted)
+    offered, kitless = [], []
     for name in held.repos:
         if name in missing:
             continue

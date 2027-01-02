@@ -290,6 +290,43 @@ def is_primary(checkout: Path) -> bool:
     return os.path.lexists(root / CONFIG) and holds_primary(root, checkout.name)
 
 
+def is_relative_path(url: str) -> bool:
+    colon, slash = url.find(":"), url.find("/")
+    return (
+        "://" not in url
+        and not (colon != -1 and (slash == -1 or colon < slash))
+        and not os.path.isabs(url)
+    )
+
+
+def listed_url(folder: str | Path, url: str) -> str:
+    """url, a remote URL that git reads from folder, as a config lists it:
+    a path under ~ or relative to folder made absolute."""
+    if not is_relative_path(url):
+        return url
+    return str((Path(folder) / os.path.expanduser(url)).resolve())
+
+
+def has_checkout(primary: Path) -> bool:
+    """Whether the primary checkout is there: a folder with a .git folder."""
+    return (primary / ".git").is_dir()
+
+
+def is_home(folder: Path) -> bool:
+    """Whether folder is the user's home folder, by any path that leads to it."""
+    try:
+        return os.path.samefile(folder, os.path.expanduser("~"))
+    except OSError:
+        return False
+
+
+def check_home(folder: Path) -> None:
+    """Refuses the home folder as a new workspace:
+    Claude Code reads its .claude/settings.json in every project."""
+    if is_home(folder) and not is_workspace(folder):
+        raise LayoutError(f"{folder.resolve()} is your home folder; choose another folder")
+
+
 def is_workspace(folder: Path) -> bool:
     """A folder inside a checkout, as a fixture sits,
     must also hold a listed repo's primary checkout,
@@ -407,6 +444,7 @@ def mark_of(gitdir: Path) -> Mark:
 def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path | None:
     """The walk stops at top, where given,
     and at each folder of GIT_CEILING_DIRECTORIES above directory.
+    The home folder's checkout, as one of dotfiles, counts for the home folder alone.
     None outside a checkout."""
     start = Path(directory).resolve()
     ceilings = {
@@ -418,7 +456,7 @@ def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path 
         if folder == top or (folder != start and folder in ceilings):
             return None
         if (folder / ".git").exists():
-            return folder
+            return folder if folder == start or not is_home(folder) else None
     return None
 
 

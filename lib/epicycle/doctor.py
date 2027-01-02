@@ -28,7 +28,9 @@ from . import sync
 from . import work
 from .launcher import KIT
 from .workspace import REMOVED
+from .workspace import blocked_primary
 from .workspace import gh_default_problem
+from .workspace import restore_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -543,7 +545,7 @@ def setting_changes(
         with contextlib.suppress(Failure):
             held = None
             # Without its primary checkout, a repo has no workflows to judge by.
-            if branch and layout.path(workspace, repo).is_dir():
+            if branch and layout.has_checkout(layout.path(workspace, repo)):
                 if here:
                     adopted = session.contents(name, CONFIG, branch)
                 commands = None if adopted is None else host_config(host, adopted, branch)
@@ -1170,9 +1172,11 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     limited = [] if broken else limits(workspace, account)
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
-        if not (primary / ".git").is_dir():
-            step = style.ask("run `epc sync`")
-            missing = f"the primary checkout of the repo {repo} is missing; {step}"
+        if not layout.has_checkout(primary):
+            restore = restore_command(workspace, [repo])
+            missing = f"the primary checkout of the repo {repo} is missing; run `{restore}`"
+            if blocked := blocked_primary(primary, repo):
+                missing = f"{blocked}, then run `{restore}`"
             found(style.FAILED, missing, repo=repo)
             continue
         with contextlib.suppress(Failure):

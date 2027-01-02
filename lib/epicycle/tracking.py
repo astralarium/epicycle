@@ -981,7 +981,7 @@ def committed_tasks(
     """The tasks that the trailers of the own commits of branch name (own_commits);
     none for a branch whose base goes unread, and without the primary checkout."""
     primary = layout.path(ws, repo)
-    if not (primary / ".git").exists():
+    if not layout.has_checkout(primary):
         return []
     heads = (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")
     try:
@@ -1204,7 +1204,7 @@ def base_branch(
 ) -> str:
     """The base branch of issue's feature, or of branch for issue None."""
     primary = layout.path(ws, repo)
-    primary = primary if (primary / ".git").exists() else None
+    primary = primary if layout.has_checkout(primary) else None
     return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]
 
 
@@ -1728,7 +1728,7 @@ def settled_base(issues: Issues, pull: provider.Details) -> str | None:
     if key not in issues.settled:
         place = repo_of(session, repo)
         primary = layout.path(*place) if place else None
-        if primary and not (primary / ".git").is_dir():
+        if primary and not layout.has_checkout(primary):
             primary = None
         issues.settled[key] = [
             *settling(issues, repo, pull.base, primary, last=session.default_branch(repo))

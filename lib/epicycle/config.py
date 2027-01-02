@@ -686,7 +686,19 @@ def load_workspace(root: str | Path) -> layout.Workspace:
     found = workspace_problems(data)
     if found:
         raise ConfigError(f"{Path(root) / CONFIG}: " + "; ".join(found))
-    return layout.Workspace(root, {name: dict(entry) for name, entry in data["repos"].items()})
+    repos = {name: dict(entry) for name, entry in data["repos"].items()}
+    for entry in repos.values():
+        entry["remotes"] = {
+            remote: from_root(root, url) for remote, url in entry["remotes"].items()
+        }
+    return layout.Workspace(root, repos)
+
+
+def from_root(root: str | Path, url: str) -> str:
+    """url, a remote URL of the workspace's config at root, which reads a path from there.
+    Text that is no path on disk may be for git's insteadOf, and stays."""
+    there = (Path(root) / os.path.expanduser(url)).exists()
+    return layout.listed_url(root, url) if there else url
 
 
 def checkout_commands(workspace: layout.Workspace, repo: str, root: str | Path) -> Config:

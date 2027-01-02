@@ -431,7 +431,7 @@ def sent_into(primary: Path, tip: str, pull: provider.Details, ref: str) -> str 
 def sent_commit(ws: layout.Workspace, repo: str, branch: str, pull: provider.Details) -> str | None:
     """sent_into for branch as the primary has it; None where the primary cannot tell."""
     primary = layout.path(ws, repo)
-    if not (primary / ".git").exists() or not (tip := feature_heads(primary, branch).get(branch)):
+    if not layout.has_checkout(primary) or not (tip := feature_heads(primary, branch).get(branch)):
         return None
     try:
         ref = listed_base(ws, repo, *default_base(primary, repo))[1]
