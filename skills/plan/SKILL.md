@@ -26,7 +26,7 @@ A patch planned for later gets an issue of one task, in the epic or the backlog.
 
 You write a Decision, and a task or a patch whose rule is settled.
 The planner takes a new feature, an epic, a task that introduces a rule with conditions,
-and a task whose fix review leaves a defect on a design question.
+and a task with a defect in its design, or with one that a third review round found.
 
 Write each task's section from `templates/feature.md.tmpl`, which says what each field holds.
 Do so also for a task, a patch or a fix task you write yourself: no plan review reads it.
@@ -69,8 +69,9 @@ use `epc`, else `gh api repos/<owner>/<repo>/…`, never the session's own GitHu
 
 1. Make a new epic's issue with `gh issue create`, one issue in one repo of the workspace,
    from `templates/epic.md.tmpl`, of type Epic where the host offers types.
-2. Post the features in merge order with `epc plan add`.
+2. Post the features in merge order with `epc plan add --epic <epic>`.
    They become the epic's sub-issues, from any repo of the workspace.
+   Post a feature outside every epic with `epc plan add --backlog`.
 3. Post each question with `gh issue create --parent <epic>`, which needs gh 2.94,
    from `templates/question.md.tmpl`; leave out `--parent` where no epic holds it.
    Raise what the user can answer now with `epc issue needs`.
@@ -94,8 +95,7 @@ and the full one closes after its last feature.
    to the next epic with `gh issue edit <n> --parent <next epic>`:
    they would keep the full epic open.
 4. Leave the open features where they are.
-   Move one with `epc plan move` only if it belongs in the order of the next epic,
-   and correct the Epic line of its open PR with `epc pr edit`.
+   Move one with `epc plan move` only if it belongs in the order of the next epic.
 
 ## Plan review
 

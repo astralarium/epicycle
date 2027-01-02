@@ -1,8 +1,9 @@
-"""Feature and task worktrees: adding, listing and removing them."""
+"""Feature and task worktrees: adding and removing them, and what of a task reached its feature."""
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import itertools
 import os
 import re
@@ -30,6 +31,7 @@ from . import workspace
 from .config import BASE_KEY
 from .config import START_KEY
 from .git import Failure
+from .git import WorktreeEntry
 from .git import branch_config
 from .git import default_base
 from .git import default_branch
@@ -40,12 +42,13 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import one_line
-from .git import origin_default
+from .git import prepared
 from .git import read_git
 from .git import run_git
 from .git import shown
 from .git import task_branch
 from .git import uncommitted_lines
+from .git import worktree_entries
 from .layout import TASK_FORM
 from .layout import folder_task
 from .layout import task_folder
@@ -61,7 +64,7 @@ MERGE_TASK = "merge"
 
 def is_peer(target: Path) -> bool:
     gitdir = layout.gitdir_of(target)
-    return gitdir is not None and layout.is_linked(gitdir) and layout.locked_as_peer(gitdir)
+    return gitdir is not None and layout.is_linked(gitdir) and layout.mark_of(gitdir).peer
 
 
 def base_of(primary: str | Path, repo: str, ref: str) -> tuple[str, str]:
@@ -116,13 +119,7 @@ def on_target(primary: Path, branch: str, target: Path) -> bool:
 
 def checked_out(primary: str | Path, branch: str) -> str | None:
     """None where no worktree has it checked out."""
-    path = None
-    for line in git("worktree", "list", "--porcelain", cwd=primary).splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree ") :]
-        elif line == f"branch refs/heads/{branch}":
-            return path
-    return None
+    return next((one.path for one in worktree_entries(primary) if one.branch == branch), None)
 
 
 def gone_at(ws: layout.Workspace, repo: str, at: str | Path) -> layout.Record | None:
@@ -148,11 +145,13 @@ def check_gone(ws: layout.Workspace, repo: str, at: str | Path) -> None:
 def clear_stale_peer(ws: layout.Workspace, plan: Plan) -> None:
     """Removes the record of a peer folder deleted by hand at plan's target."""
     record = gone_at(ws, plan.repo, plan.target)
-    if record is None or plan.target.exists() or not layout.locked_as_peer(record.admin):
+    if record is None or plan.target.exists() or not layout.mark_of(record.admin).peer:
         return
     check_submodules(ws, plan.repo, plan.target)
-    git("worktree", "unlock", str(plan.target), cwd=plan.primary)
-    git("worktree", "remove", str(plan.target), cwd=plan.primary)
+    at = os.path.realpath(plan.target)
+    head = next((one.head for one in worktrees(plan.primary) if one.path == at), None)
+    check_gone_peer(plan.primary, plan.target, head)
+    git("worktree", "remove", "-f", "-f", str(plan.target), cwd=plan.primary)
 
 
 class Plan:
@@ -213,7 +212,10 @@ def chosen_repos(ws: layout.Workspace, repos: Iterable[str], cwd: str | Path) ->
             )
         primary = layout.path(ws, repo)
         if not (primary / ".git").is_dir():
-            raise Failure(f"the primary checkout of {repo} is missing at {primary}; run `epc sync`")
+            raise Failure(
+                f"the primary checkout of {repo} is missing at {primary}; "
+                f"{style.ask('run `epc sync`')}"
+            )
         out.append(repo)
     return out
 
@@ -338,9 +340,14 @@ def existing(ws: layout.Workspace, repo: str, branch: str, target: Path) -> Plan
         steps = None
         if workspace.same_path(held, primary):
             several = repo if len(ws.repos) > 1 else None
-            default = origin_default(primary)
+            default = default_branch("origin", cwd=primary)
             steps = workspace.work_branch_line(primary, primary, several, default)
         raise Failure(steps or f"{branch} of {repo} is checked out in {held}")
+    if not held and target.is_dir():
+        at = os.path.realpath(target)
+        for one in worktree_entries(primary):
+            if one.branch and workspace.same_path(one.path, at):
+                raise Failure(switched(primary, target, one.branch, branch))
     return plan
 
 
@@ -408,30 +415,42 @@ def adding(target: Path) -> str | None:
     """Names the live process, other than this one, that is still adding the worktree at target;
     None for no such process."""
     admin = layout.gitdir_of(target)
-    reason = layout.lock_reason(admin) if admin is not None else ""
-    if not reason.startswith(layout.UNFINISHED):
+    held = layout.mark_of(admin) if admin is not None else layout.Mark()
+    if held.pid is None or held.pid == os.getpid() or not held.start:
         return None
-    pid = int(reason.rpartition(" ")[2])
-    if pid == os.getpid() or not lock.alive(pid):
+    seen = lock.started(held.pid)
+    if not seen or seen != held.start and lock.UNREAD not in (seen, held.start):
         return None
-    return f"process {pid} is adding {target}"
+    return f"process {held.pid} is adding {target}"
+
+
+def unwritten_fix(primary: Path, target: Path) -> str | None:
+    """The way out for a linked worktree whose files git has not all written: the index comes last.
+    None for one it has written."""
+    admin = layout.gitdir_of(target)
+    assert admin is not None
+    if (admin / "index").exists():
+        return None
+    remove = f"git -C {shlex.quote(str(primary))} worktree remove -f -f {shlex.quote(str(target))}"
+    return (
+        f"once no git process runs there, ask the user to run `{remove}`, which deletes its files"
+    )
 
 
 def unfinished(primary: Path, target: Path) -> bool:
     """Whether target is a worktree a stopped run left for the next one to finish.
-    Refuses one whose run is alive, and one whose files git has not all written:
-    the index comes last."""
+    Refuses one whose run is alive, and one whose files git has not all written."""
     busy = adding(target)
     if busy is not None:
         raise Failure(f"{busy}; once it ends, run the command again")
     admin = layout.gitdir_of(target)
-    if admin is None or not layout.lock_reason(admin).startswith(layout.UNFINISHED):
+    if admin is None or not layout.mark_of(admin).unfinished:
         return False
-    if not (admin / "index").exists():
+    removal = unwritten_fix(primary, target)
+    if removal:
         raise Failure(
-            f"git did not finish writing the files of {target}; once no git process runs there, run "
-            f"`git -C {shlex.quote(str(primary))} worktree remove -f -f {shlex.quote(str(target))}`, "
-            "which deletes its files, then run the command again"
+            f"git did not finish writing the files of {target}; {removal}, "
+            "then run the command again"
         )
     return True
 
@@ -444,16 +463,23 @@ def create(plan: Plan) -> None:
     which leaves the branch half made where another process holds the config's lock."""
     for key, value in plan.config.items():
         git("config", f"branch.{plan.branch}.{key}", value, cwd=plan.primary)
-    reason = f"{layout.UNFINISHED} {os.getpid()}"
+    peer = plan.branch is None or plan.held and is_peer(plan.target)
+    pid = os.getpid()
+    start = lock.started(pid)
+    reason = layout.unfinished_reason(peer, pid, start)
     branch = []
     if plan.branch is not None and plan.start is not None:
         branch = [plan.branch, plan.start]
     if plan.held:
-        if not user_locked(plan.target):
+        held_by_user = user_locked(plan.target)
+        if not held_by_user:
             relock(plan.target, reason)
-        if plan.branch is not None and is_peer(plan.target):
+        if plan.branch is not None and peer:
             made = ["--no-track", "-c", *branch] if branch else [plan.branch]
             git("switch", "-q", *made, cwd=plan.target)
+            # A peer's mark until the branch is there.
+            if not held_by_user:
+                relock(plan.target, layout.unfinished_reason(False, pid, start))
         return
     add = ["worktree", "add", "-q", "--lock", "--reason", reason]
     if plan.branch is None:
@@ -467,14 +493,33 @@ def create(plan: Plan) -> None:
 
 
 def check_peer(target: Path) -> None:
-    """Refuses a peer holding uncommitted changes or commits no branch holds."""
+    """Refuses a peer a live run is adding,
+    or one holding uncommitted changes or commits no branch holds."""
+    busy = adding(target)
+    if busy is not None:
+        raise Failure(f"{busy}; once it ends, run the command again")
     if uncommitted_lines(target):
         raise uncommitted(target, "peer")
-    if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
+    if holds_no_branch(target, "HEAD"):
         raise Failure(
             f"the peer {target} has commits that are on no branch; run "
             f"`git -C {shlex.quote(str(target))} branch <name>`"
         )
+
+
+def check_gone_peer(primary: Path, target: Path, head: str | None) -> None:
+    """Refuses to drop git's record of a peer whose folder is gone
+    while only that record holds commits."""
+    if head and holds_no_branch(primary, head):
+        raise Failure(
+            f"the folder of the peer {target} is gone, and it has commits that are on no branch; "
+            f"run `git -C {shlex.quote(str(primary))} branch <name> {head[:12]}`"
+        )
+
+
+def holds_no_branch(checkout: Path, rev: str) -> bool:
+    """Whether rev has commits that are on no local or remote branch."""
+    return git("rev-list", "-1", rev, "--not", "--branches", "--remotes", cwd=checkout) != ""
 
 
 def take_peer(plan: Plan) -> None:
@@ -498,12 +543,15 @@ def check_choice(
             raise Failure(f"{branch} of {repo} already uses {used}")
 
 
-def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None) -> list[str]:
+def add_all(
+    ws: layout.Workspace, plans: Sequence[Plan], again: str, base: str | None = None
+) -> list[str]:
     """Creates each worktree and runs its setup, warning of a checkout that holds no check.
+    again: the command to run again after a failed setup.
     base: the start of a new branch whose config holds none.
-    A failing setup keeps its worktree.
-    A failed creation stops, and leaves the worktrees on a branch unfinished:
-    a rerun, which passes over a finished one, then adds the peers left.
+    A failing setup keeps its worktree, unfinished; a failed creation stops.
+    Either leaves the worktrees on a branch unfinished too:
+    a rerun, which passes over a finished one, then reaches them and the peers.
     A merge's worktree stays unfinished until merge_base_steps has merged.
     Returns the failures."""
     failed = []
@@ -530,15 +578,13 @@ def add_all(ws: layout.Workspace, plans: Sequence[Plan], base: str | None = None
         try:
             commands = workspace.setup(ws, plan.repo, plan.target)
         except Failure as error:
-            failed.append(
-                f"{error}; the worktree stays: fix the failure, then run the setup there again"
-            )
+            failed.append(f"{error}; the worktree stays: fix the failure, then run `{again}` again")
         else:
-            if plan.branch is not None and not commands.holds_check:
+            if plan.branch is None:
+                relock(plan.target, layout.PEER_LOCK)
+            elif not commands.holds_check:
                 config.warn_no_check("epc", plan.repo, plan.target)
-        if plan.branch is None:
-            relock(plan.target, layout.PEER_LOCK)
-    else:
+    if not failed:
         for plan in plans:
             if plan.branch in (None, task_branch(base or "", MERGE_TASK)):
                 continue
@@ -630,8 +676,9 @@ def check_places(ws: layout.Workspace, plans: list[Plan], peer_plans: list[Plan]
             check_gone(ws, plan.repo, plan.target)
 
 
-def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[str]:
-    """A finished task worktree already on its branch stays.
+def add_task(ws: layout.Workspace, repo: str, feature: str, task: str, again: str) -> list[str]:
+    """again: as for add_all.
+    A finished task worktree already on its branch stays.
     Refuses a task worktree whose folder is gone.
     Git's record of a peer whose folder is gone goes first.
     Returns the failures."""
@@ -647,7 +694,7 @@ def add_task(ws: layout.Workspace, repo: str, feature: str, task: str) -> list[s
     check_places(ws, plans, peer_plans)
     if started:
         print(f"epc: {target} is already on {task_branch(feature, task)}")
-    return add_all(ws, plans + peer_plans, feature)
+    return add_all(ws, plans + peer_plans, again, feature)
 
 
 def held_elsewhere(primary: Path, branch: str, at: Path) -> str | None:
@@ -660,6 +707,22 @@ def held_elsewhere(primary: Path, branch: str, at: Path) -> str | None:
 
 def switch_by_user(at: str | Path, branch: str) -> str:
     return f"ask the user to run `git -C {shlex.quote(str(at))} switch {shlex.quote(branch)}`"
+
+
+def switched(primary: Path, at: str | Path, held: str, branch: str) -> str:
+    """The folder at has held checked out in place of branch."""
+    fact = f"{at} has {held} checked out in place of {branch}"
+    if not Path(at).is_dir() or not has_branch(primary, branch):
+        return fact
+    step = switch_by_user(at, branch)
+    other = checked_out(primary, branch)
+    if other and not (Path(other) / ".git").exists():
+        first = (
+            f"git records {branch} at {other}, but no worktree is there: run `epc doctor`, then "
+        )
+    else:
+        first = f"once {other} is off {branch}, " if other else ""
+    return f"{fact}; {first}{step}"
 
 
 def move_commands(primary: Path, held: str | Path, at: Path) -> list[str]:
@@ -710,9 +773,7 @@ def check_moved(ws: layout.Workspace, repo: str, feature: str) -> None:
     laid, folder, task = layout.laid_out(ws, parts)
     if laid == repo and folder is not None and task is not None:
         back = task_branch(folder, task)
-        raise Failure(
-            f"{held} has {feature} checked out in place of {back}; {switch_by_user(held, back)}"
-        )
+        raise Failure(switched(layout.path(ws, repo), held, feature, back))
     has = f"{feature} of {repo} has its worktree at {held}, not {at}"
     admin = layout.gitdir_of(real)
     trees = [r.path for name in ws.repos for r in layout.records(ws, name) if not r.gone]
@@ -743,7 +804,7 @@ def check_feature_folder(ws: layout.Workspace, repo: str, feature: str, args: st
         raise Failure(f"the feature worktree {at} is detached; {switch}")
     held = git("branch", "--show-current", cwd=at)
     if held != feature:
-        raise Failure(f"{at} has {held} checked out in place of {feature}; {switch}")
+        raise Failure(switched(layout.path(ws, repo), at, held, feature))
 
 
 def has_branch(primary: str | Path, branch: str) -> bool:
@@ -795,7 +856,8 @@ def fill_peers(ws: layout.Workspace, repos: Iterable[str], skip: Collection[str]
         except Failure as error:
             failed.append(str(error))
             continue
-        failed += add_all(ws, [plan for plan in plans if not gone_at(ws, plan.repo, plan.target)])
+        plans = [plan for plan in plans if not gone_at(ws, plan.repo, plan.target)]
+        failed += add_all(ws, plans, "epc sync")
     return failed
 
 
@@ -807,37 +869,26 @@ def add_peers(root: str | Path, repo: str) -> int:
 
 
 class Listed:
-    """A worktree as `git worktree list --porcelain` gives it, a folder deleted by hand included.
+    """A worktree of a repo, a folder deleted by hand included.
 
     path    real path
     branch  branch; None where detached
     head    HEAD commit
     locked  whether git holds it locked
-    peer    whether the lock holds a peer's reason
-    kit     whether the lock is epc's: a peer's or an unfinished worktree's
-    reason  the lock's reason
+    peer    whether its mark is a peer's
+    kit     whether its mark is epc's: a peer's or an unfinished worktree's
     """
 
-    def __init__(self, entry: dict[str, str]) -> None:
-        self.path = os.path.realpath(entry["worktree"])
-        self.branch = entry["branch"].removeprefix("refs/heads/") if "branch" in entry else None
-        self.head, self.locked = entry.get("HEAD"), "locked" in entry
-        self.reason = reason = entry.get("locked", "")
-        self.peer = layout.peer_lock(reason, self.branch is None)
-        self.kit = self.peer or reason.startswith(layout.UNFINISHED)
+    def __init__(self, entry: WorktreeEntry) -> None:
+        self.path = os.path.realpath(entry.path)
+        self.branch, self.head = entry.branch, entry.head
+        self.locked = entry.lock is not None
+        held = layout.read_mark(entry.lock, entry.branch)
+        self.peer, self.kit = held.peer, held.peer or held.unfinished
 
 
 def worktrees(primary: str | Path) -> list[Listed]:
-    out, entry = [], {}
-    for line in git("worktree", "list", "--porcelain", cwd=primary).splitlines() + [""]:
-        if not line:
-            if entry:
-                out.append(Listed(entry))
-            entry = {}
-            continue
-        key, _, value = line.partition(" ")
-        entry[key] = value
-    return out
+    return [Listed(entry) for entry in worktree_entries(primary)]
 
 
 def all_worktrees(ws: layout.Workspace) -> dict[str, list[Listed]]:
@@ -892,7 +943,6 @@ class Removal(NamedTuple):
     tip      the commit of branch; None where the repo lacks it
     status   its uncommitted changes that go with it, as uncommitted_lines gives them
     peer     whether it is a peer
-    force    whether git removes it with --force for those changes
     closed   the PR of branch closed unmerged, whose unmerged commits go with it; None
     """
 
@@ -904,13 +954,12 @@ class Removal(NamedTuple):
     tip: str | None = None
     status: tuple[str, ...] = ()
     peer: bool = False
-    force: bool = False
     closed: provider.Details | None = None
 
 
-# (folder, its task or None, the Removal of each worktree in it) for each folder,
+# (folder, the Removal of each worktree in it) for each folder,
 # and the commit of each branch to delete that no Removal takes.
-Ending = tuple[list[tuple[Path, str | None, list[Removal]]], dict[str, str]]
+Ending = tuple[list[tuple[Path, list[Removal]]], dict[str, str]]
 
 
 def tip_of(primary: Path, branch: str) -> str | None:
@@ -984,9 +1033,9 @@ def holds_alone(gitdir: Path, rev: str = "--all") -> bool:
     return git(*at, "rev-list", "-n1", "--ignore-missing", rev, *past, cwd=gitdir) != ""
 
 
-def submodules_alone(ws: layout.Workspace, repo: str, target: Path) -> tuple[list[str], bool]:
-    """(a refusal for each submodule's repo that goes with the worktree at target
-    and holds commits of its own, whether git removes the worktree only by --force).
+def submodules_alone(ws: layout.Workspace, repo: str, target: Path) -> list[str]:
+    """A refusal for each submodule's repo that goes with the worktree at target
+    and holds commits of its own.
     git's record of a worktree whose folder is gone still keeps such repos."""
     primary = layout.path(ws, repo)
     if target.is_dir():
@@ -995,30 +1044,23 @@ def submodules_alone(ws: layout.Workspace, repo: str, target: Path) -> tuple[lis
         record = gone_at(ws, repo, target)
         admin, checked_out = record.admin if record else None, iter(())
     if admin is None:
-        return [], False
+        return []
     repos = dict.fromkeys(
         [*(found.resolve() for found in layout.submodule_repos(admin)), *checked_out]
     )
     drop = f"git -C {shlex.quote(str(primary))} worktree remove -f -f {shlex.quote(str(target))}"
-    said = [
+    return [
         f"a submodule of {target} has commits or a stash that are on none of its remotes, stored "
         f"in {found}; push them, or ask the user to run `{drop}`, which drops them with the folder"
         for found in repos
         if holds_alone(found)
     ]
-    return said, bool(repos) or (admin / "modules").is_dir()
 
 
 def check_submodules(ws: layout.Workspace, repo: str, target: Path) -> None:
-    said = submodules_alone(ws, repo, target)[0]
+    said = submodules_alone(ws, repo, target)
     if said:
         raise Failure("; ".join(said))
-
-
-def check_whole(target: Path) -> None:
-    """Refuses the folder of a worktree whose removal was killed once its .git was gone."""
-    if target.is_dir() and not (target / ".git").exists():
-        raise Failure(f"{target} has no .git, but git records a worktree there; move or delete it")
 
 
 def check_unlocked(ws: layout.Workspace, repo: str, target: Path, found: Listed) -> None:
@@ -1047,14 +1089,20 @@ def check_removable(
         step = f"; ask the user to run `git -C {shlex.quote(str(target))} switch --detach`"
         raise Failure(f"the peer {target} has {found.branch} checked out{fix or step}")
     if found.branch not in (None, branch):
-        raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
+        # A task's folder gets no switch step: the line after this may name its cancel.
+        if fix or dirty == "task":
+            raise Failure(f"{target} has {found.branch} checked out in place of {branch}{fix}")
+        raise Failure(switched(layout.path(ws, repo), target, found.branch, branch))
     if found.path != os.path.realpath(target):
         raise Failure(f"git records the worktree {target} as {found.path}; use that spelling")
-    check_whole(target)
+    if os.path.lexists(target):
+        check_gone(ws, repo, target)
     if target.is_dir():
         unfinished(layout.path(ws, repo), target)
     check_unlocked(ws, repo, target, found)
-    if found.peer and target.is_dir():
+    if found.peer and not target.is_dir():
+        check_gone_peer(layout.path(ws, repo), target, found.head)
+    elif found.peer:
         check_peer(target)
     elif dirty and target.is_dir() and uncommitted_lines(target):
         raise uncommitted(target, dirty)
@@ -1111,7 +1159,7 @@ def removal(
     if found is None:
         if target.exists() or target.is_symlink():
             raise Failure(f"{target} is not a worktree of {repo}; move or delete it")
-        # A removal that was killed, or that git failed on the folder, leaves the task's branch.
+        # A removal that was killed leaves the task's branch.
         tip = tip_of(primary, branch) if task is not None else None
         if task is None or tip is None:
             return None
@@ -1265,30 +1313,19 @@ def check_past(
 def check_squashed(
     primary: Path, repo: str, feature: str, task: str, branch: str, tip: str
 ) -> None:
-    """Refuses a task branch, at tip, whose changes its feature branch lacks:
-    merging the branch into the feature yields a tree other than the feature's.
-    A git merge-tree that fails to run refuses too, leaving the branch's deletion to the user."""
-    run = subprocess.run(
-        ["git", "merge-tree", "--write-tree", f"refs/heads/{feature}", tip],
-        cwd=primary,
-        capture_output=True,
-        text=True,
-        env=config.project_env(),
-    )
+    """Refuses a task branch, at tip, whose changes its feature branch lacks (holds_change).
+    A git that fails refuses too, leaving the branch's deletion to the user."""
     by_hand = (
         f"once {feature} has the changes of task {task}, run "
         f"`git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}`"
     )
-    if run.returncode == 1:
+    try:
+        held = holds_change(primary, f"refs/heads/{feature}", tip)
+    except Failure as error:
+        raise Kept(f"{error} in {primary}", by_hand) from None
+    if held is None:
         raise Kept(f"the changes of task {task} conflict with {feature}", by_hand)
-    if run.returncode != 0:
-        raise Kept(
-            f"git merge-tree --write-tree {feature} {branch} exited {run.returncode} in {primary}",
-            by_hand,
-        )
-    if run.stdout.split("\n", 1)[0].strip() != git(
-        "rev-parse", f"refs/heads/{feature}^{{tree}}", cwd=primary
-    ):
+    if not held:
         raise Kept(
             f"task {task} of {repo} is unfinished: {branch} has changes that are not on {feature}",
             task_fixes(task, feature),
@@ -1424,8 +1461,8 @@ def in_use(
     whatever the user's config says of submodules and protocols."""
     primary, ref = layout.path(ws, repo), f"refs/heads/{branch}"
     options = ("-q", "--dry-run", "--no-write-fetch-head", "--no-tags", "--no-auto-gc")
-    args = ("fetch", *options, "--no-recurse-submodules", ".", f"{ref}:{ref}")
-    run = run_git(args, primary, {"GIT_ALLOW_PROTOCOL": "file"})
+    args = ("fetch", *options, ".", f"{ref}:{ref}")
+    run = run_git(args, primary, {"GIT_ALLOW_PROTOCOL": "file"}, limited=False)
     held = re.search(r"checked out at '(.*)'", run.stderr)
     if run.returncode == 0 or not held and tip_of(primary, branch) is None:
         return None
@@ -1475,16 +1512,25 @@ def drop(
 ) -> None:
     """Refuses a worktree whose HEAD, branch, uncommitted changes or submodules' commits
     are no longer those judged, or that a live run is adding.
+    Its folder goes in one step, so a run that is killed leaves it whole or gone.
     echo prints each git command. cancel: rerun also deletes a branch that stays."""
     primary, target, branch = removal.primary, removal.target, removal.branch
     at = os.path.realpath(target)
+    alone = submodules_alone(ws, removal.repo, target)
     entry = next((entry for entry in worktrees(primary) if entry.path == at), None)
     head = entry.head if entry else removal.head
     if target.is_dir():
         unfinished(primary, target)
+    if entry:
+        check_unlocked(ws, removal.repo, target, entry)
     tip = tip_of(primary, branch) if branch else None
+    # The folder goes unseen by git, so it must be the one of git's record: the primary checkout,
+    # or a clone put in its place, stays. is_dir comes last: another removal may take the folder.
+    records = layout.admin_records(primary)
+    admins = {os.path.realpath(recorded): admin.resolve() for admin, recorded in records}
+    strange = (at not in admins or layout.gitdir_of(target) != admins[at]) and target.is_dir()
+    # The last reading of the folder: what is written there later goes with it.
     status = uncommitted_lines(target) if target.is_dir() else removal.status
-    alone, forced = submodules_alone(ws, removal.repo, target)
     changed = [f"its HEAD is now at {head[:12]}"] if head and head != removal.head else []
     if tip and tip != removal.tip:
         changed.append(f"{branch} is now at {tip[:12]}")
@@ -1492,6 +1538,8 @@ def drop(
     if target.is_dir() and entry and entry.branch not in (None, removal.branch):
         changed.append(f"it has {entry.branch} checked out")
     changed += alone
+    if strange:
+        changed.append("it is not the worktree that git records there: move it away")
     if status != removal.status:
         paths = dict.fromkeys(line[3:] for line in sorted({*status} ^ {*removal.status}))
         changed.append(
@@ -1504,26 +1552,29 @@ def drop(
             f"{'; '.join(changed)}; run `{rerun}` again"
         )
     if entry:
-        check_unlocked(ws, removal.repo, target, entry)
-    if entry and entry.kit:
-        shown("worktree", "unlock", str(target), cwd=primary, echo=echo)
-    force = ["--force"] if removal.force or forced else []
-    if entry or os.path.lexists(target):
-        # A user's config may hide untracked files, which git would then delete.
-        remove = ("-c", "status.showUntrackedFiles=all", "worktree", "remove", *force)
         try:
-            shown(*remove, str(target), cwd=primary, echo=echo)
+            workspace.set_aside(ws.root, Path(at))
+        except OSError as error:
+            kept = f"{target} stays{f' with {branch}' if tip else ''}"
+            into = ws.root / workspace.REMOVED
+            if error.errno == errno.EXDEV:
+                raise Failure(
+                    f"{kept}: it is on another disk than {into}; ask the user to delete the folder, "
+                    f"then run `{rerun}` again"
+                ) from None
+            raise Failure(
+                f"{kept}: cannot move it into {into}: {error.strerror}; "
+                f"fix that, then run `{rerun}` again"
+            ) from None
+        force = ["-f", "-f"] if entry.locked else []
+        try:
+            shown("worktree", "remove", *force, str(target), cwd=primary, echo=echo)
         except Failure as error:
             # Another command may have removed it meanwhile.
-            left = next((one for one in worktrees(primary) if one.path == at), None)
-            if left or os.path.lexists(target):
-                if entry and entry.kit and left and not left.locked:
-                    lock_again = ("worktree", "lock", "--reason", entry.reason, str(target))
-                    shown(*lock_again, cwd=primary, echo=echo)
+            if any(one.path == at for one in worktrees(primary)):
                 said = str(error).partition(": ")[2].removeprefix("fatal: ")
                 raise Failure(
-                    f"{target} stays{f' with {branch}' if tip else ''}: git cannot remove it: "
-                    f"{said.removesuffix(', use --force to delete it')}; run `{rerun}` again"
+                    f"{target} is gone, but git cannot drop its record: {said}; run `{rerun}` again"
                 ) from None
     if branch and removal.tip:
         by_hand = f"git -C {shlex.quote(str(primary))} branch -D {shlex.quote(branch)}"
@@ -1538,11 +1589,24 @@ def remove_all(
     echo: bool = False,
     cancel: bool = False,
 ) -> list[str]:
-    """A failing teardown keeps its worktree; rerun removes it.
-    echo prints each git command. cancel: as for drop.
+    """Runs every teardown ahead of the first removal, as an epc sync in one adds a missing peer.
+    A worktree that stays keeps the rest of its folder, and the peers go first:
+    a peer has no use alone.
+    rerun: the command that removes what stays. echo prints each git command. cancel: as for drop.
     Returns the failures."""
-    failed = []
-    for plan in removals:
+    failed, held = [], set()  # held: the folders where a worktree stays
+    plans = sorted(removals, key=lambda found: not found.peer)
+    for plan in plans:
+        if plan.target.parent in held:
+            continue
+        try:
+            workspace.teardown(ws, plan.repo, plan.target)
+        except Failure as error:
+            failed.append(f"{error}; the worktree stays: fix the failure, then run `{rerun}` again")
+            held.add(plan.target.parent)
+    for plan in plans:
+        if plan.target.parent in held:
+            continue
         if plan.closed is not None:
             print(
                 f"epc: dropping {plan.branch} of {plan.repo} at {plan.tip}, its PR {plan.closed.reference} closed "
@@ -1550,14 +1614,10 @@ def remove_all(
                 flush=True,
             )
         try:
-            workspace.teardown(ws, plan.repo, plan.target)
-        except Failure as error:
-            failed.append(f"{error}; the worktree stays: fix the failure, then run `{rerun}` again")
-            continue
-        try:
             drop(ws, plan, rerun, echo, cancel)
         except Failure as error:
             failed.append(str(error))
+            held.add(plan.target.parent)
             continue
         print(
             f"epc: removed the peer {plan.target}"
@@ -1566,6 +1626,7 @@ def remove_all(
             + (f" and its branch {plan.branch}" if plan.tip else "")
         )
         sys.stdout.flush()
+    workspace.delete_removed(ws.root)
     return failed
 
 
@@ -1576,21 +1637,12 @@ def end(
     dropping: Ending,
     rerun: str,
 ) -> list[str]:
-    """Removes what discarding judged.
-    A task folder's peers go first.
-    A failing teardown keeps its worktree; a kept peer keeps the other worktrees of its task folder,
-    so rerun finds the folder.
+    """Removes what discarding judged, as remove_all does.
     Returns the failures."""
     failed = []
     folders, branches = dropping
-    for folder, held, removals in folders:
-        if held is None:
-            failed += remove_all(ws, removals, rerun, cancel=True)
-        else:
-            peers = [removal for removal in removals if removal.peer]
-            rest = [removal for removal in removals if not removal.peer]
-            kept = remove_all(ws, peers, rerun, cancel=True)
-            failed += kept or remove_all(ws, rest, rerun, cancel=True)
+    for folder, removals in folders:
+        failed += remove_all(ws, removals, rerun, cancel=True)
         for name in ws.repos:
             workspace.drop_folder(folder / name)  # empty where git was killed early
         remove_empty(folder, ws.root)
@@ -1659,9 +1711,7 @@ def discarding(
         own = task is not None and not found.peer
         # A second reading of any other worktree would take in what was written since its refusals.
         status = uncommitted_lines(target) if own and present else ()
-        judged = Removal(
-            name, primaries[name], target, None, found.head, None, status, found.peer, force=own
-        )
+        judged = Removal(name, primaries[name], target, None, found.head, None, status, found.peer)
         if found.peer or found.branch not in (None, branch):
             return judged
         return judged._replace(branch=branch, tip=tip_of(primaries[name], branch))
@@ -1673,10 +1723,9 @@ def discarding(
         name = folder_task(name) or name
         if not entry.peer and entry.path.startswith(prefix) and name not in tasks:
             tasks.append(name)
-    folders: list[tuple[Path, str | None, list[Removal]]] = [
+    folders: list[tuple[Path, list[Removal]]] = [
         (
             layout.path(ws, repo, feature, held_task).parent,
-            held_task,
             [found for found in (held(name, held_task) for name in listed) if found],
         )
         for held_task in tasks
@@ -1698,14 +1747,13 @@ def discarding(
         folders.append(
             (
                 layout.path(ws, repo, feature).parent,
-                None,
                 [found for found in (held(name, None) for name in goes) if found],
             )
         )
     # A refused worktree is missing from folders, so its branch would read as in use.
     if refusals:
         raise Failure("; ".join(refusals))
-    judged = [found for _, _, removals in folders for found in removals]
+    judged = [found for _, removals in folders for found in removals]
     taken = [found.branch for found in judged if found.repo == repo]
     primary = primaries[repo]
     names = ended_branches(primary, feature) if task is None else [task_branch(feature, task)]
@@ -1731,7 +1779,7 @@ def discard(
     folders, branches = dropping
     for branch, tip in branches.items():
         print(f"epc: dropping {branch} of {repo} at {tip}")
-    for found in (found for _, _, removals in folders for found in removals):
+    for found in (found for _, removals in folders for found in removals):
         if found.tip:
             print(f"epc: dropping {found.branch} of {found.repo} at {found.tip}")
         if not found.peer and found.target.is_dir() and found.head != found.tip:
@@ -1762,11 +1810,37 @@ def removes_task(ws: layout.Workspace, name: str) -> bool:
     return "#" in name and bool(layout.TYPED_TASK.fullmatch(name)) and not branch_held(ws, name)
 
 
+def named_step(ws: layout.Workspace, name: str) -> str | None:
+    """The refusal of a task's branch or a listed path given for a branch; None for others."""
+    parts = tuple(name.split("/"))
+    if parts[0] == "task" and len(parts) > 2:
+        what, feature, folder = "branch", "/".join(parts[1:-1]), parts[-1]
+    else:
+        repo, feature, folder = layout.laid_out(ws, parts)
+        if repo is None or feature == layout.PRIMARY or "" in parts or branch_held(ws, name):
+            return None
+        # fix/app is the folder of a feature too, whose branch may be gone.
+        at = os.path.realpath(ws.root / name)
+        held = [os.path.realpath(record.path) for record in layout.records(ws, repo)]
+        if not any(workspace.same_path(path, at) for path in held):
+            return None
+        what = "folder"
+    assert feature is not None
+    if folder == MERGE_TASK:
+        return f"{name} is the {what} of a merge; run `{abort_fix(feature)}`"
+    task = None if folder is None else folder_task(folder)
+    if folder is not None and task is None:
+        return None
+    of = "a feature worktree" if task is None else "a task"
+    return f"{name} is the {what} of {of}; run `epc worktree remove {task or shlex.quote(feature)}`"
+
+
 def remove(names: list[str], cwd: str | Path | None = None) -> int:
     """Every refusal, of every branch, comes before any worktree is removed;
     a failing teardown keeps its worktree and exits 1.
     A task not yet finished has its line set back to Planned (replan)."""
     ws = load(cwd)
+    names = [name.removesuffix("/") for name in names]
     task = task_named(ws, names[0], cwd) if removes_task(ws, names[0]) else None
     if any(removes_task(ws, name) for name in names[1:]) or task is not None and len(names) > 1:
         raise Failure(
@@ -1780,6 +1854,8 @@ def remove(names: list[str], cwd: str | Path | None = None) -> int:
                     f"{name} is not a branch; to remove the task's folder, run "
                     f"`epc worktree remove {task_named(ws, name, cwd)}`"
                 )
+            if step := named_step(ws, name):
+                raise Failure(step)
         return remove_folders(ws, names, ended=("merged", "closed"))
     repo = task.repo
     rerun = shlex.join(["epc", "worktree", "remove", *names])
@@ -2035,21 +2111,38 @@ def task_repo(ws: layout.Workspace, feature: str, task: str) -> str:
         if (layout.path(ws, repo, feature, task) / ".git").exists()
         and not is_peer(layout.path(ws, repo, feature, task))
     ]
-    if len(found) != 1:
+    if not found:
+        # A removal that was killed leaves the merge's branch.
+        branch = task_branch(feature, MERGE_TASK)
+        cloned = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").exists()]
+        left = any(has_branch(layout.path(ws, repo), branch) for repo in cloned)
+        step = f"; to remove what is left of it, run `{abort_fix(feature)}`" if left else ""
+        raise Failure(f"the merge into {feature} has no worktree{step}")
+    if len(found) > 1:
         raise Failure(
-            f"the merge into {feature} has no worktree"
-            if not found
-            else f"the task folder of {task} has several task worktrees: {', '.join(found)}"
+            f"the merge folder of {feature} has the merges of several repos: "
+            f"{', '.join(found)}; run `{abort_fix(feature)}`"
         )
     return found[0]
 
 
-def task_start(primary: Path, feature: str, branch: str) -> str:
+def feature_ref(primary: Path, feature: str) -> str:
+    """The ref of feature that a task branch is read against:
+    origin's, as last fetched, where that is ahead of the local one."""
+    return (
+        f"refs/remotes/origin/{feature}"
+        if origin_holds(primary, feature)
+        else f"refs/heads/{feature}"
+    )
+
+
+def task_start(primary: Path, feature: str, branch: str, ref: str | None = None) -> str:
     """The commit the task branch forked from the feature branch at,
-    as the feature's reflog holds it through a rewrite; else their merge base."""
+    as the feature's reflog holds it through a rewrite; else their merge base.
+    ref: the feature's ref to read; None for the local branch."""
     for how in (["--fork-point"], []):
         run = subprocess.run(
-            ["git", "merge-base", *how, f"refs/heads/{feature}", f"refs/heads/{branch}"],
+            ["git", "merge-base", *how, ref or f"refs/heads/{feature}", f"refs/heads/{branch}"],
             cwd=primary,
             capture_output=True,
             text=True,
@@ -2062,7 +2155,8 @@ def task_start(primary: Path, feature: str, branch: str) -> str:
 
 def raw(*args: str, cwd: str | Path) -> bytes:
     """git's stdout, the bytes git wrote; a failing git raises Failure with its stderr."""
-    run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=config.project_env())
+    command, env = prepared(args)
+    run = subprocess.run(command, cwd=cwd, capture_output=True, env=env)
     if run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {one_line(run.stderr.decode(errors='replace'))}")
     return run.stdout
@@ -2124,8 +2218,7 @@ def check_late(
     present = live_record(checkout) is not None
     made, _, built = (branch_config(primary, branch, BUILT_KEY) or "").partition(" ")
     if made != commit or not has_commit(primary, built):
-        at = checkout if present else primary
-        built = tip if tip and same_change(at, feature, branch, commit) else None
+        built = tip if tip and same_change(primary, feature, branch, commit) else None
 
     def since(head: str) -> str | None:
         """The commit that head's change since the task's commit counts from.
@@ -2145,18 +2238,7 @@ def check_late(
         if head == built or set(refs.split()) - {f"refs/heads/{branch}"}:
             return True
         start = since(head)
-        if start is None:
-            return False
-        # A merge driver may leave a change out without a conflict.
-        paths = changed_paths(primary, start, head)
-        said = raw("check-attr", "-z", "merge", "--", *paths, cwd=primary) if paths else b""
-        driven = {
-            path for path, how in zip(paths, said.split(b"\0")[2::3]) if how != b"unspecified"
-        }
-        if driven & {*changed_paths(primary, kept, head)}:
-            return False
-        tree, conflicts = merge_tree(primary, kept, head, base=start)
-        return not conflicts and tree == git("rev-parse", f"{kept}^{{tree}}", cwd=primary)
+        return start is not None and holds_change(primary, kept, head, base=start) is True
 
     late = [head for head in dict.fromkeys(heads) if not stands(head)]
     if not late:
@@ -2190,14 +2272,29 @@ def changed_paths(checkout: Path, old: str, new: str) -> list[str]:
     return [path.decode(errors="replace") for path in listed.split(b"\0") if path]
 
 
+def holds_change(primary: Path, kept: str, head: str, base: str | None = None) -> bool | None:
+    """Whether kept has the change head makes since base, by default since their merge base;
+    None where the two conflict.
+    What may leave a change out of a clean merge is off:
+    a merge driver, which as the command `false` conflicts, git's own `union` among them,
+    a move into a renamed folder, and a filter run on each side."""
+    drivers = read_git("config", "--name-only", "--get-regexp", r"^merge\..*\.driver$", cwd=primary)
+    off = ("merge.directoryRenames", "merge.renormalize", "merge.union.driver")
+    off += tuple((drivers or "").splitlines())
+    tree, conflicts = merge_tree(primary, kept, head, base=base, off=off)
+    if conflicts:
+        return None
+    return tree == git("rev-parse", f"{kept}^{{tree}}", cwd=primary)
+
+
 def merged_task(
-    checkout: Path, feature: str, branch: str, head: str
+    checkout: Path, feature: str, branch: str, head: str, ref: str | None = None
 ) -> tuple[str, str, str, list[str]]:
     """(where branch forked from feature, its tip, the tree of its change on head,
     the paths in conflict).
-    git reads the merge's attributes from the files of checkout, the task's."""
+    ref: as for task_start."""
     start, tip = (
-        task_start(checkout, feature, branch),
+        task_start(checkout, feature, branch, ref),
         git("rev-parse", f"refs/heads/{branch}", cwd=checkout),
     )
     # The task's start as the base serves a feature rewritten under the task too.
@@ -2265,12 +2362,15 @@ def unlock_step(primary: str | Path, target: str | Path, admin: Path | None) -> 
     )
 
 
-def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task) -> str | None:
+def task_commit(
+    ws: layout.Workspace, repo: str, feature: str, task: layout.Task, local: bool = False
+) -> str | None:
     """The newest commit on the first parents of feature in ws's repo,
     past the branch it merges into and its base (holding_refs), holding task's Task: trailer.
-    Else, after a fetch, that commit of origin's feature where it makes the change of task's branch
-    (is_own): this workspace's task commit whose local move failed.
-    None where none is found or the repo lacks the branch."""
+    Else, after a fetch, that commit of origin's feature which a finish here made of task's branch:
+    this workspace's task commit whose local move failed.
+    None where none is found or the repo lacks the branch.
+    local: the local feature alone, without the fetch."""
     primary = layout.path(ws, repo)
     if not has_ref(primary, f"refs/heads/{feature}"):
         return None
@@ -2281,8 +2381,8 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
         return [commit for _, commit, _ in commits]
 
     found = held()
-    if found:
-        return found[-1]
+    if found or local:
+        return found[-1] if found else None
     branch, remote = task_branch(feature, task), f"refs/remotes/origin/{feature}"
     if not has_origin(primary) or not has_ref(primary, f"refs/heads/{branch}"):
         return None
@@ -2290,9 +2390,13 @@ def task_commit(ws: layout.Workspace, repo: str, feature: str, task: layout.Task
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     if not has_ref(primary, remote):
         return None
-    checkout = layout.path(ws, repo, feature, task)
-    at = checkout if live_record(checkout) else primary
-    found = [commit for commit in held(remote) if is_own(at, feature, branch, commit)]
+    # The record names the commit, whose files a commit hook may have changed.
+    made = (branch_config(primary, branch, BUILT_KEY) or "").partition(" ")[0]
+    found = [
+        commit
+        for commit in held(remote)
+        if commit == made or same_change(primary, feature, branch, commit)
+    ]
     return found[-1] if found else None
 
 
@@ -2312,7 +2416,7 @@ def landed_commit(
         history.fetch_head(ws, repo, merged)
         heads = [merged.sha]
     elif has_origin(primary):
-        git("fetch", "-q", "--no-recurse-submodules", "--prune", "origin", cwd=primary)
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
         heads.append(f"refs/remotes/origin/{feature}")
     heads = [ref for ref in heads if has_ref(primary, ref)]
     if not heads:
@@ -2322,16 +2426,9 @@ def landed_commit(
     return next((commit for commit, _, tasks, _ in log if task in tasks), None)
 
 
-def is_own(at: Path, feature: str, branch: str, commit: str) -> bool:
-    """Whether a finish of branch here made commit: the record names it, whose files
-    a commit hook may have changed, or it is the same change."""
-    made = (branch_config(at, branch, BUILT_KEY) or "").partition(" ")[0]
-    return commit == made or same_change(at, feature, branch, commit)
-
-
 def same_change(at: Path, feature: str, branch: str, commit: str) -> bool:
     """Whether commit is what build makes of branch on commit's parent.
-    at: the checkout whose files give the merge's attributes, the task's where it stands."""
+    at: a checkout of the repo."""
     try:
         tree, conflicts = merged_task(at, feature, branch, f"{commit}^")[2:]
     except Failure:

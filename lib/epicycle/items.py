@@ -17,6 +17,7 @@ from epicycle import config
 from epicycle import environment
 from epicycle import fields
 from epicycle import layout
+from epicycle import privacy
 from epicycle import provider
 from epicycle.git import Failure as WorkspaceRefusal
 from epicycle.git import git
@@ -179,6 +180,8 @@ def render(
         f"author: {labelled(details.author, opener)}",
         f"assignees: {', '.join(details.assignees) or 'none'}",
     ]
+    if details.parent:
+        lines.append(f"epic: {details.parent[0]}#{details.parent[1]}")
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
     base = [f"base: {details.base}"] if details.kind == "pr" and not details.fork else []
     outside = {}
@@ -293,7 +296,7 @@ def one_line(value: str | None, flag: str, what: str) -> str:
 def read_file(path: str | Path, flag: str) -> str:
     """Refuses an unreadable file. flag: the option that takes path, after any refusal prefix."""
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return privacy.read_given(path)
     except (OSError, UnicodeDecodeError) as error:
         raise Failure(
             f"{flag} {path}: cannot read the file: {getattr(error, 'strerror', None) or error}; "
@@ -395,14 +398,14 @@ def opened(
     kind: str,
     repo: str,
     number: int,
-    on_pr: Callable[[provider.Details], Failure] | None = None,
+    other: Callable[[provider.Details], Failure] | None = None,
     usage: str | None = None,
 ) -> provider.Details:
-    """Refuses another kind (a PR as on_pr gives, an issue naming usage)
+    """Refuses an item of another kind, as other gives or else naming usage,
     and an item opened by an author outside the core trust level."""
     details = session.details(repo, number)
-    if details.kind != kind and on_pr is not None:
-        raise on_pr(details)
+    if details.kind != kind and other is not None:
+        raise other(details)
     if details.kind != kind:
         raise Failure(f"{details.reference} is an issue; run `{usage}`")
     if not session.trusted(repo, details.author):
@@ -441,6 +444,7 @@ def write_decision(
     name: str,
     text: str,
     out: TextIO,
+    correction: bool = False,
 ) -> None:
     from epicycle import epic
 
@@ -449,6 +453,7 @@ def write_decision(
         holder.repo,
         holder.number,
         Edit(holder.reference, body.put_decision, name, text, feature),
+        correction=correction,
     )
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
@@ -480,6 +485,17 @@ def without_send(
         branch = tracking.title_branch(details.title) or "<branch>"
         raise ValueError(f"only epc adds the item {SEND}; run `epc feature ready {branch}`")
     return out
+
+
+def refuse_ready(
+    session: provider.Session, issue: provider.Details, cwd: str | Path, again: str
+) -> None:
+    """For a write that would hold the gate of the PR of issue: refuses it while that PR is ready.
+    again: the command to run after the draft."""
+    from epicycle import epic
+    from epicycle import feature
+
+    feature.check_draft(epic.feature_pulls(session, issue), again, cwd)
 
 
 def needs(
@@ -520,14 +536,13 @@ def needs(
         if text is None:
             raise Failure("the item's text is empty; pass --ask <name> <text>")
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-    from epicycle import epic
     from epicycle import tracking
 
     given = shlex.join(["--ask" if ask is not None else "--done", name])
     rest = " ".join([given, *["<text>"] * bool(text)])
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull: provider.Details) -> Failure:
+    def other(pull: provider.Details) -> Failure:
         issues = tracking.Issues(session, [repo])
         if session.trusted(repo, pull.author):
             tracking.check_owner(session, pull, issues)
@@ -535,20 +550,15 @@ def needs(
 
     try:
         session = provider.session_of(host, cwd)
-        details = opened(session, "issue", repo, number, on_pr)
+        details = opened(session, "issue", repo, number, other)
         if details.state != "open":
             raise Failure(f"{details.reference} is {details.state}")
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        pulls = epic.feature_pulls(session, details) if ask is not None else []
-        ready = next((pull for pull in pulls if pull.state == "open"), None)
-        if ready is not None:
-            raise Failure(
-                f"{ready.reference}, the PR of {details.reference}, is ready; run "
-                f"`epc pr draft {fix_item(ready, cwd)}`, then "
-                f"`epc issue needs {fix_item(details, cwd)} {rest}` again"
-            )
+        if ask is not None:
+            again = f"epc issue needs {fix_item(details, cwd)} {rest}"
+            refuse_ready(session, details, cwd, again)
         if done is not None:
             Edit(details.reference, body.check_need, name)(details.body)
             user = session.user
@@ -605,14 +615,14 @@ def decide(
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
-    def on_pr(pull: provider.Details) -> Failure:
+    def other(pull: provider.Details) -> Failure:
         rest = shlex.join([name, "--file", str(path)])
         return takes_issue(session, pull, cwd, "epc issue decide", rest)
 
     try:
         session = provider.session_of(host, cwd)
-        holder = opened(session, "issue", repo, number, on_pr)
-        write_decision(session, holder, name, text, out)
+        holder = opened(session, "issue", repo, number, other)
+        write_decision(session, holder, name, text, out, correction=True)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
@@ -668,7 +678,7 @@ def edit(
             retitle(session, details, old, new, cwd)
         else:
             edit = Edit(details.reference, without_send, details, cwd, replaced_closed, old, new)
-            session.edit_body(repo, number, edit)
+            session.edit_body(repo, number, edit, correction=kind == "issue")
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print(f"{details.reference} edited", file=out)
@@ -746,22 +756,13 @@ def retitle(
     session: provider.Session, pull: provider.Details, old: str, new: str, cwd: str | Path
 ) -> None:
     """Gives pull, which check_draft passed, the title new in place of old.
-    Reads the title last, and then the event of the write, which names the title it replaced."""
-    title = session.pull(pull.repo, pull.number).title
-    if title != old:
+    Reads the title last, right ahead of the write."""
+    if session.pull(pull.repo, pull.number).title != old:
         raise Failure(
             f"{pull.reference} has another title than <old>; read it with "
             f"`epc pr view {fix_item(pull, cwd)}` and pass it as <old>"
         )
     session.set_title(pull.repo, pull.number, new)
-    renames = [event for event in session.events(pull.repo, pull.number) if event.rename]
-    if len(renames) > 1 and renames[-1].rename[1] == new:
-        lost, author = renames[-1].rename[0], renames[-2].actor
-        if lost != title:
-            by = labelled(author, session.trust_level(pull.repo, author))
-            raise Failure(
-                f"{pull.reference} edited, replacing the title {lost!r} that {by} set meanwhile"
-            )
 
 
 def base_pull(session: provider.Session, pull: provider.Details) -> provider.Details | None:
@@ -830,19 +831,20 @@ def conflict_gates(
     held = placed(pull, cwd)
     primary = layout.path(*held) if held else None
 
-    def paths(ref: str, env: dict[str, str] | None = None) -> str:
-        if primary is None or not has_commit(primary, pull.sha) or not has_commit(primary, ref):
+    def paths(ours: str, theirs: str, env: dict[str, str] | None = None) -> str:
+        if primary is None or not has_commit(primary, ours) or not has_commit(primary, theirs):
             return ""
-        return ", ".join(merge_tree(primary, pull.sha, ref, env=env)[1])
+        return ", ".join(merge_tree(primary, ours, theirs, env=env)[1])
 
     def beside(other: provider.Details) -> str:
         if held is None or primary is None:
             return ""
         known = history.grafts(*held, pull.sha, other.sha)
         with history.replacing(primary, known) as env:
-            return paths(other.sha, env)
+            return paths(pull.sha, other.sha, env)
 
-    found = paths(history.host_base(primary, pull.base)) if primary else ""
+    # The PR merges into its base, as on the host: the base's .gitattributes count.
+    found = paths(history.host_base(primary, pull.base), pull.sha) if primary else ""
     if judged or found:
         where = f" in {found}" if found else ""
         return [f"conflicts with {pull.base}{where}: run {merge_command(pull, cwd)}"]
@@ -1019,11 +1021,13 @@ def feature_waits(
     The group: issue and each open issue that it waits for and that waits back, through any number.
     A group of three or more is a circle, refused.
     Else a gate is each open or unreadable issue of another repo, outside the group,
-    that the group waits for. together: the other issue of a group of two."""
+    that the group waits for. together: the other issue of a group of two.
+    Waits are read of an issue whose author is core in its repo."""
     from epicycle import membership
 
     here = membership.key((issue.repo, issue.number))
     queue, found = list(waited_issues(issue, elsewhere=True).items()), {}
+    waits = {}  # those of each open issue of found
     for key, ref in queue:
         if key == here or key in found:
             continue
@@ -1034,13 +1038,11 @@ def feature_waits(
                 raise
             found[key] = error
         else:
-            if found[key].state == "open":
-                queue += waited_issues(found[key]).items()
-    waits = {
-        key: waited_issues(other)
-        for key, other in found.items()
-        if not isinstance(other, provider.HostError) and other.state == "open"
-    }
+            other = found[key]
+            if other.state == "open":
+                core = session.trusted(other.repo, other.author)
+                waits[key] = waited_issues(other) if core else {}
+                queue += waits[key].items()
     group = {here}
     while more := {key for key, theirs in waits.items() if theirs.keys() & group} - group:
         group |= more
@@ -1137,7 +1139,7 @@ def held(
     issue = tracking.pull_feature(session, pull, issues)
     if tracking.moves_base(issues, pull):
         return [f"its base {pull.base} merged; run `epc sync`"], checks, issue, []
-    own = [] if issue else [tracking.no_feature(issues, pull, "")]
+    own = [] if issue else [f"the PR {tracking.no_feature(issues, pull, '')}"]
     if default and pull.base != default and base_pull(session, pull) is None:
         own.append(unopened_base(issues, pull))
     found, together = gates(session, pull, issue, cwd, own, checks)
@@ -1207,17 +1209,11 @@ def ready(
     again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
     try:
         session = provider.session_of(host, cwd)
-        details = session.details(repo, number)
-        if details.kind != "pr":
-            raise Failure(f"{details.reference} is an issue")
+        details = opened(
+            session, "pr", repo, number, lambda held: Failure(f"{held.reference} is an issue")
+        )
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}")
-        if not session.trusted(repo, details.author):
-            shown = "pr (fork)" if details.fork else details.kind
-            raise Failure(
-                f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                "outside the core trust level; epc writes nothing there"
-            )
         from epicycle import tracking
 
         issues = tracking.Issues(session, [repo])
@@ -1246,10 +1242,7 @@ def ready(
                 )
         gates, checks, issue, together = held(issues, details, cwd)
         if gates:
-            raise Failure(
-                f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
-                "again once these clear"
-            )
+            raise Failure(f"{details.reference} stays as it is: {'; '.join(gates)}")
         assert issue is not None
         for found in together:
             print(
@@ -1387,36 +1380,33 @@ def draft(
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body.
-    The feature issue loses its waiting lines; a draft PR changes nothing else.
+    The PR turns draft first, so a failed write leaves it a draft; a rerun does the rest.
+    The feature issue loses its waiting lines.
     Removes the user's review request, which stays where the PR also asks a team
     that the app cannot see;
-    turns the feature issue's status to In progress, best effort: a refused write prints one line.
-    Returns the PR to draft last, so a failed write leaves it ready and a rerun redoes the rest."""
+    turns the feature issue's status to In progress, best effort:
+    a refused write prints one line."""
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
-        details = session.details(repo, number)
-        if details.kind != "pr":
-            raise Failure(f"{details.reference} is an issue")
+        details = opened(
+            session, "pr", repo, number, lambda held: Failure(f"{held.reference} is an issue")
+        )
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}")
-        if not session.trusted(repo, details.author):
-            shown = "pr (fork)" if details.fork else details.kind
-            raise Failure(
-                f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                "outside the core trust level; epc writes nothing there"
-            )
         from epicycle import tracking
 
         issues = tracking.Issues(session, [repo])
         tracking.check_owner(session, details, issues)
         feature = tracking.pull_feature(session, details, issues)
+        if details.state == "draft":
+            print(f"{details.reference} is a draft already", file=out)
+        else:
+            session.mark(repo, number, details.node, False)
+            print(f"{details.reference} returned to draft", file=out)
         if feature is not None and waits(feature.body):
             session.edit_body(repo, feature.number, Edit(feature.reference, put_waiting, []))
             print(f"{feature.reference} no longer waits for another PR", file=out)
-        if details.state == "draft":
-            print(f"{details.reference} is a draft already", file=out)
-            return 0
         user = session.user
         if user is None:
             print(
@@ -1433,10 +1423,11 @@ def draft(
                     raise
         if feature is not None:
             resume(session, feature, out)
-        session.mark(repo, number, details.node, False)
-        print(f"{details.reference} returned to draft", file=out)
     except provider.HostError as error:
-        raise Failure(str(error)) from None
+        again = shlex.join(
+            ["epc", "pr", "draft", item, *(["-R", repo_option] if repo_option else [])]
+        )
+        raise Failure(f"{error}; run `{again}` again") from None
     return 0
 
 

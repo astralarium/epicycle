@@ -43,8 +43,7 @@ from .git import has_ref
 from .git import is_ancestor
 from .git import merge_tree
 from .git import task_branch
-from .git import uncommitted_lines
-from .plan import short
+from .tracking import short
 from .watch import shifted
 
 if TYPE_CHECKING:
@@ -70,7 +69,7 @@ class Step:
     """One due step.
 
     kind              which of the steps it is, 1 to 9 in the order they are due
-    item              the item, branch, repo or task it names
+    item              the item, branch, repo or task it names; empty where reason names it
     reason            why it is due
     args              the arguments of its epc command, none where no one command is its fix
     for_orchestrator  whether the orchestrator takes it
@@ -87,16 +86,11 @@ class Step:
         self.kind, self.item, self.reason, self.args = kind, item, reason, args
         self.for_orchestrator = for_orchestrator
 
-    @property
-    def holds(self) -> bool:
-        """Whether it holds back the clean merges."""
-        return self.for_orchestrator and self.kind in (DRAFT, MARK, CONTINUE, CONFLICT)
-
     def command(self) -> str:
         return shlex.join(["epc", *self.args])
 
     def line(self) -> str:
-        line = f"{self.item}: {self.reason}"
+        line = f"{self.item}: {self.reason}" if self.item else self.reason
         return f"{line}; run `{self.command()}`" if self.args else line
 
 
@@ -107,7 +101,7 @@ def unread(host: provider.GitHub, command: str = "epc next") -> Generator[None]:
     except provider.HostError as error:
         raise Unread(f"cannot read {host.name}: {error}", error, command) from None
     except Unread as error:
-        raise Unread(str(error), error.error, command) from None
+        raise Unread(error.cause, error.error, command) from None
 
 
 class Feature:
@@ -190,21 +184,15 @@ class Feature:
 
 
 class Epic:
-    """An open epic: its issue, its sub-issues in order
-    and pulls, the key of each -> its feature's open PRs,
-    empty for a feature that is closed or in a repo that the workspace does not list."""
+    """An open epic: its issue and its sub-issues in order."""
 
     def __init__(
         self,
         session: provider.Session,
         issue: provider.Details,
         subs: list[provider.Details],
-        pulls: dict[tuple[str, int], list[provider.Details]],
     ) -> None:
-        self.session, self.issue, self.subs, self.pulls = session, issue, subs, pulls
-
-    def contains(self, pull: provider.Details) -> bool:
-        return any(held.key == pull.key for found in self.pulls.values() for held in found)
+        self.session, self.issue, self.subs = session, issue, subs
 
 
 class Move:
@@ -385,16 +373,8 @@ class Reading:
                         continue
                     with unread(host, self.command):
                         subs = epic.subs_of(session, issue)
-                    pulls = {
-                        sub.key: epic.claims(session, sub, self.pulls(session, sub.repo))
-                        if sub.state == "open"
-                        and epic.feature_head(session, sub) is not None
-                        and worktree.origin_repo(self.ws, sub.repo) is not None
-                        else []
-                        for sub in subs
-                    }
                     if subs:
-                        found.append(Epic(session, issue, subs, pulls))
+                        found.append(Epic(session, issue, subs))
         return found
 
 
@@ -413,7 +393,7 @@ def refused_repo(reading: Reading) -> Failure | None:
                 try:
                     session.default_branch(own)
                 except provider.HostError as error:
-                    # A note names a limit, which passes, or a fix of its own.
+                    # A note names a fix of its own.
                     if error.status not in (403, 404) or error.note:
                         raise
                     return Failure(
@@ -436,16 +416,32 @@ def over(held: Epic) -> Step | None:
         or tracking.other_owner(session, max(completed, key=lambda sub: sub.closed).body)
     ):
         return None
-    records = review.held_records(review.Review(session, issue, "epic", issue.reference))
-    # A feature sent upstream leaves no merged PR for a review to read.
-    asks_review = not any(record.rounds for record in records) and not all(
-        tracking.goes_upstream(session, sub.repo) for sub in completed
-    )
-    return Step(NOTE, issue.reference, ending(issue, held.subs, asks_review), [], True)
+    item, gap = issue.reference, None
+    try:
+        rounds = review.held_record(review.Review(session, issue, "epic", item)).rounds
+    except review.Unknown as error:
+        return Step(NOTE, item, str(error), [], True)
+    except Failure as error:
+        asks_review, gap = False, review.Gap(str(error))
+    else:
+        # A feature sent upstream leaves no merged PR for a review to read.
+        asks_review = not rounds and not all(
+            tracking.goes_upstream(session, sub.repo) for sub in completed
+        )
+        if rounds:
+            again = f"epc review record {item} {review.flags('epic', rounds)}"
+            gap = review.finding_gap("the epic review", item, rounds, again)
+    return Step(NOTE, item, ending(issue, held.subs, asks_review, gap), [], True)
 
 
-def ending(issue: provider.Details, subs: list[provider.Details], asks_review: bool) -> str:
-    """What is left to do for the epic issue, whose features are over, up to its close."""
+def ending(
+    issue: provider.Details,
+    subs: list[provider.Details],
+    asks_review: bool,
+    gap: review.Gap | None,
+) -> str:
+    """What is left to do for the epic issue, whose features are over,
+    up to its close, which waits for gap, that of its review."""
     left = ", ".join(
         short(sub.repo, sub.number, issue.repo)
         for sub in subs
@@ -456,40 +452,67 @@ def ending(issue: provider.Details, subs: list[provider.Details], asks_review: b
     )
     parts = [
         "its features are over",
-        f"have it reviewed with `epc review view {issue.reference}` and settle the defects"
+        f"have it reviewed with `epc review view {issue.reference}` and settle the findings"
         if asks_review
         else "",
+        ": ".join(filter(None, (gap.reason, gap.fix))) if gap else "",
         f"raise an item on or close {left}" if left else "",
-        f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
+        ""
+        if gap
+        else f"once no sub-issue is open{checked}, run `{tracking.state_command(issue, 'closed')}`",
     ]
     return "; ".join(filter(None, parts))
 
 
 def unplaced(
     ws: layout.Workspace, session: provider.Session, issue: provider.Details
-) -> Step | None:
-    """The step of an open feature of this orchestrator that has no worktree here,
-    whatever its PR, its tasks or its send; None for any other feature."""
+) -> tuple[Step | None, bool]:
+    """(the step of an open feature of this orchestrator that has no worktree here,
+    whether its PR ended or went unread).
+    The step, whatever the feature's tasks or its send: to end it where its PR ended,
+    else to start it.
+    No step for any other feature, while an item of a merged one waits
+    and while its upstream PR is unread."""
     if not orchestrator.same(tracking.owner_of(issue.body), tracking.own_name(session)):
-        return None
+        return None, False
     repo, branch = worktree.origin_repo(ws, issue.repo), epic.feature_head(session, issue)
     assert repo is not None and branch is not None  # an open feature of a repo of ws
     primary, root = layout.path(ws, repo), layout.path(ws, repo, branch)
     if not (primary / ".git").is_dir() or ((root / ".git").exists() and not worktree.is_peer(root)):
-        return None
+        return None, False
+    with unread(session.host):
+        try:
+            pull, line = tracking.merged_issue(session, issue)
+        except Failure as error:
+            why = f"cannot read its PRs: {error}"
+            return Step(STANDING, issue.reference, why, [], True), True
+        if pull:
+            return Step(STANDING, "", line, [], True) if line else None, True
+        read, sent = tracking.read_sent(session, ws, repo, issue)
+        if not read:
+            return None, False  # A note names the unread upstream PR.
+        closed = sent if sent and sent.state == "closed" else None
+        closed = closed or tracking.closed_pull(session, issue.repo, branch, issue)
+    if closed:
+        line = tracking.closed_line(ws, repo, branch, issue, closed)
+        return Step(STANDING, "", line, [], True), True
     item = tracking.fix_item(ws, issue)
     drop = shlex.join(["epc", "plan", "move", item, "--backlog"])
     reason = f"your feature {branch} has no worktree here (`{drop}` gives it up)"
-    return Step(NOTE, issue.reference, reason, ["feature", "start", item], True)
+    return Step(NOTE, issue.reference, reason, ["feature", "start", item], True), False
 
 
 def notes(
-    ws: layout.Workspace, reading: Reading, epics: list[Epic], quiet_times: list[str]
-) -> list[Step]:
-    """A step for each epic that is over, then for each unplaced and each quiet feature
-    of the workspace's repos.
+    ws: layout.Workspace,
+    reading: Reading,
+    epics: list[Epic],
+    quiet_times: list[str],
+) -> tuple[list[Step], set[tuple[str, int]]]:
+    """(a step for each epic that is over, then for each unplaced and each quiet feature
+    of the workspace's repos; the key of each issue whose PR unplaced finds ended or unread).
     quiet_times gets the next time one falls quiet, where one does."""
     out = [step for step in map(over, epics) if step is not None]
+    ended = set()
     known = [sub for held in epics for sub in held.subs]
     for host in provider.PROVIDERS:
         issues = []
@@ -498,7 +521,11 @@ def notes(
         if not issues:
             continue
         session = reading.session(host)
-        out += filter(None, (unplaced(ws, session, issue) for issue in issues))
+        for issue in issues:
+            step, over_or_unread = unplaced(ws, session, issue)
+            out += [step] if step else []
+            if over_or_unread:
+                ended.add(issue.key)
         found, falls = quiet.quiet_features(
             session, issues, functools.partial(reading.pulls, session), known
         )
@@ -510,11 +537,7 @@ def notes(
             take = tracking.add_command(ws, repo, branch, take=True)
             why = f"quiet since {held.since[:10]}, owned by {held.owner}; if the user asks, run `{take}`"
             out.append(Step(NOTE, held.issue.reference, why, [], True))
-    return out
-
-
-def epic_of(epics: list[Epic], pull: provider.Details) -> Epic | None:
-    return next((held for held in epics if held.contains(pull)), None)
+    return out, ended
 
 
 def moves(
@@ -573,53 +596,19 @@ def moves(
     return found
 
 
-def next_to_merge(feature: Feature, epics: list[Epic]) -> bool:
-    """Whether the feature's draft PR is the first draft of its repo in its epic's merge order,
-    other waiting drafts aside, or outside any epic."""
-    held = epic_of(epics, feature.opened_pull)
-    if held is None:
-        return True
-    waiting = {
-        pull.key for sub in held.subs if items.waits(sub.body) for pull in held.pulls[sub.key]
-    }
-    drafts = [
-        pull
-        for sub in held.subs
-        for pull in held.pulls[sub.key]
-        if pull.state == "draft"
-        and pull.repo.lower() == feature.own.lower()
-        and (pull.key == feature.opened_pull.key or pull.key not in waiting)
-    ]
-    return drafts[0].key == feature.opened_pull.key
-
-
 def takes_base(ws: layout.Workspace, feature: Feature) -> bool:
     """Whether a waiting PR's feature takes its base before the mark:
-    its head lacks a grafted commit of the base, and it holds no other open PR."""
-    session, pull = feature.session, feature.opened_pull
-    with unread(session.host):
-        return bool(history.lacked_grafts(ws, feature.repo, pull)) and not items.holders(
-            session, pull, ws.root
-        )
-
-
-def takes_clean(feature: Feature, epics: list[Epic], due: bool = False) -> bool:
-    """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
-    no finish is under way, and it is at its start (no PR, no task branch),
-    its draft PR is next to merge, or due, as takes_base judges."""
-    root = feature.root
-    if git("branch", "--show-current", cwd=root) != feature.branch or uncommitted_lines(root):
-        return False
-    if any(place.root and worktree.is_detached(place.root) for place in feature.tasks):
-        return False
-    if feature.pull is not None:
-        return due or next_to_merge(feature, epics)
-    return not git(
-        "for-each-ref",
-        "--format=%(refname)",
-        f"refs/heads/task/{feature.branch}/",
-        cwd=feature.primary,
-    )
+    its head lacks a grafted commit of the base,
+    or conflicts with the base, as items.conflict_gates judges it."""
+    primary, pull = feature.primary, feature.opened_pull
+    with unread(feature.session.host):
+        if history.lacked_grafts(ws, feature.repo, pull):
+            return True
+        if feature.session.details(feature.own, pull.number).conflicts:
+            return True
+    base = history.host_base(primary, pull.base)
+    held = has_commit(primary, base) and has_commit(primary, pull.sha)
+    return held and bool(merge_tree(primary, base, pull.sha)[1])
 
 
 def repo_args(ws: layout.Workspace, feature: Feature, verb: str) -> list[str]:
@@ -726,7 +715,7 @@ def broken(
                 try:
                     found = session.branch_checks(repo, branch) if branch else None
                 except provider.HostError as error:
-                    if error.status != 403 or not host.refused(error):
+                    if error.status != 403:
                         raise
                     continue
             if found is None or found.verdict == "passed":
@@ -734,8 +723,10 @@ def broken(
             unpassed_branches.append(
                 (functools.partial(session.branch_checks, repo, branch), found)
             )
-            if found.verdict == "failed":
-                failed = [run for run in found.runs if run.result in provider.FAILED]
+            failed = [run for run in found.runs if run.result in provider.FAILED]
+            # A cancelled run is no fault of the branch: a later run of its workflow cancels one.
+            failed = [run for run in failed if run.result != "cancelled"]
+            if found.verdict == "failed" and failed:
                 held = f"checks failed on {branch} at {found.head[:12]}: {provider.listed(failed)}"
                 out.append(Step(STANDING, repo, held, [], True))
     return out
@@ -782,16 +773,31 @@ def waits(
 ) -> list[Step]:
     """The step of a draft PR whose waiting line, on issue, asks for the mark,
     judged on what holds now; none while it holds another open PR.
-    The orchestrator takes one whose gate refuses or whose named PR closed unmerged.
+    The orchestrator takes one whose gate refuses, whose named PR closed unmerged
+    or whose waiting line names a number that is not in the repo.
     unpassed: as for judged.
     Needs origin's commits in the primary and a current recorded base."""
     session, own = feature.session, feature.own
     with unread(session.host):
         pull = session.details(own, feature.opened_pull.number)
-        named = [session.details(own, number) for number in items.awaited(issue.body)]
-        closed = [
-            f"{found.reference} closed unmerged" for found in named if found.state == "closed"
-        ]
+        closed, missing = [], []
+        for number in items.awaited(issue.body):
+            why = f"{own} has no #{number}"
+            try:
+                found = session.item(own, number)
+            except provider.HostError as error:
+                if error.status != provider.TRANSFERRED:
+                    raise
+                found, why = None, str(error)
+            if found is None:
+                missing.append(
+                    f"{issue.reference} says `{items.WAITS.format(number)[2:]}`, and {why}; "
+                    f"correct the line with `epc issue edit {issue.reference}`"
+                )
+            elif found.state == "closed":
+                closed.append(f"{found.reference} closed unmerged")
+        if missing:
+            return [Step(MARK, pull.reference, "; ".join(missing), [], True)]
         reasons = closed + judged(ws, reading, feature, pull, unpassed)
         if not reasons and items.holders(session, pull, ws.root):
             return []
@@ -810,14 +816,13 @@ def waits(
 def merges(
     ws: layout.Workspace,
     feature: Feature,
-    epics: list[Epic],
     ready: list[provider.Details],
-    left: Container[str] = (),
-    due: bool = False,
+    left: Container[str],
+    due: bool,
 ) -> list[Step]:
     """The merge steps of a feature whose PR is a draft or which has none,
     or the step saying why it is finished.
-    due: as for takes_clean."""
+    due: takes_base holds for it, so that it takes its base's clean moves."""
     if feature.merging():
         if merge_running(ws, feature.branch):
             return []
@@ -853,10 +858,10 @@ def merges(
         for move in found
         if move.paths
     ]
-    # Only the base's commits move clean; a ready PR's head moves where it conflicts,
-    # and so does the base of a feature that goes upstream.
-    clean = [] if out or feature.upstream else [move for move in found if move.argument is None]
-    if clean and takes_clean(feature, epics, due):
+    # Only the base's commits move clean; a ready PR's head moves where it conflicts.
+    clean = [] if out else [move for move in found if move.argument is None]
+    finishing = any(place.root and worktree.is_detached(place.root) for place in feature.tasks)
+    if due and not finishing:
         out += [
             Step(
                 CLEAN,
@@ -896,13 +901,14 @@ def left_behind(feature: Feature, kept: work.Kept, command: str = "epc next") ->
 
 
 def startable(
-    ws: layout.Workspace, reading: Reading, epics: list[Epic]
+    ws: layout.Workspace, reading: Reading, epics: list[Epic], ended: Container[tuple[str, int]]
 ) -> tuple[list[tuple[layout.Task, str]], list[Step]]:
     """((task, the words naming its epic) of the first task that can start of each feature,
     a step for each task whose wait never ends as planned).
     The features are those of each epic, in order, then the open ones outside all of them.
     A task that can start, or never will, is Planned, and its feature is no other orchestrator's,
-    has no ready PR and has no unchecked item on its issue.
+    has no ready PR, no unread upstream PR and no unchecked item on its issue,
+    which is not in ended.
     An unread wait raises Unread."""
     first, stuck = [], []
     # (repo, issue number) -> what read_wait reads of it, from what is read already
@@ -936,6 +942,7 @@ def startable(
         if (
             issue.state != "open"
             or repo is None
+            or issue.key in ended
             or epic.feature_head(session, issue) is None
             or body.pending(issue.body)
             or tracking.other_owner(session, issue.body) is not None
@@ -951,12 +958,12 @@ def startable(
             for pull in epic.claims(session, issue, reading.pulls(session, issue.repo))
         ):
             continue
-        named = False
+        may_start = tracking.read_sent(session, ws, repo, issue)[0]
         for task in planned:
             try:
-                if not tasks.judge_waits(ws, task, issue, read)[1] and not named:
+                if not tasks.judge_waits(ws, task, issue, read)[1] and may_start:
                     first.append((task, words))
-                    named = True
+                    may_start = False
             except tasks.WaitError as error:
                 if error.unread:
                     raise Unread(error.why, error.error, "epc next") from None
@@ -1018,7 +1025,7 @@ def due(
     the quiet_times of notes, and when to read again an upstream PR that went unread.
     reading: one of ws for the caller to use again.
     One plan holds together: it names no merge of the head of a ready PR it names a draft for,
-    no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
+    and no clean move of a feature it names a conflict for."""
     provider.MERGED.clear()
     tracking.SENT.clear()
     tracking.UNREAD.clear()
@@ -1034,7 +1041,7 @@ def due(
     for line, error, at in tracking.UNREAD.values():
         reading.behind.append(line)
         if isinstance(error, provider.HostError) and at is not None:
-            wait = error.wait or (REFUSED_WAIT if error.paced else 0)
+            wait = error.wait or (REFUSED_WAIT if error.standing else 0)
             times.append(shifted(at, math.ceil(wait)))
     return found
 
@@ -1052,7 +1059,7 @@ def plan(
     owned = [feature for feature in features if feature.owned]
     # The ready PRs a feature can conflict with; one based on its branch holds its commits.
     ready = {
-        feature.branch + feature.repo: []
+        (feature.repo, feature.branch): []
         if feature.ready()
         else [
             pull
@@ -1064,7 +1071,7 @@ def plan(
     heads = [
         (feature.repo, pull.head)
         for feature in owned
-        for pull in ready[feature.branch + feature.repo]
+        for pull in ready[feature.repo, feature.branch]
     ]
     heads += [(feature.repo, feature.pull.base) for feature in owned if feature.pull is not None]
     waiting = [
@@ -1122,7 +1129,8 @@ def plan(
                 merged.add(feature)
                 steps.append(Step(STANDING, layout.task(name) or branch, why, [], True))
     steps += broken(ws, reading, unpassed_branches)
-    steps += notes(ws, reading, epics, plan_times)
+    noted, ended = notes(ws, reading, epics, plan_times)
+    steps += noted
     # The gates of a PR whose head the primary lacks, or whose base epc sync sets, wait for it.
     named = set()
     for feature in owned:
@@ -1137,35 +1145,32 @@ def plan(
             found = drafts(ws, reading, feature, unpassed_branches)
         steps += found
         if found:
-            named.add(feature.branch)
+            named.add((feature.repo, feature.branch))
     steps += [
         unissued(reading, feature)
         for feature in owned
         if not feature.ready() and feature.issue is None and (feature.pull or feature.doubled)
     ]
     steps += filter(None, (untitled(reading, feature) for feature in features))
-    # A waiting PR with no refusal takes no clean move, which would change the checked head,
-    # save the one that takes a grafted parent's commits from its base.
-    kept, behind = set(), set()
+    # A clean move changes a PR's head: only a waiting PR that takes_base names takes one.
+    behind = set()
     for feature, issue in waiting:
         current = feature.repo not in todo.fetch and feature not in rebased
         if current and takes_base(ws, feature):
-            behind.add(feature.branch + feature.repo)
+            behind.add((feature.repo, feature.branch))
             continue
-        found = waits(ws, reading, feature, issue, unpassed_branches) if current else []
-        steps += found
-        if not any(step.for_orchestrator for step in found):
-            kept.add(feature.branch + feature.repo)
+        steps += waits(ws, reading, feature, issue, unpassed_branches) if current else []
+    merging = {feature.branch for feature in features if feature.merging()}
     for feature in owned:
         if not feature.ready() and not feature.doubled and feature not in merged:
-            key = feature.branch + feature.repo
-            found = merges(ws, feature, epics, ready[key], named, key in behind)
-            if key in kept:
-                found = [step for step in found if step.kind != CLEAN]
+            key = feature.repo, feature.branch
+            left = {branch for repo, branch in named if repo == feature.repo}
+            found = merges(ws, feature, ready[key], left, key in behind)
+            if feature.branch in merging and not feature.merging():
+                # epc feature merge refuses while one is under way in another repo.
+                found = [step for step in found if step.kind == STANDING]
             steps += found
-    if any(step.kind == DRAFT for step in steps):
-        steps = [step for step in steps if step.kind != CLEAN]
-    first, stuck = startable(ws, reading, epics)
+    first, stuck = startable(ws, reading, epics, ended)
     steps += stuck
     steps += [Step(START, str(task), f"can start ({words})", [], True) for task, words in first]
     steps += [Step(NOTE, found.branch, found.moved, [], True) for found in features if found.moved]
@@ -1173,11 +1178,11 @@ def plan(
 
 
 def review_words(rounds: list[list[dict[str, Any]]], commits: int | None) -> list[str]:
-    """The state of a review: its last round, the defects that round left, the commits since it.
+    """The state of a review: its last round, the findings that round left, the commits since it.
     rounds: those of each of its records, of which two machines can post one each."""
     if len(rounds) > 1:
         return [f"{len(rounds)} records of rounds"]
-    named, left = f"round {len(rounds[0])}", review.defects_left(rounds[0])
+    named, left = f"round {len(rounds[0])}", review.findings_left(rounds[0])
     return [
         *([named, review.left_words(left)] if left else [f"{named} left no defect"]),
         *([f"{items.plural(commits, 'commit')} since"] if commits is not None else []),
@@ -1223,22 +1228,24 @@ def sent_words(feature: Feature, issue: provider.Details) -> str:
 
 
 def task_fix(
-    feature: Feature,
-    tasks: dict[layout.Task, tuple[int, fields.TaskLine]],
-    recorded: Callable[[str], tuple[list[list[dict[str, Any]]], str | None]],
+    feature: Feature, issue: provider.Details, comments: list[dict[str, Any]]
 ) -> str | None:
-    """What epc pr ready asks of the review of a feature's only task, finished, with its command;
-    None where that review passes, and where a feature review is due."""
-    left = [(task, line) for task, (_, line) in tasks.items() if line.rank != fields.CANCELLED]
-    if len(left) != 1:
-        return None
-    ((task, line),) = left
-    rounds, _ = recorded(task.name)
-    if len(rounds) != 1 or not has_commit(feature.primary, line.status):
-        return None
-    made = review.commit_change(feature.primary, line.status)
-    gap = review.task_gap(task, rounds[0], made)
-    return f"{task.name}, {gap.reason}: {gap.fix}" if gap and gap.fix else None
+    """What epc pr ready holds a feature of one task for, without a feature review round;
+    None where it holds nothing, and for several tasks."""
+    gated = review.Review(feature.session, issue, "feature", issue.reference, comments=comments)
+    try:
+        lines = review.patch_gaps(
+            feature.ws,
+            gated,
+            feature.repo,
+            feature.branch,
+            feature.pull,
+            issue.reference,
+            host=False,
+        )
+    except Failure as error:
+        return str(error)
+    return "; ".join(lines) if lines else None
 
 
 def feature_line(feature: Feature, issue: provider.Details) -> str | None:
@@ -1278,7 +1285,7 @@ def feature_line(feature: Feature, issue: provider.Details) -> str | None:
         commits = work.commits_of(feature.primary, feature.branch, read=read)
         states.append(f"feature review {', '.join(review_words(rounds, commits))}")
     elif not opened:
-        states.append(task_fix(feature, tasks, recorded) or "no feature review")
+        states.append(task_fix(feature, issue, comments) or "no feature review")
     if feature.pull:
         ready = feature.pull.state == READY
         failed = "" if ready or opened else failed_checks(feature, feature.pull)
@@ -1300,13 +1307,18 @@ def failed_checks(feature: Feature, pull: provider.Details) -> str:
 
 
 def in_progress(reading: Reading) -> list[str]:
-    """The feature_line of each feature of this workspace with an open issue.
+    """The feature_line of each feature of this workspace with an open issue,
+    or the record of its review that this epc does not know.
     A host left unread raises Unread."""
     out = []
     for feature in reading.features:
         if feature.issue is not None and feature.owned:
             with unread(feature.session.host, reading.command):
-                out.append(feature_line(feature, feature.issue))
+                try:
+                    line = feature_line(feature, feature.issue)
+                except review.Unknown as error:
+                    line = f"{feature.branch} ({feature.repo}#{feature.issue.number}): {error}"
+                out.append(line)
     return [line for line in out if line]
 
 
@@ -1339,6 +1351,7 @@ def show(root: Path, out: TextIO) -> list[Step]:
     issues = unplanned(reading)
     if issues:
         print(issues, file=out)
-    if not autopilot.running(root):
+    hosted = any(epic.workspace_repos(root, host) for host in provider.PROVIDERS)
+    if hosted and not autopilot.running(root):
         print(NO_AUTOPILOT, file=out)
     return found

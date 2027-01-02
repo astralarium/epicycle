@@ -128,7 +128,8 @@ class Handler(BaseHTTPRequestHandler):
     server.denied[path] answers each GET past its first ones.
     server.unserved[path] answers its first GETs 404.
     server.refused[path] answers each write its status and headers.
-    server.status_refused answers each PATCH of a status 422."""
+    server.status_refused answers each PATCH of a status 422.
+    server.unanswered holds the paths whose writes are made and then answered 502."""
 
     server: Server  # ty: ignore[incompatible-mutable-override]
 
@@ -318,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                 answered = status, {"message": "refused"}
             else:
                 answered = handler(path, data)
+                if path in self.server.unanswered and answered is not None:
+                    answered = 502, {"message": "Server Error"}
         finally:
             stub.acting = None
         if answered is None:
@@ -374,6 +377,7 @@ class Server(HTTPServer):
     unserved: dict[str, int]
     # path -> the media type a GET needs for an answer with a body.
     media: dict[str, str]
+    unanswered: set[str]
 
 
 class HostStub:
@@ -394,7 +398,7 @@ class HostStub:
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
-        self.server.failing = None
+        self.server.failing, self.server.unanswered = None, set()
         self.server.unserved, self.server.media = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
@@ -412,6 +416,8 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
+        # Each GraphQL query's (text, variables), mutations too.
+        self.queries: list[tuple[str, Json]] = []
         # The id of the last comment made;
         # (repo, login) -> the author_association of login's text in repo.
         self.comment_ids, self.associations = 0, {}
@@ -457,6 +463,8 @@ class HostStub:
         # Authorization); the target of each CONNECT, which the proxy answers 403.
         self.remotes, self.git_requests, self.connects = {}, [], []
         self.workflow_runs: list[Json] = []
+        # owner/repo -> its activity list, newest first.
+        self.activities: dict[str, list[Json]] = {}
         # owner/repo of a fork -> (its bare repo, its upstream's),
         # which merge-upstream fast-forwards.
         self.forks = {}
@@ -492,6 +500,10 @@ class HostStub:
             self.server.refused.pop(path, None)
         else:
             self.server.refused[path] = status, headers or {}
+
+    def lose_answer(self, path: str) -> None:
+        """Makes each write of path and answers it 502."""
+        self.server.unanswered.add(path)
 
     def fail_write(self, number: int) -> None:
         """Answers the number-th write from now 500; each other write passes."""
@@ -559,7 +571,7 @@ class HostStub:
         422 for a head and base an open PR holds."""
         if any(
             entry["state"] == "open"
-            and entry["head"] == {"ref": data["head"], "repo": {"full_name": repo}}
+            and entry["head"] == self.head_of(data["head"], entry["head"]["sha"], repo)
             and entry["base"]["ref"] == data["base"]
             for entry in self.pulls.get(repo, {}).values()
         ):
@@ -582,7 +594,7 @@ class HostStub:
 
     def create_issue(self, repo: str, data: Json) -> Reply:
         """POST /repos/<repo>/issues: a new issue of the token's login,
-        numbered after the repo's items, of the type data names.
+        numbered after the repo's items, of the type data names and in status Backlog.
         422 for a type the repo's enabled issue types lack."""
         kind = data.get("type")
         if kind is not None and kind not in self.types.get(repo, ()):
@@ -598,7 +610,9 @@ class HostStub:
             title=data.get("title", ""),
             body=data.get("body", ""),
         )
-        self.issues[repo][number]["type"] = {"name": kind} if kind else None
+        self.issues[repo][number].update(
+            type={"name": kind} if kind else None, status={"name": "Backlog"}
+        )
         return 201, self.issues[repo][number]
 
     def issue_types(self, repo: str, *names: str, enabled: bool = True) -> None:
@@ -612,8 +626,24 @@ class HostStub:
         match = re.match(r"/repos/([^/]+/[^/]+)(.*)", path)
         if match is None:
             return path
-        number = self.repo_ids.setdefault(match.group(1), 500 + len(self.repo_ids))
-        return f"/repositories/{number}{match.group(2)}"
+        return f"/repositories/{self.repo_id(match.group(1))}{match.group(2)}"
+
+    def repo_id(self, repo: str) -> int:
+        return self.repo_ids.setdefault(repo, 500 + len(self.repo_ids))
+
+    def head_of(self, ref: str, sha: str, repo: str) -> Json:
+        """A side of a PR's pulls entry."""
+        return {"ref": ref, "sha": sha, "repo": {"full_name": repo, "id": self.repo_id(repo)}}
+
+    def rename(self, repo: str, to: str) -> None:
+        """Renames repo, whose old paths the stub goes on serving, as GitHub redirects them."""
+        for held in self.pulls.values():
+            for pull in held.values():
+                for side in (pull["base"], pull["head"]):
+                    if side["repo"]["full_name"] == repo:
+                        side["repo"]["full_name"] = to
+        for entry in self.issues.get(repo, {}).values():
+            entry["repository_url"] = f"{self.url}/repos/{to}"
 
     def by_name(self, path: str) -> str:
         match = re.match(r"/repositories/([0-9]+)(.*)", path)
@@ -739,7 +769,8 @@ sys.exit(answer["status"])
         GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
         Each repo of installed answers its installation, one per owner.
         Its POST of access_tokens mints a token of the repos it names,
-        expiring expires seconds after now, and answers 422 where the app is left out of one.
+        expiring expires seconds after now, and answers 422 where the app is left out of one,
+        or for a permission or level that the installation lacks.
         installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {
             "id": number,
@@ -781,7 +812,7 @@ sys.exit(answer["status"])
             "html_url": f"https://github.com/settings/installations/{number}",
         }
         self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(
-            self.expires, account, data["repositories"]
+            self.expires, account, data
         )
 
     def install(self, repo: str) -> None:
@@ -869,11 +900,18 @@ sys.exit(answer["status"])
         opened = self.minted_repos.get(token)
         return opened is None or repo.lower() in opened
 
-    def mint(self, expires: int, account: str, names: Sequence[str]) -> Reply:
-        repos = {f"{account}/{name}".lower() for name in names}
+    def mint(self, expires: int, account: str, data: Json) -> Reply:
+        repos = {f"{account}/{name}".lower() for name in data["repositories"]}
         paths = {path.lower() for path in self.answers}
         if not repos or any(f"/repos/{repo}/installation" not in paths for repo in repos):
             return 422, {"message": "a repository is not accessible to the installation"}
+        held = self.installations[account].get("permissions", {})
+        levels = [None, "read", "write", "admin"]
+        if any(
+            levels.index(level) > levels.index(held.get(name))
+            for name, level in data.get("permissions", {}).items()
+        ):
+            return 422, {"message": "a permission is not granted to the installation"}
         now = (
             datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(
                 tzinfo=datetime.timezone.utc
@@ -1018,6 +1056,7 @@ sys.exit(answer["status"])
         """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id.
         Else the body and a page of body edits of the item the variables name,
         after the cursor after."""
+        self.queries.append((data["query"], data.get("variables") or {}))
         if self.rate_limited:
             self.rate_limited -= 1
             assert self.now is not None
@@ -1041,7 +1080,7 @@ sys.exit(answer["status"])
             return 200, {"data": {"repository": None}, "errors": [{"message": "Could not resolve"}]}
         edits = self.edits.get((repo, variables["number"]), [])
         start = int(variables.get("after") or 0)
-        end = start + self.edits_page
+        end = start + min(self.edits_page, variables.get("size", 100))
         return 200, {
             "data": {
                 "repository": {
@@ -1143,8 +1182,9 @@ sys.exit(answer["status"])
             "number": number,
             "node_id": node,
             "draft": draft,
-            "base": {"ref": base, "sha": self.base_head(repo, base), "repo": {"full_name": repo}},
-            "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}},
+            "base": self.head_of(base, self.base_head(repo, base), repo),
+            "head": self.head_of(head, sha, head_repo or repo),
+            "closed_at": entry.get("closed_at"),
             "merged_at": merged_at,
             "merge_commit_sha": merge_commit,
             "mergeable": mergeable,
@@ -1255,8 +1295,22 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/commits/{sha}"].update(
             author=user(pusher), committer=user(pusher)
         )
-        self.pulls[repo][number]["head"]["sha"] = sha
+        head = self.pulls[repo][number]["head"]
+        head["sha"] = sha
+        self.activity(head["repo"]["full_name"], head["ref"], sha, time)
         self.stamp(repo, number, time)
+
+    def activity(self, repo: str, branch: str, sha: str, time: str | None) -> None:
+        """A push of sha to the branch, in the repo's activity list, newest first."""
+        path = f"/repos/{repo}/activity"
+        if path not in self.answers:
+            held = self.activities[repo] = []
+            self.answers[path] = lambda params: [
+                entry for entry in held if entry["ref"] == params.get("ref", entry["ref"])
+            ]
+        self.activities[repo].insert(
+            0, {"ref": f"refs/heads/{branch}", "after": sha, "timestamp": time}
+        )
 
     def check_run(
         self,
@@ -1543,7 +1597,7 @@ sys.exit(answer["status"])
         change: the patch id of a task's change."""
         if review == "feature":
             self.end_tasks(repo, number)
-        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": []}
+        held = {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": [], "size": "md"}
         data = {"review": review, "rounds": [held if change is None else held | {"change": change}]}
         listed = self.answers[f"/repos/{repo}/issues/{number}/comments"]
         listed[:] = [held for held in listed if not held["body"].startswith("<!-- epc-review ")]
@@ -1655,6 +1709,10 @@ sys.exit(answer["status"])
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
+        self.answers[f"/repos/{repo}/actions/organization-secrets"] = {
+            "total_count": 0,
+            "secrets": [],
+        }
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         self.answers[f"/repos/{repo}/actions/permissions/workflow"] = {
             "default_workflow_permissions": "read",
@@ -1831,13 +1889,17 @@ sys.exit(answer["status"])
             "merge_type": "fast-forward",
         }
 
-    def secret(self, repo: str, name: str, environment: str | None = None) -> None:
+    def secret(
+        self, repo: str, name: str, environment: str | None = None, organization: bool = False
+    ) -> None:
+        """organization: a secret of the organization that is shared with repo."""
         place = (
             f"/environments/{urllib.parse.quote(environment, safe='')}"
             if environment
             else "/actions"
         )
-        secrets = self.answers[f"/repos/{repo}{place}/secrets"]
+        listed = "organization-secrets" if organization else "secrets"
+        secrets = self.answers[f"/repos/{repo}{place}/{listed}"]
         secrets["secrets"].append({"name": name, "created_at": "2026-01-01T00:00:00Z"})
         secrets["total_count"] = len(secrets["secrets"])
 

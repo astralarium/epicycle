@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shlex
 import shutil
 import tempfile
 import time
+from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,11 +18,14 @@ from typing import Any
 from . import config
 from . import harness
 from . import layout
+from . import style
 from . import worktree
+from .git import SECONDS
 from .git import Failure
 from .git import git
 from .git import ls_remote
 from .git import read_git
+from .git import run_git
 from .workspace import CONFIG
 from .workspace import Named
 from .workspace import Spec
@@ -94,7 +99,7 @@ def init(path: str | Path | None = None, cwd: str | Path | None = None) -> int:
     root.mkdir(parents=True, exist_ok=True)
     if not write_config(root, {}, user):
         raise Failure(f"another command made the workspace {root}; run `epc repo add <url>` there")
-    return finish(root, [])
+    return finish(root)
 
 
 def add_command(specs: list[Named], fork: bool) -> str:
@@ -117,7 +122,6 @@ def clone(
 ) -> int:
     """Builds a workspace at path from the [<name>=]<url> arguments urls, as init then repo add.
     path defaults to the repo's name with one URL.
-    A workspace already holding each repo keeps its checkouts and config.
     With fork, each URL is an upstream, as repo add does."""
     cwd = Path(cwd or Path.cwd())
     specs = [spec(url) for url in urls]
@@ -143,21 +147,9 @@ def clone(
         )
     root = (cwd / (path or specs[0].name)).resolve()
     held = layout.find_workspace(root)
-    if held and held != root:
-        raise Failure(f"{root} is inside the workspace {held}; run `{add}` there")
     if held:
-        workspace = config.load_workspace(root)
-        unlisted = [found for found in specs if found.name not in workspace.repos]
-        if unlisted:
-            raise Failure(
-                f"the workspace {root} does not list {', '.join(found.name for found in unlisted)}; "
-                f"run `{add_command(unlisted, fork)}` there"
-            )
-        for found in specs:
-            rename = rename_hint(found, fork)
-            url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
-            listed_repo(workspace, found.name, url, cwd, root)
-        return finish(root, workspace.repos, rerun)
+        said = "already a workspace" if held == root else f"inside the workspace {held}"
+        raise Failure(f"{root} is {said}; run `{add}` there")
     if root.exists() and not root.is_dir():
         raise Failure(f"{root} is not a folder; choose another folder with `--dir`")
     if root.exists() and any(root.iterdir()):
@@ -187,48 +179,25 @@ def clone(
             f"move {', '.join(added)} out of there, then run "
             f"`epc repo add {'--fork ' if fork else ''}{' '.join(found)}` in {root}"
         )
-    # From inside the workspace it made, clone refuses and repo add runs the setups.
-    return finish(root, added, add if root == cwd.resolve() else rerun)
+    try:
+        return finish(root)
+    finally:
+        name_setups(root, added)
 
 
-def listed_repo(
-    workspace: layout.Workspace,
-    name: str,
-    url: str,
-    cwd: str | Path,
-    holder: str | Path,
-    hint: str = "",
-) -> None:
-    """Keeps the primary checkout of the repo name, which the workspace lists,
-    cloning url into its place where it is missing; refuses url as another origin,
-    naming the workspace as holder and the way out as hint."""
-    check_listed(workspace, name, url, cwd, holder, hint)
-    primary = layout.path(workspace, name)
-    if not (primary / ".git").exists():
-        primary.parent.mkdir(parents=True, exist_ok=True)
-        checked_clone(url, primary, name, cwd)
-        print(f"epc: cloned {url} into {primary}")
-
-
-def listed_origin(
-    workspace: layout.Workspace, found: Named, cwd: str | Path, holder: str | Path, hint: str = ""
-) -> str:
-    """The origin of the repo found names,
-    which the workspace lists with found's URL as its upstream.
-    Refuses an entry listing no upstream, naming repo add, and one listing another upstream,
-    naming the workspace as holder and the way out, "; <fix>", as hint."""
-    entry = workspace.repos[found.name]
-    upstream = config.upstream(entry)
-    if upstream is None:
-        raise Failure(
-            f"{holder} lists {found.name} with origin {config.origin(entry)} and no upstream; "
-            f"run `epc repo add --fork {shlex.quote(found.value)}` there"
-        )
-    if not same_origin(found.value, upstream, cwd):
-        raise Failure(
-            f"{holder} lists {found.name} with upstream {upstream}, not {found.value}{hint}"
-        )
-    return config.origin(entry)
+def name_setups(root: Path, cloned: Iterable[str]) -> None:
+    """A line for the user on each of the repos cloned that names a checkout.setup,
+    which nothing runs in a primary checkout."""
+    workspace = config.load_workspace(root)
+    for repo in cloned:
+        primary = layout.path(workspace, repo)
+        try:
+            command = config.checkout_commands(workspace, repo, primary).checkout.get("setup")
+        except config.ConfigError:  # refused: the command's own checks name it
+            continue
+        if command:
+            step = style.ask(f"run it in {primary} to work there")
+            print(f"epc: {repo} names the setup `{style.escaped(command)}`; {step}")
 
 
 def listed_fork(
@@ -265,7 +234,7 @@ def listed_fork(
             session = session or provider.user_session(host)
             parent = session.parent(repo)
         except provider.HostError as error:
-            if error.status in (403, 404) and not error.limited:
+            if error.status in (403, 404):
                 print(
                     f"epc: left {name} out of the search for a fork of {upstream}: "
                     f"{host.name} answers {error.status} for {repo}"
@@ -297,21 +266,26 @@ def check_origin(
             )
 
 
+def check_present(primary: Path, rerun: str) -> None:
+    if not (primary / ".git").exists():
+        step = style.ask("run `epc sync`")
+        raise Failure(f"{primary} has no checkout; {step}, then run `{rerun}` again")
+
+
 def check_unforked(
     workspace: layout.Workspace, name: str, upstream: str, cwd: str | Path, rerun: str
 ) -> None:
     """Refuses to add upstream to the primary checkout of name where it is missing,
     or holds another upstream or origin than listed."""
     primary = layout.path(workspace, name)
-    if not (primary / ".git").exists():
-        raise Failure(f"{primary} has no checkout; run `epc sync`, then `{rerun}` again")
+    check_present(primary, rerun)
     held = read_git("remote", "get-url", config.UPSTREAM, cwd=primary)
     if held and not same_origin(upstream, held, cwd):
         raise Failure(
             f"{primary} has {held} as its remote {config.UPSTREAM}; run "
             f"`git -C {shlex.quote(str(primary))} remote remove {config.UPSTREAM}`, then `{rerun}` again"
         )
-    check_listed(workspace, name, config.origin(workspace.repos[name]), cwd, "the workspace")
+    check_listed(workspace, name, config.origin(workspace.repos[name]), cwd)
 
 
 def check_listed(
@@ -319,12 +293,11 @@ def check_listed(
     name: str,
     url: str,
     cwd: str | Path,
-    holder: str | Path,
     hint: str = "",
 ) -> None:
     origin = config.origin(workspace.repos[name])
     if not same_origin(url, origin, cwd):
-        raise Failure(f"{holder} lists {name} with origin {origin}, not {url}{hint}")
+        raise Failure(f"the workspace lists {name} with origin {origin}, not {url}{hint}")
     primary = layout.path(workspace, name)
     if (primary / ".git").exists():
         held = git("remote", "get-url", "origin", cwd=primary)
@@ -334,8 +307,6 @@ def check_listed(
                 f"to keep {held}, set `repos.{name}.remotes.origin` to it there; to keep {url}, "
                 f"run `git -C {shlex.quote(str(primary))} remote set-url origin {shlex.quote(url)}`"
             )
-    elif primary.exists() or primary.is_symlink():
-        raise Failure(f"{primary} already exists and is not a checkout")
 
 
 def fetch_remote(primary: str | Path, remote: str) -> None:
@@ -343,12 +314,15 @@ def fetch_remote(primary: str | Path, remote: str) -> None:
     pruning its remote-tracking branches alone, whatever git's settings say of tags and pruning.
     With upstream, origin's fetches keep the sends too."""
     git(
-        *("fetch", "--quiet", "--prune", "--no-tags", "--no-recurse-submodules"),
+        *("fetch", "--quiet", "--prune", "--no-tags"),
         *("--no-write-fetch-head", "--refmap=", remote, f"+refs/heads/*:refs/remotes/{remote}/*"),
         cwd=primary,
+        limited=False,  # the first fetch of a new remote takes as long as its history needs
     )
-    # A remote with no HEAD of its own leaves none here.
-    read_git("remote", "set-head", remote, "--auto", cwd=primary)
+    # A remote with no HEAD of its own, or one that does not answer, leaves none here.
+    with contextlib.suppress(Failure):
+        args = ("remote", "set-head", remote, "--auto")
+        run_git(args, primary, limited=SECONDS["ls-remote"])
     if remote == config.UPSTREAM:
         keep_sends(primary)
 
@@ -550,6 +524,23 @@ def clone_all(
     return entries
 
 
+def finish_with_peers(root: Path, repos: Iterable[str]) -> None:
+    """Finishes the workspace at root, then adds the peers of each of repos, which joined it.
+    Each step runs though another failed, and one Failure names what failed."""
+    failed = []
+    try:
+        finish(root)
+    except (Failure, config.ConfigError, layout.LayoutError) as error:
+        failed.append(str(error))
+    for name in repos:
+        try:
+            worktree.add_peers(root, name)
+        except Failure as error:
+            failed.append(str(error))
+    if failed:
+        raise Failure("; ".join(failed))
+
+
 def repo_add(
     urls: Sequence[str],
     cwd: str | Path | None = None,
@@ -560,7 +551,8 @@ def repo_add(
     lists them in the config and lays the workspace out once.
     A feature or task folder made with the default peers gets a peer of each,
     a failed layout included; epc sync adds a peer left out.
-    A repo the workspace already lists keeps its checkout.
+    A repo the workspace already lists keeps its checkout; a missing one is left to epc sync,
+    and refused with fork.
     With fork, each URL is an upstream and the clone is the user's fork of it (take_forks);
     a listed repo of that URL or of a fork of it (listed_fork) gets the two remotes."""
     cwd = Path(cwd or Path.cwd())
@@ -576,8 +568,7 @@ def repo_add(
     if twin:
         raise Failure(twin)
     workspace = config.load_workspace(root)
-    # The listed repos: name -> the origin keeping its checkout.
-    new, listed = [], {}
+    new, listed = [], []
     # With fork, the listed repos to give an upstream, and those that need a fork as origin too.
     forked, unforked = {}, []
     for found in specs:
@@ -586,8 +577,10 @@ def repo_add(
         if match:
             name, kind = match
             if kind == "upstream":
+                check_present(layout.path(workspace, name), rerun)
+                check_listed(workspace, name, config.origin(workspace.repos[name]), cwd)
                 print(f"epc: {name} lists {found.value} as upstream")
-                listed[name] = config.origin(workspace.repos[name])
+                listed.append(name)
                 continue
             check_unforked(workspace, name, found.value, cwd, rerun)
             if kind == "origin":
@@ -597,8 +590,8 @@ def repo_add(
             continue
         if found.name in workspace.repos:
             if not fork:
-                check_listed(workspace, found.name, found.value, cwd, "the workspace", rename)
-                listed[found.name] = config.origin(workspace.repos[found.name])
+                check_listed(workspace, found.name, found.value, cwd, rename)
+                listed.append(found.name)
                 continue
             raise Failure(
                 f"the workspace lists {found.name} with origin "
@@ -623,14 +616,19 @@ def repo_add(
         if target.exists() or target.is_symlink():
             raise Failure(f"{target} already exists")
         new.append(found)
-    for name, url in listed.items():
-        listed_repo(workspace, name, url, cwd, "the workspace")
+    for name in listed:
+        primary = layout.path(workspace, name)
         if fork:
             # A run that stopped at a fetch leaves the listed remotes without their refs.
-            primary = layout.path(workspace, name)
             for remote in git("remote", cwd=primary).splitlines():
                 if remote in (config.UPSTREAM, "origin"):
                     fetch_remote(primary, remote)
+        elif (primary / ".git").exists():
+            print(f"epc: the workspace lists {name} already, with its checkout {primary}")
+        else:
+            step = style.ask("run `epc sync`")
+            line = f"the workspace lists {name} already, and its checkout {primary} is missing"
+            style.say(f"epc: {line}; {step}", style.NEEDS)
     upstreams = {}
     if fork:
         forks, upstreams = take_forks(new + unforked, cwd, rerun)
@@ -650,16 +648,8 @@ def repo_add(
                 shutil.rmtree(root / layout.PRIMARY / name, ignore_errors=True)
             raise
         print(f"epc: added {', '.join(added)} to {root / CONFIG}")
-    failed = []
     try:
-        finish(root, [*listed, *added], rerun)
-    except (Failure, config.ConfigError, layout.LayoutError) as error:
-        failed.append(str(error))
-    for name in added:
-        try:
-            worktree.add_peers(root, name)
-        except Failure as error:
-            failed.append(str(error))
-    if failed:
-        raise Failure("; ".join(failed))
+        finish_with_peers(root, added)
+    finally:
+        name_setups(root, added)
     return 0

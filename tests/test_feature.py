@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -17,10 +18,13 @@ from unittest import mock
 
 from cases import HostCase
 from cases import MergedCase
+from cases import SendCase
 from cases import WorktreeTestCase
 from hoststub import HOOKLESS
 from hoststub import METHODS
 from hoststub import HostStub
+from kit import KIT_BIN
+from kit import ROOT
 from kit import git
 from kit import run
 from kit import tmp
@@ -28,6 +32,7 @@ from kit import unannounced
 
 from epicycle import config
 from epicycle import feature
+from epicycle import git as kit_git
 from epicycle import history
 from epicycle import items
 from epicycle import layout
@@ -53,6 +58,33 @@ class FinishingTest(unittest.TestCase):
             pass
         self.assertIn(str(folder), str(caught.exception))
         self.assertNotIn("EPICYCLE_CACHE", str(caught.exception))
+
+
+# epc with the fetch and push limits that its first two arguments give.
+LIMITED = """import sys
+sys.path.insert(0, sys.argv[1])
+import epicycle
+from epicycle import git
+git.SECONDS["fetch"], git.SECONDS["push"] = int(sys.argv[2]), int(sys.argv[3])
+sys.exit(epicycle.main(sys.argv[4:]))"""
+
+
+class HeldTest(unittest.TestCase):
+    def test_the_steps_of_a_finish_that_waited_while_the_kit_moved_on_run(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=tmp()))
+        report = folder / "report.json"
+        payload = {"cwd": os.getcwd(), "report": str(report), "steps": "check_steps", "args": {}}
+
+        def check_steps(ws: object, report: object) -> str:
+            return "done"
+
+        with (
+            mock.patch.object(feature, "ENDING", ()),
+            mock.patch.object(feature, "load"),
+            mock.patch.object(feature, "check_steps", check_steps),
+        ):
+            self.assertEqual(feature.held_main(json.dumps(payload)), 0)
+        self.assertEqual(json.loads(report.read_text())["value"], "done")
 
 
 class TaskFinishWorktreeTest(WorktreeTestCase):
@@ -773,9 +805,11 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land the work' -m 'Task: #1.1'",
-                f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
+                f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
+                f"git -C {checkout} reset -q --soft {commit}",
+                f"git -C {feature} push -q --no-follow-tags origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
-                f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
+                f"git -C {primary} worktree remove {checkout}",
                 f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.1 {tip}",
                 f"git -C {primary} config --local --remove-section branch.task/feat/x/app-1.1",
             ],
@@ -796,9 +830,11 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 f"git -C {checkout} switch -q --no-overwrite-ignore --no-recurse-submodules --detach {built}",
                 f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
                 f"git -C {checkout} commit -q -m 'feat: land more work' -m 'Task: #1.2'",
-                f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
+                f"git -C {checkout} reset -q --soft {self.head('HEAD~', feature)}",
+                f"git -C {checkout} reset -q --soft {commit}",
+                f"git -C {feature} push -q --no-follow-tags origin {commit}:refs/heads/feat/x",
                 f"git -C {feature} merge -q --ff-only --no-overwrite-ignore {commit}",
-                f"git -C {primary} -c status.showUntrackedFiles=all worktree remove {checkout}",
+                f"git -C {primary} worktree remove {checkout}",
                 f"git -C {primary} update-ref -d refs/heads/task/feat/x/app-1.2 {tip}",
                 f"git -C {primary} config --local --remove-section branch.task/feat/x/app-1.2",
             ],
@@ -885,28 +921,12 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.assertIn(
             'the check `pwd -P >>"$KIT_TEST_LOG"; exit 3` failed (exit 3); feat/x stays at', stderr
         )
-        self.assertIn(
-            f"fix the failure in {checkout}, then run `epc task finish plain#1.1 feat/x -m <message>` again",
-            stderr,
-        )
-        self.assertNotIn("merge feat/x into", stderr)
+        self.assertIn(f"merge feat/x into task/feat/x/plain-1.1 in {checkout}", stderr)
+        self.assertIn("run `epc task finish plain#1.1 feat/x -m <message>` again", stderr)
         self.assertEqual(self.log.read_text().splitlines()[-1], str(checkout))
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
-
-    def test_epc_task_finish_whose_check_fails_behind_the_feature_branch_names_the_merge(
-        self,
-    ) -> None:
-        ws, feature, checkout = self.plain_task(check="exit 3")
-        self.commit(feature, "feature.txt")
-        head = self.head("HEAD", feature)
-        stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn(f"merge feat/x into task/feat/x/plain-1.1 in {checkout}", stderr)
-        self.assertIn(f" in {feature}", stderr)
-        self.assertIn("run `epc task finish plain#1.1 feat/x -m <message>` again", stderr)
-        self.assertEqual(self.head("HEAD", feature), head)
-        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
 
     def test_epc_task_finish_in_a_repo_without_a_check_warns_and_commits_the_task(self) -> None:
         ws, feature, checkout = self.plain_task()
@@ -976,13 +996,16 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.finish("app#1.3", "feat/x", "-m", "feat: name the full check")
         self.assertEqual(self.branch_config(key, primary), self.head("HEAD", feature))
 
-    def test_a_finish_whose_commit_hook_stages_a_file_records_nothing(self) -> None:
+    def test_a_finish_whose_commit_hook_stages_a_file_records_its_commit(self) -> None:
         ws, feature, checkout = self.task()
         stage = 'echo gen >gen.txt && GIT_INDEX_FILE="$EPICYCLE_CHECK_INDEX" git add gen.txt'
         self.checking(checkout, {"commit": stage, "task": "true"})
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(git("show", "HEAD:gen.txt", cwd=feature), "gen")
-        self.assertEqual(self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"), "")
+        self.assertEqual(
+            self.branch_config("branch.feat/x.epc-checked", ws / "main" / "app"),
+            self.head("HEAD", feature),
+        )
 
     def test_a_finish_whose_check_the_workspace_entry_names_records_nothing(self) -> None:
         ws, _, _ = self.plain_task(check="true")
@@ -1072,8 +1095,8 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         result = self.finish("app#1.1", "feat/x", "-m", " \n", ok=False)
         self.assertIn("run `epc task finish app#1.1 feat/x -m <message>`", result.stderr)
-        for value in ("cannot read app#1:", "the finish of app#1.1 on feat/x goes on unchecked"):
-            self.assertIn(value, result.stdout)
+        # A repo that is not on GitHub has nothing to read.
+        self.assertNotIn("cannot read", result.stdout + result.stderr)
         head, work = self.head("HEAD", feature), self.head("HEAD", checkout)
         message = "feat: land the work\n\nThis fixes #7."
         self.assertIn(
@@ -1271,7 +1294,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 result = self.finish(*args, ok=False)
                 hook.unlink()
                 self.assertIn("loose.txt", result.stderr)
-                self.assertEqual("running the check" in result.stdout, name == "post-commit")
+                self.assertNotIn("running the check", result.stdout)
                 self.assertEqual((checkout / "loose.txt").read_text(), "loose\n")
                 self.assertEqual(
                     git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1"
@@ -1281,7 +1304,7 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
                 git("rm", "-qf", "--cached", "--ignore-unmatch", "loose.txt", cwd=checkout)
                 (checkout / "loose.txt").unlink()
 
-    def test_a_refused_push_after_a_commit_hook_staged_a_file_leaves_the_task_worktree_clean(
+    def test_a_refused_push_after_a_commit_hook_staged_a_file_leaves_it_in_the_task_worktree(
         self,
     ) -> None:
         ws, feature, checkout = self.task()
@@ -1289,8 +1312,11 @@ class TaskFinishWorktreeTest(WorktreeTestCase):
         self.checking(checkout, {"commit": stage, "task": "true"})
         head = self.head("HEAD", feature)
         self.deny_pushes(self.dir / "app.git")
-        self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False)
-        self.kept(ws, feature, checkout, head)
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("gen.txt", stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "A  gen.txt")
 
     def test_a_file_staged_during_the_first_push_refuses_the_rebuild_and_is_not_pushed(
         self,
@@ -1336,6 +1362,147 @@ exit 1
         self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(self.head("feat/x", self.dir / "app.git"), self.head("HEAD", feature))
         self.assertFalse((ws / ".tasks").exists())
+
+
+class LimitedFinishTest(WorktreeTestCase):
+    """epc task finish whose fetch or push meets its limit."""
+
+    def published(self) -> tuple[Path, Path, Path, str]:
+        """(workspace, feature, task worktree, head) of a task whose feature is on origin."""
+        ws, feature, checkout = self.task()
+        self.publish(feature)
+        return ws, feature, checkout, self.head("HEAD", feature)
+
+    def hanging(self, path: Path) -> Path:
+        """Makes path a script that records itself and its parent and sleeps; returns the record."""
+        pids = self.dir / "pids"
+        path.write_text(f'#!/bin/sh\necho "$$ $PPID" >>"{pids}"\nsleep 60\n: >"{pids}.slept"\n')
+        path.chmod(0o755)
+        return pids
+
+    def limited(
+        self, ws: Path, fetch: int = 300, push: int = 1800
+    ) -> subprocess.CompletedProcess[str]:
+        args = ("task", "finish", "app#1.1", "feat/x", "-m", "feat: land the work")
+        return run(
+            sys.executable,
+            "-B",
+            "-c",
+            LIMITED,
+            ROOT / "lib",
+            fetch,
+            push,
+            *args,
+            cwd=ws,
+            env=self.env,
+            check=False,
+        )
+
+    def refused_as_before(self, ws: Path, feature: Path, checkout: Path, head: str) -> None:
+        """The feature, origin and the task worktree as they were, and the check turn free."""
+        self.assertEqual(self.head("feat/x", ws / "main" / "app"), head)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+        self.assertEqual(self.head("feat/x", self.dir / "app.git"), head)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+        subprocess.run(
+            [KIT_BIN / "epc", "lock", "--", "true"], env=self.env, check=True, timeout=30
+        )
+
+    def ended(self, pids: Path) -> None:
+        found = [int(pid) for pid in pids.read_text().split()]
+        self.assertTrue(found)
+        self.assertFalse(Path(f"{pids}.slept").exists(), "the script slept to its end")
+        for pid in found:
+            with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
+                for _ in range(100):
+                    os.kill(pid, 0)
+                    time.sleep(0.05)
+
+    def landed(self, ws: Path, feature: Path, head: str) -> None:
+        """One task commit on head, here and on origin, and the task gone."""
+        self.assertEqual(self.head("HEAD~", feature), head)
+        self.assertEqual(self.head("HEAD", feature), self.head("feat/x", self.dir / "app.git"))
+        self.assertFalse((ws / ".tasks").exists())
+
+    def test_a_fetch_past_its_limit_refuses_and_frees_the_check_turn(self) -> None:
+        ws, feature, checkout, head = self.published()
+        primary = ws / "main" / "app"
+        pids = self.hanging(self.dir / "upload-pack")
+        git("config", "remote.origin.uploadpack", self.dir / "upload-pack", cwd=primary)
+        result = self.limited(ws, fetch=3)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("3 seconds", result.stderr)
+        self.assertIn(f"`git -C {shlex.quote(str(primary))} fetch ", result.stderr)
+        self.assertIn(" origin`", result.stderr)
+        self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
+        self.refused_as_before(ws, feature, checkout, head)
+        self.ended(pids)
+        git("config", "--unset", "remote.origin.uploadpack", cwd=primary)
+        self.finish_again(ws)
+        self.landed(ws, feature, head)
+
+    def finish_again(self, ws: Path) -> str:
+        args = ("task", "finish", "app#1.1", "feat/x", "-m", "feat: land the work")
+        return self.epc(*args, cwd=ws).stdout
+
+    def test_a_push_past_its_limit_refuses_and_the_rerun_takes_the_commit_origin_took_later(
+        self,
+    ) -> None:
+        ws, feature, checkout, head = self.published()
+        primary, bare = ws / "main" / "app", self.dir / "app.git"
+        hook = bare / "hooks" / "pre-receive"
+        pids = self.hanging(hook)
+        result = self.limited(ws, push=10)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("10 seconds", result.stderr)
+        self.assertIn("push -q --no-follow-tags origin ", result.stderr)
+        self.assertIn("`epc task finish app#1.1 feat/x -m <message>`", result.stderr)
+        self.refused_as_before(ws, feature, checkout, head)
+        self.ended(pids)
+        hook.unlink()
+        record = f"branch.task/feat/x/app-1.1.{worktree.BUILT_KEY}"
+        commit = git("config", record, cwd=primary).split()[0]
+        git("fetch", "-q", primary, commit, cwd=bare)
+        git("update-ref", "refs/heads/feat/x", commit, cwd=bare)
+        self.assertIn(f"is on feat/x as {commit[:12]} already", self.finish_again(ws))
+        self.assertEqual(self.head("HEAD", feature), commit)
+        self.landed(ws, feature, head)
+
+    def test_a_push_origin_took_and_answers_past_its_limit_ends_the_task(self) -> None:
+        ws, feature, _, head = self.published()
+        pids = self.hanging(self.dir / "app.git" / "hooks" / "post-receive")
+        result = self.limited(ws, push=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.landed(ws, feature, head)
+        self.ended(pids)
+
+    def test_the_push_of_a_task_already_on_its_feature_has_the_limit_too(self) -> None:
+        ws, feature, _, head = self.published()
+        primary, bare = ws / "main" / "app", self.dir / "app.git"
+        url = git("config", "remote.origin.url", cwd=primary)
+        git("config", "--unset", "remote.origin.url", cwd=primary)
+        self.limited(ws)
+        self.assertEqual(self.head("HEAD~", feature), head)
+        git("config", "remote.origin.url", url, cwd=primary)
+        hook = bare / "hooks" / "pre-receive"
+        pids = self.hanging(hook)
+        result = self.limited(ws, push=5)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("5 seconds", result.stderr)
+        self.ended(pids)
+        self.assertEqual(self.head("feat/x", bare), head)
+
+
+class SendPushTest(SendCase):
+    def test_a_push_of_epc_send_has_no_limit(self) -> None:
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nsleep 3\n")
+        hook.chmod(0o755)
+        with mock.patch.dict(kit_git.SECONDS, {"push": 1}):
+            said = self.send()
+        self.assertEqual(self.status, 0, said)
 
 
 class MergeTest(WorktreeTestCase):
@@ -1592,6 +1759,19 @@ class MergeTest(WorktreeTestCase):
                 self.assertEqual(self.state(feature), before)
                 self.assertFalse((ws / ".tasks").exists())
 
+    def test_epc_feature_merge_clean_only_reads_no_attribute_the_feature_lacks(self) -> None:
+        ws, feature = self.conflicting_feature()
+        primary = ws / "main" / "app"
+        git("pull", "-q", "--ff-only", cwd=primary)
+        (primary / ".gitattributes").write_text("README.md merge=union\n")
+        git("add", ".gitattributes", cwd=primary)
+        git(*HOOKLESS, "commit", "-qm", "chore: attributes", cwd=primary)
+        git(*HOOKLESS, "push", "-q", "origin", "main", cwd=primary)
+        before = self.state(feature)
+        stderr = self.merge("--clean-only", "feat/x", ok=False).stderr
+        self.assertIn("feat/x: conflicts with main in README.md", stderr)
+        self.assertEqual(self.state(feature), before)
+
     def test_epc_feature_merge_clean_only_refusal_names_the_repo_in_a_workspace_of_several_repos(
         self,
     ) -> None:
@@ -1608,7 +1788,7 @@ class MergeTest(WorktreeTestCase):
         stderr = self.merge("--clean-only", "feat/x", "--repo", "app", ok=False).stderr
         self.assertIn("run `epc feature merge feat/x --repo app`", stderr)
 
-    def test_a_feature_holding_its_base_refuses_a_merge_an_abort_and_a_task_named_merge(
+    def test_a_feature_holding_its_base_takes_no_merge_and_refuses_an_abort_and_a_task_named_merge(
         self,
     ) -> None:
         ws, feature = self.feature()
@@ -1619,16 +1799,12 @@ class MergeTest(WorktreeTestCase):
             self.assertFalse((ws / ".tasks").exists())
             self.assertTrue(feature.is_dir())
 
-        for shown, args, said in (
-            ("a merge", ("feat/x",), "feat/x of app already has main"),
-            (
-                "a clean-only merge",
-                ("--clean-only", "feat/x"),
-                "feat/x of app already has main",
-            ),
+        for shown, args in (
+            ("a merge", ("feat/x",)),
+            ("a clean-only merge", ("--clean-only", "feat/x")),
         ):
             with self.subTest(shown):
-                self.assertIn(said, self.merge(*args, ok=False).stderr)
+                self.assertIn("feat/x of app already has main", self.merge(*args).stdout)
                 kept()
         with self.subTest("an abort with no merge under way"):
             stderr = self.merge("--abort", "feat/x", ok=False).stderr
@@ -1642,6 +1818,54 @@ class MergeTest(WorktreeTestCase):
                     f"epc task {action}: {refusal}",
                 )
                 kept()
+
+    def conflicted_beside(self, *names: str, peers: str = "none") -> Path:
+        """Stops a merge on a conflict in app, in a feature of app and names; returns its folder."""
+        ws = self.workspace("app", *names)
+        repos = ",".join(("app", *names))
+        self.epc("feature", "start", "feat/x", "--repo", repos, "--peers", peers, cwd=ws)
+        feature = ws / "feat/x" / "app"
+        (feature / "README.md").write_text("feature\n")
+        git("commit", "-qam", "feat: change the readme", cwd=feature)
+        self.push_commit("app", path="README.md")
+        self.merge("feat/x", "--repo", "app", ok=False)
+        return ws / ".tasks" / "feat/x" / "merge"
+
+    def test_a_merge_refuses_while_one_of_the_feature_is_under_way_in_another_repo(self) -> None:
+        self.conflicted_beside("lib")
+        self.push_commit("lib")
+        primary = self.ws / "main" / "lib"
+        before = git("worktree", "list", "--porcelain", cwd=primary)
+        stderr = self.merge("feat/x", "--repo", "lib", ok=False).stderr
+        for value in (
+            "app has task/feat/x/merge",
+            "`epc feature merge --continue feat/x`",
+            "`epc feature merge --abort feat/x`",
+        ):
+            self.assertIn(value, stderr)
+        self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
+        self.assertEqual(git("worktree", "list", "--porcelain", cwd=primary), before)
+
+    def test_epc_feature_merge_abort_drops_the_merges_of_two_repos_in_one_folder_naming_each_once(
+        self,
+    ) -> None:
+        folder = self.conflicted_beside("lib", "web", peers="lib,web")
+        # lib's peer becomes a second merge worktree.
+        git("worktree", "unlock", folder / "lib", cwd=self.ws / "main" / "lib")
+        git("switch", "-qc", "task/feat/x/merge", cwd=folder / "lib")
+        self.assertIn(
+            "`epc feature merge --abort feat/x`",
+            self.merge("--continue", "feat/x", ok=False).stderr,
+        )
+        # web's worktree has left its merge branch.
+        git("branch", "task/feat/x/merge", cwd=self.ws / "main" / "web")
+        lines = self.merge("--abort", "feat/x").stdout.splitlines()
+        self.assertEqual(sorted(lines), sorted(set(lines)))
+        for name in ("app", "lib", "web"):
+            primary = self.ws / "main" / name
+            self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
+            self.assertNotIn(".tasks", git("worktree", "list", "--porcelain", cwd=primary))
+        self.assertFalse((self.ws / ".tasks").exists())
 
     def test_epc_worktree_remove_of_a_feature_with_a_merge_under_way_names_epc_feature_merge_abort(
         self,
@@ -1835,16 +2059,47 @@ class MergeTest(WorktreeTestCase):
         self.assertTrue(checkout.is_dir())
         self.assertEqual(self.head("HEAD", feature), head)
 
-    def test_epc_feature_merge_of_a_feature_whose_prs_the_host_leaves_unread_warns_once_and_merges(
+    def test_epc_feature_merge_changes_nothing_while_the_host_leaves_the_prs_unread(
         self,
     ) -> None:
-        ws, feature = self.feature()
-        head, main = self.head("HEAD", feature), self.push_commit("app")
+        # A feature without commits of its own has no merged PRs to look up.
+        feature = self.feature()[1]
+        self.push_commit("app")
         host = self.hosted(self.ws)
-        host.deny("/repos/example/app/pulls", 503, "unavailable")
-        out = self.merge("feat/x").stdout
-        self.assertEqual(out.count("cannot read the PR of feat/x"), 1, out)
-        self.assert_merged(feature, head, main)
+        pulls = "/repos/example/app/pulls"
+        limited = {"Retry-After": "3600"}
+        before = self.state(feature)
+        for answer, unread in (
+            ("PRs 429", lambda: host.deny(pulls, 429, "limited", headers=limited)),
+            ("PRs 503", lambda: host.deny(pulls, 503, "unavailable")),
+            ("all 503", host.down),
+        ):
+            with self.subTest(answer):
+                unread()
+                stderr = self.merge("feat/x", ok=False).stderr
+                host.deny(pulls, None)
+                host.down(False)
+                self.assertIn("cannot read the PR of feat/x: ", stderr)
+                self.assertIn("run `epc feature merge feat/x --repo app` again", stderr)
+                # The base that the branch's config records stays unmerged.
+                self.assertEqual(self.state(feature), before)
+
+    def test_a_merge_whose_prs_go_unread_once_it_has_the_check_turn_pushes_nothing(
+        self,
+    ) -> None:
+        feature = self.feature()[1]
+        self.push_commit("app")
+        host = self.hosted(self.ws)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["app"]["check"] = "true"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        before = self.state(feature)
+        # One read of the PRs comes before the turn.
+        host.deny("/repos/example/app/pulls", 503, "unavailable", after=1)
+        stderr = self.merge("feat/x", ok=False).stderr
+        self.assertIn("cannot read the PR of feat/x: ", stderr)
+        self.assertIn("run `epc feature merge feat/x --repo app` again", stderr)
+        self.assertEqual(self.state(feature), before)
 
     def test_epc_feature_merge_pushes_no_finished_merge_to_the_branch_of_a_ready_pr(self) -> None:
         feature, head, main = self.moved_main()
@@ -2016,7 +2271,8 @@ class MergeTest(WorktreeTestCase):
         git("push", "-q", "origin", "feat/parent", cwd=parent)
         ws, feature = self.feature("feat/x", "--base", "feat/parent")
         host = self.hosted(ws)
-        host.deny("/repos/example/app/pulls", 500, "down")
+        parents = "?state=all&head=example%3Afeat%2Fparent&per_page=100"
+        host.deny(f"/repos/example/app/pulls{parents}", 500, "down")
         stderr = self.merge("feat/x", ok=False).stderr
         self.assertIn("run `epc feature merge feat/x feat/parent --repo app`", stderr)
         self.assertFalse((ws / ".tasks").exists())
@@ -2083,7 +2339,7 @@ class MergeTest(WorktreeTestCase):
         )
         self.assertIn(
             "feat/x of app already has main",
-            self.merge("feat/x", ok=False).stderr,
+            self.merge("feat/x").stdout,
         )
         self.assertEqual(
             run(
@@ -2652,7 +2908,8 @@ class MergedTest(MergedCase):
         parent, child = self.stacked()
         self.land(7, parent)
         head = self.head("HEAD", child)
-        self.host.deny("/repos/example/app/pulls", 503, "unavailable")
+        merged = "?state=closed&sort=updated&direction=desc&per_page=100"
+        self.host.deny(f"/repos/example/app/pulls{merged}", 503, "unavailable")
         stderr = self.merge("feat/x", ok=False).stderr
         self.assertIn("cannot read the merged PRs of app", stderr)
         self.assertIn("run `epc feature merge feat/x --repo app` again", stderr)

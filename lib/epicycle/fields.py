@@ -183,7 +183,6 @@ OWNER = re.compile(r"-\s+Owner:\s*`([^`\s]+)`\s*")
 BASE = re.compile(r"-\s+Base:\s*(.*?)\s*")
 # The form of a Base value a feature file holds.
 BRANCH_OR_ITEM = re.compile(r"(?:[\w.-]+/[\w.-]+)?#[0-9]+|[\w./+@-]*\w")
-EPIC = re.compile(r"-\s+Epic:\s*(\S+)\s*")
 # A PR body's first line.
 CLOSES = re.compile(r"- Closes (#[0-9]+)\s*")
 
@@ -218,7 +217,3 @@ def closes_line(number: int) -> str:
 
 def closes_in(line: str) -> str | None:
     return value_of(CLOSES, line)
-
-
-def epic_line(item: str) -> str:
-    return f"- Epic: {item}"

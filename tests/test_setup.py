@@ -142,11 +142,12 @@ class LoginTest(SetupTest):
                 self.assertTrue(line.startswith("user: "), line)
                 self.assertIn(named, line)
         # An agent session reads the gh login alone, so GH_TOKEN would change nothing there.
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 line = self.step(self.outside, dict(self.env, **{name: "1"}))
                 self.assertIn("`gh auth login`", line)
                 self.assertNotIn("GH_TOKEN", line)
+                self.assertNotIn("ask the user", line)
         self.host.revoked.add(self.env["GH_TOKEN"])
         self.assertIn("`gh auth login`", self.step(self.outside))
 
@@ -196,6 +197,8 @@ class LoginTest(SetupTest):
         self.assertIn("cannot read GitHub", out)
         self.assertIn("run `epc setup` again", out)
         del env["GH_TOKEN"]
+        # The stub's gh cannot answer with the host unreachable; the runner's logged-out one serves.
+        env["PATH"] = os.environ["PATH"]
         self.assertIn("`gh auth login`", self.step(self.outside, env))
 
 
@@ -440,6 +443,30 @@ class WorkspaceTest(SetupTest):
         self.assertEqual(questions(out), [])
         self.is_set_up(steps(out))
 
+    def test_an_agents_setup_doctor_and_sync_name_epc_sync_for_missing_checkouts(self) -> None:
+        self.add("app")
+        self.add("lib")
+        ws = self.laid_out()
+        for name in ("app", "lib"):
+            shutil.rmtree(ws / "main" / name)
+        self.host.stored = "token"
+        env = dict(self.env, EPICYCLE_AGENT="1")
+        out = self.printed(ws, env)
+        (line,) = [t for t in steps(out) if "epc sync`" in t]
+        self.assertTrue(line.startswith("user: app, lib: "), line)
+        self.assertIn(f"`cd {ws} && epc sync`", line)
+        self.assertEqual([t for t in steps(out) if "adopt" in t], [])
+        for command in ("doctor", "sync"):
+            with self.subTest(command):
+                result = run(EPC, command, cwd=ws, env=env, check=False)
+                said = result.stdout + result.stderr
+                self.assertIn("ask the user to run `epc sync`", said)
+        # Without the start hook, which the workspace has only after a sync.
+        out = self.printed(ws, dict(self.env, CLAUDE_CODE_CHILD_SESSION="1"))
+        missing, _, session = steps(out)
+        self.assertEqual(missing, line)
+        self.assertIn("open a new session", session)
+
     def test_a_merged_adoption_of_a_repo_the_login_cannot_push_to_gets_its_step(self) -> None:
         self.add("read", push=False)
         self.host.file("alice/read", "epicycle.json", "{}")
@@ -452,6 +479,30 @@ class WorkspaceTest(SetupTest):
         gone, app = steps(self.printed(self.ws))
         self.assertTrue(gone.startswith("user: gone: not found on GitHub"), gone)
         self.assertIn(str(self.ws / "epicycle.json"), gone)
+        self.assertIn("app: read and merge", app)
+
+    def test_a_repo_github_refuses_to_show_gets_its_step_beside_the_others(self) -> None:
+        self.add("closed")
+        self.add("app")
+        self.host.pull("alice/app", 4, "alice", head=FEATURE)
+        self.host.deny("/repos/alice/closed", 403, "SAML enforcement")
+        closed, app = steps(self.printed(self.ws))
+        self.assertTrue(closed.startswith("user: closed: "), closed)
+        self.assertIn("SAML enforcement", closed)
+        self.assertIn(str(self.ws / "epicycle.json"), closed)
+        self.assertIn("app: read and merge", app)
+
+    def test_a_repo_outside_the_cloud_session_gets_the_sessions_fix_alone(self) -> None:
+        self.add("closed")
+        self.add("app")
+        self.host.pull("alice/app", 4, "alice", head=FEATURE)
+        refusal = "GitHub access to /repos/alice/closed is not enabled for this session"
+        self.host.deny("/repos/alice/closed", 403, refusal)
+        env = {**self.env, **self.host.cloud_env("cse_first"), "EPICYCLE_AGENT": "1"}
+        closed, app = steps(self.printed(self.ws, env))
+        self.assertTrue(closed.startswith("agent: closed: "), closed)
+        self.assertIn("open a session with alice/closed", closed)
+        self.assertNotIn("epicycle.json", closed)
         self.assertIn("app: read and merge", app)
 
     def test_an_adopted_repo_github_leaves_unread_is_never_set_up(self) -> None:
@@ -498,7 +549,7 @@ class WorkspaceTest(SetupTest):
     def test_a_finding_that_setup_gives_the_user_speaks_to_the_user(self) -> None:
         ws = self.laid_out()
         account = {**self.env, **self.host.account_env()}
-        session = {"GH_TOKEN": "", "CLAUDECODE": "1", "EPICYCLE_AGENT": "1"}
+        session = {"GH_TOKEN": "", "CLAUDE_CODE_CHILD_SESSION": "1", "EPICYCLE_AGENT": "1"}
         self.host.gh_users["alice"] = "gho_stored"
         no_check = ws / "main" / "consumer" / "epicycle.json"
 
@@ -664,7 +715,7 @@ class WorkspaceTest(SetupTest):
     def test_a_session_whose_start_hook_did_not_run_hands_over_to_a_new_one(self) -> None:
         path = self.laid_out() / "epicycle.json"
         listed = path.read_text()
-        session = dict(self.env, CLAUDECODE="1")
+        session = dict(self.env, CLAUDE_CODE_CHILD_SESSION="1")
         self.host.stored = "token"
         path.write_text(json.dumps({"repos": {}, "user": "alice"}))
         (add,) = steps(self.printed(self.ws, session))
@@ -677,6 +728,16 @@ class WorkspaceTest(SetupTest):
         self.assertTrue(user.startswith("user: "), user)
         self.assertIn(f"cd {shlex.quote(str(self.ws))} && claude", user)
         self.assertIn(f"\n  {setup.PROMPT}\n", out)
+        local = self.ws / ".claude" / "settings.local.json"
+        local.parent.mkdir(exist_ok=True)
+        local.write_text('{"disableAllHooks": true}\n')
+        off, *rest = steps(self.printed(self.ws, session))
+        self.assertTrue(off.startswith("user: "), off)
+        self.assertIn(str(local), off)
+        self.assertEqual(rest, [agents, user])
+        local.write_text("{")
+        self.assertEqual(steps(self.printed(self.ws, session)), [agents, user])
+        local.unlink()
         for env in (self.env, dict(session, EPICYCLE_AGENT="1")):
             out = self.printed(self.ws, env)
             self.assertNotIn(setup.PROMPT, out)
@@ -684,7 +745,7 @@ class WorkspaceTest(SetupTest):
         agent.ACCOUNT_USERS.clear()
         self.host.permission("alice/consumer", "octo-agent", "write")
         cloud = {**self.env, **self.host.cloud_env("cse_first")}
-        cloud.update(CLAUDECODE="1", EPICYCLE_AGENT="")
+        cloud.update(CLAUDE_CODE_CHILD_SESSION="1", EPICYCLE_AGENT="")
         out = self.printed(self.ws, cloud)
         (line,) = steps(out)
         self.assertIn("environment's setup script", line)
@@ -696,7 +757,7 @@ class WorkspaceTest(SetupTest):
         self.add("lib")
         self.host.deny("/repos/alice/lib/installation", 404)
         self.host.stored = "token"
-        out = self.printed(self.ws, dict(self.env, CLAUDECODE="1"))
+        out = self.printed(self.ws, dict(self.env, CLAUDE_CODE_CHILD_SESSION="1"))
         app, _, user = steps(out)
         self.assertTrue(app.startswith("user: "), app)
         self.assertIn("alice/lib", app)

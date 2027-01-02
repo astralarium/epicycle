@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import datetime
+import fcntl
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from cases import STOPPED_SETUP
 from cases import KitTest
 from cases import WorktreeTestCase
 from hoststub import HOOKLESS
-from kit import SETUP
+from kit import EPC
 from kit import commit
 from kit import git
 from kit import overtaken
@@ -24,6 +29,7 @@ from kit import run
 from kit import tmp
 from kit import tree
 
+from epicycle import environment
 from epicycle import hooks
 from epicycle import sync
 
@@ -67,22 +73,128 @@ class SyncTest(WorktreeTestCase):
             if line.startswith("worktree ")
         ]
 
-    def test_epc_sync_in_a_cloud_session_whose_start_hook_did_not_run_names_the_setup_scripts_line(
-        self,
-    ) -> None:
+    def test_epc_sync_in_an_agents_session_whose_start_hook_did_not_run_says_so(self) -> None:
         ws = self.workspace("app")
-        env = {k: v for k, v in self.env.items() if k != "EPICYCLE_AGENT"}
-        cloud = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first", "CLAUDECODE": "1"}
-        for session, count in (
-            (cloud, 1),
-            ({**cloud, "EPICYCLE_AGENT": "1"}, 0),
-            ({**cloud, "CLAUDE_CODE_REMOTE_SESSION_ID": ""}, 0),
+        env = dict(self.env, CLAUDE_CONFIG_DIR=str(self.dir / "claude"))
+        agent = {**env, "EPICYCLE_AGENT": "", "CLAUDE_CODE_CHILD_SESSION": "1"}
+        cloud = {**agent, "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_first"}
+        fix = "`epc agent settings > ~/.claude/settings.json`"
+        for session, said, setup_script in (
+            (agent, True, False),
+            (cloud, True, True),
+            ({**cloud, "EPICYCLE_AGENT": "1"}, False, False),
+            ({**agent, "CLAUDE_CODE_CHILD_SESSION": ""}, False, False),
         ):
-            with self.subTest(session=session):
-                self.env = {**env, **session}
-                lines = self.sync(cwd=ws).stdout.splitlines()
-                fix = "`epc agent settings > ~/.claude/settings.json`"
-                self.assertEqual(len([line for line in lines if fix in line]), count, lines)
+            with self.subTest(said=said, setup_script=setup_script):
+                self.env = session
+                out = self.sync(cwd=ws).stdout
+                self.assertEqual("`--settings`" in out, said, out)
+                self.assertEqual(fix in out, setup_script, out)
+
+    def start_sync(self, **env: str) -> subprocess.Popen[str]:
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(EPC), "sync"],
+            cwd=self.ws,
+            env={**self.env, **env},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+
+        def stop() -> None:
+            # The group holds what the sync started, and stays while one of them runs.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            process.communicate()
+
+        self.addCleanup(stop)
+        return process
+
+    def held_in_setup(self) -> tuple[subprocess.Popen[str], Path, Path]:
+        """(a sync waiting in the setup of the peer it adds, the peer,
+        the file whose creation ends the setup)."""
+        held = 'if [ -n "$HOLD" ]; then while [ ! -e "$HOLD" ]; do sleep 0.05; done; fi'
+        self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
+        self.epc("repo", "add", self.remote("lib", setup=f"{STOPPED_SETUP}; {held}"), cwd=self.ws)
+        self.epc("feature", "start", "feat/x", "--repo", "app", cwd=self.ws)
+        peer, go = self.ws / "feat/x" / "lib", self.dir / "go"
+        git("worktree", "unlock", peer, cwd=self.ws / "main" / "lib")
+        git("worktree", "remove", peer, cwd=self.ws / "main" / "lib")
+        self.log.unlink()
+        first = self.start_sync(HOLD=str(go))
+        deadline = time.monotonic() + 60
+        while not (self.log.exists() and self.log.read_text()):
+            self.assertIsNone(first.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        return first, peer, go
+
+    def test_syncs_started_during_a_sync_wait_for_it_and_succeed(self) -> None:
+        first, peer, go = self.held_in_setup()
+        others = [self.start_sync(), self.start_sync()]
+        for other in others:
+            assert other.stderr is not None
+            self.assertIn("waiting for another `epc sync`", other.stderr.readline())
+        go.touch()
+        for process in (first, *others):
+            out, err = process.communicate(timeout=120)
+            self.assertEqual(process.returncode, 0, out + err)
+        self.assertEqual(self.log.read_text().splitlines(), [f"setup {peer}"])
+
+    def test_a_killed_sync_frees_the_lock_while_its_setup_runs_on(self) -> None:
+        first, _, _ = self.held_in_setup()
+        first.kill()
+        first.wait()
+        after = self.start_sync()
+        _, err = after.communicate(timeout=120)
+        self.assertNotIn("waiting for another", err)
+
+    def test_a_sync_that_a_command_of_a_sync_starts_is_refused(self) -> None:
+        # The inner sync's own prune, where one runs, starts no third.
+        inner = 'INNER=1 epc sync; echo inner $? >>"$KIT_TEST_LOG"'
+        prune = f'[ -n "$INNER" ] || {{ {inner}; }}'
+        self.epc("clone", self.remote("app", prune=prune), "--dir", "ws", cwd=self.outside)
+        self.log.unlink(missing_ok=True)
+        outer = self.start_sync()
+        out, err = outer.communicate(timeout=120)
+        self.assertEqual(outer.returncode, 0, out + err)
+        self.assertEqual(self.log.read_text().splitlines(), ["inner 1"])
+        self.assertIn("take `epc sync` out of the command", err)
+
+    def test_a_restarted_sync_waits_for_one_that_has_not_written_its_number(self) -> None:
+        self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
+        lock = self.ws / ".epicycle" / sync.LOCK
+        lock.parent.mkdir(exist_ok=True)
+        # A restarted sync finds its own number in the file and in its environment,
+        # and the lock with the sync that has yet to write another.
+        script = f'echo $$ >{shlex.quote(str(lock))}; {environment.SYNC.name}=$$ exec "$@"'
+        command = ["sh", "-c", script, "sh", sys.executable, "-B", str(EPC), "sync"]
+        with open(lock, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            restarted = subprocess.Popen(
+                command,
+                cwd=self.ws,
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.addCleanup(restarted.communicate)
+            self.addCleanup(restarted.kill)
+            assert restarted.stderr is not None
+            self.assertIn("waiting for another `epc sync`", restarted.stderr.readline())
+        out, err = restarted.communicate(timeout=120)
+        self.assertEqual(restarted.returncode, 0, out + err)
+
+    def test_a_sync_whose_lock_file_cannot_be_opened_names_it_and_does_its_work(self) -> None:
+        self.epc("clone", self.remote("app"), "--dir", "ws", cwd=self.outside)
+        lock = self.ws / ".epicycle" / sync.LOCK
+        lock.unlink(missing_ok=True)
+        lock.mkdir()
+        self.assertIn(f"cannot open {lock.resolve()}", self.epc("sync", cwd=self.ws).stderr)
 
     def test_the_steps_stopped_after_the_switch_leave_a_branch_epc_feature_start_takes(
         self,
@@ -137,9 +249,13 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         switch = f"`git -C {primary} switch main`"
         git("remote", "set-head", "origin", "-d", cwd=primary)
-        git("config", "remote.origin.followRemoteHEAD", "never", cwd=primary)
+        # A lock left there keeps each fetch from setting it again.
+        head_ref = primary / ".git" / "refs" / "remotes" / "origin" / "HEAD"
+        head_ref.parent.mkdir(parents=True, exist_ok=True)
+        head_ref.with_name("HEAD.lock").touch()
         git("switch", "-q", "-c", "feat/x", cwd=primary)
         result = self.sync()
+        self.assertFalse(head_ref.exists())
         self.assertIn(switch, result.stdout)
         self.assertNotIn("set-upstream-to", result.stdout + result.stderr)
         git("branch", "-q", "--set-upstream-to", "origin/main", cwd=primary)
@@ -207,12 +323,58 @@ class SyncTest(WorktreeTestCase):
         self.sync()
         self.assertEqual(self.head("HEAD", primary), commit)
 
+    def test_epc_sync_of_a_shared_config_clones_each_repo_and_an_agents_names_the_missing(
+        self,
+    ) -> None:
+        ws = self.outside / "shared"
+        ws.mkdir()
+        repos = {name: {"remotes": {"origin": str(self.remote(name))}} for name in ("app", "lib")}
+        (ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
+        out = self.sync(cwd=ws).stdout
+        for name in repos:
+            self.assertTrue((ws / "main" / name / ".git").is_dir(), name)
+        named = [t.split()[1] for t in out.splitlines() if "names the setup" in t]
+        self.assertEqual(named, list(repos))
+        self.assertTrue((ws / ".claude").is_dir())
+        self.assertFalse(self.log.exists())
+        shutil.rmtree(ws / "main" / "lib")
+        shutil.rmtree(ws / ".claude")
+        self.env = dict(self.env, EPICYCLE_AGENT="1")
+        out = self.sync(cwd=ws).stdout
+        self.assertFalse((ws / "main" / "lib").exists())
+        (line,) = [t for t in out.splitlines() if "`epc sync`" in t]
+        self.assertIn("lib", line)
+        self.assertNotIn("app", line)
+        self.assertTrue((ws / ".claude").is_dir())
+        start = ("feature", "start", "feat/x", "--repo", "lib")
+        refused = self.epc(*start, cwd=ws, check=False)
+        self.assertIn("ask the user to run `epc sync`", refused.stderr)
+
+    def test_a_sync_stopped_in_a_clone_sets_up_the_checkouts_cloned_ahead_of_it(self) -> None:
+        ws = self.workspace("app")
+        data = json.loads((ws / "epicycle.json").read_text())
+        for name in ("lib", "web"):
+            data["repos"][name] = {"remotes": {"origin": str(self.remote(name))}}
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        # The clone of web stops the sync as Ctrl-C does.
+        stub = self.dir / "stub" / "git"
+        stub.parent.mkdir()
+        real = shlex.quote(str(shutil.which("git")))
+        stub.write_text(
+            '#!/bin/sh\ncase " $* " in *" clone "*/web.git*) kill -INT $PPID; sleep 1; exit 1;; esac\n'
+            f'exec {real} "$@"\n'
+        )
+        stub.chmod(0o755)
+        self.env = dict(self.env, PATH=f"{stub.parent}{os.pathsep}{self.env['PATH']}")
+        stopped = self.epc("sync", cwd=ws, check=False)
+        self.assertEqual(stopped.returncode, 130, stopped.stdout + stopped.stderr)
+        self.assertFalse((ws / "main" / "web" / ".git").exists())
+        self.assertEqual(hooks.problems(ws / "main" / "lib"), [])
+
     def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self) -> None:
         ws = self.workspace("app")
         self.epc("feature", "start", "feat/x", cwd=ws)
-        remote = self.remote(
-            "lib", setup=f"{SETUP}; git config --get-regexp '^hook' >>'{self.log}'"
-        )
+        remote = self.remote("lib")
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["lib"] = {"remotes": {"origin": str(remote)}}
         (ws / "epicycle.json").write_text(json.dumps(data))
@@ -223,11 +385,9 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "lib"
         self.assertIn(f"epc: cloned {remote} into {primary}", out)
         self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
-        logged = self.log.read_text().splitlines()
-        self.assertEqual(logged[0], f"setup {primary}")
-        self.assertEqual(logged[2], "hook.epc-pre-commit.event pre-commit")
-        self.assertEqual(hooks.problems(primary), [])
         peer = ws / "feat/x" / "lib"
+        self.assertEqual(self.log.read_text().splitlines(), [f"setup {peer}"])
+        self.assertEqual(hooks.problems(primary), [])
         self.assertEqual(self.head("HEAD", peer), self.head("origin/main", primary))
         self.assertTrue((ws / ".claude").is_dir())
 
@@ -256,6 +416,66 @@ class SyncTest(WorktreeTestCase):
         [kept] = [line for line in out.splitlines() if "https://example.invalid/other.git" in line]
         for value in ("mirror", str(primary), "https://example.invalid/mirror.git"):
             self.assertIn(value, kept)
+
+    def test_epc_sync_passes_over_a_remote_that_the_global_config_alone_names_and_adds_a_listed_one(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        self.sync()
+        before = self.sync().stdout
+        personal = self.dir / "gitconfig"
+        personal.write_text('[remote "upstream"]\n\tprune = true\n')
+        self.env["GIT_CONFIG_GLOBAL"] = str(personal)
+        self.assertEqual(self.sync().stdout, before)
+        upstream = self.remote("upstream", own_config=False)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = str(upstream)
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        out = self.sync().stdout
+        self.assertIn(f"epc: added the remote upstream {upstream} to {primary}", out)
+        self.assertEqual(git("config", "remote.upstream.url", cwd=primary), str(upstream))
+
+    def test_epc_sync_completes_a_listed_remote_that_the_clone_has_without_a_url(self) -> None:
+        ws = self.workspace("app")
+        primary, mirror = ws / "main" / "app", str(self.remote("mirror", own_config=False))
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["mirror"] = mirror
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        every, own = (
+            "+refs/heads/*:refs/remotes/mirror/*",
+            "+refs/heads/main:refs/remotes/mirror/main",
+        )
+        for held, refs in ((("prune", "true"), every), (("fetch", own), own)):
+            with self.subTest(held=held):
+                git("config", f"remote.mirror.{held[0]}", held[1], cwd=primary)
+                self.assertIn(f"added the remote mirror {mirror}", self.sync().stdout)
+                self.assertEqual(
+                    git("rev-parse", "refs/remotes/mirror/main", cwd=primary),
+                    git("rev-parse", "refs/heads/main", cwd=Path(mirror)),
+                )
+                self.assertEqual(
+                    git("config", "--get-all", "remote.mirror.fetch", cwd=primary), refs
+                )
+                self.assertNotIn("mirror", self.sync().stdout)
+                git("remote", "remove", "mirror", cwd=primary)
+        git("config", "remote.mirror.prune", "true", cwd=primary)
+        real = shutil.which("git", path=self.env["PATH"])
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        (folder / "git").write_text(
+            f'#!/bin/sh\ncase " $* " in *" remote.mirror.$STOP "*) exit 1;; esac\nexec {real} "$@"\n'
+        )
+        (folder / "git").chmod(0o755)
+        path = self.env["PATH"]
+        for stop in ("url", "fetch +refs/heads/*:refs/remotes/mirror/*"):
+            with self.subTest(stop=stop):
+                self.env.update(PATH=f"{folder}{os.pathsep}{path}", STOP=stop)
+                self.sync(ok=False)
+                self.env["PATH"] = path
+                self.assertIn(f"added the remote mirror {mirror}", self.sync().stdout)
+                self.assertEqual(git("config", "remote.mirror.fetch", cwd=primary), every)
+                git("config", "--unset", "remote.mirror.url", cwd=primary)
+                git("config", "--unset", "remote.mirror.fetch", cwd=primary)
 
     def test_epc_sync_keeps_a_remote_whose_url_differs_in_its_user_part_and_prints_nothing_of_it(
         self,
@@ -682,6 +902,7 @@ class SyncTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         at = self.moved_in("trunk")
         self.push(at, "trunk")
+        git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=self.dir / "app.git")
         git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk", cwd=primary)
         self.assertIn(str(at), self.refused("trunk", cwd=ws))
         self.assertEqual(self.branch_config("branch.trunk.epicycleStart", at), "")
@@ -715,7 +936,7 @@ class SyncTest(WorktreeTestCase):
         out = self.sync().stdout
         kept = next(line for line in out.splitlines() if f"kept {ws / 'feat/x'}:" in line)
         self.assertIn(f"{feature} has feat/z", kept)
-        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", kept)
+        self.assertIn(f"`git -C {feature} switch feat/x`", kept)
         self.assertTrue(feature.is_dir())
 
     def test_epc_sync_adds_no_peer_where_the_repos_worktree_sits_in_another_folder(
@@ -835,11 +1056,15 @@ class SyncTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", primary), self.head("origin/main", primary))
         self.assertEqual((primary / "draft.txt").read_text(), "draft\n")
 
-    def test_epc_sync_moves_a_clean_peer_to_origins_default_branch(self) -> None:
+    def test_epc_sync_moves_a_clean_detached_peer_to_origins_default_branch(self) -> None:
         ws = self.workspace("app", "lib")
         self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws)
         peer = ws / "feat/x" / "lib"
+        git("switch", "-q", "-c", "wip", cwd=peer)
         tip = self.push_commit("lib")
+        self.sync()
+        self.assertEqual(git("branch", "--show-current", cwd=peer), "wip")
+        git("switch", "-q", "--detach", cwd=peer)
         out = self.sync().stdout
         self.assertIn(f"epc: moved the peer {peer} to origin/main", out)
         self.assertEqual(self.head("HEAD", peer), tip)

@@ -68,6 +68,10 @@ class SyncStepTest(StepsCase):
         with autopilot.alone(self.ws):
             self.assertNotIn(steps.NO_AUTOPILOT, self.epc("next").stdout.splitlines())
         self.assertEqual(self.epc("next").stdout.splitlines()[-1], steps.NO_AUTOPILOT)
+        with self.subTest("no repo with a host"):
+            config_file = self.ws / "epicycle.json"
+            config_file.write_text(config_file.read_text().replace("github.com", "example.invalid"))
+            self.assertNotIn(steps.NO_AUTOPILOT, self.epc("next").stdout.splitlines())
 
     def test_epc_next_names_epc_sync_where_origins_default_branch_holds_a_commit_the_primary_lacks(
         self,
@@ -538,15 +542,16 @@ class StaleBaseTest(StepsCase):
 class RefusedRepoTest(StepsCase):
     def test_epc_next_names_the_fix_only_for_a_lasting_refusal_of_the_repo_itself(self) -> None:
         limit = {"Retry-After": "60"}
+        # path, status, headers, whether the fix is named, whether the rerun is
         cases = (
-            ("/repos/owner/repo", 404, {}, True),
-            ("/repos/owner/repo", 403, {}, True),
-            ("/repos/owner/repo", 403, limit, False),
-            ("/repos/owner/repo", 500, {}, False),
-            ("/repos/owner/repo/pulls", 404, {}, False),
+            ("/repos/owner/repo", 404, {}, True, False),
+            ("/repos/owner/repo", 403, {}, True, False),
+            ("/repos/owner/repo", 403, limit, False, True),
+            ("/repos/owner/repo", 500, {}, False, True),
+            ("/repos/owner/repo/pulls", 404, {}, False, False),
         )
         self.make("feat/x", 12)
-        for path, status, headers, named in cases:
+        for path, status, headers, named, rerun in cases:
             with self.subTest(path=path, status=status, headers=headers):
                 self.host.deny(path, status, headers=headers)
                 with self.assertRaises(Failure) as raised:
@@ -554,7 +559,19 @@ class RefusedRepoTest(StepsCase):
                 self.host.deny(path, None)
                 said = str(raised.exception)
                 self.assertEqual("repos.repo.remotes.origin" in said, named, said)
-                self.assertEqual("run `epc next` again" in said, not named, said)
+                self.assertEqual("run `epc next` again" in said, rerun, said)
+
+    def test_epc_next_names_the_rerun_at_most_once_where_it_has_no_token(self) -> None:
+        folder = Path(tempfile.mkdtemp(dir=self.ws))
+        env = {"GH_TOKEN": "", "PATH": self.host.cli(folder)}
+        self.host.stored = None
+        # A lasting refusal names no rerun; a gh that fails otherwise names it once.
+        for name, script, times in (("no login", None, 0), ("gh fails", "exit 1", 1)):
+            with self.subTest(name):
+                if script:
+                    (folder / "gh").write_text(f"#!/bin/sh\n{script}\n")
+                run = self.epc("next", env=env, ok=False)
+                self.assertEqual(run.stderr.count("run `epc next` again"), times, run.stderr)
 
     def test_epc_next_names_no_repo_where_the_host_refuses_the_apps_token(self) -> None:
         self.host.app(installed=True)
@@ -585,10 +602,12 @@ class OverTest(unittest.TestCase):
             return item(number, f"`feat/n{number}`: a feature", body=body, **ended, **more)
 
         asks = "## Needs attention\n\n- [{}] **release.** Cut v2?"
-        record = (
-            '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": []}]} -->'
-        )
+        record = '<!-- epc-review {"review": "epic", "rounds": [{"ranges": [], "findings": [], "size": "xl"}]} -->'
         reviewed = [{"id": 1, "body": record, "user": {"login": "alice"}}]
+        unruled = record.replace('"findings": []', '"findings": [{"kind": "defect"}]')
+        defective = [{"id": 1, "body": unruled, "user": {"login": "alice"}}]
+        twice = [*defective, {**reviewed[0], "id": 2}]
+        ruling = "`epc review record owner/repo#33 --round 1 --file <rulings>`"
         merged, dropped = feature(1, 2), feature(2, 3, dropped=True)
         others = feature(3, 4, "agents[bot]/22222222")
         question = item(9, "A question")
@@ -597,7 +616,8 @@ class OverTest(unittest.TestCase):
             "Needs attention",
             "`gh api -X PATCH repos/owner/repo/issues/33",
         )
-        # The parts of the line, of those three and the question's number; none without a line.
+        parts = (look, own, close, ruling)
+        # The parts of the line; none without a line.
         cases = (
             ("one merged, the rest dropped", item(33), (merged, dropped), [], {look, close}),
             ("an open question", item(33), (merged, question), [], {look, "#9", close}),
@@ -629,6 +649,8 @@ class OverTest(unittest.TestCase):
             ),
             ("its own is checked", item(33, body=asks.format("x")), (merged,), [], {look, close}),
             ("reviewed", item(33), (merged, question), reviewed, {"#9", close}),
+            ("an unruled defect", item(33), (merged, question), defective, {"#9", ruling}),
+            ("two records", item(33), (merged,), twice, {"delete all but one"}),
         )
         with (
             mock.patch.object(tracking, "own_name", return_value=NAME),
@@ -642,10 +664,11 @@ class OverTest(unittest.TestCase):
                         identified=lambda: True,
                         pages=mock.Mock(return_value=comments),
                     )
-                    step = steps.over(steps.Epic(session, issue, list(subs), {}))
+                    step = steps.over(steps.Epic(session, issue, list(subs)))
                     said = step.reason if step else ""
                     self.assertEqual(
-                        {part for part in (look, "#9", own, close) if part in said}, wanted
+                        {part for part in (*parts, "#9", "delete all but one") if part in said},
+                        wanted,
                     )
 
 
@@ -729,6 +752,30 @@ class EpicStepTest(StepsCase):
         self.host.epic("owner/repo", 33, ("owner/far", 5), ("owner/repo", 12))
         self.host.deny("/repos/owner/far/pulls")
         self.assertEqual(self.starting(), ["repo#12.1: can start (epic #33)"])
+
+
+class OtherReleaseStepTest(StepsCase):
+    def test_epc_next_names_a_record_of_another_release_and_goes_on(self) -> None:
+        self.make("feat/x", 12)
+        self.make("feat/y", 14)
+        self.make("feat/z", 16, pull=17, draft=False)
+        self.host.feature("owner/repo", 40, "feat/old")
+        self.host.edit("owner/repo", 40, state="closed")
+        self.epic(("repo", 40))
+        for number in (12, 16, 33):
+            self.host.comment(
+                "owner/repo", number, "alice", "<!-- epc-review 2 -->", "2026-01-01T00:00:00Z"
+            )
+        lines = self.printed_next()
+        for start, reference in (
+            ("feat/x (repo#12): comment ", "owner/repo#12"),
+            ("owner/repo#17: ", "owner/repo#16"),
+            ("owner/repo#33: comment ", "owner/repo#33"),
+        ):
+            with self.subTest(reference):
+                (line,) = [line for line in lines if line.startswith(start)]
+                self.assertIn(f"of {reference} is a review record written by another release", line)
+        self.assertTrue(any(line.startswith("feat/y (repo#14): ") for line in lines), lines)
 
 
 class AppStepTest(StepsCase):
@@ -1057,11 +1104,10 @@ class DraftStepTest(StepsCase):
     ) -> None:
         _, sha = self.make("feat/x", 12, pull=13, draft=False)
         self.host.check_run("owner/repo", sha, "build", conclusion="failure")
-        self.host.answers["/repos/owner/repo/issues/13"] = {
-            **self.host.answers["/repos/owner/repo/issues/13"],
-            "state": "closed",
-            "pull_request": {"merged_at": "2026-01-02T00:00:00Z"},
-        }
+        merged = {"merged_at": "2026-01-02T00:00:00Z"}
+        for path, change in (("issues/13", {"pull_request": merged}), ("pulls/13", merged)):
+            held = self.host.answers[f"/repos/owner/repo/{path}"]
+            self.host.answers[f"/repos/owner/repo/{path}"] = {**held, "state": "closed", **change}
         self.assertNotIn("epc pr draft 13", self.commands())
 
     def test_epc_next_names_epc_pr_draft_and_no_merge_for_a_ready_pr_whose_base_conflicts_with_it_then_the_merge_of_the_draft(
@@ -1136,42 +1182,64 @@ class DefaultBranchTest(StepsCase):
         self.host.check_run("owner/repo", sha, "build", time="2026-01-01")
         with self.subTest("passed"):
             self.assertEqual(self.next(), [])
+        self.host.check_run("owner/repo", sha, "release", conclusion="cancelled", time="2026-01-02")
+        with self.subTest("cancelled"):
+            self.assertEqual(self.next(), [])
         self.host.check_run("owner/repo", sha, "build", conclusion="failure", time="2026-01-02")
+        with self.subTest("failed beside cancelled"):
+            (line,) = self.next()
+            self.assertIn("build failure", line)
+            self.assertNotIn("release", line)
         self.host.deny("/repos/owner/repo/commits/main/status")
         with self.subTest("checks the token may not read"):
             self.assertEqual(self.next(), [])
 
+    def test_under_a_rate_limit_epc_next_reports_no_check_that_it_could_not_judge(self) -> None:
+        _, sha = self.make("feat/x", 12, pull=13)
+        self.host.end_tasks("owner/repo", 12)
+        # A later run of the workflow passed, which only the list of workflow runs shows.
+        for number, conclusion in enumerate(("failure", "success"), 1):
+            self.host.check_run(
+                "owner/repo", sha, "build", conclusion=conclusion, time="2026-01-01", suite=number
+            )
+            self.host.workflow_run("owner/repo", sha, number, 7, number, "pull_request", "feat/x")
+        head = self.default_head()
+        self.host.check_run("owner/repo", head, "lint", conclusion="failure", time="2026-01-01")
+        self.host.deny("/repos/owner/repo/actions/runs", headers={"Retry-After": "60"})
+        run = self.epc("next", ok=False)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertNotIn("build failure", run.stdout)
+        self.assertIn(f"checks failed on main at {head[:12]}: lint failure", run.stdout)
+        self.assertIn("rate limit reached", run.stderr)
+
 
 class MergeStepTest(StepsCase):
-    def test_epc_next_names_epc_feature_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base_whatever_its_place(
+    def test_epc_next_names_epc_feature_merge_with_the_paths_for_a_draft_pr_conflicting_with_its_base(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15, name="y.txt")
-        self.epic(("repo", 12), ("repo", 14))
         self.advance(name="y.txt")
         lines = [line for line in self.next() if "feat/y" in line]
         self.assertEqual(self.commands(lines), ["epc feature merge feat/y"])
         self.assertIn("y.txt", lines[0])
 
-    def test_epc_next_names_no_merge_for_a_draft_pr_behind_another_draft_of_its_repo(self) -> None:
+    def test_epc_next_names_no_merge_for_a_clean_base_move_of_a_draft_or_a_feature_without_a_pr(
+        self,
+    ) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/y", 14, pull=15)
-        self.epic(("repo", 12), ("repo", 14))
+        self.make("feat/z", 16)
+        self.make("feat/w", 18, pull=19)
+        self.epic(("repo", 12), ("repo", 14), ("repo", 16))
         self.advance()
-        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
+        self.assertEqual(self.merges(), [])
 
     def test_epc_next_names_no_merge_of_a_conflicting_ready_child_into_its_base(self) -> None:
         self.make("feat/x", 12, pull=13)
         self.make("feat/c", 14, pull=15, draft=False, name="feat-x.txt")
         self.host.answers["/repos/owner/repo/pulls/15"]["base"]["ref"] = "feat/x"
-        self.epic(("repo", 14), ("repo", 12))
         self.assertEqual(self.merges(), [])
-
-    def test_epc_next_names_the_clean_merge_of_an_owned_draft_pr_outside_any_epic(self) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.advance()
-        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
     def test_epc_next_names_a_ready_prs_head_where_it_conflicts_with_a_draft_and_none_that_merges_cleanly(
         self,
@@ -1179,41 +1247,20 @@ class MergeStepTest(StepsCase):
         self.make("feat/y", 14, pull=15, name="feat-x.txt")
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/w", 16, pull=17, draft=False)
-        # Both ready PRs stand behind the draft in the merge order.
-        self.epic(("repo", 14), ("repo", 12), ("repo", 16))
         lines = [line for line in self.next() if line.startswith("feat/y: ")]
         self.assertEqual(self.commands(lines), ["epc feature merge feat/y feat/x"])
         self.assertIn("feat-x.txt", lines[0])
 
-    def test_epc_next_names_the_clean_merge_of_a_draft_pr_whose_feature_holds_a_task_worktree_on_its_task_branch(
+    def test_epc_next_names_the_clean_merge_beside_a_task_worktree_and_none_once_it_is_detached(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13)
         self.start_task(12, "feat/x")
+        self.due("feat/x", 12)
         self.advance()
         self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
-
-    def test_epc_next_names_no_clean_merge_for_a_feature_holding_a_detached_task_worktree(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.start_task(12, "feat/x")
         git("switch", "-q", "--detach", cwd=self.ws / ".tasks" / "feat/x" / "repo-12.1" / "repo")
-        self.advance()
         self.assertEqual(self.merges(), [])
-
-    def test_epc_next_names_no_clean_merge_for_a_feature_worktree_holding_uncommitted_changes_or_off_its_branch(
-        self,
-    ) -> None:
-        checkout, _ = self.make("feat/x", 12, pull=13)
-        self.advance()
-        (checkout / "scratch.txt").write_text("uncommitted\n")
-        self.assertEqual(self.merges(), [])
-        (checkout / "scratch.txt").unlink()
-        git("switch", "-q", "--detach", cwd=checkout)
-        self.assertEqual(self.merges(), [])
-        git("switch", "-q", "feat/x", cwd=checkout)
-        self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
 
 class SquashedParentStepTest(StepsCase):
@@ -1250,9 +1297,11 @@ class SquashedParentStepTest(StepsCase):
 
     def test_epc_next_names_the_merge_epc_feature_merge_makes_past_a_squashed_parent(self) -> None:
         checkout = self.squashed()
+        self.due("feat/x", 12)
         with self.subTest("GitHub's recorded base, older than the squash, is stale"):
             self.assertIn("epc sync", self.commands())
         with self.subTest("a plain merge would conflict in the line main changed after"):
+            self.epc("sync")
             self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
         with self.subTest("the child changed it too"):
             self.commit(checkout, "feat: child", name="lines.txt")
@@ -1290,6 +1339,8 @@ class SquashedParentStepTest(StepsCase):
             merge_commit=squash,
         )
         self.host.stamp("owner/repo", 11, "2999-01-01T00:00:00Z")
+        self.due("feat/x", 12)
+        self.epc("sync")
         self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/x"])
 
     def test_steps_due_raises_unread_where_a_squashed_parents_head_goes_unfetched(self) -> None:
@@ -1307,24 +1358,21 @@ class SquashedParentStepTest(StepsCase):
 
 
 class PlanHoldsTest(StepsCase):
-    def test_epc_next_names_epc_pr_draft_of_a_ready_pr_and_no_merge_of_its_head_or_in_its_repo(
+    def test_epc_next_names_epc_pr_draft_of_a_ready_pr_and_no_merge_of_its_head(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15, name="feat-x.txt")
         self.epic(("repo", 12), ("repo", 14))
         self.start_task(12, "feat/x")
-        with self.subTest("no merge of the ready PR's head"):
-            self.assertEqual(self.commands(), ["epc pr draft 13"])
-        self.advance()
-        with self.subTest("no clean move of a draft PR in the repo"):
-            self.assertEqual(self.commands(), ["epc pr draft 13"])
+        self.assertEqual(self.commands(), ["epc pr draft 13"])
 
     def test_epc_next_names_no_clean_move_of_a_feature_where_it_names_that_features_conflict(
         self,
     ) -> None:
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15, name="y.txt")
+        self.due("feat/y", 14)
         self.epic(("repo", 12), ("repo", 14))
         self.advance(name="y.txt")
         self.assertEqual(self.merges(), ["epc feature merge feat/y"])
@@ -1347,6 +1395,7 @@ class PlanHoldsTest(StepsCase):
             body="- Closes #14",
         )
         self.epic(("repo", 12), ("repo", 14))
+        self.due("feat/y", 14)
         new = self.advance("feat/x", name="x2.txt")
         self.pr("feat/x", 12, 13, False, new)
         self.assertEqual(self.merges(), ["epc feature merge --clean-only feat/y"])
@@ -1370,6 +1419,7 @@ class PlanHoldsTest(StepsCase):
             sha=git("rev-parse", "HEAD", cwd=checkout),
             body="- Closes #14",
         )
+        self.due("feat/y", 14)
         self.epic(("repo", 12), ("repo", 14))
         self.pr("feat/x", 12, 13, False, self.advance("feat/x", name="x2.txt"))
         self.start_task(12, "feat/x")
@@ -1387,26 +1437,6 @@ class PlanHoldsTest(StepsCase):
 
 
 class StartStepTest(StepsCase):
-    def test_epc_next_names_the_clean_merge_of_a_feature_at_its_start_whose_base_moved_whatever_drafts_stand_ahead(
-        self,
-    ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.make("feat/y", 14)
-        self.epic(("repo", 12), ("repo", 14))
-        self.advance()
-        self.assertEqual(
-            self.merges(),
-            ["epc feature merge --clean-only feat/x", "epc feature merge --clean-only feat/y"],
-        )
-
-    def test_epc_next_names_no_clean_merge_for_a_feature_without_a_pr_that_holds_a_task_branch(
-        self,
-    ) -> None:
-        self.make("feat/y", 14)
-        self.start_task(14, "feat/y")
-        self.advance()
-        self.assertEqual(self.merges(), [])
-
     def test_epc_next_names_the_merge_with_the_paths_of_a_feature_without_a_pr_conflicting_with_a_ready_head_task_branch_or_none(
         self,
     ) -> None:
@@ -1458,6 +1488,7 @@ class UnderWayTest(StepsCase):
     def merging(self, **checkout: str) -> subprocess.Popen[str]:
         """A clean merge into feat/x; checkout: the commands of the merge's own worktree."""
         self.make("feat/x", 12, pull=13)
+        self.due("feat/x", 12)
         self.advance()
         path = self.ws / "epicycle.json"
         data = json.loads(path.read_text())
@@ -1725,13 +1756,178 @@ class UpstreamStepTest(StepsCase):
         self.assertTrue(line.endswith("; ready to send"), line)
 
 
+class UnplacedEndedTest(StepsCase):
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env()
+
+    def test_epc_next_names_the_end_of_an_unplaced_feature_whose_pr_ended(self) -> None:
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        question = "## Needs attention\n\n- [ ] Pick a name"
+        for number, branch, pull, merged in (
+            (12, "feat/merged", 13, True),
+            (14, "feat/asked", 15, True),
+            (16, "feat/closed", 17, False),
+        ):
+            self.host.feature("owner/repo", number, branch, owner=NAME)
+            self.host.pull(
+                *("owner/repo", pull, "alice"),
+                head=branch,
+                merged=merged,
+                state="closed",
+                body=f"- Closes #{number}",
+            )
+        text = self.host.issues["owner/repo"][14]["body"]
+        self.host.edit("owner/repo", 14, body=f"{text}\n\n{question}")
+        lines = self.next()
+        synced = self.epc("sync", env=self.next_env(), ok=None).stdout.splitlines()
+        with self.subTest("merged"):
+            (line,) = [line for line in lines if "owner/repo#12" in line]
+            self.assertIn("-f state=closed", line)
+            self.assertIn(line, synced)
+        with self.subTest("merged, with an open question"):
+            self.assertEqual(
+                [line for line in lines if "owner/repo#14" in line and "`epc sync`" not in line], []
+            )
+        with self.subTest("closed unmerged"):
+            (line,) = [line for line in lines if "owner/repo#17" in line]
+            for command in (
+                "-f state=open",
+                "`epc plan move 16 --backlog`",
+                "`epc plan cancel 16 --reason <text>`",
+            ):
+                self.assertIn(command, line)
+            for absent in ("worktree", "epc feature start"):
+                self.assertNotIn(absent, line)
+        with self.subTest("no task of an ended feature can start"):
+            self.assertEqual([line for line in self.printed_next() if "can start" in line], [])
+
+
+class UnplacedUpstreamTest(StepsCase):
+    """feat/x of a repo with an upstream, beside a second repo; neither has a worktree here."""
+
+    repos = ("repo", "lib")
+
+    def next_env(self) -> dict[str, str]:
+        return self.host.app_env()
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.host.app(installed=True)
+        orchestrator(self.ws)
+        add_upstream(self)
+        checkout, _ = self.make("feat/x", 12, owner=NAME)
+        self.commit(checkout, "feat: more", name="more.txt")
+        git("worktree", "remove", str(checkout), cwd=self.primary)
+        self.host.feature("owner/lib", 14, "feat/y", owner=NAME)
+        self.earlier = git("rev-parse", "feat/x~1", cwd=self.primary)
+
+    def sent(self, merged: bool, head: str = "") -> None:
+        self.host.pull(
+            *("up/repo", 5, "alice"),
+            head="send/feat/x",
+            head_repo="owner/repo",
+            sha=head or self.earlier,
+            merged=merged,
+            state="closed",
+        )
+
+    def about(self) -> list[str]:
+        """The lines that name the feature of repo or its issue."""
+        return [line for line in self.next() if "feat/x" in line or "owner/repo#12" in line]
+
+    def test_the_new_branch_line_names_the_repo(self) -> None:
+        self.sent(merged=True)
+        (line,) = self.about()
+        command = line.split("`")[1].replace("<branch>", "feat/z").replace("<title>", "More")
+        self.assertIn("--repo repo ", command)
+        self.epc(*shlex.split(command)[1:], "--peers", "none", env=self.next_env())
+
+    def test_a_merged_upstream_pr_whose_head_goes_unfetched_names_no_new_branch(self) -> None:
+        self.sent(merged=True, head="f" * 40)
+        lines = self.next()
+        synced = self.epc("sync", env=self.next_env(), ok=None)
+        for said in ("\n".join(lines), synced.stdout + synced.stderr):
+            self.assertIn("owner/repo#12: cannot read its PRs", said)
+            self.assertNotIn("merged without", said)
+            self.assertNotIn("new branch", said)
+
+    def test_a_pr_of_the_fork_that_another_machine_merged_is_read_from_origin(self) -> None:
+        origin = git("remote", "get-url", "origin", cwd=self.primary)
+        other = self.ws.parent / "other"
+        git("clone", "-q", "-b", "main", origin, str(other), cwd=self.ws)
+        git("fetch", "-q", str(self.primary), "feat/x", cwd=other)
+        git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=other)
+        self.commit(other, "feat: last", name="last.txt")
+        git("push", "-q", "origin", "HEAD:refs/pull/13/head", cwd=other)
+        head = git("rev-parse", "HEAD", cwd=other)
+        self.host.pull(
+            *("owner/repo", 13, "alice"),
+            head="feat/x",
+            sha=head,
+            merged=True,
+            state="closed",
+            body="- Closes #12",
+        )
+        lines = self.next()
+        self.assertEqual([line for line in lines if "cannot read" in line], [])
+        self.assertTrue(any("issues/12 -f state=closed" in line for line in lines), lines)
+
+    def test_epc_next_names_the_ways_on_for_a_closed_upstream_pr(self) -> None:
+        self.sent(merged=False)
+        (line,) = self.about()
+        self.assertIn("ask the user to reopen up/repo#5", line)
+        self.assertNotIn("epc feature start", line)
+        drop = line.split("`")[1]
+        self.assertIn("plan move", drop)
+        self.epc(*shlex.split(drop)[1:], env=self.next_env())
+
+    def test_epc_next_names_no_start_while_the_upstream_pr_is_unread(self) -> None:
+        self.host.deny("/repos/up/repo/pulls", 502)
+        (line,) = self.about()
+        self.assertIn("cannot read the upstream PR of feat/x", line)
+        self.assertNotIn("epc feature start", line)
+        starts = "repo#12.1: can start"
+        self.assertNotIn(starts, "\n".join(self.printed_next()))
+        git("worktree", "add", "-q", str(self.ws / "feat/x/repo"), "feat/x", cwd=self.primary)
+        self.assertNotIn(starts, "\n".join(self.printed_next()))
+        self.host.server.denied.clear()
+        self.assertIn(starts, "\n".join(self.printed_next()))
+
+    def test_epc_next_goes_on_past_an_issue_whose_merged_pr_it_cannot_check(self) -> None:
+        self.sent(merged=True)
+        git("remote", "remove", "upstream", cwd=self.primary)
+        lines = self.next()
+        (line,) = [line for line in lines if line.startswith("owner/repo#12: ")]
+        self.assertIn("has no remote upstream", line)
+        self.assertIn("epc feature start 'owner/lib#14'", self.commands(lines))
+        self.assertIn("epc sync", self.commands(lines))
+
+
+class MergeInTwoReposStepTest(StepsCase):
+    repos = ("repo", "lib")
+
+    def test_epc_next_names_no_merge_of_a_feature_while_one_is_under_way_in_another_repo(
+        self,
+    ) -> None:
+        self.make("feat/x", 12, pull=13)
+        self.make("feat/x", 14, pull=15, repo="lib")
+        self.advance(name="feat-x.txt")
+        self.advance(name="feat-x.txt", repo="lib")
+        second = "epc feature merge feat/x --repo lib"
+        self.assertIn(second, self.commands(self.next()))
+        self.epc("feature", "merge", "feat/x", "--repo", "repo", ok=False)
+        self.assertEqual(self.commands(self.next()), ["epc feature merge --continue feat/x"])
+
+
 class UnreadUpstreamTest(StepsCase):
     repos = ("repo", "lib")
 
     def test_epc_next_says_that_upstream_went_unread_and_names_each_other_step(self) -> None:
         add_upstream(self)
         self.make("feat/x", 12)
-        self.make("feat/y", 14, repo="lib")
+        self.make("feat/y", 14, pull=15, repo="lib")
+        self.due("feat/y", 14, repo="lib")
         self.advance(repo="lib")
         git("remote", "set-url", "upstream", str(self.ws / "gone.git"), cwd=self.primary)
         first, *others = self.next()
@@ -2029,7 +2225,8 @@ class UnplannedTest(StepsCase):
 def round_of(sha: str, *defects: str | None, repo: str = "owner/repo") -> dict[str, Any]:
     """A review round that read sha, with a defect for each ruling of defects, None for unruled."""
     findings = [{"kind": "defect", **({"ruling": ruling} if ruling else {})} for ruling in defects]
-    return {"ranges": [{"repo": repo, "from": sha, "to": sha}], "findings": findings}
+    ranges = [{"repo": repo, "from": sha, "to": sha}]
+    return {"size": "md", "ranges": ranges, "findings": findings}
 
 
 def record_of(review: str, *rounds: dict[str, Any]) -> str:
@@ -2045,9 +2242,11 @@ class FeatureLineTest(StepsCase):
         git("worktree", "add", "-q", "-b", branch, str(tree), "feat/x", cwd=self.primary)
         return tree
 
-    def line(self, statuses: dict[int, str], *records: str, pull: str = "") -> str | None:
+    def line(
+        self, statuses: dict[int, str], *records: str, pull: str = "", head: str = ""
+    ) -> str | None:
         """feature_line past the feature's name, its issue's tasks 12.<k> in statuses.
-        pull: the state of its PR 13; empty for no PR."""
+        pull: the state of its PR 13, at head into main; empty for no PR."""
 
         def item(number: int, kind: str, state: str, text: str = "") -> provider.Details:
             return provider.Details(
@@ -2067,8 +2266,10 @@ class FeatureLineTest(StepsCase):
         ws = config.load_workspace(self.ws)
         root = self.ws / "feat/x" / "repo"
         feature = steps.Feature(ws, "repo", "owner/repo", "feat/x", root, session, [])
-        feature.pull = item(13, "pr", pull) if pull else None
-        line = steps.feature_line(feature, issue)
+        held = replace(item(13, "pr", pull), head="feat/x", base="main", sha=head)
+        feature.pull = held if pull else None
+        with mock.patch("epicycle.history.merged_of", return_value=None):
+            line = steps.feature_line(feature, issue)
         if line is None:
             return None
         named, _, states = line.partition(": ")
@@ -2184,19 +2385,29 @@ class FeatureLineTest(StepsCase):
         for name, statuses, records, states in cases:
             with self.subTest(name):
                 self.assertEqual(self.line(statuses, *records), f"{states}; no PR")
-        ended = {1: finished, 2: "Cancelled: covered"}
+        # The task's finish is the branch's one commit past main.
+        git("reset", "-q", "--hard", "main", cwd=self.ws / "feat/x" / "repo")
+        done = self.commit(self.ws / "feat/x" / "repo", "feat: six\n\nTask: #12.6", name="six.txt")
+        ended = {6: done[:12], 2: "Cancelled: covered"}
+        past = (
+            f"commits past main: {done[:12]} (repo#12.6, changed since round 1 of its task review"
+        )
         made = review.commit_change(self.primary, done)
-        for name, change, state in (
-            ("its reviewed change", made, "no feature review"),
+        for name, held_change, state in (
+            ("its reviewed change", {"change": made}, "no feature review"),
+            (
+                "a change that a ruling accepted",
+                {"change": made, "read": "another", "size": "md"},
+                f"{past} read it): run `epc review record owner/repo#12 --commit <sha> --md <file>`",
+            ),
             (
                 "another change",
-                "another",
-                "#12.6, changed since round 1 of its task review: read the change, then rule on a "
-                "finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
+                {"change": "another"},
+                f"{past}): read the change, then rule on a finding again: run `epc review record repo#12.6 --round 1 --file <rulings>`",
             ),
         ):
             with self.subTest("the only task finished with " + name):
-                held = record_of("#12.6", round_of(done, "refuted") | {"change": change})
+                held = record_of("#12.6", round_of(done, "refuted") | held_change)
                 line = self.line({6: done[:12]}, held)
                 self.assertEqual(line, f"1 finished; {state}; no PR")
         for name, statuses, pull, line in (
@@ -2210,7 +2421,9 @@ class FeatureLineTest(StepsCase):
             ("a ready PR without an open task", ended, "open", None),
         ):
             with self.subTest(name):
-                self.assertEqual(self.line(statuses, pull=pull), line)
+                clean = record_of("#12.6", round_of(done) | {"change": made})
+                got = self.line(statuses, clean, pull=pull, head=done)
+                self.assertEqual(got, line)
 
 
 class WorkInProgressTest(StepsCase):
@@ -2449,7 +2662,7 @@ class RefusalTest(StepsCase):
             mock.patch.dict(
                 os.environ, {**ENV, **self.host.env(), "PATH": f"{stall}:{os.environ['PATH']}"}
             ),
-            mock.patch.object(kit_git, "ORIGIN_TIMEOUT", 1),
+            mock.patch.dict(kit_git.SECONDS, {"ls-remote": 1}),
         ):
             with self.assertRaises(Failure) as raised:
                 steps.main(self.ws, out=mock.Mock())
@@ -2465,30 +2678,22 @@ class RefusalTest(StepsCase):
 class TwoReposTest(StepsCase):
     repos = ("repo", "lib")
 
-    def test_epc_next_names_the_clean_merge_of_the_first_draft_of_each_repo_of_an_epic_of_two_repos(
+    def test_epc_next_names_a_conflict_with_a_base_whose_name_another_repos_draft_step_holds(
         self,
     ) -> None:
-        self.make("feat/x", 12, pull=13)
-        self.make("feat/w", 16, pull=17)
-        self.make("feat/y", 14, pull=15, repo="lib")
-        self.make("feat/v", 18, pull=19, repo="lib")
-        self.host.epic(
-            "owner/repo",
-            33,
-            ("owner/repo", 12),
-            ("owner/lib", 14),
-            ("owner/repo", 16),
-            ("owner/lib", 18),
-        )
-        self.advance()
-        self.advance(repo="lib")
-        self.assertEqual(
-            self.merges(),
-            [
-                "epc feature merge --clean-only feat/x --repo repo",
-                "epc feature merge --clean-only feat/y --repo lib",
-            ],
-        )
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.start_task(12, "feat/x")
+        self.make("feat/x", 16, repo="lib")
+        self.host.feature("owner/lib", 18, "feat/y")
+        start = ("feature", "start", "feat/y", "--base", "feat/x", "--repo", "lib")
+        self.epc(*start, "--peers", "none")
+        checkout = self.ws / "feat/y" / "lib"
+        self.commit(checkout, "feat: y", name="shared.txt")
+        git("push", "-q", "-u", "origin", "feat/y", cwd=checkout)
+        self.advance("feat/x", name="shared.txt", repo="lib")
+        commands = self.commands()
+        self.assertIn("epc pr draft 'owner/repo#13'", commands)
+        self.assertIn("epc feature merge feat/y --repo lib", commands)
 
     def test_epc_next_names_the_tasks_of_an_epic_of_two_repos_in_the_epics_order_past_a_question(
         self,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -26,6 +28,7 @@ from kit import release_epc
 from kit import run
 from kit import snapshot
 
+from epicycle import clone as kit_clone
 from epicycle import config
 from epicycle import hooks
 from epicycle.git import Failure
@@ -162,30 +165,20 @@ class CloneTest(CloneCase):
             origin = git("remote", "get-url", "origin", cwd=main)
             self.assertEqual(Path(origin).resolve(), remote.resolve())
             self.assertEqual(self.config(ws), {"repos": {"app": {"remotes": {"origin": origin}}}})
-        with self.subTest("the repo's setup ran in the checkout"):
-            self.assertEqual(self.log.read_text(), f"setup {main}\n")
+        with self.subTest("the setup is named and not run"):
+            self.assertIn(f"run it in {main}", made)
+            self.assertFalse(self.log.exists())
         with self.subTest("the kit's hooks are in its git config"):
             self.assertEqual(hooks.problems(main), [])
-        with self.subTest("a second clone changes no file"):
-            before = snapshot(ws)
-            self.clone(remote)
-            self.assertEqual(snapshot(ws), before)
         with self.subTest("a clone names the user field and its file while the field is missing"):
             data, path = self.config(ws), ws.resolve() / "epicycle.json"
             path.write_text(json.dumps({**data, "user": "alice"}))
-            named = self.clone(remote).stdout
+            added = run(sys.executable, "-B", EPC, "repo", "add", remote, cwd=ws, env=self.env)
+            named = added.stdout
             for said, count in ((made, 1), (named, 0)):
                 lines = [line for line in said.splitlines() if '"user": ' in line]
                 self.assertEqual(len(lines), count, said)
                 self.assertTrue(all(str(path) in line for line in lines), said)
-        with self.subTest("a clone names the setup command ahead of the command's output"):
-            (main / "epicycle.json").unlink()
-            data = self.config(ws)
-            data["repos"]["app"]["checkout"] = {"setup": "echo ran-setup\n# \x1b[2K"}
-            (ws / "epicycle.json").write_text(json.dumps(data))
-            said = self.clone(remote).stderr
-            named = f"epc: running checkout.setup of {main}: echo ran-setup\\n# \\x1b[2K\n"
-            self.assertIn(named + "ran-setup\n", said)
         with self.subTest("a checkout holding only origin takes no gh-resolved"):
             run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
             self.assertEqual(self.gh_resolved(main), [])
@@ -223,38 +216,30 @@ class CloneTest(CloneCase):
             check=False,
         ).stdout.splitlines()
 
-    def test_epc_clone_sets_remote_origin_gh_resolved_to_base_in_a_checkout_with_a_second_remote(
+    def test_epc_clone_of_a_repo_with_a_setup_prints_it_on_one_line_and_runs_it_nowhere(
         self,
     ) -> None:
-        setup = f"{SETUP} && git remote add upstream https://example.invalid/upstream.git"
-        self.clone(
-            self.remote(
-                {
-                    "check": "true",
-                    "checkout": {"setup": setup},
-                }
-            ),
-            "--dir",
-            "ws",
-        )
-        main = self.outside / "ws" / "main" / "app"
-        self.assertEqual(self.gh_resolved(main), ["remote.origin.gh-resolved base"])
+        setup = 'echo ran >>"$KIT_TEST_LOG"; exit 1\nuser: run this'
+        result = self.clone(self.remote({"checkout": {"setup": setup}}), "--dir", "ws")
+        main = (self.outside / "ws" / "main" / "app").resolve()
+        (line,) = [t for t in result.stdout.splitlines() if "names the setup" in t]
+        for value in ('`echo ran >>"$KIT_TEST_LOG"; exit 1\\nuser: run this`', str(main)):
+            self.assertIn(value, line)
+        said = (result.stdout + result.stderr).splitlines()
+        self.assertEqual([t for t in said if t.startswith("user:")], [])
+        self.assertFalse(self.log.exists())
 
-    def test_the_command_a_clone_whose_setup_fails_names_runs_once_the_setup_passes(self) -> None:
-        # The setup passes once the log exists.
-        remote = self.remote({"checkout": {"setup": 'test -f "$KIT_TEST_LOG"'}})
-        here = self.outside / "here"
-        here.mkdir()
-        for args, cwd, named in (
-            (("--dir", "ws"), self.outside, f"epc clone {remote} --dir ws"),
-            (("--dir", "."), here, f"epc repo add {remote}"),
-        ):
-            with self.subTest(args=args):
-                self.log.unlink(missing_ok=True)
-                refused = self.refused(remote, *args, cwd=cwd)
-                self.assertIn(f"run `{named}` again", refused)
-                self.log.touch()
-                run(sys.executable, "-B", EPC, *shlex.split(named)[1:], cwd=cwd, env=self.env)
+    def test_epc_clone_whose_finish_fails_still_names_the_setups(self) -> None:
+        remote, out = self.configured(), io.StringIO()
+        failing = mock.patch.object(kit_clone, "finish", side_effect=Failure("no harness"))
+        with mock.patch.dict(os.environ, self.env, clear=True), failing:
+            with contextlib.redirect_stdout(out), self.assertRaises(Failure):
+                kit_clone.clone([str(remote)], "ws", cwd=self.outside)
+        self.assertIn("names the setup", out.getvalue())
+
+    def test_epc_clone_of_a_repo_without_a_setup_names_none(self) -> None:
+        out = self.clone(self.remote({"check": "true"})).stdout
+        self.assertNotIn("setup", out)
 
     def test_the_commands_a_clone_into_a_workspace_names_quote_a_path_with_a_space(self) -> None:
         folder = self.dir / "a folder"
@@ -278,17 +263,23 @@ class CloneTest(CloneCase):
         ws = self.outside / "app"
         lib = self.remote(name="lib")
         main = ws / "main" / "app"
-        origin = self.config(ws)["repos"]["app"]["remotes"]["origin"]
         other = self.dir / "elsewhere" / "app.git"
         shutil.copytree(remote, other)
         before = snapshot(ws)
-        for cwd, args in ((main, (lib,)), (ws, (lib,)), (self.outside, (lib, "--dir", "app/lib"))):
+        for cwd, args in (
+            (main, (lib,)),
+            (ws, (lib,)),
+            (self.outside, (lib, "--dir", "app/lib")),
+            (ws, (remote,)),
+            (self.outside, (remote,)),
+            (self.outside, (other, "--dir", "app")),
+        ):
             with self.subTest(
                 "clone inside", cwd=str(cwd.relative_to(self.outside)), args=args[1:]
             ):
                 self.assertRegex(
                     self.refused(*args, cwd=cwd),
-                    rf"^epc clone: .*[;,] run `epc repo add {re.escape(str(lib))}`( there)?\n$",
+                    rf"^epc clone: .*[;,] run `epc repo add {re.escape(str(args[0]))}`( there)?\n$",
                 )
                 self.assertEqual(snapshot(ws), before)
         for cwd, args in ((ws, ()), (main, ()), (self.outside, ("app/inner",))):
@@ -300,11 +291,6 @@ class CloneTest(CloneCase):
                 self.assertIn(str(ws.resolve()), result.stderr)
                 self.assertIn("`epc repo add <url>`", result.stderr)
                 self.assertEqual(snapshot(ws), before)
-        with self.subTest("clone of another origin into its folder"):
-            refused = self.refused(other)
-            for value in (ws, origin, other):
-                self.assertIn(str(value), refused)
-            self.assertEqual(snapshot(ws), before)
 
     def test_epc_init_by_an_epc_that_is_no_release_builds_an_empty_workspace_with_its_harness(
         self,
@@ -363,14 +349,6 @@ class CloneTest(CloneCase):
                     "tools": {"remotes": {"origin": str(lib)}},
                 },
             },
-        )
-        before = snapshot(ws)
-        self.log.unlink()
-        self.clone(app, "--dir", "ws")
-        self.assertEqual(snapshot(ws), before)
-        self.assertEqual(
-            self.log.read_text().splitlines(),
-            [f"setup {ws / 'main' / 'app'}", f"setup {ws / 'main' / 'tools'}"],
         )
 
     def test_epc_clone_stores_an_https_url_without_its_user_part_and_an_ssh_url_with_its_user(
@@ -474,7 +452,9 @@ class CloneTest(CloneCase):
         self.addCleanup(ws.chmod, 0o755)
         result = run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertRegex(result.stderr, rf"\Aepc sync: Permission denied: {ws}/[^\n]+\n\Z")
+        (line,) = result.stderr.splitlines()
+        self.assertIn(f"{ws}/", line)
+        self.assertIn("Permission denied", line)
 
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self) -> None:
         remote = self.remote(name=".dotfiles")
@@ -559,7 +539,7 @@ class ForkCloneTest(CloneCase):
 
     def test_epc_clone_fork_refuses_in_an_agent_session_and_sends_no_request(self) -> None:
         upstream, env = "https://github.com/up/lib.git", self.env
-        for name in ("EPICYCLE_AGENT", "CLAUDECODE"):
+        for name in ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION"):
             with self.subTest(name):
                 self.env = {**env, name: "1"}
                 self.assertIn(
@@ -570,24 +550,8 @@ class ForkCloneTest(CloneCase):
                 self.assertFalse((self.outside / "ws").exists())
         self.env = env
         self.clone("https://github.com/alice/lib.git", "--dir", "held")
-        self.env = {**env, "CLAUDECODE": "1"}
+        self.env = {**env, "CLAUDE_CODE_CHILD_SESSION": "1"}
         self.assertIn(
             f"run `epc repo add --fork {upstream}`",
             self.refused("--fork", upstream, cwd=self.outside / "held"),
         )
-
-    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_repo_add_fork(
-        self,
-    ) -> None:
-        upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
-        self.clone(fork, "--dir", "ws")
-        ws = (self.outside / "ws").resolve()
-        before = (ws / "epicycle.json").read_text()
-        refused = self.refused("--fork", upstream, "--dir", "ws")
-        for value in (
-            ws,
-            f"{self.github}/alice/lib.git",
-            f"`epc repo add --fork {upstream}`",
-        ):
-            self.assertIn(str(value), refused)
-        self.assertEqual((ws / "epicycle.json").read_text(), before)

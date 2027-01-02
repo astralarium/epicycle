@@ -1,6 +1,6 @@
 # What a project may tell the agents
 
-A project speaks to the agents in three places: its `AGENTS.md`, its verify skill
+A project speaks to the agents in two places: its `AGENTS.md`
 and the checks of its `epicycle.json`.
 Everything here is optional.
 
@@ -11,6 +11,7 @@ Name these in it, each with its path, skill or rule:
 
 | Name | What follows | Without it |
 | -- | -- | -- |
+| Checks: what to run for which change, and what only the user can check | Plans and implementers follow it. | `check.task`, and the tests of what changed |
 | Commit style: the form, the scopes, the mark of a breaking change | Commit messages and PR titles follow it; `epc` checks no commit style. A feature or patch that breaks an interface carries the mark, and two reviewers of the largest sizes read it. | the style of the repo's last commits |
 | Attribution | Commits and PRs carry the attribution lines it asks for, or none. | the harness decides |
 | Pre-authorized actions | Agents take these actions without asking the user. The guard still refuses what it blocks. | agents ask as usual |
@@ -23,19 +24,6 @@ Name these in it, each with its path, skill or rule:
 | UI skill | The implementer uses it for UI work. | no skill for UI work |
 | Architecture doc | The implementer follows it. Code that breaks one of its rules is a defect. | no such review |
 | Security-sensitive code | Two reviewers of the largest sizes read a feature or patch that changes it. | code that handles credentials, keys or permissions, or runs unattended |
-
-## The verify skill
-
-The skill is the file `.claude/skills/verify/SKILL.md`.
-Agents that plan, implement or review read it, and look for these sections:
-
-| Section | What follows | Without it |
-| -- | -- | -- |
-| Check per change kind | A task's plan takes its check from here. | `check.task`, else the tests that the change touches |
-| Quick runs | The implementer runs them before each commit for what the step changed. A reviewer runs only the one test or command that proves a finding. | the tests of what changed, by name |
-| User checks | The implementer lists those that the change needs, and claims none. | the implementer judges which checks only the user can make |
-| Golden file at a revision | A reviewer views accepted screens this way, to compare new ones with them. | `git show <revision>:<path>` |
-| Review scratch folder | Reviewers put their scratch files there. | a folder from `mktemp -d` |
 
 ## The checks of `epicycle.json`
 

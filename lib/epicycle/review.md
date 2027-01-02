@@ -23,21 +23,18 @@ Defects:
   that its host enforces or its guide, template or default branch's files state;
   sign-off and the CLA are the user's items and no finding;
 - UI that departs from its acceptance entry, if `AGENTS.md` names accepted designs,
-  without a recorded decision: compare the new golden files with the accepted ones at the base,
-  viewed as the verify skill's Golden file at a revision sets out,
-  else with `git show <revision>:<path>`.
+  without a recorded decision: compare the new golden files with the accepted ones at the base;
+- a part that neither the goal, the Spec nor a caller needs.
 
 Suggestions, where no rule above makes them a defect:
-naming, structure, duplication, simplification, comments, test clarity, any other missing test,
+a simpler design with what it would delete, a part that could go though the plan asks for it,
+naming, structure, duplication, comments, test clarity, any other missing test,
 a conventions-note rule based on history, the form of prose and comments.
 
-If a round in the view has a defect ruled `fixed`, check its fix too.
-
-## Fix
-
-A review round read this work, and the range has the fixes of its defects.
-Check that each defect ruled `fixed` is fixed and that nothing regressed; raise nothing new.
-A change that fixes no finding is new: review it by the rules `epc review view --code` prints.
+If a round in the view has a finding ruled `fixed`,
+check that it is fixed and that nothing regressed.
+Report what you see outside the range too.
+A flaw older than the feature is a suggestion, with the fix that you propose.
 
 ## Plan
 
@@ -46,7 +43,7 @@ Read the host's API with `gh api` GET requests only; write nothing to the host.
 Run no check.
 
 For a new epic, review the order of its features and its Decisions.
-For a feature with its tasks, also try its risky parts, in a prototype in the scratch folder.
+For a feature with its tasks, also try its risky parts, in a prototype in the scratchpad.
 An outline has a goal, Decisions, open questions and one task section with a Goal:
 the tasks, files and tests it leaves out are no defect.
 
@@ -65,7 +62,8 @@ Defects:
 - an open feature the change makes wrong or incomplete;
 - an open choice that decides a task.
 
-Suggestions: wording, task split, naming, any other missing test.
+Suggestions: a simpler design, a part that could go, wording, task split, naming,
+any other missing test.
 
 ## End
 

@@ -25,7 +25,6 @@ from .git import has_origin
 from .git import has_ref
 from .git import is_ancestor
 from .git import ls_remote
-from .git import origin_default
 from .git import read_git
 from .git import symref_target
 from .git import task_branch
@@ -116,19 +115,18 @@ def feature_folders(
         out.setdefault(place.folder, None)
         if entry and entry.branch:
             if entry.branch != place.folder:
-                others.setdefault(place.folder, []).append(
-                    f"{place.root} has {entry.branch} checked out, which belongs in another folder"
-                )
+                primary = layout.path(ws, place.repo)
+                if worktree.has_branch(primary, place.folder):
+                    said = worktree.switched(primary, root, entry.branch, place.folder)
+                else:
+                    said = (
+                        f"{root} has {entry.branch} checked out, which belongs in another folder; "
+                        f"run `epc convert --dry-run {shlex.quote(str(ws.root))}`"
+                    )
+                others.setdefault(place.folder, []).append(said)
         elif not worktree.has_branch(layout.path(ws, place.repo), place.folder):
             out[place.folder] = no_branch(place.folder)
-    out.update(
-        {
-            folder: "; ".join(
-                [*reasons, f"run `epc convert --dry-run {shlex.quote(str(ws.root))}`"]
-            )
-            for folder, reasons in others.items()
-        }
-    )
+    out.update({folder: "; ".join(reasons) for folder, reasons in others.items()})
     return dict(sorted(out.items()))
 
 
@@ -154,7 +152,10 @@ def folder_removals(
 
     def lost(found: worktree.Removal, name: str, removed: str) -> list[Refusal]:
         record = None if found.peer else worktree.gone_at(ws, found.repo, found.target)
-        remove = f"epc worktree remove {shlex.quote(removed)}"
+        merging = removed == worktree.MERGE_TASK
+        remove = (
+            worktree.abort_fix(branch) if merging else f"epc worktree remove {shlex.quote(removed)}"
+        )
         return [(name, worktree.Gone(found.primary, record, remove))] if record else []
 
     for task in task_names(ws, branch, listed):
@@ -332,7 +333,7 @@ def work(
     """What `epc sync` has to do, found without changing anything.
     heads: more (repo, branch) pairs to compare with origin.
     fetching=False skips asking origin.
-    defaults: repo -> origin_default, where the caller has read it.
+    defaults: repo -> origin's default branch, where the caller has read it.
     opened: the (repo, branch) of each feature known to have an open PR.
     Removals are judged by the commits already fetched."""
     found = Work()
@@ -356,7 +357,7 @@ def work(
                 if reasons:
                     found.fetch[repo] = "; ".join(reasons)
         if defaults is None:
-            default = origin_default(primary, ask=fetching)
+            default = default_branch("origin", cwd=primary, ask=fetching)
         else:
             default = defaults[repo]
         upstream, stuck = forwarding(primary, default)

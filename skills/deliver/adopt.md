@@ -23,12 +23,13 @@ Its pull request is the adoption's record, and the user's merge approves it.
    The pull request carries the check:
    raise no item `check`, and write no check into the workspace's entry.
    Run each command in the task worktree before the finish.
-   The setup runs in each new checkout, which lacks ignored files such as `.env`,
+   The setup runs in each worktree that `epc` adds, which lacks ignored files such as `.env`,
    and before `epc feature check` runs `check.feature`,
    so it installs what the check needs and is cheap to repeat.
+   Write it so that a setup keeps each file that exists.
 
-3. Of the sections of `AGENTS.md` and of the verify skill that `project.md` lists,
-   add to the task worktree exactly those the repo has a source for,
+3. Of the names in the `AGENTS.md` table of `project.md`,
+   add to the `AGENTS.md` in the task worktree exactly those the repo has a source for,
    such as a contributing guide or a design folder.
 
 4. Go on as with any patch.

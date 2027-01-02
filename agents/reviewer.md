@@ -19,17 +19,15 @@ review only how the conflicts were resolved.
   Add the spec sections if `AGENTS.md` names a spec,
   and the acceptance entries if it names accepted designs.
 - Review in the worktree the view prints, else the brief's.
-- Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
-  Scratch files go in its Review scratch folder, else in a `mktemp -d` folder.
 - Explore the code yourself; trust only what you verify.
   To prove a finding, run the one test or command that shows it.
   Never run the task's check, nor a whole module to look for failures.
 - Never edit tracked files or commit.
 - Raise no nits.
 - Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.
-- Group findings by root cause.
-  One structural fix that deletes the mechanism beats per-finding patches,
-  but consider if simpler fixes are better.
+- Ask of each part whether it must exist, and whether a simpler design would do the same.
+- Group findings by root cause:
+  one structural fix that deletes the mechanism beats per-finding patches.
 
 ## Output
 

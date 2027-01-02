@@ -53,11 +53,6 @@ BLOCKED_EVERYWHERE = [
     "git commit -nm x",
     "git commit -anm x",
     "git push --no-verify origin epic/01-data",
-    "git push upstream",
-    "git push -u upstream HEAD:epic/01-data",
-    "git push origin send/feat/x",
-    "git push origin HEAD:refs/heads/send/feat/x",
-    "git push origin feat/x:refs/epicycle/sent/0123abc",
     "git stash drop",
     "git stash clear",
     "git stash drop stash@{1}",
@@ -366,6 +361,11 @@ ALLOWED = [
     "git push --mirror origin",
     "git push --branches origin",
     # left to pre-push, or harmless in a task worktree
+    "git push upstream",
+    "git push -u upstream HEAD:epic/01-data",
+    "git push origin send/feat/x",
+    "git push origin HEAD:refs/heads/send/feat/x",
+    "git push origin feat/x:refs/epicycle/sent/0123abc",
     "git push --force",
     "git push -f origin HEAD",
     "git push origin +epic/01-data",
@@ -1136,6 +1136,12 @@ class RuleTest(unittest.TestCase):
         for command in ("git merge main", "git pull origin main"):
             self.assert_blocked_naming(command, FEATURE, "epc feature merge <feature> [<base>]")
 
+    def test_the_guards_refusal_of_git_merge_in_the_primary_checkout_names_the_update_and_epc_next(
+        self,
+    ) -> None:
+        for command in ("git merge main", "git merge origin/main", "git merge feat/x"):
+            self.assert_blocked_naming(command, MAIN, "`git pull --ff-only`", "`epc next`")
+
     def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_and_a_feature_worktree_naming_epc_feature_start_branch(
         self,
     ) -> None:
@@ -1378,9 +1384,13 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_gh_pr_create_t_x_b_y_and_passes_gh_pr_create_draft_t_x_and_gh_pr_create_d_b_d(
         self,
     ) -> None:
-        self.assert_blocked_naming(
-            "gh pr create -t x -b y", FEATURE, "add --draft", "`epc pr ready <pr>`"
-        )
+        for cwd in self.checkouts():
+            self.assert_blocked_naming(
+                "gh pr create -t x -b y",
+                cwd,
+                "`epc feature start <branch> --title <title>`",
+                "`epc next`",
+            )
         self.assert_verdicts(
             [(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]
             + [
@@ -1497,13 +1507,6 @@ class RuleTest(unittest.TestCase):
                     "to the user",
                 )
 
-    def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(
-        self,
-    ) -> None:
-        self.assert_blocked_naming(
-            "git merge feat/x", MAIN, "in the primary checkout", "run `epc pr ready <pr>`"
-        )
-
     def test_each_block_is_one_line_naming_the_kind_of_checkout_it_found(self) -> None:
         cases = [
             ("git stash", MAIN, "the primary checkout"),
@@ -1591,10 +1594,10 @@ class RuleTest(unittest.TestCase):
                 (0, command, cwd)
                 for cwd in (*self.checkouts(), WS, PLAIN)
                 for command in (
-                    "epc plan add 33 a.md b.md",
-                    "epc plan add owner/repo#33 --before 12 a.md",
+                    "epc plan add --epic 33 a.md b.md",
+                    "epc plan add --epic owner/repo#33 --before 12 a.md",
                     "epc plan add --backlog a.md",
-                    "epc plan add 33 --pr 40",
+                    "epc plan add --epic 33 --pr 40",
                 )
             ]
         )

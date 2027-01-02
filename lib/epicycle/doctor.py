@@ -22,10 +22,12 @@ from . import harness
 from . import hooks as kit_hooks
 from . import launcher
 from . import layout
+from . import privacy
 from . import style
 from . import sync
 from . import work
 from .launcher import KIT
+from .workspace import REMOVED
 from .workspace import gh_default_problem
 
 if TYPE_CHECKING:
@@ -771,6 +773,8 @@ def fix(directory: Path, account: str | None, recommended: bool = False) -> int:
         unread = fix_github(workspace, account, recommended)
         sys.stdout.flush()
     findings, ok = doctor(directory, account=account)
+    # The report's dry run of the harness refuses what the write refused.
+    failed = [finding for finding in failed if finding not in findings]
     command = provider.Limits.COMMAND
     fixable = any(held.command == command and held.admin for held in findings)
     if not changing:
@@ -1094,6 +1098,45 @@ def user_lines(workspace: layout.Workspace) -> list[style.Finding]:
     return findings
 
 
+def term_lines(root: Path) -> list[style.Finding]:
+    """A note with the number of private terms, and one on each file of .epicycle/
+    that is neither epc's nor the list: the list under another name."""
+    from . import autopilot
+    from . import orchestrator
+
+    folder, listing = root / layout.LOCAL, root / privacy.LIST
+    paths = (harness.KIT_COPY, harness.OWN_AGENTS, layout.SHIMS, orchestrator.FILE, REMOVED)
+    # What epc writes in the folder.
+    written = [Path(path).name for path in paths]
+    written += [autopilot.LOCK, autopilot.SHOWN, autopilot.SINCE, sync.LOCK]
+
+    def is_list(path: Path) -> bool:
+        # Where the file system ignores case, the list may show under another spelling.
+        try:
+            return path.samefile(listing)
+        except OSError:
+            return path.name == listing.name
+
+    try:
+        count = len(privacy.listed(root))
+        files = sorted(os.listdir(folder)) if folder.exists() else []
+    except layout.LayoutError as error:
+        return [style.Finding(style.FAILED, str(error))]
+    except OSError as error:
+        return [style.Finding(style.FAILED, f"cannot read {folder}: {error.strerror}")]
+    lines = [f"{count} private term{'' if count == 1 else 's'} in {privacy.LIST}"]
+    lines += [
+        f"{layout.LOCAL}/{style.escaped(name)} is not a file of epc's; "
+        f"private terms are read from {privacy.LIST} alone"
+        for name in files
+        if name not in written
+        and not is_list(folder / name)
+        and not name.startswith(".")
+        and not name.endswith(".new")
+    ]
+    return [style.Finding(style.NOTE, line) for line in lines]
+
+
 def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[style.Finding]:
     from epicycle import provider
 
@@ -1110,33 +1153,16 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     problems = kit_config.workspace_problems(config)
     found(style.FAILED, *(f"the workspace's {CONFIG}: {problem}" for problem in problems))
     found(style.FAILED, *filter(None, [kit_config.git_problem()]))
-    hooks_off = None
-    try:
-        dry = harness.Harness(workspace, dry=True).write()
-        found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
-        found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
-        hooks_off = harness.hooks_problem(workspace.root)
-        found(style.FAILED, *filter(None, [hooks_off]))
-        found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
-    except Failure as error:
-        found(style.FAILED, f"the harness: {error}")
-    # A harness without EPICYCLE_AGENT: its session ran no start hook of the workspace.
-    if environment.session_harness() and not environment.AGENT.read().strip():
-        unhooked = "this session's start hook did not run:"
-        if hooks_off:
-            text = (
-                f"{unhooked} {hooks_off}, "
-                f"then ask the user to open a new session in {workspace.root}"
-            )
-        elif environment.REMOTE_SESSION.read():
-            text = sync.NO_HOOKS.removeprefix("epc: ")
-        else:
-            text = (
-                f"{unhooked} ask the user to open a new session in {workspace.root}; "
-                "if that session shows this line too, ask them to check that `epc` is on the "
-                "`PATH` of the program that starts it and that it loads the project's settings"
-            )
-        found(style.NEEDS, text)
+    dry = harness.Harness(workspace, dry=True).write()
+    found(style.FAILED, *(f"the harness's {stale}; run `epc sync`" for stale in dry.stale))
+    found(style.FAILED, *(f"the harness: {refusal}" for refusal in dry.refused))
+    off, unread = harness.settings_faults(workspace.root)
+    found(style.FAILED, *(line for line in unread.values() if line not in dry.refused))
+    found(style.NOTE, *(f"the harness: {note}" for note in dry.notes))
+    # An unhooked session's line names the file that turns the hooks off.
+    line = harness.unhooked_line(workspace.root) or off
+    found(style.FAILED if off else style.NEEDS, *filter(None, [line]))
+    findings += term_lines(workspace.root)
     sessions, advice = {}, []
     identity = app_lines(workspace)
     # A login that fails is named alone.
@@ -1145,10 +1171,8 @@ def workspace_doctor(workspace: layout.Workspace, account: str | None) -> list[s
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         if not (primary / ".git").is_dir():
-            missing = f"the primary checkout of the repo {repo} is missing"
-            entry = workspace.repos[repo]
-            if not kit_config.repo_problems(repo, entry):
-                missing += f"; run `epc repo add {repo}={shlex.quote(kit_config.origin(entry))}`"
+            step = style.ask("run `epc sync`")
+            missing = f"the primary checkout of the repo {repo} is missing; {step}"
             found(style.FAILED, missing, repo=repo)
             continue
         with contextlib.suppress(Failure):

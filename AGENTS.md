@@ -8,10 +8,13 @@ A repo states the oldest release that works in it, as `minimum_version` of its `
 - What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
 - An editable install of the primary checkout runs every command and hook of the kit's workspace.
-- Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
-- Check: `./check --changed` on every commit; `./check --task` at each finish;
-  GitHub's checks on the PR before it is merged.
-  `tests/lint --fix` writes the formatters' and ruff's fixes.
+- Checks: a commit runs the lint, GitHub the whole suite,
+  and a finish the test modules that the change edits and those of the modules it changes.
+- Before a commit, run the tests of what you changed:
+  `KIT_TEST_JOBS=4 tests/run-tests <module>[.<class>[.<test>]]`.
+- After a change to packaging, the launcher, the layout, the locks or the environment variables,
+  run the package tests too (`DEVELOPMENT.md`, Tests).
+- `tests/lint --fix` writes the formatters' and ruff's fixes.
 
 ## Writing
 

@@ -54,7 +54,7 @@ Take the steps of `agent:`; give the user those of `user:`, with the lines above
 In a workspace it reads GitHub and runs `epc doctor`'s checks."""
 INIT = """Create an empty workspace."""
 CLONE = """Create a workspace in --dir and clone each repo to `main/<name>` in it.
-Run it again to keep the clones and run `checkout.setup` in every repo of the workspace.
+It prints the setup that a repo names, and runs none.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine."""
 CONVERT = """Turn checkouts you already have into a workspace.
 With one path (by default the current directory) and no --dir, the folder of that checkout
@@ -62,9 +62,11 @@ becomes the workspace, and the checkout moves to `main/<name>` inside it.
 A folder of several checkouts becomes a workspace too, each checkout moving to `main/<name>`.
 With several paths, or with --dir, the checkouts move into one workspace:
 --dir, by default the folder that they are all in.
-On a folder that is a workspace already, convert runs each repo's `checkout.setup` again."""
+On a folder that is a workspace already, convert changes nothing:
+it names `epc sync` and the steps left to you."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
-Run it again to keep the clones and run their `checkout.setup` again.
+A listed repo keeps its checkout; where that is missing, `epc sync` restores it.
+It prints the setup that a cloned repo names.
 Add only repos you trust: their setup, hooks and agent instructions run on this machine.
 With --fork, epc also does this, with the user's token:
 it makes the user's fork if there is none, adds both remotes, also to a repo listed already,
@@ -72,8 +74,8 @@ waits up to five minutes for GitHub to serve each fork, and turns on the fork's 
 A new fork starts with its Actions off: epc prints where to turn them on.
 If the installation of the agents' app leaves a fork out, epc prints the app's install page.
 Only the user can run --fork."""
-SYNC = """Bring the workspace up to date: clone missing repos, sync each fork's default branch
-with its upstream's on GitHub, fast-forward each primary checkout,
+SYNC = """Bring the workspace up to date: clone missing repos (in an agent's session, name them),
+sync each fork's default branch with its upstream's on GitHub, fast-forward each primary checkout,
 write the kit's git hooks and the harness, and remove the folders of merged features.
 Move `<ws>/.notes/<repo>-<n>/` to `<ws>/.notes/.closed/` once `<n>` is closed,
 and delete it 30 days later.
@@ -187,7 +189,7 @@ as one checked commit with `Task: #<n>.<k>`.
 Finish pushes the commit, writes it into the task's line, opens the feature's draft PR
 if there is none, and removes the task folder and branch.
 In a repo with an upstream it opens no PR: after the last task, run `epc feature ready`.
-Where the task's checkout names a check.task,
+Where the task's checkout names check.task or check.feature,
 finish holds the machine's check turn until it has pushed.
 On a finished task it only does the steps left undone.
 With the agents' login, the commit's author is that login.
@@ -245,7 +247,8 @@ AUTOPILOT = """Do the routine steps of `epc next` and wait; end when something n
 It prints `ran <command>: <reason>`, `failed <command>: <error>` and the lines of `epc watch`,
 and at its end what `epc next` prints.
 It ends at a line of the watch, a PR that it returned to draft,
-or a step or failure that its last output did not show.
+a step or failure that its last output did not show,
+or a read that cannot succeed, which ends each run until it is fixed.
 After each exit, do what it printed, then start it again: it goes on where the last run stopped.
 A workspace has one at a time."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
@@ -295,29 +298,30 @@ and --commit <sha>, the commit they read; for an epic, one for each repo that it
 A reviewer output is a numbered list of findings, each `<n>. defect <place> <text>`
 or `<n>. suggestion <place> <text>`, and ends `Defects: n, suggestions: m`.
 --round <n> --file <rulings> rules on a round with lines `<n>. <ruling>[: <reason>]`,
-numbered as its findings. A ruling is fixed, refuted, documented, answered or confirmed.
-Each but fixed takes a reason; confirmed takes the test or command that confirms the fix.
+numbered as its findings. A ruling is {rulings}.
+Each but fixed takes a reason: confirmed the test or command that confirms the fix,
+answered the user's answer.
 A ruling on a task says that you have read the task's change as it is now.
-A defect passes when ruled refuted, documented, answered or confirmed.
+Each finding needs a ruling; a defect passes when ruled {passing}.
 Review committed fixes in a new round on their commit.
-A new round on the last round's commit needs a ruling on each defect, at least one of them fixed."""
-REVIEW_VIEW = """Print what a reviewer needs: the rules of the review that is due
-(those of a fix review if there are only fixes to read),
+A new round on the last round's commit needs a ruling on each finding,
+and at least one defect ruled fixed."""
+REVIEW_VIEW = """Print what a reviewer needs: the rules of the review,
 then the commits since the last round, the rulings and the Decisions;
 for a task, also what `epc task view` prints.
 With --plan, print the rules of a plan review, then each issue's title and body,
 an epic's open sub-issues in order, and the Decisions of the issues' epics.
 With --code, print only the rules of a code review, without reading GitHub."""
-PLAN_ADD = """Post each file as a feature issue: in <epic> as its last sub-issue, or before --before,
-or with --backlog outside any epic, with status Backlog.
+PLAN_ADD = """Post each file as a feature issue: in an epic (--epic, before the --before sub-issue,
+else last) or outside any epic with status Backlog (--backlog).
 A file is a title line, "`<type>/<slug>`: <summary>", a blank line and a body.
 The body has `- Base: <branch or item>`, its Decisions and a section `## #N.<k> <title>` per task.
 To post the issue in another repo, head its task sections `## <owner>/<repo>#N.<k> <title>`;
 without that, it goes to the repo that a bare issue number would name.
-epc replaces N with the new issue's number.
+epc replaces the N of each #N.<k> with the new issue's number.
 In a later file, a Base that names this file's branch in the same repo becomes that issue,
 and `<branch>` task <k> becomes the id of that task.
-epc adds Needs attention, the task lines and, in an epic, the Epic line.
+epc adds Needs attention and the task lines.
 If a post fails, run the command again to finish it."""
 PLAN_MOVE = """Move a feature to an epic (--epic, before the --before sub-issue, else last)
 or to the backlog (--backlog).
@@ -325,7 +329,7 @@ In an epic it gets status Todo and the repo's default branch as Base;
 within its own epic it keeps its Base.
 Where the Base does not change, a status of In progress or In review stays.
 In the backlog it gets status Backlog and the default branch as Base,
-leaves its epic and loses its Epic line and Owner line."""
+leaves its epic and loses its Owner line."""
 PLAN_CANCEL = """Cancel a feature: comment the reason on its issue, remove the feature's local worktrees
 and branch with their commits, then close the issue as not planned.
 The issue keeps its epic.
@@ -449,6 +453,16 @@ class Formatter(argparse.RawDescriptionHelpFormatter):
 class Parser(argparse.ArgumentParser):
     children: Optional[dict[str, Parser]] = None
     summary: str = ""
+    # Each gives a part of the help at the help, so that no other command imports its module.
+    usage_of: Optional[Callable[[], str]] = None
+    description_of: Optional[Callable[[], str]] = None
+
+    def format_help(self) -> str:
+        if self.usage_of:
+            self.usage = self.usage_of()
+        if self.description_of:
+            self.description = self.description_of()
+        return super().format_help()
 
     def error(self, message: str) -> NoReturn:
         style.error(self.prog, f"{message}; run `{self.prog} -h` for its usage")
@@ -511,6 +525,12 @@ class Command:
     def text(self, *names: str, **options: Any) -> None:
         """An argument holding text for the host."""
         self.argument(*names, given="text", **options)
+
+    def usage_of(self, usage: Callable[[], str]) -> None:
+        self._parser.usage_of = usage
+
+    def description_of(self, description: Callable[[], str]) -> None:
+        self._parser.description_of = description
 
     def file(self, *names: str, **options: Any) -> None:
         """An argument naming a file of text for the host."""
@@ -1180,6 +1200,12 @@ def parser() -> Root:
             a.item, a.outputs, a.files, a.round, commits=a.commits
         ),
     )
+    command.description_of(
+        lambda: REVIEW_RECORD.format(
+            rulings=epicycle.review.either(epicycle.review.RULINGS),
+            passing=epicycle.review.either(epicycle.review.PASSING),
+        )
+    )
     command.argument(
         "item",
         metavar="<issue>|<epic>|<task>",
@@ -1238,21 +1264,22 @@ def parser() -> Root:
         PLAN_ADD,
         run=lambda a: epicycle.plan.main(a.epic, a.before, a.files, a.backlog, out=sys.stdout),
     )
-    command.file(
-        "epic",
-        nargs="?",
+    command.usage_of(lambda: epicycle.plan.USAGE)
+    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    mode = command.exclusive()
+    mode.argument(
+        "--epic",
         metavar="<epic>",
         type=item_name,
         help=f"the epic the features join, {ITEM_FORMS}",
     )
-    command.file("files", nargs="*", metavar="<file>", help="a file with a feature issue")
+    mode.argument("--backlog", action="store_true", help="post to the backlog")
     command.argument(
         "--before",
         metavar="<issue>",
         type=item_name,
         help=f"the feature the new ones precede, {ITEM_FORMS}",
     )
-    command.argument("--backlog", action="store_true", help="post to the backlog")
     command = add_command(
         actions,
         "move",
@@ -1405,6 +1432,16 @@ def opens_issue(branch: str, title: str | None) -> bool:
     return title is not None and item_of(branch) is None
 
 
+def read_once(word: str | tuple[str, str]) -> str | tuple[str, str]:
+    """word, what a file option took, with its name a privacy.Given."""
+    from . import privacy
+
+    # A reviewer output comes with the size its option names.
+    if isinstance(word, tuple):
+        return word[0], privacy.Given(word[1])
+    return privacy.Given(word)
+
+
 def private_refusal(args: argparse.Namespace) -> str | None:
     """Why the text the command is given may not reach the host: the private terms it holds."""
     if not args.given:
@@ -1415,13 +1452,22 @@ def private_refusal(args: argparse.Namespace) -> str | None:
     out = []
     for dest, (name, kind) in args.given.items() if terms else ():
         value = getattr(args, dest)
+        text = kind in ("text", "titles", "branch")
+        if not text and value is not None:
+            value = [*map(read_once, value)] if isinstance(value, list) else read_once(value)
+            setattr(args, dest, value)
         for word in value if isinstance(value, list) else filter(None, [value]):
             # A reviewer output comes with the size its option names.
             option, word = (f"--{word[0]}", word[1]) if isinstance(word, tuple) else (name, word)
             if kind == "branch" and not opens_issue(word, args.title):
                 continue
-            text = kind in ("text", "titles", "branch")
-            found = privacy.found(terms, word if text else privacy.file_text(word))
+            if text:
+                scanned = word
+            else:
+                assert isinstance(word, privacy.Given)
+                # A read that failed gave no text, and fails the command where it reads.
+                scanned = privacy.decoded(word.held if isinstance(word.held, bytes) else b"")
+            found = privacy.found(terms, scanned)
             if kind == "held" or kind == "titles" and word is value[0]:
                 terms = [term for term in terms if term not in found]
             elif found:

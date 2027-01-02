@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
@@ -9,7 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Collection
+import tempfile
 from collections.abc import Iterable
 from collections.abc import Mapping
 from pathlib import Path
@@ -159,6 +161,9 @@ def teardown(workspace: layout.Workspace, repo: str, root: str | Path) -> None:
     run_command(commands, root, "teardown")
 
 
+# Under a workspace's root: the folders of removed worktrees until they are deleted.
+REMOVED = f"{layout.LOCAL}/removed"
+
 # gh's default repo: the remote whose remote.<name>.gh-resolved is set;
 # `gh repo set-default` writes base,
 # an owner/repo value names that repo.
@@ -178,7 +183,7 @@ def gh_resolved(checkout: str | Path) -> dict[str, str]:
 
 
 def set_gh_default(checkout: str | Path) -> None:
-    remotes = git("remote", cwd=checkout).splitlines()
+    remotes = hooks.remote_urls(checkout)
     if "origin" not in remotes or len(remotes) < 2 or gh_resolved(checkout):
         return
     git("config", f"remote.origin.{GH_RESOLVED}", "base", cwd=checkout)
@@ -222,13 +227,11 @@ def write_hooks(workspace: layout.Workspace) -> list[str]:
     return failed
 
 
-def finish(root: str | Path, repos: Collection[str], rerun: str | None = None) -> int:
+def finish(root: str | Path) -> int:
     """Completes the workspace at root around its primary checkouts:
     writes the kit's hooks to each primary's git config (write_hooks), writes the harness,
-    makes origin gh's default repo in each present primary,
-    and runs the setup of those in repos;
-    what failed raises Failure once every setup has run.
-    rerun: the command that runs the setups again, which the Failure of a setup names."""
+    and makes origin gh's default repo in each present primary;
+    what failed raises Failure once every step has run."""
     workspace = config.load_workspace(Path(root).resolve())
     if config.read_object(workspace.root).get(config.USER.name) is None:
         print(f"epc: {config.no_user(workspace.root)}")
@@ -238,27 +241,19 @@ def finish(root: str | Path, repos: Collection[str], rerun: str | None = None) -
         if (layout.path(workspace, repo) / ".git").exists()
     }
     failed = write_hooks(workspace)
-    setup_failed = False
     try:
         harness.write(workspace.root)
     except (config.ConfigError, layout.LayoutError) as error:
         failed.append(f"the harness: {error}")
-    for repo, primary in primaries.items():
-        try:
-            if repo in repos:
-                setup(workspace, repo, primary)
-        except Failure as error:
-            failed.append(str(error))
-            setup_failed = True
+    for primary in primaries.values():
         try:
             set_gh_default(primary)
         except Failure as error:
             failed.append(str(error))
-    if setup_failed and rerun:
-        failed.append(f"fix the setup, then run `{rerun}` again")
     if failed:
         raise Failure("; ".join(failed))
-    print(f"epc: the workspace {root} is ready")
+    if len(primaries) == len(workspace.repos):
+        print(f"epc: the workspace {root} is ready")
     return 0
 
 
@@ -484,6 +479,31 @@ def drop_folder(folder: Path) -> bool:
     return True
 
 
+def set_aside(root: Path, folder: Path) -> None:
+    """Takes folder, of a removed worktree, out of its place in one step,
+    for delete_removed to delete. A folder that is gone is no error."""
+    if not os.path.lexists(folder):
+        return  # Linux says of a missing folder on another disk that it cannot be moved
+    removed = root / REMOVED
+    removed.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        folder.rename(tempfile.mkdtemp(dir=removed))
+
+
+def delete_removed(root: Path) -> None:
+    """Deletes each folder that set_aside took, those of a run that was killed too."""
+    for folder in layout.subfolders(root / REMOVED):
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            report_stuck(folder)
+
+
+@functools.lru_cache(maxsize=None)
+def report_stuck(folder: Path) -> None:
+    """Prints once for each folder: a run sweeps after each of its removals."""
+    print(f"epc: cannot delete {folder}, a removed worktree; ask the user to delete it")
+
+
 def keep_sends(primary: str | Path) -> None:
     """Has every fetch of origin and every push to it keep the records of the sends (SENT)
     in primary, and fetches those there are. For a repo with an upstream."""
@@ -586,8 +606,14 @@ def own_settings_line(name: str, checkout: Path, root: Path | None) -> str | Non
         ]
     if not found:
         return None
-    named = " and ".join([", ".join(found[:-1]), found[-1]] if found[1:] else found)
+    moves = []
+    if rest := [entry for entry in found if entry != harness.CLAUDE_SETTINGS]:
+        named = " and ".join([", ".join(rest[:-1]), rest[-1]] if rest[1:] else rest)
+        moves.append(f"{named} to {root}")
+    if harness.CLAUDE_SETTINGS in found:
+        # The workspace's settings.json is epc's.
+        moves.append(f"{harness.CLAUDE_SETTINGS} to {root}/{harness.LOCAL_SETTINGS}")
     return (
-        f"move what the workspace needs from {name}'s {named} to {root}: "
+        f"move what the workspace needs from {name}'s {', and '.join(moves)}: "
         f"sessions in the workspace do not load {'them' if found[1:] else 'it'}"
     )

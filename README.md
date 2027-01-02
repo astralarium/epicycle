@@ -10,7 +10,7 @@ Agentic development with the human outside the loop.
 
 ## Install
 
-Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl.
+Requirements: git 2.54+, Python 3.11+, pipx, gh 2.94+, openssl, Claude Code 2.1.172+.
 Commit and push with the git that `epc` uses:
 another git older than 2.54, or a client without git, runs none of the hooks.
 
@@ -52,12 +52,14 @@ The folder becomes a workspace.
 Its `epicycle.json` names you, as `"user": "<your GitHub login>"`, with the login that `gh` has:
 `epc` assigns you what needs you and requests your review.
 Commit messages and pull request titles follow each repo's own style.
+The workspace's `.claude/settings.json` is `epc`'s:
+put your own settings in `.claude/settings.local.json`.
 
 To join a project that uses epicycle, install as above, once a machine,
 and have the owner of its repos install your app on them.
 A repo of a personal account takes one person's app; an organization's repo takes several.
 Then run `epc clone <url>`.
-It makes a workspace and runs the setup command the repo names.
+It makes a workspace and prints the setup command the repo names.
 
 ## Usage
 
@@ -84,9 +86,8 @@ Fix the typo on the login page
   elsewhere require them on GitHub's page.
   Read it, then approve and merge it, or comment on what to change.
 - A session keeps the autopilot, `epc autopilot`, running.
-  Where no conflict arises, it brings the default branch, or the branch a feature builds on,
-  into features before their first task and into draft pull requests;
-  in an epic, only into the draft next to merge.
+  It brings the default branch, or the branch a feature builds on, into a waiting draft
+  that needs those commits before it is marked ready, where no conflict arises.
   It marks a waiting draft ready once its wait is over,
   and returns a ready pull request to draft where it no longer passes.
 - In a repo that you added with `epc repo add --fork`, a finished feature has no pull request.
@@ -277,11 +278,14 @@ and its source control view shows only the repos and feature worktrees:
 
 To keep names out of your repos, list them in the workspace's `.epicycle/private-terms`,
 one term a line; `#` opens a comment at the start of a line or after a space.
-A line matches exactly what it says, as a whole word, ignoring capitals.
+A line matches what it says, as a whole word, ignoring capitals;
+white space in it matches any run of white space, line breaks too.
 A push from any clone of the workspace is refused for a term in a commit,
-a new branch or tag name, or a tag's message;
+a new branch or tag name, a tag's message, or a tagged file or folder;
 the names and emails of author, committer and tagger count.
 Binary and UTF-16 files are not read.
+A file in Git LFS is judged by its pointer: its content, which the push uploads, is not read.
+A submodule's own pushes are not read.
 A title, body or comment given to `epc`,
 or by an agent to `gh issue`, `gh pr`, `gh release` or `gh discussion`,
 in an argument or in a file it names, is refused for a term;

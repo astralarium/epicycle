@@ -5,6 +5,9 @@ from __future__ import annotations
 import base64
 import builtins
 import contextlib
+import errno
+import io
+import itertools
 import json
 import os
 import re
@@ -48,9 +51,9 @@ from kit import unannounced
 from epicycle import agent
 from epicycle import environment
 from epicycle import feature
-from epicycle import hooks
 from epicycle import layout
 from epicycle import listing
+from epicycle import lock
 from epicycle import provider
 from epicycle import tracking
 from epicycle import workspace
@@ -133,11 +136,9 @@ exec "$real" "$@"
 
     def rerun(self, command: tuple[str, ...], ws: Path) -> str:
         """Runs command, and where it refuses, the last command it names and command again.
-        A merge that was made has nothing left to run.
         Returns the refusal."""
         result = self.epc(*command, cwd=ws, check=False)
-        made = re.compile(" already has (?!the base )")
-        if result.returncode and not made.search(result.stderr):
+        if result.returncode:
             self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
             named = re.findall("`([^`]+)`", result.stderr)[-1]
             argv = shlex.split(named)
@@ -145,9 +146,7 @@ exec "$real" "$@"
                 self.epc(*argv[1:], cwd=ws)
             else:
                 run(*argv, cwd=ws, env=self.env)
-            result = self.epc(*command, cwd=ws, check=False)
-            if not made.search(result.stderr):
-                self.assertEqual(result.returncode, 0, result.stderr)
+            self.epc(*command, cwd=ws)
         return result.stderr
 
     def assert_done(self, command: tuple[str, ...], ws: Path, folder: Path) -> None:
@@ -267,21 +266,122 @@ exec "$real" "$@"
         self.assertRegex(lines[-1], rf"{folder} as it is: process \d+ is adding {folder}/app$")
         self.assert_done(self.ADD, ws, folder)
 
-    def test_a_removal_refuses_a_worktree_whose_setup_still_runs(self) -> None:
+    def test_a_removal_and_a_start_refuse_a_worktree_whose_setup_still_runs(self) -> None:
+        for command, repo in (
+            (("worktree", "remove", "feat/x"), "app"),
+            (self.ADD, "app"),
+            (("feature", "start", "feat/x", "--repo", "lib"), "lib"),
+        ):
+            with self.subTest(command=command[1], repo=repo):
+                ws, folder = self.prepared(self.ADD)
+                said = self.dir / "said"
+                second = shlex.join(
+                    ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
+                    + [sys.executable, "-B", str(EPC), *command]
+                )
+                then = f"(cd {ws} && {second}) >{said} 2>&1; echo $? >>{said}"
+                added = self.stop(self.ADD, ws, then=then, at=f"setup {repo}")
+                assert added is not None
+                self.assertEqual(added.returncode, 0, added.stderr)
+                *lines, status = said.read_text().splitlines()
+                self.assertEqual(status, "1", lines)
+                self.assertRegex("\n".join(lines), rf"process \d+ is adding {folder}/{repo}")
+                self.assert_done(self.ADD, ws, folder)
+
+    def kind_of(self, checkout: Path) -> str | None:
+        found = layout.locate(checkout)
+        assert found is not None
+        return found.kind
+
+    def reftable(self) -> None:
+        """Makes each repo the test creates from here on one with reftable refs."""
+        self.env = dict(self.env, GIT_DEFAULT_REF_FORMAT="reftable")
+
+    def test_an_unfinished_peer_reads_as_a_peer_with_reftable_refs_and_a_rerun_sets_it_up(
+        self,
+    ) -> None:
+        self.setUp()
+        self.reftable()
+        ws = self.workspace("app", "lib")
+        folder = ws / "feat/x"
+        self.assertIsNotNone(self.stop(self.ADD, ws, at="setup lib"))
+        self.assertEqual(git("rev-parse", "--show-ref-format", cwd=folder / "lib"), "reftable")
+        self.assertEqual(self.kind_of(folder / "lib"), "peer")
+        self.rerun(self.ADD, ws)
+        self.assert_done(self.ADD, ws, folder)
+
+    def test_a_setup_that_fails_names_the_rerun_which_finishes(self) -> None:
+        for repo in ("app", "lib"):
+            with self.subTest(repo):
+                ws, folder = self.prepared(self.ADD)
+                failed = self.stop(self.ADD, ws, then="exit 1", at=f"setup {repo}")
+                assert failed is not None
+                self.assertEqual(failed.returncode, 1, failed.stderr)
+                again = shlex.join(["epc", *self.ADD])
+                self.assertIn(f"run `{again}` again", failed.stderr)
+                self.assertTrue(layout.mark_of(self.admin_of(folder / "app")).unfinished)
+                self.epc(*self.ADD, cwd=ws)
+                self.assert_done(self.ADD, ws, folder)
+
+    def test_a_start_killed_once_a_peer_is_on_the_branch_is_finished_by_a_rerun(self) -> None:
+        take = ("feature", "start", "feat/x", "--repo", "lib")
+        then = '"$real" "$@"; kill -9 $PPID; exit 1'
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                ws, folder = self.prepared(self.ADD)
+                self.epc(*self.ADD, cwd=ws)
+                target = folder / "lib"
+                self.assertIsNotNone(self.stop(take, ws, then=then, at="switch -q"))
+                if committed:
+                    self.commit(target)
+                reason = self.admin_of(target) / "locked"
+                head, held = self.head("HEAD", target), reason.read_text()
+                self.epc("sync", cwd=ws)
+                self.assertEqual(git("branch", "--show-current", cwd=target), "feat/x")
+                self.assertEqual((self.head("HEAD", target), reason.read_text()), (head, held))
+                self.epc(*take, cwd=ws)
+                self.assertEqual(self.kind_of(target), "feature")
+                self.assertFalse(reason.exists())
+                self.epc("task", "start", "lib#2.1", "feat/x", cwd=ws)
+
+    def test_epc_sync_moves_no_peer_during_its_setup(self) -> None:
         ws, folder = self.prepared(self.ADD)
         said = self.dir / "said"
-        remove = shlex.join(
+        sync = shlex.join(
             ["env", "-u", "KIT_TEST_STOP", f"PATH={self.env['PATH']}"]
-            + [sys.executable, "-B", str(EPC), "worktree", "remove", "feat/x"]
+            + [sys.executable, "-B", str(EPC), "sync"]
         )
-        then = f"(cd {ws} && {remove}) >{said} 2>&1; echo $? >>{said}"
-        added = self.stop(self.ADD, ws, then=then, at="setup app")
+        # Origin's main moves once the peer is added, so a sync has somewhere to move it.
+        scratch = self.dir / "moved"
+        push = (
+            f"git clone -q {self.dir}/lib.git {scratch} && "
+            f"git -C {scratch} commit -q --allow-empty -m 'feat: more' && "
+            f"git -C {scratch} push -q origin HEAD:main"
+        )
+        then = f"{push}; (cd {ws} && {sync}) >{said} 2>&1; git rev-parse HEAD >>{said}"
+        added = self.stop(self.ADD, ws, then=then, at="setup lib")
         assert added is not None
         self.assertEqual(added.returncode, 0, added.stderr)
-        *lines, status = said.read_text().splitlines()
-        self.assertEqual(status, "1", lines)
-        self.assertRegex("\n".join(lines), rf"process \d+ is adding {folder}/app")
-        self.assert_done(self.ADD, ws, folder)
+        head = self.head("HEAD", folder / "lib")
+        lines = said.read_text().splitlines()
+        self.assertEqual(lines[-1], head, lines)
+        self.assertNotEqual(head, self.head("HEAD", scratch))
+
+    def test_a_finish_after_a_killed_start_takes_the_task_for_a_task(self) -> None:
+        for refs in ("files", "reftable"):
+            with self.subTest(refs):
+                self.setUp()
+                if refs == "reftable":
+                    self.reftable()
+                ws = self.workspace("app", "lib")
+                self.epc(*self.ADD, cwd=ws)
+                checkout = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+                self.assertIsNotNone(self.stop(self.START, ws, at="setup app"))
+                self.assertEqual(self.kind_of(checkout), "task")
+                self.commit(checkout)
+                self.epc(*self.FINISH, cwd=ws)
+                primary = ws / "main" / "app"
+                self.assertEqual(git("branch", "--list", "task/*", cwd=primary), "")
 
     def test_a_drop_after_a_stop_leaves_no_branch_or_worktree(self) -> None:
         remove = ("worktree", "remove", "app#1.1")
@@ -289,8 +389,8 @@ exec "$real" "$@"
         for command, at, drop in (
             (self.START, "setup lib", remove),
             (self.MERGE, "setup lib", abort),
-            (self.MERGE, "worktree unlock {}/lib", abort),
-            (self.MERGE, "worktree remove {}/lib", abort),
+            (self.MERGE, "worktree remove -f -f {}/lib", abort),
+            (self.MERGE, "worktree remove {}/app", abort),
         ):
             with self.subTest(command=command[1], at=at):
                 ws, folder = self.prepared(command)
@@ -422,43 +522,239 @@ done; exit 1"""
         self.assertNotIn(branch, self.branches(ws))
         self.assertTrue((other / "late.txt").exists())
 
-    def test_a_finish_killed_once_the_worktrees_git_file_is_gone_names_the_folder_to_delete(
-        self,
-    ) -> None:
-        ws, _, checkout = self.task()
-        dotgit = shlex.quote(str(checkout / ".git"))
-        self.kill_at("worktree remove", ws, self.FINISH, first=f"rm {dotgit}")
-        for command in (self.FINISH, ("worktree", "remove", "app#1.1")):
-            with self.subTest(command=command[1]):
-                said = self.refused(*command[2:], cwd=ws, command=command[0], action=command[1])
-                self.assertIn(f"{checkout} has no .git", said)
-        shutil.rmtree(checkout)
-        self.epc(*self.FINISH, cwd=ws)
-        self.assertFalse(checkout.parent.exists())
-        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+    REMOVE = ("worktree", "remove", "feat/x")
+    REMOVE_TASK = ("worktree", "remove", "app#1.1")
 
-    @unittest.skipIf(os.geteuid() == 0, "root deletes from a folder without write permission")
-    def test_a_task_folder_git_cannot_delete_is_named_until_it_is_gone_then_its_branch_goes(
+    def removable(self, command: tuple[str, ...]) -> tuple[Path, Path]:
+        """(a fresh workspace, the folder of app and its peer lib that command removes)."""
+        self.setUp()
+        ws = self.workspace("app", "lib")
+        self.epc(*self.ADD, cwd=ws)
+        folder = ws / "feat/x"
+        if command == self.REMOVE_TASK:
+            self.epc(*self.START, cwd=ws)
+            folder = ws / ".tasks" / "feat/x" / "app-1.1"
+        elif command == ("sync",):
+            self.commit(folder / "app")
+            git("push", "-q", "-u", "origin", "feat/x", cwd=folder / "app")
+            self.publish(folder / "app", "HEAD:main")
+        return ws, folder
+
+    def assert_removed(self, ws: Path, folder: Path) -> None:
+        self.assertFalse(folder.exists())
+        self.assertEqual(list((ws / workspace.REMOVED).iterdir()), [])
+        for repo in ("app", "lib"):
+            listed = git("worktree", "list", "--porcelain", cwd=ws / "main" / repo)
+            self.assertNotIn(str(folder), listed)
+
+    def test_a_removal_killed_inside_git_leaves_no_half_folder_and_a_rerun_finishes(self) -> None:
+        for command, repo in (
+            (self.REMOVE, "app"),
+            (self.REMOVE, "lib"),
+            (self.REMOVE_TASK, "app"),
+            (self.REMOVE_TASK, "lib"),
+            (("sync",), "app"),
+            (("sync",), "lib"),
+        ):
+            with self.subTest(command=command[-1], repo=repo):
+                ws, folder = self.removable(command)
+                force = "-f -f " if repo == "lib" else ""
+                self.kill_at(f"worktree remove {force}{folder / repo}", ws, command)
+                self.assertFalse((folder / repo).exists())
+                # epc sync keeps a folder with no worktree on disk; the removal finishes it.
+                again = self.REMOVE if (command, repo) == (("sync",), "app") else command
+                self.epc(*again, cwd=ws)
+                self.assert_removed(ws, folder)
+
+    def test_a_merge_killed_as_it_removes_its_worktree_names_the_abort_that_finishes(self) -> None:
+        ws, folder = self.prepared(self.MERGE)
+        self.kill_at(f"worktree remove {folder / 'app'}", ws, self.MERGE)
+        abort = ("feature", "merge", "--abort", "feat/x")
+        for command in (("feature", "merge", "--continue", "feat/x"), ("sync",)):
+            result = self.epc(*command, cwd=ws, check=False)
+            self.assertIn(f"`epc {shlex.join(abort)}`", result.stdout + result.stderr)
+        self.epc(*abort, cwd=ws)
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+        self.assertNotIn(str(folder), git("worktree", "list", cwd=ws / "main" / "app"))
+        said = self.refused("--continue", "feat/x", cwd=ws, command="feature", action="merge")
+        self.assertNotIn("--abort", said)
+
+    def test_a_record_that_git_cannot_drop_is_named_and_a_rerun_finishes(self) -> None:
+        ws, folder = self.removable(self.REMOVE)
+        at = f"worktree remove {folder / 'app'}"
+        result = self.stop(self.REMOVE, ws, then="echo fatal: no space >&2; exit 128", at=at)
+        assert result is not None
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for text in (f"{folder / 'app'} is gone", "no space", "`epc worktree remove feat/x`"):
+            self.assertIn(text, result.stderr)
+        self.epc(*self.REMOVE, cwd=ws)
+        self.assert_removed(ws, folder)
+
+    def test_a_second_removal_at_the_same_moment_leaves_nothing_behind(self) -> None:
+        for command in (self.REMOVE, self.REMOVE_TASK, ("sync",)):
+            with self.subTest(command=command[-1]):
+                ws, folder = self.removable(command)
+                second = shlex.join(
+                    ["env", f"PATH={self.env['PATH']}", sys.executable, "-B", str(EPC), *command]
+                )
+                then = f'(cd {ws} && {second}) >&2; exec "$real" "$@"'
+                first = self.stop(command, ws, then=then, at=f"worktree remove {folder / 'app'}")
+                assert first is not None
+                self.assertEqual(first.returncode, 0, first.stderr)
+                self.assert_removed(ws, folder)
+
+    def test_a_sync_keeps_the_folder_of_a_peer_that_stays_and_names_a_stuck_folder_once(
         self,
     ) -> None:
+        ws, _ = self.removable(("sync",))
+        for number in (1, 2):
+            self.epc("task", "start", f"app#1.{number}", "feat/x", cwd=ws)
+        kept, gone = (ws / ".tasks" / "feat/x" / f"app-1.{number}" for number in (1, 2))
+        stuck = ws / workspace.REMOVED / "stuck"
+        (stuck / "ro").mkdir(parents=True)
+        (stuck / "ro" / "file").write_text("x\n")
+        (stuck / "ro").chmod(0o555)
+        self.env["KIT_TEST_TEARDOWN"] = 'case "$PWD" in */app-1.1/lib) exit 3;; esac'
+        try:
+            result = self.epc("sync", cwd=ws, check=False)
+        finally:
+            (stuck / "ro").chmod(0o755)
+        self.assertEqual({path.name for path in kept.iterdir()}, {"app", "lib"})
+        self.assertFalse(gone.exists(), result.stderr)
+        if os.geteuid():
+            self.assertEqual(result.stdout.count(f"cannot delete {stuck}"), 1, result.stdout)
+
+    def test_a_peer_with_a_commit_on_no_branch_whose_folder_is_gone_stays(self) -> None:
+        for command, again in (
+            (self.REMOVE, self.REMOVE),
+            (self.REMOVE, ("sync",)),
+            (self.REMOVE_TASK, self.START),
+        ):
+            with self.subTest(again=again):
+                ws, folder = self.removable(command)
+                self.commit(folder / "lib")
+                head = self.head("HEAD", folder / "lib")
+                shutil.rmtree(folder / "lib")
+                result = self.epc(*again, cwd=ws, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"branch <name> {head[:12]}", result.stderr)
+                listed = git("worktree", "list", "--porcelain", cwd=ws / "main" / "lib")
+                self.assertIn(head, listed)
+                said = self.epc("doctor", cwd=ws, check=False).stderr
+                step = rf"branch <name> {head[:7]}.*worktree remove"
+                self.assertRegex(said, step)
+                broken = ws / "main" / "lib" / ".git" / "refs" / "remotes" / "origin" / "gone"
+                broken.write_text(f"{'1' * 40}\n")
+                self.assertRegex(self.epc("doctor", cwd=ws, check=False).stderr, step)
+
+    def test_a_sync_in_a_teardown_puts_no_peer_back(self) -> None:
+        for command in (self.REMOVE, self.REMOVE_TASK):
+            with self.subTest(command=command):
+                ws, folder = self.removable(command)
+                sync = f"cd {shlex.quote(str(ws))}; {sys.executable} {EPC} sync"
+                self.env["KIT_TEST_TEARDOWN"] = f'case "$PWD" in */app) {sync};; esac'
+                self.epc(*command, cwd=ws)
+                self.assert_removed(ws, folder)
+
+    def test_a_teardown_that_fails_keeps_the_whole_folder(self) -> None:
+        for name in ("app", "lib"):
+            with self.subTest(name):
+                ws, folder = self.removable(self.REMOVE)
+                self.env["KIT_TEST_TEARDOWN"] = f'case "$PWD" in */{name}) exit 3;; esac'
+                said = self.refused("feat/x", cwd=ws, action="remove")
+                self.assertIn(f"exited 3 in {folder / name}", said)
+                self.assertTrue(all((folder / one / ".git").is_file() for one in ("app", "lib")))
+
+    def test_a_worktree_on_another_disk_stays_and_the_user_deletes_its_folder(self) -> None:
+        ws, folder = self.removable(self.REMOVE)
+        rename, stderr = Path.rename, io.StringIO()
+
+        def other_disk(path: Path, to: str) -> Path:
+            if path.name == "lib":
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+            return rename(path, to)
+
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(Path, "rename", other_disk),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(Failure) as raised,
+        ):
+            worktree.remove(["feat/x"], ws)
+        said = str(raised.exception)
+        self.assertIn(f"{folder / 'lib'} stays", said)
+        self.assertIn("ask the user to delete the folder, then run `epc worktree remove", said)
+        self.assertTrue((folder / "app" / ".git").is_file())
+        shutil.rmtree(folder / "lib")
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(Path, "rename", other_disk),
+        ):
+            worktree.remove(["feat/x"], ws)
+        self.assert_removed(ws, folder)
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes to a folder without write permission")
+    def test_a_folder_that_cannot_be_moved_or_deleted_is_named(self) -> None:
         ws, _, checkout = self.task()
         finish = ("app#1.1", "feat/x", "-m", "feat: work")
-        dotgit, kept = (checkout / ".git").read_text(), checkout / "build.log"
-        kept.mkdir()
-        (kept / "out.txt").write_text("out\n")
-        kept.chmod(0o555)
+        (checkout / "build.log").mkdir()
+        (checkout / "build.log" / "out.txt").write_text("out\n")
+        (checkout / "build.log").chmod(0o555)
+        before = dict(contents(checkout))
+        checkout.parent.chmod(0o555)
         try:
-            for _ in range(2):
-                said = self.refused(*finish, cwd=ws, command="task", action="finish")
-                self.assertIn(str(checkout), said)
-                # git deletes the entries in no set order: .git may be left.
-                (checkout / ".git").write_text(dotgit)
+            said = self.refused(*finish, cwd=ws, command="task", action="finish")
         finally:
-            kept.chmod(0o755)
-        shutil.rmtree(checkout)
-        self.epc("task", "finish", *finish, cwd=ws)
-        self.assertFalse(checkout.parent.exists())
+            checkout.parent.chmod(0o755)
+        self.assertIn(f"{checkout} stays", said)
+        self.assertEqual(dict(contents(checkout)), before)
+        self.assertNotIn("delete", said)
+        said = self.epc("task", "finish", *finish, cwd=ws).stdout
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
+        (left,) = (ws / workspace.REMOVED).iterdir()
+        self.assertIn(f"cannot delete {left}", said)
+        (left / "build.log").chmod(0o755)
+        self.epc("sync", cwd=ws)
+        self.assertFalse(left.exists())
+
+    def test_a_folder_that_git_does_not_record_as_the_worktree_stays_at_a_removal(self) -> None:
+        for other in ("a clone", "a worktree of a clone", "a link to the primary checkout"):
+            with self.subTest(other):
+                ws, folder = self.removable(self.REMOVE)
+                primary, target = ws / "main" / "app", folder / "app"
+                target.rename(self.dir / "away")
+                if other == "a clone":
+                    git("clone", "-q", "--branch", "feat/x", primary, target, cwd=ws)
+                    kept = target
+                elif other == "a worktree of a clone":
+                    git("clone", "-q", primary, self.dir / "other" / "app", cwd=self.dir)
+                    clone = self.dir / "other" / "app"
+                    git("worktree", "add", "-q", "--detach", target, cwd=clone)
+                    kept = target
+                else:
+                    git("switch", "-q", "--ignore-other-worktrees", "feat/x", cwd=primary)
+                    target.symlink_to(primary)
+                    kept = primary
+                said = self.refused("feat/x", cwd=ws, action="remove")
+                self.assertIn(str(target), said)
+                self.assertTrue((kept / ".git").exists() and (kept / "README.md").is_file())
+
+    def test_a_detached_worktree_of_the_users_stays_at_a_cancel_and_a_sync(self) -> None:
+        self.setUp()
+        ws = self.workspace("app", "lib")
+        self.epc(*self.ADD, "--peers", "none", cwd=ws)
+        feature = ws / "feat/x" / "app"
+        self.commit(feature)
+        git("push", "-q", "-u", "origin", "feat/x", cwd=feature)
+        self.publish(feature, "HEAD:main")
+        mine = ws / "feat/x" / "lib"
+        git("worktree", "add", "-q", "--detach", mine, "main", cwd=ws / "main" / "lib")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            folders, _ = worktree.discarding(worktree.load(ws), "app", "feat/x", "epc x")
+        judged = [one.target.name for _, removals in folders for one in removals]
+        self.assertEqual(judged, ["app"])
+        self.epc("sync", cwd=ws)
+        self.assertTrue((mine / ".git").is_file())
 
 
 class UnfinishedTest(unittest.TestCase):
@@ -472,9 +768,16 @@ class UnfinishedTest(unittest.TestCase):
         (target / ".git").write_text(f"gitdir: {admin}\n")
         ended = subprocess.Popen(["true"])
         ended.wait()
-        live, dead = (f"{layout.UNFINISHED} {pid}" for pid in (os.getppid(), ended.pid))
+        parent = os.getppid()
+        live = layout.unfinished_reason(False, parent, lock.started(parent))
+        dead = layout.unfinished_reason(False, ended.pid, "1")
+        # The live number, taken by another program since.
+        reused = layout.unfinished_reason(False, parent, "1")
+        unread = layout.unfinished_reason(False, parent, lock.UNREAD)
         for reason, index, said in (
             (dead, True, None),
+            (reused, True, None),
+            (unread, True, f"process {os.getppid()} "),
             (live, True, f"process {os.getppid()} "),
             (live, False, f"process {os.getppid()} "),
             (dead, False, f"worktree remove -f -f {target}"),
@@ -990,12 +1293,18 @@ class FeatureStartTest(WorktreeTestCase):
         data = json.loads((ws / "epicycle.json").read_text())
         data["repos"]["plain"].update(check="true", checkout={"setup": SETUP})
         (ws / "epicycle.json").write_text(json.dumps(data))
-        self.log.unlink()
         self.epc("feature", "start", "feat/x", "--repo", "app", "--repo", "plain", cwd=ws)
         self.assertEqual(
             self.log.read_text().splitlines(),
             [f"setup {ws / 'feat/x' / 'app'}", f"setup {ws / 'feat/x' / 'plain'}"],
         )
+        with self.subTest("the command is named on one line ahead of its output"):
+            data["repos"]["plain"]["checkout"] = {"setup": "echo ran-setup\n# \x1b[2K"}
+            (ws / "epicycle.json").write_text(json.dumps(data))
+            said = self.epc("feature", "start", "feat/y", "--repo", "plain", cwd=ws).stderr
+            folder = ws / "feat/y" / "plain"
+            named = f"epc: running checkout.setup of {folder}: echo ran-setup\\n# \\x1b[2K\n"
+            self.assertIn(named + "ran-setup\n", said)
 
     def test_epc_task_start_adds_its_worktree_beside_one_git_named_alike(self) -> None:
         ws = self.workspace("app")
@@ -1727,7 +2036,6 @@ class PeerTest(WorktreeTestCase):
     ) -> None:
         ws = self.workspace("app", "lib", "docs")
         tips = {repo: self.push_commit(repo) for repo in ("lib", "docs")}
-        self.log.unlink()
         out = self.epc("feature", "start", "feat/x", "--repo", "app", cwd=ws).stdout
         for repo in ("lib", "docs"):
             peer = ws / "feat/x" / repo
@@ -1887,34 +2195,17 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertEqual(sorted(p.name for p in (ws / "feat/y").iterdir()), ["app"])
 
-    def test_epc_repo_add_whose_setup_fails_still_gives_each_open_folder_a_peer_of_the_new_repo(
+    def test_epc_repo_add_whose_peers_setup_fails_keeps_that_peer_unfinished(
         self,
     ) -> None:
         ws = self.workspace("app")
         self.epc("feature", "start", "feat/x", cwd=ws)
         result = self.epc("repo", "add", self.remote("lib", setup="exit 3"), cwd=ws, check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
-        self.assertEqual(self.peer_lock(ws / "feat/x" / "lib"), "epicycle peer")
-
-    def test_epc_repo_add_writes_the_kits_hooks_of_every_new_repo_when_a_setup_fails(self) -> None:
-        ws = self.workspace("app")
-        result = self.epc(
-            "repo",
-            "add",
-            self.remote("lib", setup="exit 3"),
-            self.remote("zed", setup="exit 4"),
-            cwd=ws,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        for repo, code in (("lib", 3), ("zed", 4)):
-            with self.subTest(repo=repo):
-                self.assertIn(
-                    f"checkout.setup exited {code} in {ws / 'main' / repo}", result.stderr
-                )
-                self.assertEqual(hooks.problems(ws / "main" / repo), [])
-                self.assertIn(f"@main/{repo}/AGENTS.md", (ws / "AGENTS.md").read_text())
+        self.assertIn(f"checkout.setup exited 3 in {ws / 'feat/x' / 'lib'}", result.stderr)
+        self.assertIn("lib names the setup `exit 3`", result.stdout)
+        held = layout.read_mark(self.peer_lock(ws / "feat/x" / "lib"))
+        self.assertTrue(held.peer and held.unfinished, held)
 
     def test_epc_worktree_remove_unlocks_and_removes_a_feature_folders_peers_after_their_teardown(
         self,
@@ -1944,27 +2235,39 @@ class PeerTest(WorktreeTestCase):
 
 
 class RunGitTest(unittest.TestCase):
-    def test_git_has_its_limits_on_a_transfer_and_an_agents_git_asks_for_no_password(self) -> None:
+    def test_git_has_the_kits_settings_and_asks_no_password_of_an_agent_or_for_ls_remote(
+        self,
+    ) -> None:
         folder = Path(tempfile.mkdtemp(dir=tmp()))
         stub = folder / "git"
         stub.write_text('#!/bin/sh\necho "prompt=$GIT_TERMINAL_PROMPT $*"\n')
         stub.chmod(0o755)
-        agent = ("EPICYCLE_AGENT", "CLAUDECODE", "GIT_TERMINAL_PROMPT")
+        agent = ("EPICYCLE_AGENT", "CLAUDE_CODE_CHILD_SESSION", "GIT_TERMINAL_PROMPT")
         person = {name: value for name, value in ENV.items() if name not in agent}
         person["PATH"] = f"{folder}{os.pathsep}{person['PATH']}"
-        limits = "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60"
+        settings = (
+            "-c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "
+            "-c log.showSignature=false -c fetch.recurseSubmodules=false"
+        )
+        follow = " -c remote.origin.followRemoteHEAD=always"
         for session, prompt in (
             ({}, ""),
             ({"EPICYCLE_AGENT": "1"}, "0"),
-            ({"CLAUDECODE": "1"}, "0"),
+            ({"CLAUDE_CODE_CHILD_SESSION": "1"}, "0"),
         ):
-            for command in ("fetch origin", "clone url", "remote set-head origin --auto"):
+            for command, added, asked in (
+                ("fetch origin", follow, prompt),
+                ("fetch origin main", "", prompt),
+                ("ls-remote url", "", "0"),
+                ("clone url", "", prompt),
+                ("remote set-head origin --auto", "", prompt),
+            ):
                 with (
                     self.subTest(session=session, command=command),
                     mock.patch.dict(os.environ, {**person, **session}, clear=True),
                 ):
                     out = run_git(command.split(), folder).stdout
-                    self.assertEqual(out, f"prompt={prompt} {limits} {command}\n")
+                    self.assertEqual(out, f"prompt={asked} {settings}{added} {command}\n")
 
 
 class WorktreeRemoveTest(WorktreeTestCase):
@@ -1996,6 +2299,80 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
         self.assertTrue(feature.is_dir())
+
+    def test_epc_worktree_remove_names_the_command_for_a_task_branch_or_a_listed_path(
+        self,
+    ) -> None:
+        ws, feature, task = self.task()
+        merge = ws / ".tasks" / "feat/x" / "merge" / "app"
+        git("worktree", "add", "-q", "--detach", merge, cwd=feature)
+        for name, step in (
+            ("task/feat/x/app-1.1", "epc worktree remove app#1.1"),
+            (".tasks/feat/x/app-1.1/app", "epc worktree remove app#1.1"),
+            ("feat/x/app/", "epc worktree remove feat/x"),
+            ("task/feat/x/merge", "epc feature merge --abort feat/x"),
+            (".tasks/feat/x/merge/app", "epc feature merge --abort feat/x"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(f"run `{step}`", self.refused(name, cwd=ws, action="remove"))
+        for name in ("feat/none/app", "main/app", str(feature)):
+            with self.subTest(name=name):
+                self.assertNotIn("run `epc", self.refused(name, cwd=ws, action="remove"))
+        self.assertTrue(task.is_dir() and feature.is_dir())
+        git("worktree", "remove", merge, cwd=feature)
+        shutil.rmtree(merge.parent)
+        self.take_pushed(ws, "feat/y/app")
+        self.epc("worktree", "remove", "feat/y/app", cwd=ws)
+        self.assertFalse((ws / "feat/y").exists())
+        git("merge", "-q", "--ff-only", self.head("HEAD", task), cwd=feature)
+        git(*HOOKLESS, "push", "-q", "origin", "HEAD:main", cwd=feature)
+        self.epc("worktree", "remove", "app#1.1", cwd=ws)
+        self.epc("worktree", "remove", "feat/x/", cwd=ws)
+        self.assertFalse((ws / "feat/x").exists())
+
+    def test_a_switched_feature_folder_gets_one_step_from_list_remove_and_start(self) -> None:
+        ws, feature = self.feature()
+        git("switch", "-q", "-c", "feat/other", cwd=feature)
+        step = f"ask the user to run `git -C {feature} switch feat/x`"
+        self.assertIn(step, self.epc("worktree", "list", cwd=ws).stdout)
+        self.assertIn(step, self.refused("feat/x", cwd=ws, action="remove"))
+        self.assertIn(step, self.refused("feat/x", "--repo", "app", cwd=ws))
+        primary = ws / "main" / "app"
+        git("switch", "-q", "feat/x", cwd=primary)
+        for said in (
+            self.epc("worktree", "list", cwd=ws).stdout,
+            self.refused("feat/x", cwd=ws, action="remove"),
+        ):
+            self.assertIn(f"once {primary} is off feat/x, {step}", said)
+        git("switch", "-q", "main", cwd=primary)
+        git("worktree", "add", "-q", self.dir / "away", "feat/x", cwd=primary)
+        shutil.rmtree(self.dir / "away")
+        said = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn(f"run `epc doctor`, then {step}", said)
+        git("worktree", "prune", cwd=primary)
+        shutil.rmtree(feature)
+        said = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn("feat/other", said)
+        self.assertNotIn(" switch ", said)
+        said = self.refused("feat/x", "--repo", "app", cwd=ws)
+        self.assertIn(f"worktree remove {feature}", said)
+
+    def test_epc_worktree_remove_removes_a_feature_named_as_its_repo_whose_branch_is_gone(
+        self,
+    ) -> None:
+        ws = self.workspace("app")
+        self.epc("feature", "start", "fix/app", cwd=ws)
+        git("switch", "-q", "--detach", cwd=ws / "fix/app" / "app")
+        git("branch", "-D", "fix/app", cwd=ws / "main" / "app")
+        self.epc("worktree", "remove", "fix/app", cwd=ws)
+        self.assertFalse((ws / "fix/app").exists())
+
+    def test_epc_worktree_remove_names_no_switch_to_a_branch_that_is_gone(self) -> None:
+        ws, feature = self.feature()
+        git("branch", "-m", "feat/x", "feat/renamed", cwd=feature)
+        said = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn("feat/renamed", said)
+        self.assertNotIn(" switch ", said)
 
     def test_epc_worktree_remove_keeps_a_worktree_whose_teardown_fails(self) -> None:
         self.epc("clone", self.remote("app", teardown="exit 3"), "--dir", "ws", cwd=self.outside)
@@ -2046,6 +2423,8 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self,
     ) -> None:
         ws, feature = self.feature_in_another_case()
+        said = self.refused("Feat/X/app", cwd=ws, action="remove")
+        self.assertIn("run `epc worktree remove Feat/X`", said)
         stderr = self.refused("Feat/X", cwd=ws, action="remove")
         self.assertIn("Feat/X/app has feat/x checked out", stderr)
         self.assertNotIn("delete", stderr)
@@ -2064,6 +2443,14 @@ class WorktreeRemoveTest(WorktreeTestCase):
             self.assertTrue(path.is_dir())
         self.assertNotIn("branch -D", stderr)
         self.assertFalse(self.log.exists())
+        self.assertIn("feat/x", self.branches(ws))
+
+    def test_a_worktree_the_user_locks_during_the_teardown_stays(self) -> None:
+        ws, feature = self.feature()
+        self.env["KIT_TEST_TEARDOWN"] = 'git worktree lock --reason usb "$PWD"'
+        stderr = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn(f'{feature} is locked (reason: "usb")', stderr)
+        self.assertTrue((feature / "README.md").is_file())
         self.assertIn("feat/x", self.branches(ws))
 
     def test_a_worktree_another_command_removes_during_the_teardown_counts_as_removed(self) -> None:
@@ -2242,6 +2629,116 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.epc("worktree", "remove", "#1.1", cwd=ws)
         self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
         self.assertNotIn(".tasks", git("worktree", "list", "--porcelain", cwd=ws / "main" / "app"))
+
+    def test_a_merge_driver_hides_no_change_of_an_unfinished_task_whose_folder_is_gone(
+        self,
+    ) -> None:
+        lines = "".join(f"{number}\n" for number in range(20))
+        ours = lines.replace("3\n", "feature\n", 1)
+        theirs = lines.replace("3\n", "task\n", 1)
+        # (the task's files, the feature's, what it renames, the attribute the feature commits,
+        # config, whether the feature has the task's change)
+        changed = {"d/a": theirs}, {"d/a": ours}
+        cases = {
+            "by an attribute": (*changed, None, "d/a merge=ours", {}, False),
+            "with = in its name": (
+                *changed,
+                None,
+                "d/a merge=a=b",
+                {"merge.a=b.driver": "true"},
+                False,
+            ),
+            "git's own union": (
+                {"d/a": lines.replace("3\n", "", 1)},
+                {"d/a": ours},
+                None,
+                "d/a merge=union",
+                {},
+                False,
+            ),
+            "on the name the feature gave the file": (
+                {"d/a": theirs},
+                {"d/b": ours},
+                ("d/a", "d/b"),
+                "d/b merge=ours",
+                {},
+                False,
+            ),
+            "the feature has the change and more": (
+                {"d/a": theirs},
+                {"d/a": theirs.replace("15\n", "more\n")},
+                None,
+                "",
+                {},
+                True,
+            ),
+            "by merge.default": (*changed, None, "", {"merge.default": "ours"}, False),
+            "in a folder the feature renamed": (
+                {"d/new": theirs},
+                {"e/new": ours},
+                ("d", "e"),
+                "e/new merge=ours",
+                {"merge.directoryRenames": "true"},
+                False,
+            ),
+            "through a clean filter": (
+                {"d/a": lines + "secret\n"},
+                {"d/a": ours},
+                None,
+                "d/a filter=drop",
+                {"merge.renormalize": "true", "filter.drop.clean": "sed /secret/d"},
+                False,
+            ),
+            "the feature has the change": (
+                {"d/a": theirs},
+                {"d/a": theirs},
+                None,
+                "d/a merge=ours",
+                {},
+                True,
+            ),
+            "the feature renamed the file after it": (
+                {"d/a": theirs},
+                {"d/b": theirs},
+                ("d/a", "d/b"),
+                "",
+                {},
+                True,
+            ),
+        }
+        for name, (task_files, own_files, renamed, driven, settings, held) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                ws, feature = self.feature()
+                primary = ws / "main" / "app"
+                for key, value in {"merge.ours.driver": "true", **settings}.items():
+                    git("config", key, value, cwd=primary)
+
+                def commit(checkout: Path, files: Mapping[str, str]) -> None:
+                    for path, text in files.items():
+                        (checkout / path).parent.mkdir(exist_ok=True)
+                        (checkout / path).write_text(text)
+                    git("add", "-A", cwd=checkout)
+                    git(*HOOKLESS, "commit", "-qm", "feat: change", cwd=checkout)
+
+                commit(feature, {"d/a": lines})
+                self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+                task = ws / ".tasks" / "feat/x" / "app-1.1" / "app"
+                commit(task, task_files)
+                tip = self.head("HEAD", task)
+                if renamed:
+                    git("mv", *renamed, cwd=feature)
+                commit(feature, own_files)
+                commit(feature, {".gitattributes": f"{driven}\n"})
+                shutil.rmtree(task.parent)
+                # Without git's record of the folder, the task's branch alone tells what is left.
+                git("worktree", "prune", cwd=primary)
+                if held:
+                    self.epc("worktree", "remove", "app#1.1", cwd=ws)
+                    self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
+                else:
+                    self.assertIn("app#1.1", self.refused("app#1.1", cwd=ws, action="remove"))
+                    self.assertEqual(self.head("task/feat/x/app-1.1", primary), tip)
 
     def test_epc_worktree_remove_reads_a_name_without_hash_or_of_a_branch_as_a_branch(
         self,
@@ -2453,8 +2950,12 @@ class WorktreeRemoveTest(WorktreeTestCase):
         stderr = self.refused("app#1.1", cwd=ws, action="remove")
         self.assertIn(f"checkout.teardown exited 3 in {peer}", stderr)
         self.assertIn(f"`{shlex.join(command.split())}` again", stderr)
-        self.assertEqual([path.name for path in folder.iterdir()], ["lib"])
+        self.assertEqual({path.name for path in folder.iterdir()}, {"app", "lib"})
         del self.env["KIT_TEST_TEARDOWN"]
+        self.epc("worktree", "remove", "app#1.1", cwd=ws)
+        self.assertFalse(folder.exists())
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        git("worktree", "remove", folder / "app", cwd=ws / "main" / "app")
         stderr = self.refused("feat/x", cwd=ws, action="remove")
         self.assertIn(f"{folder}; run `{command}`", stderr)
         with self.subTest("a peer with uncommitted changes"):
@@ -3160,6 +3661,159 @@ class WorktreeListTest(WorktreeTestCase):
         )
         self.assertEqual(self.row(out, "feat/z/app"), "no task finished, 0 ahead of main")
 
+    def trouble(self, out: str, folder: Path) -> dict[str, str]:
+        """{path: the row's text} of "checkouts in trouble"."""
+        lines = out.splitlines()
+        start = lines.index("checkouts in trouble") + 1 if "checkouts in trouble" in lines else 0
+        rows = itertools.takewhile(
+            lambda line: line.startswith(" "), lines[start:] if start else []
+        )
+        return {
+            os.path.normpath(folder / path): text.strip()
+            for path, text in (line.strip().split(" ", 1) for line in rows)
+        }
+
+    def test_epc_worktree_list_names_each_checkout_in_trouble_with_the_command_that_ends_it(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        primary, lib = ws / "main" / "app", ws / "main" / "lib"
+
+        def fail_setup(folder: str, *command: str) -> None:
+            self.env["KIT_TEST_STOP"] = f'case "$PWD" in */{folder}/*) exit 1;; esac'
+            self.assertEqual(self.epc(*command, cwd=ws, check=False).returncode, 1)
+            del self.env["KIT_TEST_STOP"]
+
+        start = ("feature", "start")
+        for branch in ("feat/x", "feat/out", "feat/sync", "feat/merge"):
+            self.epc(*start, branch, "--repo", "app", cwd=ws)
+        self.epc(*start, "feat/solo", "--repo", "app", "--peers", "none", cwd=ws)
+        # First: a later epc sync would finish the other unfinished peers.
+        shutil.rmtree(ws / "feat/sync" / "lib")
+        git("worktree", "prune", cwd=lib)
+        fail_setup("feat/sync", "sync")
+        fail_setup("feat/new", *start, "feat/new", "--repo", "app")
+        fail_setup("feat/half", *start, "feat/half", "--repo", "app")
+        fail_setup("feat/chosen", *start, "feat/chosen", "--repo", "app", "--peers", "lib")
+        fail_setup("feat/own", *start, "feat/own", "--repo", "app", "--peers", "none")
+        git("worktree", "add", "-q", "--detach", ws / "feat/own" / "lib", cwd=lib)
+        fail_setup("app-1.1", "task", "start", "app#1.1", "feat/x")
+        self.push_commit("app")
+        fail_setup("merge", "feature", "merge", "feat/merge", "--repo", "app")
+        (self.admin_of(ws / "feat/half" / "lib") / "index").unlink()
+        spare = self.outside / "spare"
+        git("worktree", "move", ws / "feat/out" / "app", spare, cwd=primary)
+        # No trouble: a run that is alive, and worktrees of the user's own.
+        self.epc(*start, "feat/live", "--repo", "app", "--peers", "none", cwd=ws)
+        live = layout.unfinished_reason(False, os.getpid(), lock.started(os.getpid()))
+        git("worktree", "lock", "--reason", live, ws / "feat/live" / "app", cwd=primary)
+        git("worktree", "add", "-q", "-b", "mine", self.outside / "mine", cwd=primary)
+        git("worktree", "add", "-q", "--detach", self.outside / "loose", cwd=primary)
+        git("worktree", "add", "-q", "--detach", ws / "feat/solo" / "lib", cwd=lib)
+
+        before = snapshot(self.outside)
+        out = self.list()
+        self.assertEqual(snapshot(self.outside), before)
+        # A listed repo without a primary checkout changes none of the rows.
+        settings = (ws / "epicycle.json").read_text()
+        listed = json.loads(settings)
+        gone = {"remotes": {"origin": str(self.outside / "gone.git")}}
+        listed["repos"] = {"gone": gone, **listed["repos"]}
+        (ws / "epicycle.json").write_text(json.dumps(listed))
+        self.assertEqual(self.list(), out)
+        (ws / "epicycle.json").write_text(settings)
+        task = ws / ".tasks" / "feat/x" / "app-1.1"
+        merge = ws / ".tasks" / "feat/merge" / "merge"
+        expected = {
+            ws / "feat/new" / "app": "epc feature start feat/new --repo app",
+            ws / "feat/new" / "lib": "epc sync",
+            ws / "feat/sync" / "lib": "epc sync",
+            ws / "feat/half" / "app": "epc feature start feat/half --repo app",
+            ws / "feat/half" / "lib": f"git -C {lib} worktree remove -f -f {ws}/feat/half/lib",
+            ws / "feat/chosen" / "app": "epc feature start feat/chosen --repo app",
+            ws / "feat/chosen" / "lib": "epc feature start feat/chosen --repo app",
+            ws / "feat/own" / "app": "epc feature start feat/own --repo app",
+            task / "app": "epc task start app#1.1 feat/x",
+            task / "lib": "epc sync",
+            merge / "app": "epc feature merge --abort feat/merge",
+            merge / "lib": "epc sync",
+            spare: f"git -C {primary} worktree move {spare} {ws}/feat/out/app",
+        }
+        rows = self.trouble(out, ws)
+        self.assertEqual(set(rows), {str(path) for path in expected})
+        for path, command in expected.items():
+            with self.subTest(path=path.relative_to(self.outside)):
+                self.assertIn(f"`{command}`", rows[str(path)])
+        self.assertEqual(self.row(out, "feat/x/app"), "no task finished, 0 ahead of main")
+        self.assertEqual(self.row(out, "feat/solo/lib"), "detached")
+        self.assertEqual(self.row(out, "feat/own/lib"), "detached")
+        self.assertIn("ask the user to run", rows[str(ws / "feat/half" / "lib")])
+        self.assertIn("deletes the files there", rows[str(merge / "app")])
+
+        # Each command, as printed, ends the trouble.
+        # The removal goes first: the start beside it refuses until it has run.
+        for path, text in sorted(rows.items(), key=lambda row: "remove -f" not in row[1]):
+            with self.subTest(run=path):
+                if path not in self.trouble(self.list(), ws):
+                    continue
+                for command in re.findall("`([^`]+)`", text):
+                    words = shlex.split(command)
+                    if words[0] == "epc":
+                        self.epc(*words[1:], cwd=ws)
+                    else:
+                        run(*words, cwd=ws)
+        self.assertEqual(self.trouble(self.list(), ws), {})
+
+    def test_the_command_of_an_unfinished_peer_beside_a_merge_keeps_a_resolved_conflict(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib")
+        feature = ws / "feat/m" / "app"
+        self.epc("feature", "start", "feat/m", "--repo", "app", cwd=ws)
+        self.commit(feature, "README.md")
+        self.push_commit("app", path="README.md")
+        self.epc("feature", "merge", "feat/m", "--repo", "app", cwd=ws, check=False)
+        merge = ws / ".tasks" / "feat/m" / "merge"
+        (merge / "app" / "README.md").write_text("resolved\n")
+        git("add", "README.md", cwd=merge / "app")
+        shutil.rmtree(merge / "lib")
+        git("worktree", "prune", cwd=ws / "main" / "lib")
+        self.env["KIT_TEST_STOP"] = 'case "$PWD" in */merge/lib) exit 1;; esac'
+        self.assertEqual(self.epc("sync", cwd=ws, check=False).returncode, 1)
+        del self.env["KIT_TEST_STOP"]
+
+        # A run killed inside git merge leaves the mark of an unfinished worktree.
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        mark = layout.unfinished_reason(False, ended.pid, "ended")
+        git("worktree", "lock", "--reason", mark, merge / "app", cwd=ws / "main" / "app")
+
+        rows = self.trouble(self.list(), ws)
+        self.assertEqual(list(rows), [str(merge / "lib")])
+        self.assertIn("`epc sync`", rows[str(merge / "lib")])
+        self.epc("sync", cwd=ws)
+        self.assertEqual(self.trouble(self.list(), ws), {})
+        self.assertEqual((merge / "app" / "README.md").read_text(), "resolved\n")
+        self.assertTrue((self.admin_of(merge / "app") / "MERGE_HEAD").exists())
+        git("commit", "-q", "--no-edit", cwd=merge / "app")
+        self.assertEqual(self.trouble(self.list(), ws), {})
+
+    def test_the_command_of_an_unfinished_chosen_peer_names_the_repo_whose_start_stopped(
+        self,
+    ) -> None:
+        ws = self.workspace("app", "lib", "web")
+        self.epc("feature", "start", "feat/p", "--repo", "app", "--peers", "web", cwd=ws)
+        git("worktree", "remove", "-f", "-f", ws / "feat/p" / "web", cwd=ws / "main" / "web")
+        self.env["KIT_TEST_STOP"] = 'case "$PWD" in */feat/p/web) exit 1;; esac'
+        start = ("feature", "start", "feat/p", "--repo", "lib")
+        self.assertEqual(self.epc(*start, cwd=ws, check=False).returncode, 1)
+        del self.env["KIT_TEST_STOP"]
+        rows = self.trouble(self.list(), ws)
+        self.assertEqual(set(rows), {str(ws / "feat/p" / repo) for repo in ("lib", "web")})
+        self.assertIn(f"`{shlex.join(['epc', *start])}`", rows[str(ws / "feat/p" / "web")])
+        self.epc(*start, cwd=ws)
+        self.assertEqual(self.trouble(self.list(), ws), {})
+
     def test_epc_worktree_list_shows_worktrees_whose_folder_is_gone(self) -> None:
         ws, feature = self.feature()
         outside = self.outside / "elsewhere"
@@ -3471,7 +4125,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
         row = self.row(out, "feat/y")
         self.assertIn("feat/y/app has feat/other", row)
-        self.assertIn(f"`epc convert --dry-run {shlex.quote(str(ws))}`", row)
+        self.assertIn(f"`git -C {ws / 'feat/y' / 'app'} switch feat/y`", row)
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
     def test_epc_worktree_list_shows_no_task_for_a_signed_commit_under_log_show_signature(
@@ -3526,6 +4180,60 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((ws / "feat/x" / "docs" / ".git").is_file())
+
+    def test_each_command_names_epc_sync_for_a_worktree_that_lost_its_git_file(self) -> None:
+        ws, feature = self.feature()
+        (feature / "notes.txt").write_text("mine\n")
+        before = dict(contents(feature))
+        (feature / ".git").unlink()
+        self.assertIn("`epc doctor`", self.trouble(self.list(), ws)[str(feature)])
+        for command in (
+            ("doctor",),
+            ("worktree", "remove", "feat/x"),
+            ("feature", "start", "feat/x", "--repo", "app"),
+        ):
+            with self.subTest(command=command):
+                result = self.epc(*command, cwd=ws, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                line = f"{feature} has no .git file; run `epc sync`"
+                self.assertIn(line, result.stdout + result.stderr)
+        said = self.refused("feat/x/app", cwd=ws, action="remove")
+        self.assertIn("run `epc worktree remove feat/x`", said)
+        self.epc("sync", cwd=ws)
+        self.assertNotIn("checkouts in trouble", self.list())
+        self.assertEqual(dict(contents(feature)), before)
+        shutil.rmtree(feature)
+        said = self.refused("feat/x/app", cwd=ws, action="remove")
+        self.assertIn("run `epc worktree remove feat/x`", said)
+
+    def test_each_command_names_a_step_that_ends_what_is_wrong_at_a_worktrees_path(self) -> None:
+        def no_record(feature: Path) -> None:
+            (feature / ".git").write_text("gitdir: /nowhere\n")
+
+        def clone(feature: Path) -> None:
+            primary = feature.parents[2] / "main" / "app"
+            feature.rename(self.dir / "kept")
+            git("clone", "-q", primary, feature, cwd=self.dir)
+
+        def broken_link(feature: Path) -> None:
+            feature.rename(self.dir / "kept")
+            feature.symlink_to(self.dir / "nowhere")
+
+        for spoil, step in ((no_record, "epc sync"), (clone, "move it"), (broken_link, "move it")):
+            with self.subTest(spoil.__name__):
+                self.setUp()
+                ws, feature = self.feature()
+                spoil(feature)
+                for command in (("doctor",), ("worktree", "remove", "feat/x")):
+                    result = self.epc(*command, cwd=ws, check=False)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(step, result.stdout + result.stderr)
+                if step == "epc sync":
+                    self.epc("sync", cwd=ws)
+                else:
+                    feature.rename(self.dir / "moved")
+                self.epc("worktree", "remove", "feat/x", cwd=ws)
+                self.assertEqual(self.branches(ws), ["main"])
 
     def test_epc_worktree_list_counts_a_feature_against_the_default_branch_once_its_base_is_gone(
         self,
@@ -3693,6 +4401,7 @@ class WorktreeListTest(WorktreeTestCase):
         folder, reason = rows[0].split(None, 1)
         self.assertEqual(folder, "feat/x")
         self.assertIn("feat/x/app has feat/renamed", reason)
+        self.assertIn("epc convert --dry-run", reason)
         self.assertEqual(rows[1].split(), [".tasks/feat/x/app-1.1/app", "task/feat/x/app-1.1"])
 
         git("switch", "-q", "--detach", cwd=feature)
@@ -4166,15 +4875,15 @@ class AgentCommitTest(HostCase):
         self.assertEqual(list(scratch.rglob("epicycle-push.*")), [])
         self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
-        self,
-    ) -> None:
+    def stop_during_push(self, find: str) -> None:
+        """A finish whose push sends SIGTERM to the process that the shell lines of find
+        leave in pid, ignores it, and looks for the token's folder while it runs on."""
         self.app()
         self.task()
         scratch, held = self.scratch_folder(), self.ws / ".scratch" / "held.log"
         folder = self.script(
             "git",
-            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\nkill -TERM "$PPID"\n'
+            f'case " $* " in *" push "*)\ntrap "" TERM\nls "$TMPDIR" >"{held}"\n{find}\n[ $pid -gt 1 ] && kill -TERM $pid\n'
             'for _ in 1 2 3 4 5 6 7 8 9 10; do\nsleep 0.3\nls "$TMPDIR" | grep -q epicycle-push || break\n'
             f'done\nls "$TMPDIR" >"{held}.after"\nexit 1\n;;\nesac\nexec {shutil.which("git")} "$@"\n',
         ).parent
@@ -4183,6 +4892,21 @@ class AgentCommitTest(HostCase):
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("epicycle-push.", held.read_text())
         self.assertNotIn("epicycle-push.", Path(f"{held}.after").read_text())
+
+    def test_stopping_the_steps_alone_during_a_push_removes_the_tokens_file_while_it_runs(
+        self,
+    ) -> None:
+        # The push's parent is the process of its limit, and that one's the process of the steps.
+        self.stop_during_push("pid=$(ps -o ppid= -p $PPID)")
+
+    def test_a_finish_stopped_during_its_push_removes_the_tokens_file_while_the_push_still_runs(
+        self,
+    ) -> None:
+        # epc task finish is the ancestor that is a child of this test's process.
+        self.stop_during_push(
+            f"pid=$PPID\nwhile [ $pid -gt 1 ] && [ $(ps -o ppid= -p $pid) != {os.getpid()} ]; do\n"
+            "pid=$(ps -o ppid= -p $pid)\ndone"
+        )
 
     def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(
         self,
@@ -4277,8 +5001,9 @@ class AgentCommitTest(HostCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(
             run.stderr,
-            r"^epc task finish: GitHub has no app 1, the agents' app in .*; correct its "
-            r"app and key, or ask the user to delete the file and run `epc agent setup`$",
+            r"^epc task finish: cannot read owner/repo#18: GitHub has no app 1, the agents' app "
+            r"in .*agent\.json; .*`epc agent setup`, "
+            r"then run `epc task finish repo#18\.1 feat/x -m <message>` again$",
         )
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertEqual(self.host.writes, [])
@@ -4314,7 +5039,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("cannot get a token for owner/repo", run.stderr)
-        self.assertIn("then run `epc feature merge feat/x --repo repo` again", run.stderr)
+        self.assertIn("run `epc feature merge feat/x --repo repo` again", run.stderr)
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertFalse((self.ws / ".tasks").exists())
 
@@ -4478,7 +5203,7 @@ class AgentCommitTest(HostCase):
         self.assertEqual(self.host.git_requests, [])
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.primary), head)
 
-    def test_epc_task_finish_of_a_feature_another_bot_takes_mid_write_finishes_warning_with_the_refusal(
+    def test_epc_task_finish_of_a_feature_another_bot_takes_mid_write_fails_with_the_refusal(
         self,
     ) -> None:
         self.app()
@@ -4489,26 +5214,27 @@ class AgentCommitTest(HostCase):
             f"/repos/{REPO}/issues/18",
             lambda: self.host.edit(REPO, 18, editor="other[bot]", body=taken),
         )
-        run = self.finish()
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
-            "epc: feat/x is owned by other[bot]; leave the branch, or if the user "
+            "epc task finish: feat/x is owned by other[bot]; leave the branch, or if the user "
             "asks, run `epc feature take feat/x`\n",
-            run.stdout,
+            run.stderr,
         )
-        self.assertNotIn("cannot write", run.stdout)
+        self.assertNotIn("cannot write", run.stderr)
         self.assertEqual(self.body(), taken)
         self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_epc_task_finish_with_an_app_warns_where_the_owner_line_goes_unread_and_finishes(
+    def test_epc_task_finish_with_an_app_pushes_nothing_where_the_owner_line_goes_unread(
         self,
     ) -> None:
         self.app()
         self.task()
         self.host.deny(f"/repos/{REPO}/issues", 503, "unavailable")
-        run = self.finish()
-        self.assertIn("epc: cannot read the Owner line of feat/x: ", run.stdout)
-        self.assertIn("; going on as its owner\n", run.stdout)
-        self.assertEqual(self.pushed(), git("rev-parse", "feat/x", cwd=self.primary))
+        run = self.finish(ok=False)
+        self.assertIn("cannot read the Owner line of feat/x: ", run.stderr)
+        self.assertIn("`epc task finish repo#18.1 feat/x -m <message>` again", run.stderr)
+        self.assertIsNone(self.pushed())
 
     def test_epc_task_finish_with_an_app_finishes_where_the_owner_line_names_the_workspace_in_another_case(
         self,
