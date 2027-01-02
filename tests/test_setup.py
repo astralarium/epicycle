@@ -36,7 +36,6 @@ from epicycle import config
 from epicycle import doctor
 from epicycle import hooks
 from epicycle import launcher
-from epicycle import layout
 from epicycle import provider
 from epicycle import setup
 
@@ -295,7 +294,7 @@ class FolderTest(SetupTest):
         self.assertTrue((folder / "lib" / ".git").is_dir())
         self.assertEqual(list(config.load_workspace(folder).repos), ["server"])
 
-    def test_below_a_home_folder_that_is_a_checkout_the_step_leaves_home_where_it_is(
+    def test_below_a_home_folder_that_is_a_repository_the_step_is_that_of_any_folder(
         self,
     ) -> None:
         home = self.dir / "dotfiles"
@@ -306,22 +305,12 @@ class FolderTest(SetupTest):
         held.mkdir()
         for name in ("lib", "web"):
             self.clone(self.source(name), held / name)
-        app = self.source("app")
-        # The folder -> (what its one question of consent names, the workspace the step makes).
-        for folder, named, made in ((empty, "by URL", empty / "ws"), (held, "lib, web", held)):
+        for folder, command in ((empty, "`epc init`"), (held, "`epc convert`")):
             with self.subTest(folder=folder.name):
                 out = self.printed(folder, env)
                 (line,) = steps(out)
-                asked = questions(out)
-                self.assertIn(named, asked[0])
-                self.assertNotRegex(" ".join(asked), rf"(may|does) {home.name} ")
-                (command,) = re.findall(r"`(GIT_CEILING_DIRECTORIES=[^`]+)`", line)
-                command = command.replace("<url>...", str(app))
-                command = command.replace(f"<a new folder in {folder}>", str(made))
-                ceiling, _, *args = shlex.split(command)
-                name, _, value = ceiling.partition("=")
-                run(EPC, *args, cwd=folder, env=dict(env, **{name: value}))
-                self.assertEqual(layout.find_workspace(made), made)
+                self.assertIn(command, line)
+                self.assertNotRegex(" ".join(questions(out)), rf"(may|does) {home.name} ")
 
     def test_the_commands_epc_names_lead_from_a_clone_to_a_workspace(self) -> None:
         clone = self.clone(self.source("app"), self.outside / "app")

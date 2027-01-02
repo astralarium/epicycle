@@ -311,8 +311,7 @@ class CloneTest(CloneCase):
             return result.stderr
 
         def check(cwd: Path, *args: object) -> None:
-            said = f"epc {args[0]}: {home} is your home folder; choose another folder\n"
-            self.assertEqual(refusal(cwd, *args), said)
+            self.assertRegex(refusal(cwd, *args), rf"{re.escape(str(home))}(?![\w/])")
 
         run("git", "clone", "-q", remote, home / "lib", cwd=self.dir)
         for cwd, args in (
@@ -354,32 +353,32 @@ class CloneTest(CloneCase):
         (home / "notes").mkdir()
         with self.subTest("home is a checkout, named beside --dir"):
             check(self.outside, "convert", home, "--dir", "ws")
-        # There init and clone name the one command that makes a workspace in a folder of it.
-        notes = home / "notes"
-        (notes / "page").write_text("mine\n")
-        for args in (("init", "page"), ("clone", remote, "--dir", "page")):
-            with self.subTest("a file below a home checkout", args=args):
-                result = run(sys.executable, "-B", EPC, *args, cwd=notes, env=env, check=False)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f"{notes / 'page'} is not a folder", result.stderr)
-                self.assertNotIn("GIT_CEILING_DIRECTORIES", result.stderr)
-        for args, made in (
-            (("init",), f"<a new folder in {notes}>"),
-            (("clone", remote, "--dir", "."), f"<a new folder in {notes}>"),
-            (("init", "ws"), str(notes / "ws")),
-            (("clone", remote, "--dir", "ws"), str(notes / "ws")),
-        ):
-            with self.subTest("below a home checkout", args=args):
-                result = run(sys.executable, "-B", EPC, *args, cwd=notes, env=env, check=False)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertNotIn("epc convert", result.stderr)
-                (command,) = re.findall(r"`([^`]+)`", result.stderr)
-                self.assertIn(f"--dir {made}", command)
-        ceiling, _, *named = shlex.split(command)
-        name, _, value = ceiling.partition("=")
-        run(sys.executable, "-B", EPC, *named, cwd=notes, env=dict(env, **{name: value}))
-        self.assertTrue((notes / "ws" / "main" / "app" / ".git").is_dir())
-        self.assertEqual(settings.read_text(), '{"model": "mine"}\n')
+
+    def test_a_home_folder_that_is_a_repository_counts_for_no_folder_below_it(self) -> None:
+        home = (self.dir / "home").resolve()
+        run("git", "init", "-q", "-b", "main", home, cwd=self.dir)
+        env = dict(self.env, HOME=str(home))
+        app, lib = self.configured(), self.remote(name="lib")
+
+        def epc(cwd: Path, *args: object) -> None:
+            run(sys.executable, "-B", EPC, *args, cwd=cwd, env=env)
+
+        ws = home / "ws"
+        epc(home, "init", "ws")
+        epc(ws, "repo", "add", app)
+        (ws / "main" / "app").rename(self.outside / "moved")
+        epc(ws, "sync")
+        self.assertTrue((ws / "main" / "app" / ".git").is_dir())
+        epc(home, "clone", lib, "--dir", "cloned")
+        self.assertTrue((home / "cloned" / "main" / "lib" / ".git").is_dir())
+        for folder, remote in (("one", app), ("several/app", app), ("several/lib", lib)):
+            run("git", "clone", "-q", remote, home / folder, cwd=self.dir)
+        run("git", "clone", "-q", app, home / "named", cwd=self.dir)
+        epc(home / "one", "convert")
+        epc(home / "several", "convert")
+        epc(home, "convert", "named", "--dir", "joined")
+        for made in ("one/main/app", "several/main/app", "several/main/lib", "joined/main/app"):
+            self.assertTrue((home / made / ".git").is_dir(), made)
 
     def test_epc_clone_inside_a_checkout_refuses_as_init_does_and_leaves_no_folder(self) -> None:
         remote = self.configured()

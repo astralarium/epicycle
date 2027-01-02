@@ -325,11 +325,6 @@ def folder_refusals(root: Path, rerun: str = "epc convert") -> list[Refusal]:
     return [refused] if refused else []
 
 
-def convert_below_checkout(folder: Path) -> str:
-    """The command converting folder, a folder of checkouts inside a checkout."""
-    return layout.below_ceiling(folder.parent, f"epc convert {shlex.quote(str(folder))}")
-
-
 def in_place(
     target: Path, rerun: str, name: str | None = None
 ) -> tuple[Path, list[Move], list[Refusal]]:
@@ -342,27 +337,24 @@ def in_place(
     if common:
         return top or target, [], [bare_refusal(common, top)]
     if top:
-        # The home folder, a checkout where it holds dotfiles, is never converted,
-        # whatever form its .git has.
-        home = target != top and layout.is_home(top)
-        if not home and not layout.has_checkout(top):
+        if not layout.has_checkout(top):
             return top, [], [no_primary(top)]
         held = held_checkouts(target) if target != top else []
         if held:
-            ways = f"run `{convert_below_checkout(target)}`"
-            if not home:
-                ways = (
-                    f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; "
-                    f"to convert the folder of checkouts, {ways}"
-                )
-            reason = (
-                f"{target} is inside the checkout {top} and has checkouts of its own: "
-                f"{', '.join(f.name for f in held)}"
+            return (
+                top,
+                [],
+                [
+                    Refusal(
+                        f"{target} is inside the checkout {top} and has checkouts of its own: "
+                        f"{', '.join(f.name for f in held)}",
+                        f"to convert the checkout, run `epc convert {shlex.quote(str(top))}`; "
+                        "to convert the folder of checkouts, run "
+                        f"`GIT_CEILING_DIRECTORIES={shlex.quote(str(target.parent))} "
+                        f"epc convert {shlex.quote(str(target))}`",
+                    )
+                ],
             )
-            return top, [], [Refusal(reason, ways)]
-        if home:
-            way = f"run `{layout.clone_below(top, '<url>', layout.new_folder(target))}`"
-            return target, [], [Refusal(layout.inside_home(target, top), way)]
         try:
             name = name or repo_name(origin_of(top))
         except Failure as error:
@@ -1052,11 +1044,7 @@ def joined(
         )
     elif held is None and (above := layout.checkout_root(root)):
         refusals.append(
-            Refusal(layout.inside_home(root, above), f"run `{layout.below_ceiling(above, rerun)}`")
-            if layout.is_home(above)
-            else Refusal(
-                f"{root} is inside the checkout {above}", f"choose a `--dir` outside {above}"
-            )
+            Refusal(f"{root} is inside the checkout {above}", f"choose a `--dir` outside {above}")
         )
     elif root.exists() and not root.is_dir():
         refusals.append(Refusal(f"{root} is not a folder", "choose another folder with `--dir`"))

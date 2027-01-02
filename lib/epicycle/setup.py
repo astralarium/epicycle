@@ -105,9 +105,6 @@ def folder(cwd: Path) -> None:
     """The questions and the step that make cwd, outside a workspace, a workspace."""
     nameless = agent.gh_login(cwd) is None
     top = layout.checkout_root(cwd)
-    if top and top != cwd and layout.is_home(top):
-        below_home(cwd, top, nameless)
-        return
     if not (
         top
         or convert.held_checkouts(cwd)
@@ -151,27 +148,6 @@ def folder(cwd: Path) -> None:
     step(AGENT, (ASK_FIRST if clones or nameless else "") + text)
 
 
-def below_home(cwd: Path, home: Path, nameless: bool) -> None:
-    """The questions and the step for cwd inside the checkout at the home folder,
-    which is never converted."""
-    style.say(f"epc: {layout.inside_home(cwd, home)}")
-    held = {found.name: found for found in convert.held_checkouts(cwd)}
-    if held:
-        moves = ", ".join(f"{name} to {layout.PRIMARY}/{name}" for name in held)
-        question(f"may {cwd} become a workspace, which moves {moves}?")
-        adopt_question(held)
-    else:
-        repo_questions()
-    if nameless:
-        login_question()
-    if held:
-        step(AGENT, f"{ASK_FIRST}run `{convert.convert_below_checkout(cwd)}`")
-        return
-    command = layout.clone_below(home, "<url>...", layout.new_folder(cwd))
-    # A rerun here would ask the same again.
-    step(AGENT, f"{ASK_FIRST}run `{command}`, then `epc setup` in that folder", again=False)
-
-
 def repo_questions() -> None:
     """The questions of a workspace without repos, outside one or in it."""
     question(
@@ -198,12 +174,7 @@ def clone_questions(root: Path | None, clones: dict[str, tuple[Path, convert.Mov
             f"may these move as the lines above say (show them): {'; '.join(moves)}? "
             "A clone can stay out"
         )
-    adopt_question({name: held for name, (held, _) in clones.items()})
-
-
-def adopt_question(clones: dict[str, Path]) -> None:
-    """The question on which of clones, name -> checkout, that have no epicycle.json adopt."""
-    kitless = [name for name, held in clones.items() if not (held / layout.CONFIG).is_file()]
+    kitless = [name for name, (held, _) in clones.items() if not (held / layout.CONFIG).is_file()]
     if len(kitless) == 1:
         question(f"does {kitless[0]} adopt epicycle? Agents work in a repo without it too")
     elif kitless:

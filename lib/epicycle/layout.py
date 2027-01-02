@@ -324,25 +324,6 @@ def check_home(folder: Path) -> None:
         raise LayoutError(f"{folder.resolve()} is your home folder; choose another folder")
 
 
-def inside_home(folder: Path, home: Path) -> str:
-    return f"{folder} is inside the checkout {home}, your home folder"
-
-
-def below_ceiling(ceiling: Path, command: str) -> str:
-    """command run so that it finds no checkout at ceiling or above."""
-    return f"GIT_CEILING_DIRECTORIES={shlex.quote(str(ceiling))} {command}"
-
-
-def new_folder(parent: Path) -> str:
-    """What stands in a command for a folder that the reader chooses."""
-    return f"<a new folder in {parent}>"
-
-
-def clone_below(top: Path, urls: str, to: str) -> str:
-    """The command making a workspace of urls in the folder to, inside the checkout top."""
-    return below_ceiling(top, f"epc clone {urls} --dir {to}")
-
-
 def is_workspace(folder: Path) -> bool:
     """The home folder never is: its .claude/settings.json is the user's own.
     A folder inside a checkout, as a fixture sits,
@@ -461,6 +442,7 @@ def mark_of(gitdir: Path) -> Mark:
 def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path | None:
     """The walk stops at top, where given,
     and at each folder of GIT_CEILING_DIRECTORIES above directory.
+    The home folder's checkout, as one of dotfiles, counts for the home folder alone.
     None outside a checkout."""
     start = Path(directory).resolve()
     ceilings = {
@@ -472,7 +454,7 @@ def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path 
         if folder == top or (folder != start and folder in ceilings):
             return None
         if (folder / ".git").exists():
-            return folder
+            return folder if folder == start or not is_home(folder) else None
     return None
 
 
