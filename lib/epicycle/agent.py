@@ -1356,6 +1356,11 @@ def env(cwd: str | Path) -> int:
             raise
     if root is not None:
         print(f'export PATH={shlex.quote(str(Path(root) / layout.SHIMS))}:"$PATH"')
+        home = next(filter(layout.is_home, Path(root).resolve().parents), None)
+        # Git splits the variable at each colon, and has no escape for one.
+        if home and (home / ".git").exists() and os.pathsep not in str(home):
+            held = "${GIT_CEILING_DIRECTORIES:+${GIT_CEILING_DIRECTORIES}:}"
+            print(f'export GIT_CEILING_DIRECTORIES="{held}"{shlex.quote(str(home))}')
     found = environment.session_harness()
     data = {}
     if root is not None and found:

@@ -361,6 +361,8 @@ Last, setup opens the app's install page: install the app on the workspace's rep
 Only the user can run it."""
 AGENT_ENV = """Print the shell exports of an agent session: EPICYCLE_AGENT and, in a workspace,
 PATH with the folder of the gh shim first.
+Where the home folder is a repo, GIT_CEILING_DIRECTORIES keeps git in the workspace out of it;
+for the files of that repo, run git in the home folder itself.
 The shim runs gh with the token of the agents' login for the command's repo.
 A Claude Code session also gets EPICYCLE_MODELS='<size>=<model> …', smallest size first:
 the built-in table, with the workspace's `harness.claude.models` entries in place of its own.
