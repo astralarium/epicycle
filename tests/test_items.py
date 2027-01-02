@@ -2994,6 +2994,16 @@ class ReadyTest(WriteCase):
             [path for path, _ in self.host.writes if path.endswith("/requested_reviewers")], []
         )
 
+    def test_epc_pr_ready_leaves_the_user_out_where_the_pr_asks_a_team(self) -> None:
+        self.pull(8, author="bob", draft=True)
+        self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]["teams"].append(
+            {"slug": "maintainers"}
+        )
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertIn("owner/repo#8 requests the review of the team maintainers", run.stdout)
+
     def test_epc_pr_ready_requests_no_review_on_a_pr_the_user_opened_saying_so(self) -> None:
         self.pull(8, draft=True)
         run = self.ready(f"{REPO}#8")
@@ -3475,14 +3485,23 @@ class DraftTest(WriteCase):
         self.assertIn("owner/repo#18: cannot set its status", run.stdout)
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
-    def test_epc_pr_draft_says_nothing_where_the_pr_also_asks_a_team_the_app_cannot_see(
+    def test_epc_pr_draft_says_that_the_request_stays_where_github_refuses_to_remove_it(
         self,
     ) -> None:
         self.ready_pull()
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 422)
         run = self.draft_run()
         self.assertTrue(self.draft())
-        self.assertEqual(run.stdout, "owner/repo#8 returned to draft\n")
+        self.assertIn("owner/repo#8 keeps the review request of alice", run.stdout)
+
+    def test_epc_pr_draft_names_its_rerun_where_the_removal_of_the_request_fails_in_passing(
+        self,
+    ) -> None:
+        self.ready_pull()
+        self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", 502)
+        run = self.draft_run(ok=False)
+        self.assertIn("502", run.stderr)
+        self.assertIn(f"run `epc pr draft '{REPO}#8'` again", run.stderr)
 
     def test_epc_pr_draft_whose_second_write_fails_leaves_a_draft_and_a_rerun_does_the_rest(
         self,

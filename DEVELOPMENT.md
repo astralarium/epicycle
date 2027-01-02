@@ -131,7 +131,7 @@ Each clone's git config names the kit's hooks, which its checkouts share.
 In a session opened in the workspace, Claude Code asks the user
 before `epc clone`, `epc convert` and `epc repo add`.
 `user` of the workspace's `epicycle.json` is the GitHub login of the person who works there:
-`epc` assigns issues to it and requests its review.
+`epc` assigns issues to it, and requests its review of a PR that asks no team for one.
 It gives no trust, and names another login than the agents' account.
 `epc init`, `epc clone` and `epc convert` write it into a workspace they make,
 where `gh` has the login of a person.

@@ -1769,17 +1769,19 @@ def request_review(
     session: provider.Session, pull: provider.Details, user: str, cwd: str | Path, out: TextIO
 ) -> None:
     """Requests user's review of the ready PR pull;
-    writes nothing where the request is pending or user opened pull.
+    writes nothing where the request is pending, pull asks a team or user opened pull.
     A failed request refuses and names the command to run again."""
     rerun = f"epc pr ready {fix_item(pull, cwd)}"
     if pull.author.lower() == user.lower():
         print(f"{pull.reference} requests no review: {user} opened the PR", file=out)
         return
     try:
-        if user.lower() in (
-            login.lower() for login in session.requested_reviewers(pull.repo, pull.number)
-        ):
+        logins, teams = session.requested_reviewers(pull.repo, pull.number)
+        if user.lower() in map(str.lower, logins):
             print(f"{pull.reference} already requests the review of {user}", file=out)
+            return
+        if teams:
+            print(f"{pull.reference} requests the review of the team {', '.join(teams)}", file=out)
             return
         session.request_review(pull.repo, pull.number, user)
     except provider.HostError as error:
@@ -1872,9 +1874,9 @@ def return_to_draft(
 ) -> None:
     """The PR turns draft first, so a failed write leaves it a draft; a rerun does the rest.
     The feature issue loses its waiting lines.
-    Removes the user's review request, which stays where the PR also asks a team
-    that the app cannot see;
-    turns the feature issue's status to In progress, best effort:
+    Removes the user's review request; where the PR also asks a team
+    that the app cannot see, the request stays and one line says so.
+    Turns the feature issue's status to In progress, best effort:
     a refused write prints one line.
     again: the command a host failure tells the user to run."""
     from epicycle import tracking
@@ -1893,7 +1895,7 @@ def return_to_draft(
         user = session.user
         if user is None:
             print(f"{pull.reference} left the review request alone: {session.no_user()}", file=out)
-        elif user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
+        elif user.lower() in map(str.lower, session.requested_reviewers(repo, number)[0]):
             # GitHub refuses the removal with 422
             # where the PR also asks a team that the app cannot see.
             try:
@@ -1902,6 +1904,7 @@ def return_to_draft(
             except provider.HostError as error:
                 if error.status != 422:
                     raise
+                print(f"{pull.reference} keeps the review request of {user}: {error}", file=out)
         if feature is not None:
             resume(session, feature, out)
     except provider.HostError as error:

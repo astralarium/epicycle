@@ -712,12 +712,15 @@ class GitHub:
     def reviewers_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
 
-    def reviewer_logins(self, data: object) -> list[str]:
-        return (
-            [login(entry) for entry in (data.get("users") or []) if isinstance(entry, dict)]
+    def reviewers(self, data: object) -> tuple[list[str], list[str]]:
+        """(the logins, the team slugs) of data, the answer of reviewers_url."""
+        users, teams = (
+            [entry for entry in (data.get(key) or []) if isinstance(entry, dict)]
             if isinstance(data, dict)
             else []
+            for key in ("users", "teams")
         )
+        return [login(entry) for entry in users], [str(team.get("slug")) for team in teams]
 
     def events_url(self, repo: str, number: int) -> str:
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
@@ -2524,8 +2527,9 @@ class Session:
     def unassign(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
 
-    def requested_reviewers(self, repo: str, number: int) -> list[str]:
-        return self.host.reviewer_logins(self.get(self.host.reviewers_url(repo, number))[0])
+    def requested_reviewers(self, repo: str, number: int) -> tuple[list[str], list[str]]:
+        """(the logins, the team slugs) that the PR asks for a review."""
+        return self.host.reviewers(self.get(self.host.reviewers_url(repo, number))[0])
 
     def request_review(self, repo: str, number: int, login: str) -> None:
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})

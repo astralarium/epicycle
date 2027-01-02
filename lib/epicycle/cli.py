@@ -266,7 +266,8 @@ further lines of the text as sub-bullets, and assigns the user.
 With an answer as <text>, --done first records it as the Decision <name>."""
 DECIDE = """Write `- **<name>.** <file's text>` under the issue's Decisions,
 in place of the Decision <name> if there is one, else last."""
-READY = """Mark the PR ready to merge and, unless the user opened it, ask for the user's review.
+READY = """Mark the PR ready to merge and ask for the user's review,
+unless the PR asks a team for one or the user opened it.
 Its issue turns In review. GitHub's checks may still run:
 the checks that the branch requires hold the merge,
 and `epc autopilot` returns the PR to draft if one fails.

@@ -50,7 +50,7 @@ It takes the steps and tells you each one that is yours:
 
 The folder becomes a workspace.
 Its `epicycle.json` names you, as `"user": "<your GitHub login>"`, with the login that `gh` has:
-`epc` assigns you what needs you and requests your review.
+`epc` assigns you what needs you and requests your review, unless GitHub asks a team for it.
 Commit messages and pull request titles follow each repo's own style.
 The workspace's `.claude/settings.json` is `epc`'s:
 put your own settings in `.claude/settings.local.json`.
