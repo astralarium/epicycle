@@ -26,7 +26,7 @@ A patch planned for later gets an issue of one task, in the epic or the backlog.
 
 You write a Decision, and a task or a patch whose rule is settled.
 The planner takes a new feature, an epic, a task that introduces a rule with conditions,
-and a task whose fix review leaves a defect on a design question.
+and a task with a defect in its design, or with one that a third review round found.
 
 Write each task's section from `templates/feature.md.tmpl`, which says what each field holds.
 Do so also for a task, a patch or a fix task you write yourself: no plan review reads it.

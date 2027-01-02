@@ -441,7 +441,7 @@ def epic_review(
         # A feature sent upstream leaves no merged PR for a review to read.
         return not all(tracking.goes_upstream(session, sub.repo) for sub in completed), None
     again = f"epc review record {item} {review.flags('epic', rounds)}"
-    return False, review.defect_gap("the epic review", item, rounds, again)
+    return False, review.finding_gap("the epic review", item, rounds, again)
 
 
 def gap_words(gap: review.Gap) -> str:
@@ -466,7 +466,7 @@ def ending(
     )
     parts = [
         "its features are over",
-        f"have it reviewed with `epc review view {issue.reference}` and settle the defects"
+        f"have it reviewed with `epc review view {issue.reference}` and settle the findings"
         if asks_review
         else "",
         gap_words(gap) if gap else "",
@@ -1192,11 +1192,11 @@ def plan(
 
 
 def review_words(rounds: list[list[dict[str, Any]]], commits: int | None) -> list[str]:
-    """The state of a review: its last round, the defects that round left, the commits since it.
+    """The state of a review: its last round, the findings that round left, the commits since it.
     rounds: those of each of its records, of which two machines can post one each."""
     if len(rounds) > 1:
         return [f"{len(rounds)} records of rounds"]
-    named, left = f"round {len(rounds[0])}", review.defects_left(rounds[0])
+    named, left = f"round {len(rounds[0])}", review.findings_left(rounds[0])
     return [
         *([named, review.left_words(left)] if left else [f"{named} left no defect"]),
         *([f"{items.plural(commits, 'commit')} since"] if commits is not None else []),

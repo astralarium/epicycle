@@ -3578,7 +3578,7 @@ class ReadyRecordsTest(ReviewCase):
             "fixed, then a clean round": ([[fixed], []], ()),
             "a clean round, then a defect": ([[], [unruled]], ("round 2 of the", "finding 1")),
             "refuted": ([[defect("refuted")]], ()),
-            "documented": ([[defect("documented")]], ()),
+            "documented": ([[defect("documented")]], ("finding 1 ruled documented",)),
             "answered": ([[defect("answered")]], ()),
             "confirmed": ([[defect("confirmed")]], ()),
         }
@@ -3735,7 +3735,7 @@ class ReadyRecordsTest(ReviewCase):
         found = self.file("lg", FINDINGS)
         second = self.file("md", "1. defect  lib/z.py:9\nClaim: z.\n\nDefects: 1, suggestions: 0\n")
         self.epc("review", "record", "12", "--lg", found, "--md", second)
-        self.rule("12", "1. refuted: out of scope\n3. answered: kept\n")
+        self.rule("12", "1. refuted: out of scope\n2. refuted: no\n3. answered: kept\n")
         self.epc("feature", "check", "feat/x")
         head = self.head("feat/x")
         self.host.pulls[REPO][13]["head"]["sha"] = head
@@ -4622,12 +4622,22 @@ class PutWaitingTest(unittest.TestCase):
 
 
 class GateTest(unittest.TestCase):
-    def test_a_suggestion_left_unruled_is_no_defect_left(self) -> None:
-        suggestion = {"kind": "suggestion"}
-        self.assertEqual(review.defects_left([{"findings": [suggestion, suggestion]}]), [])
-        self.assertEqual(
-            review.defects_left([{"findings": [suggestion, {"kind": "defect"}]}]), [(2, None)]
-        )
+    def test_a_finding_is_left_without_a_ruling_and_a_defect_without_one_that_passes(self) -> None:
+        for kind, ruling, left in (
+            ("suggestion", None, True),
+            ("suggestion", "fixed", False),
+            ("suggestion", "refuted", False),
+            ("defect", None, True),
+            ("defect", "fixed", True),
+            ("defect", "documented", True),
+            ("defect", "refuted", False),
+            ("defect", "answered", False),
+            ("defect", "confirmed", False),
+        ):
+            with self.subTest(kind=kind, ruling=ruling):
+                finding = {"kind": kind, **({"ruling": ruling} if ruling else {})}
+                found = review.findings_left([{"findings": [finding]}])
+                self.assertEqual(found, [(1, ruling)] if left else [])
 
     def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(
         self,

@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 from typing import TextIO
 
+from . import agent
 from . import body
 from . import config
+from . import environment
 from . import epic
 from . import fields
 from . import history
@@ -457,13 +459,17 @@ def unblock(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) 
     return 0
 
 
-def unread_note(error: tracking.Unread, task: str, then: str, command: str, also: str = "") -> str:
-    """error: a tracking.Unread.
+def unread_note(error: tracking.Unread, task: str, then: str, command: str, also: str = "") -> None:
+    """Says that the check of task against its issue did not happen.
+    Says nothing for a repo without a provider, which has nothing to read.
     then: what continues unchecked.
     command: the `epc` command that redoes the check.
     also: what else stays unchecked."""
-    rerun = f"; run `{command}` again" if error.host else ""
-    return f"epc: cannot read {error.reference}: {error.reason}; {then} unchecked{also}{rerun}"
+    if error.host:
+        style.say_rerun(
+            f"epc: cannot read {error.reference}: {error.reason}; {then} unchecked{also}; "
+            f"run `{command}` again"
+        )
 
 
 def titled_refusal(issue: provider.Details, task: str, titled: str, branch: str | None) -> None:
@@ -502,7 +508,7 @@ def start_issue(
 ) -> tuple[provider.Session, provider.Details, str] | None:
     """Returns (session, feature issue, branch) of task;
     a given branch is checked against the issue's title.
-    Returns None, with a warning, where the issue goes unread and branch is given.
+    Returns None where the issue goes unread and branch is given (unread_note).
     Refuses an unread issue without branch.
     rerun: the caller's command."""
     try:
@@ -514,16 +520,7 @@ def start_issue(
             raise Failure(
                 f"cannot read {error.reference}: {error.reason}; {again}run `{named}`"
             ) from None
-        print(
-            unread_note(
-                error,
-                task,
-                f"{task} goes on {branch}",
-                rerun,
-                ", its Waits for included",
-            ),
-            flush=True,
-        )
+        unread_note(error, task, f"{task} goes on {branch}", rerun, ", its Waits for included")
         return None
     titled_refusal(issue, task, titled, branch)
     return session, issue, titled
@@ -997,7 +994,7 @@ def start(
     else:
         assert branch is not None  # start_issue refuses without one
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
-    check_at_work(ws, repo, branch, task, [], rerun)
+    check_at_work(ws, repo, branch, task, [], rerun, f"{task} goes on {branch}")
     worktree.check_feature_folder(ws, repo, branch, fix)
     failed = worktree.add_task(ws, repo, branch, task, rerun)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
@@ -1050,6 +1047,8 @@ def finish(
 ) -> int:
     """A task whose trailer the branch or origin holds is not committed again
     (feature.finish_squashed).
+    Refuses an unread feature issue; the finish of an agent without an identity,
+    which sends nothing, goes on.
     Refuses, where agents have an identity, a feature another orchestrator owns (check_owner),
     a message holding a Task: trailer or closing words,
     and an unfinished task that is cancelled, blocked or without its task folder or message."""
@@ -1060,15 +1059,20 @@ def finish(
     repo = task.repo
     usage = tracking.finish_command(task, tracking.BRANCH, tracking.MESSAGE)
     start_fix = f"run `epc task start {task}`"
+    given = tracking.MESSAGE if message is not None else None
     issue = unread = None
     try:
         session, issue, titled = task_issue(ws, task)
     except tracking.Unread as error:
+        waiting = environment.agent_session() and not agent.has_identity(ws.root)
+        if error.host and not waiting:
+            again = tracking.finish_command(task, branch, given)
+            tracking.failed_read(error.reference, error.reason, again)
         branch = branch or worktree.task_feature(ws, repo, task, usage, start_fix)
         unread = error
     else:
         titled_refusal(issue, task, titled, branch)
-        check_owner(session, issue, f"the finish of {task} on {titled} goes on")
+        check_owner(session, issue, rerun=tracking.finish_command(task, titled, given))
         branch = titled
     if issue is not None:
         check_fences(issue.body, issue.reference)
@@ -1081,21 +1085,16 @@ def finish(
     commit = worktree.task_commit(ws, repo, branch, task)
     if issue is not None and commit is None:
         check_going(ws, issue, task)
-    if unread is not None:
-        then = (
-            f"the finish of {task} on {branch} goes on"
-            if commit is None
-            else f"{task} on {branch} stays"
-        )
-        say = style.say_rerun if unread.host else style.say
-        say(unread_note(unread, task, then, tracking.finish_command(task, branch)))
+    # For an unfinished task, review.check_finish prints the note.
+    if unread is not None and commit is not None:
+        unread_note(unread, task, f"{task} on {branch} stays", rerun)
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         worktree.check_gone(ws, repo, layout.path(ws, repo, branch, task))
         raise Failure(f"{task} has no worktree on {branch}; {start_fix}")
     if commit is None:
         rerun = tracking.finish_command(task, branch, tracking.MESSAGE)
         if message is None:
-            raise Failure(f"{task} is unfinished; run `{rerun}`")
+            raise Failure(f"{task} is unfinished; give `-m {tracking.MESSAGE}`")
         check_closing(layout.path(ws, repo, branch, task), task, branch, message)
     with finishing(ws, repo, branch, task, rerun):
         if commit is not None:
@@ -1183,17 +1182,15 @@ def view(task: str, cwd: str | Path | None = None, out: TextIO = sys.stdout) -> 
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     try:
-        lines, _ = feature_view(ws, task.repo, task, f"epc task view {task}")
+        lines = feature_view(ws, task.repo, task, f"epc task view {task}")
     except provider.HostError as error:
         raise Failure(f"cannot read {task}: {error}; run `epc task view {task}` again") from None
     print("\n".join(lines), file=out)
     return 0
 
 
-def feature_view(
-    ws: layout.Workspace, repo: str, task: layout.Task, again: str
-) -> tuple[list[str], list[review.Record]]:
-    """(the lines of task's view, the records of its review).
+def feature_view(ws: layout.Workspace, repo: str, task: layout.Task, again: str) -> list[str]:
+    """The lines of task's view.
     again: the command a failed read tells the user to run again."""
     from . import review
 
@@ -1244,7 +1241,7 @@ def feature_view(
     for held in review.record_lines("task review", reviewed.name, records):
         out += held
     out += review.decisions(session, issue) + review.epic_decisions(session, issue)
-    return out, records
+    return out
 
 
 def checkout_lines(
@@ -1252,10 +1249,10 @@ def checkout_lines(
     repo: str,
     own: str,
     feature: str,
-    task: str,
+    task: layout.Task,
     missing: Callable[[], str],
 ) -> tuple[list[str], list[review.Span]]:
-    """(the lines of task's worktree and branch, its span; none without a branch).
+    """(the lines of task's worktree and branch, the span of its change; none without a change).
     own: the owner/repo of repo.
     missing() returns the fix for a missing worktree git holds no record of."""
     from . import review
@@ -1267,8 +1264,7 @@ def checkout_lines(
     else:
         record = worktree.gone_at(ws, repo, place)
         out = [f"worktree: none; {layout.gone_line(primary, record) if record else missing()}"]
-    if not has_ref(primary, f"refs/heads/{named}"):
-        return out, []
-    head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
-    start = worktree.task_start(primary, feature, named)
-    return [*out, f"branch: {named}"], [review.Span(own, primary, start, head)]
+    if has_ref(primary, f"refs/heads/{named}"):
+        out.append(f"branch: {named}")
+    span = review.task_span(ws, task, feature)
+    return out, [review.Span(own, primary, *span)] if span else []
