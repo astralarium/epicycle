@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import subprocess
 import sys
 import time
@@ -704,9 +706,24 @@ class PlanCancelTest(InProcessCase):
         line = self.refused("plan", "cancel", "13", "--reason", "x")
         self.assertIn(f"{REPO}#40", line)
         self.assertIn("feat/y", line)
-        self.assertIn("`epc issue needs 13 --done Send`", line)
+        self.assertIn("`epc issue needs 13 --done Send <answer>`", line)
         self.assertIn(f"`epc issue edit {REPO}#13 --close`", line)
         self.assertEqual(self.entry(13)["state"], "open")
+
+    def test_epc_plan_cancel_refuses_a_feature_with_an_open_item_ahead_of_its_comment(
+        self,
+    ) -> None:
+        self.feature(
+            13, "feat/y", f"## Needs attention\n\n- [ ] **ship.** Ship?\n\n{TASKS.format(n=13)}"
+        )
+        line = self.refused("plan", "cancel", "13", "--reason", "x")
+        self.assertIn("**ship.** Ship?", line)
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
+        printed = re.search(r"run `(epc issue needs .*?)`", line)
+        assert printed is not None, line
+        self.epc(*shlex.split(printed[1].replace("<answer>", "No."))[1:])
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.entry(13)["state"], "closed")
 
     def test_epc_plan_cancel_takes_a_feature_whose_merged_pr_belongs_to_another_issue(self) -> None:
         self.host.pull(

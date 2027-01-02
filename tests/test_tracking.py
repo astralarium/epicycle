@@ -36,6 +36,7 @@ from kit import overtaken
 from kit import overwritten
 
 from epicycle import config
+from epicycle import feature
 from epicycle import fields
 from epicycle import layout
 from epicycle import membership
@@ -1439,8 +1440,8 @@ class FeaturePullTest(HostCase):
         run = self.finish_task(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn(
-            "owner/repo#30 pr open bob: opened by an author outside the core trust level; close it to let epc "
-            "open the feature's PR",
+            "owner/repo#30 pr open bob: opened by an author outside the core trust level; ask the user "
+            "to close it, so that epc can open the feature's PR",
             run.stderr,
         )
         self.assertEqual(
@@ -2992,11 +2993,40 @@ class OwnerLineTest(HostCase):
         (take,) = re.findall(r"`epc ([^`]+)`", run.stderr)
         self.assertEqual(take, "feature take feat/x")
         run = self.epc(*take.split(), ok=False, env=env)
-        self.assertIn(f"epc issue edit {REPO}#18 --title <old> ", run.stderr)
-        self.assertIn(f"`epc {take}`", run.stderr)
+        step = f"ask the user to start the title of {REPO}#18 with `feat/x`:, then run `epc {take}`"
+        self.assertIn(step, run.stderr)
+        self.assertNotIn("`epc issue edit", run.stderr)
+        # The user's step, then the printed command.
         self.host.edit(REPO, 18, title="`feat/x`: A parser")
         self.epc(*take.split(), env=env)
         self.assertIn(f"- Owner: `{NAME}`", self.body())
+
+    def test_epc_sync_names_no_close_of_a_merged_feature_of_another_orchestrator(self) -> None:
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", merged=True)
+        env = self.host.app_env()
+        for body, named in ((self.RIVAL, False), (self.OWNED.replace("other[bot]", NAME), True)):
+            with self.subTest(named=named):
+                self.feature_issue(body=body)
+                run = self.epc("sync", env=env)
+                self.assertEqual(CLOSE_18 in run.stdout, named, run.stdout)
+
+    def test_a_pr_that_closed_during_a_command_reopens_by_the_command_named(self) -> None:
+        self.feature_issue(body=self.OWNED.replace("other[bot]", NAME))
+        self.host.pull(REPO, 30, "alice", head="feat/x", body="- Closes #18", state="closed")
+        env = self.host.app_env()
+
+        def at_work() -> list[int]:
+            with self.issues(env):
+                ws = config.load_workspace(self.ws)
+                rerun = "epc task finish repo#18.1"
+                return feature.check_at_work(ws, "repo", "feat/x", None, [30], rerun)
+
+        with self.assertRaises(Failure) as refused:
+            at_work()
+        printed = re.search(r"run `epc (pr edit [^`]*)`", str(refused.exception))
+        assert printed is not None, refused.exception
+        self.epc(*shlex.split(printed[1]), env=env)
+        self.assertEqual(at_work(), [30])
 
     def published(self, message: str = "feat: published work") -> None:
         self.commit(self.primary, message)

@@ -689,21 +689,14 @@ def edit_options(command: Command, noun: str) -> Exclusive:
 
 def run_edit(kind: str, args: argparse.Namespace) -> int:
     items = epicycle.items
-    if bool(args.old) != bool(args.new):
+    if (args.old is None) != (args.new is None):
         raise items.Failure("pass --old <file> and --new <file> together")
-    chosen = None
-    if args.title:
-        chosen = ["--title", *args.title]
-    elif args.close:
-        chosen = ["--close"]
-    elif args.reopen:
-        chosen = ["--reopen"]
-    elif getattr(args, "parent", None):
-        chosen = ["--parent", args.parent]
-    elif getattr(args, "base", None) is not None:
-        chosen = ["--base", args.base]
-    if chosen:
-        return items.change(kind, args.item, chosen, args.repo)
+    for option in items.CHANGES:
+        value = getattr(args, option[2:], None)  # each command has its own options
+        if value is None or value is False:
+            continue
+        values = [] if value is True else value if isinstance(value, list) else [value]
+        return items.change(kind, args.item, [option, *values], args.repo)
     return items.edit(kind, args.item, args.old, args.new, args.repo)
 
 

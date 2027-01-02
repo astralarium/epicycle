@@ -2559,7 +2559,17 @@ class Session:
         return self.host.details(repo, data, None)
 
     def comment(self, repo: str, number: int, text: str) -> str:
-        """Posts text on the issue or PR; returns the comment's URL."""
+        """Posts text on the issue or PR; returns the comment's URL.
+        Refuses a text that reads as a review record, which only post_comment takes."""
+        from epicycle import review
+
+        if review.is_record(self.host.text({"body": text})):
+            raise Refused(
+                "the text is a review record; write it in words, or run `epc review record`"
+            )
+        return self.post_comment(repo, number, text)
+
+    def post_comment(self, repo: str, number: int, text: str) -> str:
         return self.host.html_url(
             self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})[0]
         )

@@ -249,6 +249,7 @@ Once nothing else can move, ask your questions in chat together.
 - Record each answer, one given in chat too, with `epc issue needs --done`,
   and a decision no item asked for with `epc issue decide`.
 - Answer a review comment where it was asked: `epc pr reply`.
+- Answer any other comment with `epc issue comment`.
 - Call the user's step before a merge an approval; a review is an agent's.
 
 A Decision sits on the narrowest issue it governs, states what holds now, and gives its reason.

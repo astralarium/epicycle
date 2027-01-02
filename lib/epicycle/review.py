@@ -275,7 +275,7 @@ def comments_of(session: provider.Session, holder: provider.Details) -> list[dic
 
 
 def is_record(text: str) -> bool:
-    """Whether a comment of text is a review record, which only epc review record posts."""
+    """Whether a comment of text, as Session.host.text reads it, is a review record."""
     return text.lstrip().startswith(MARK)
 
 
@@ -430,7 +430,7 @@ def round_blocks(rounds: list[dict[str, Any]], view: str = "") -> list[str]:
 def write(review: Review, comment: int | None, text: str) -> None:
     session, holder = review.session, review.holder
     if comment is None:
-        session.comment(holder.repo, holder.number, text)
+        session.post_comment(holder.repo, holder.number, text)
     else:
         session.edit_comment(holder.repo, comment, text)
 

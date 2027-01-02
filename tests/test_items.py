@@ -1992,7 +1992,10 @@ class IssueChangeTest(WriteCase):
         self.host.comment(REPO, 50, "alice", f"<!-- epc-review {json.dumps(data)} -->\n", T1)
         rows = (
             (10, "`epc plan cancel 10 --reason <text>`"),
-            (20, "`epc issue needs 20 --done ship`"),
+            (
+                20,
+                "**ship.** Ship?; once the user has answered, run `epc issue needs 20 --done ship",
+            ),
             (30, "#32"),
             (40, "`epc review view owner/repo#40`"),
             (50, "`epc review record owner/repo#50 --round 1 --file <rulings>`"),
@@ -2001,8 +2004,12 @@ class IssueChangeTest(WriteCase):
             with self.subTest(number):
                 self.assertIn(named, self.refused(number, "--close"))
         self.host.pull(REPO, 11, "alice", head="feat/a", merged=True, body="- Closes #10")
-        run = self.epc("issue", "needs", "20", "--done", "ship", env={"PATH": self.path})
+        printed = re.search(r"run `(epc issue needs .*)`", self.refused(20, "--close"))
+        assert printed is not None
+        answered = [arg.replace("<answer>", "Yes.") for arg in shlex.split(printed[1])[1:]]
+        run = self.epc(*answered, env={"PATH": self.path})
         self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("Yes.", self.entry(20)["body"])
         self.changed(32, "--close")
         self.host.review_record(REPO, 40, "a" * 40, review="epic")
         self.host.review_record(REPO, 50, "a" * 40, review="epic")
@@ -2018,7 +2025,8 @@ class IssueChangeTest(WriteCase):
         for number in (20, 21):
             with self.subTest(number):
                 self.assertIn(
-                    f"`epc issue needs {number} --done Send`", self.refused(number, "--close")
+                    f"`epc issue needs {number} --done Send <answer>`",
+                    self.refused(number, "--close"),
                 )
 
     def test_close_of_an_epic_asks_the_review_of_a_feature_whose_title_lost_its_branch(
@@ -2115,6 +2123,32 @@ class IssueChangeTest(WriteCase):
         self.assertIn("--title <old>", self.refused(7, "--close"))
         self.changed(7, "--title", "A parser", "`feat/x`: a parser")
 
+    def test_a_closed_feature_takes_back_a_branch_that_a_later_open_one_has(self) -> None:
+        self.host.issue(REPO, 8, "alice", title="`feat/x`: again")
+        tasks = "## Tasks\n\n- [x] `#31.1` A part: 000000000000\n"
+        self.host.issue(REPO, 31, "alice", title="A parser", body=tasks, state="closed")
+        self.changed(31, "--title", "A parser", "`feat/x`: a parser")
+
+    def test_title_gives_a_feature_without_work_no_pr_that_was_there_before(self) -> None:
+        title = "`feat/a`: a part"
+        self.host.issue(REPO, 10, "alice", title=title)
+        self.host.issue(REPO, 20, "alice", title="`feat/b`: a part", state="closed")
+        self.host.pull(REPO, 21, "alice", head="feat/b", merged=True, body="- Closes #20")
+        for status in ("Planned", "Blocked by #5"):
+            with self.subTest(status):
+                self.host.edit(REPO, 10, body=f"## Tasks\n\n- [ ] `#10.1` A: {status}")
+                said = self.refused(10, "--title", title, "`feat/b`: a part")
+                for named in ("owner/repo#21", "name another branch"):
+                    self.assertIn(named, said)
+        # A feature with work takes back the branch that has its own PR.
+        self.host.edit(REPO, 10, title="A part", body="## Tasks\n\n- [x] `#10.1` A: 000000000000")
+        self.host.pull(REPO, 11, "alice", head="feat/a", body="- Closes #10")
+        self.changed(10, "--title", "A part", title)
+
+    def test_a_parent_that_is_empty_is_refused(self) -> None:
+        self.host.issue(REPO, 7, "alice", title="A question")
+        self.assertIn("--parent takes one line, <epic>", self.refused(7, "--parent", ""))
+
     def test_title_keeps_a_branch_that_a_base_line_names(self) -> None:
         title = "`feat/x`: a parser"
         self.host.issue(REPO, 7, "alice", title=title)
@@ -2122,6 +2156,14 @@ class IssueChangeTest(WriteCase):
         said = self.refused(7, "--title", title, "`feat/y`: a parser")
         self.assertIn("owner/repo#9", said)
         self.assertIn("- Base: #7", said)
+        # The line of another orchestrator's feature is not the reader's to edit.
+        self.host.app(installed=[REPO])
+        orchestrator(self.scratch)
+        self.host.edit(REPO, 9, body="- Base: `feat/x`\n- Owner: `other[bot]`\n")
+        env = self.host.app_env()
+        said = self.refused(7, "--title", title, "`feat/y`: a parser", env=env)
+        self.assertIn("`epc feature take feat/z`", said)
+        self.assertNotIn("`epc issue edit", said)
         self.host.edit(REPO, 9, body="- Base: #7\n")
         self.changed(7, "--title", title, "`feat/y`: a parser")
 
@@ -2271,11 +2313,13 @@ class PrEditTest(WriteCase):
                 body = self.host.answers[issue]["body"]
                 self.assertIn(line, body)
                 self.assertEqual(body.count("- Base:"), 1, body)
-        # A branch that the host lacks is refused each time.
-        self.host.refuse(f"/repos/{REPO}/pulls/8", 422)
-        run = self.edit("--base", "nope")
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertNotIn("epc pr edit 8", run.stderr)
+        # A branch that the host lacks is refused each time, a rate limit passes.
+        for status, again in ((422, False), (429, True)):
+            with self.subTest(status=status):
+                self.host.refuse(f"/repos/{REPO}/pulls/8", status)
+                run = self.edit("--base", "nope")
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertEqual("`epc pr edit 8 --base nope`" in run.stderr, again, run.stderr)
         self.host.refuse(f"/repos/{REPO}/pulls/8", None)
         # The host sets the base and loses the answer.
         self.host.lose_answer(f"/repos/{REPO}/pulls/8")
@@ -3155,6 +3199,9 @@ class IssueCommentTest(WriteCase):
     def comments(self, number: int) -> list[Json]:
         return self.host.answers[f"/repos/{REPO}/issues/{number}/comments"]
 
+    def comment_env(self) -> dict[str, str]:
+        return {**self.host.app_env(), "PATH": self.path}
+
     def test_epc_issue_comment_posts_on_an_issue_or_a_pr_and_prints_the_url(self) -> None:
         (self.scratch / "comment.md").write_text("From a file.\n")
         for number, args, text in (
@@ -3183,14 +3230,13 @@ class IssueCommentTest(WriteCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertNotIn(view, run.stderr)
 
-    def test_a_reason_that_is_a_review_record_is_refused(self) -> None:
+    def test_a_reason_that_is_a_review_record_is_not_posted(self) -> None:
         record = '<!-- epc-review {"review": "epic", "rounds": []} -->'
-        for command in (("plan", "cancel", "7"), ("task", "cancel", "repo#10.1")):
-            with self.subTest(command):
-                self.host.writes.clear()
-                run = self.epc(*command, "--reason", record, env={"PATH": self.path})
-                self.assertEqual((run.returncode, self.host.writes), (1, []), run.stdout)
-                self.assertIn("review record", run.stderr)
+        self.host.feature(REPO, 12, "feat/c")
+        run = self.epc("plan", "cancel", "12", "--reason", record, env=self.comment_env())
+        self.assertEqual((run.returncode, self.comments(12)), (1, []), run.stdout)
+        self.assertIn("review record", run.stderr)
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/12"]["state"], "open")
 
     def test_epc_issue_comment_posts_no_review_record_and_none_on_an_outsiders_item(self) -> None:
         self.host.issue(REPO, 9, "mallory", title="A report")
@@ -3199,6 +3245,7 @@ class IssueCommentTest(WriteCase):
             (7, record, "`epc review record`"),
             (7, f"\n\n{record}", "`epc review record`"),
             (7, f"   {record}", "`epc review record`"),
+            (7, f"{FOOTER}\n{record}", "`epc review record`"),
             (9, "Thanks.", "ask the user"),
         )
         for number, text, named in rows:

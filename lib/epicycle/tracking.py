@@ -70,6 +70,13 @@ def makes_feature(title: str, text: str) -> bool:
     return title_branch(title) is not None or bool(named_lines(body.lines_of(text)[0]))
 
 
+def begun(issue: provider.Details) -> bool:
+    """Whether a task of the feature issue has started or finished."""
+    lines = named_lines(body.lines_of(issue.body)[0]).values()
+    # A planned task can be blocked too.
+    return any(line.rank in (fields.STARTED, fields.DONE) and not line.blocked for _, line in lines)
+
+
 def task_lines(lines: list[str], repo: str) -> dict[layout.Task, tuple[int, fields.TaskLine]]:
     """named_lines of an issue of repo, by task."""
     return {layout.Task(repo, name): held for name, held in named_lines(lines).items()}
@@ -533,17 +540,17 @@ def feature_issue(
         raise Failure(f"{found.reference} is a PR; run `{naming(item)}`")
     branch = title_branch(found.title)
     if branch is None:
-        raise Failure(unnamed(found))
+        raise Failure(unnamed(session, found))
     return session, found, branch
 
 
-def unnamed(issue: provider.Details) -> str:
+def unnamed(session: provider.Session, issue: provider.Details) -> str:
     """The refusal of an issue whose title names no branch."""
     if issue.subs:
         return f"{issue.reference} is an epic; name one of its features"
     return (
         f"{issue.reference} is not a feature issue; name one, or if it is meant as a feature, "
-        f"run `{retitle_command(issue)}`, the type {epic.TYPES}"
+        f"{retitle_step(session, issue)}, the type {epic.TYPES}"
     )
 
 
@@ -636,7 +643,7 @@ def finish(
     except (provider.HostError, Failure) as error:
         return [unread(branch, error, rerun)]
     if issue is None:
-        return [f"{branch} has no open feature issue; run `{fix}`, then `{rerun}` again"]
+        return [f"{branch} has no open feature issue; {fix}, then run `{rerun}` again"]
     failed: list[str] = []
     try:
         if task.number == issue.number:
@@ -922,7 +929,8 @@ def owned_body(
     if branch := title_branch(item.title):
         return owned_issue(session, held, branch, item)
     return (
-        f"{item.reference} is owned by {held}, and its title names no branch; leave the issue, "
+        f"{item.reference} is owned by {held}, and its title does not name a branch; "
+        "leave the issue, "
         "or if the user asks, ask them to start its title with `<type>/<slug>`:, "
         "then run `epc feature take <type>/<slug>`"
     )
@@ -1098,7 +1106,7 @@ def no_feature(issues: Issues, pull: provider.Details, again: str) -> str:
         issues.feature(pull.head, pull.repo)
     except Doubled as error:
         return f"has more than one feature issue: {error}"
-    return f"has no open feature issue; run `{issue_fix(issues, pull.repo, pull.head, pull)}`"
+    return f"has no open feature issue; {issue_fix(issues, pull.repo, pull.head, pull)}"
 
 
 def open_head(session: provider.Session, repo: str, branch: str) -> provider.Details | None:
@@ -1113,13 +1121,34 @@ def retitle_command(issue: provider.Details, branch: str = "<type>/<slug>") -> s
     return f"epc issue edit {issue.reference} --title <old> {title}"
 
 
-def work_fix(issue: provider.Details, branch: str) -> str:
-    """The command that makes issue, one of work_issues, the open feature issue of branch."""
-    return retitle_command(issue, branch) if issue.state == "open" else state_command(issue, "open")
+def retitle_step(
+    session: provider.Session, issue: provider.Details, branch: str = "<type>/<slug>"
+) -> str:
+    """The step that makes the title of issue name branch: the edit,
+    or, for a feature of another orchestrator, which the edit refuses, the user's."""
+    if corrects(issue) or owned_body(session, issue) is None:
+        return f"run `{retitle_command(issue, branch)}`"
+    return f"ask the user to start the title of {issue.reference} with `{branch}`:"
+
+
+def work_fix(session: provider.Session, issue: provider.Details, branch: str) -> str:
+    """The step that makes issue, one of work_issues, the open feature issue of branch."""
+    if issue.state == "open":
+        return retitle_step(session, issue, branch)
+    return f"run `{state_command(issue, 'open')}`"
+
+
+def in_turn(steps: Sequence[str]) -> str:
+    """steps as one instruction; a command that follows another leaves out its `run`."""
+    rest = (
+        step.removeprefix("run ") if before.startswith("run ") else step
+        for before, step in zip(steps, steps[1:])
+    )
+    return ", then ".join([steps[0], *rest])
 
 
 def issue_fix(issues: Issues, repo: str, branch: str, pull: provider.Details | None = None) -> str:
-    """The command that gives branch of repo, owner/repo, its open feature issue:
+    """The step that gives branch of repo, owner/repo, its open feature issue:
     work_fix of the issue that holds its work,
     else the start, or the take of a branch only origin holds.
     pull: the open PR of branch; None looks for one.
@@ -1131,13 +1160,13 @@ def issue_fix(issues: Issues, repo: str, branch: str, pull: provider.Details | N
     if work := work_issues(issues, repo, branch, pull):
         if held:
             worktree.check_going_on(*held, (session, work[0], branch))
-        return work_fix(work[0], branch)
+        return work_fix(session, work[0], branch)
     if held is None:
-        return quoted(["epc", "feature", "take", branch, *UNTITLED.flags()])
+        return f"run `{quoted(['epc', 'feature', 'take', branch, *UNTITLED.flags()])}`"
     primary = layout.path(*held)
     away = pull is not None or has_ref(primary, f"refs/remotes/origin/{branch}")
     take = away and not (layout.path(*held, branch) / ".git").exists()
-    return add_command(*held, branch, take=take, titled=UNTITLED)
+    return f"run `{add_command(*held, branch, take=take, titled=UNTITLED)}`"
 
 
 def default_of(issues: Issues, repo: str, primary: Path | None) -> str:
@@ -1382,11 +1411,13 @@ class Based:
         return (self.titled or UNTITLED) if lacks else None
 
     def taking(self, repo: str) -> str:
-        """The commands that take the branch in repo, after the fix of its issue in work."""
+        """The steps that take the branch in repo, after the fix of its issue in work."""
         work = self.work.get(repo)
         titled = self.opening(repo)
-        take = f"`{add_command(self.ws, repo, self.branch, take=True, titled=titled)}`"
-        return f"`{work_fix(work, self.branch)}`, then {take}" if work else take
+        take = f"run `{add_command(self.ws, repo, self.branch, take=True, titled=titled)}`"
+        if work is None:
+            return take
+        return in_turn([work_fix(self.lacking[repo].session, work, self.branch), take])
 
     def base_line(self, issues: Issues, repo: str, base: str) -> str:
         """base_line, naming the branch where its issue cannot be read."""
@@ -1486,6 +1517,14 @@ def short(repo: str, number: int, where: str) -> str:
     return f"#{number}" if repo == where else f"{repo}#{number}"
 
 
+def outsider_pull(pull: provider.Details) -> str:
+    """What holds up the feature's PR where an outsider has one open for its branch."""
+    return (
+        f"{pull.reference} pr {pull.state} {pull.author}: opened by an author outside the core "
+        "trust level; ask the user to close it, so that epc can open the feature's PR"
+    )
+
+
 def open_pull(
     issues: Issues,
     issue: provider.Details,
@@ -1514,10 +1553,7 @@ def open_pull(
         (pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None
     )
     if held is not None:
-        raise Failure(
-            f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core "
-            "trust level; close it to let epc open the feature's PR"
-        )
+        raise Failure(outsider_pull(held))
     named = epic.FEATURE_TITLE.match(issue.title)
     assert named
     title = issue.title[named.end() :].strip()
@@ -1857,7 +1893,8 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
     """Names each open feature issue whose feature merged and that has no open item
     (unanswered); refuses two open issues for one branch in one repo.
     Where its merged upstream PR lacks commits of the branch, names the commits.
-    elsewhere: the (owner/repo, branch) of each feature whose issue to leave out.
+    elsewhere: the (owner/repo, branch) of each feature whose issue to leave out,
+    as is one of another orchestrator.
     Returns the failures."""
     found, failed, titled = [], [], {}
     for repo in issues.repos:
@@ -1880,6 +1917,9 @@ def check_open(issues: Issues, elsewhere: Collection[tuple[str, str]] = ()) -> l
         if (repo, branch) in elsewhere or unanswered(issues.session, issue):
             continue
         try:
+            # The line names a close, which another orchestrator's feature refuses.
+            if owned_body(issues.session, issue) is not None:
+                continue
             line = merged_issue(issues.session, issue)[1]
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: cannot read its PRs: {error}; run `epc sync` again")
@@ -2037,7 +2077,7 @@ def check_issueless(
         other = "which is closed or names" if len(numbered) == 1 else "which are closed or name"
         lacks += f" and has tasks of {named}, {other} another branch"
     kept = ", then follow its kept line" if numbered else ""
-    print(f"{lacks}; run `{fix}`{kept}", flush=True)
+    print(f"{lacks}; {fix}{kept}", flush=True)
     return []
 
 
@@ -2197,11 +2237,7 @@ def missing_pull(
         None,
     )
     if held is not None:
-        print(
-            f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core "
-            "trust level; close it to let epc open the feature's PR",
-            flush=True,
-        )
+        print(outsider_pull(held), flush=True)
         return [], None
     return [], tasks[-1] if tasks else None
 

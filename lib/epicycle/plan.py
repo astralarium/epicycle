@@ -813,7 +813,7 @@ def feature_of(
         )
     branch = title_branch(issue.title)
     if branch is None:
-        raise items.Failure(tracking.unnamed(issue))
+        raise items.Failure(tracking.unnamed(session, issue))
     return issue, branch
 
 
@@ -1005,20 +1005,6 @@ def in_place(
     return keys[at : at + 1] == [ahead.key] if ahead else at == len(keys)
 
 
-def with_base(text: str, base: str) -> str:
-    """text with base on its Base line, which it gains where it has none."""
-    lines, newline = body.lines_of(text)
-    text = "\n".join(lines)
-    index = base_index(text)
-    if index is None:
-        text = tracking.with_line(text, fields.BASE, fields.base_line(base))
-    elif base_branch(text) != base:
-        held = text.split("\n")
-        held[index] = fields.base_line(base)
-        text = "\n".join(held)
-    return text.replace("\n", newline)
-
-
 def write_place(
     session: provider.Session, issue: provider.Details, place: tuple[str, int], found: Moving
 ) -> None:
@@ -1056,7 +1042,8 @@ def write_move(
             step = "its Owner and Base lines"
             default = found.base
             assert default is not None  # the backlog takes the default branch
-            write_body(lambda text: with_base(tracking.without_owner(text), default))
+            line = fields.base_line(default)
+            write_body(lambda text: tracking.set_base(tracking.without_owner(text), line))
             put_status(session, issue, found.status, rerun, out)
             step = "its sub-issue"
             if issue.parent:
@@ -1073,7 +1060,8 @@ def write_move(
                 put_status(session, issue, found.status, rerun, out)
             if base is not None:
                 step = "its Base line"
-                write_body(lambda text: with_base(text, base))
+                line = fields.base_line(base)
+                write_body(lambda text: tracking.set_base(text, line))
             step = "its sub-issue"
             write_place(session, issue, place, found)
     except tracking.Owned:
@@ -1219,7 +1207,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
     Refuses a feature whose PR merged.
     Where another open issue names the branch, the branch, its worktrees and its PR are that one's:
     the command closes the issue alone, and refuses while a task folder of the issue stands."""
-    held = items.end_reason(reason, "why the feature ends")
+    held = items.one_line(reason, "--reason", "why the feature ends")
     host, repo, number = items.resolve(text, None, cwd)
     root = layout.find_workspace(Path(cwd))
     names = epic.workspace_names(root, host)
@@ -1239,13 +1227,16 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
         check_dependents(session, issue, dependents, names, None, cancelling=True)
         pulls = tracking.feature_pulls(session, issue, needed=True) if twin is None else []
         merged = next((pull for pull in pulls if pull.state == "merged"), None)
+        ref = fix_ref(names, (issue.repo, issue.number))
+        fixes = items.need_fixes(ref, tracking.unanswered(session, issue))
+        then = "then " if fixes else ""
         if merged is not None:
-            ref = fix_ref(names, (issue.repo, issue.number))
-            fixes = items.need_fixes(ref, tracking.unanswered(session, issue))
-            first, *rest = [*fixes, f"run `{tracking.state_command(issue, 'closed')}`"]
-            # "run `a`, then `b`": each later step leaves out its verb.
-            steps = ", then ".join([first, *(step.removeprefix("run ") for step in rest)])
-            raise items.Failure(f"{merged.reference}, the PR of {branch}, is merged; {steps}")
+            steps = [*fixes, f"{then}run `{tracking.state_command(issue, 'closed')}`"]
+            lead = f"{merged.reference}, the PR of {branch}, is merged"
+            raise items.Failure(f"{lead}; {'; '.join(steps)}")
+        if fixes:
+            steps = [*fixes, f"then run `{shlex.join(rerun)}` again"]
+            raise items.Failure(f"{issue.reference} stays open: {'; '.join(steps)}")
         name = held_repo(names, issue.repo)
         dropping = None
         if name:
