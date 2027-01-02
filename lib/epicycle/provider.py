@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 
     from epicycle import agent
 
+    Decode = Callable[[bytes], Any]  # reads the answer's body
+
 WRITES = 3
 # The references of the edits that overwrote another writer's or went unchecked;
 # bin/epc's exit status reads it.
@@ -142,6 +144,7 @@ class Details:
     changed_files: int | None = field(default=None, compare=False)
     added: int | None = field(default=None, compare=False)
     removed: int | None = field(default=None, compare=False)
+    milestone: str = field(default="", compare=False)  # its title; empty where it has none
 
     @property
     def reference(self) -> str:
@@ -695,8 +698,10 @@ class GitHub:
 
     # The time that GitHub puts ahead of each line of a job's log.
     LOG_TIME = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+    # The start of a URL, which a path of the REST API does not have.
+    SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
     ITEM_URL = re.compile(
-        r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
+        rf"^https://github\.com/({layout.OWNER_REPO})/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$"
     )
     WRITE_ROLES = ("admin", "maintain", "write")
     # The author associations of the team trust level: a relation to the repo,
@@ -712,6 +717,24 @@ class GitHub:
     def repo(self, url: str) -> str | None:
         match = self.URL.fullmatch(url)
         return match.group(1) if match else None
+
+    def api_path(self, path: str) -> tuple[str, str | None]:
+        """(the URL of a GET of path, a path of the REST API, what a URL cannot hold encoded;
+        the repo that path names, or None).
+        Raises HostError for any other text."""
+        bare = path.removeprefix("/")
+        if "".join(path.splitlines()) != path:
+            raise HostError(f"<path> has a line break: {path!r}")
+        if bare.startswith("/") or self.SCHEME.match(bare):
+            raise HostError(
+                f"{path!r} is not a path of GitHub's REST API, such as repos/<owner>/<repo>"
+            )
+        if re.split("[?#]", bare)[0].strip("/").lower() == "graphql":
+            raise HostError("GraphQL is not a path of GitHub's REST API")
+        # Every character that a request can hold stays, and so does each %xx.
+        quoted = urllib.parse.quote(bare, safe="%:/?[]@!$&'()*+,;=", errors="surrogateescape")
+        url = f"{self.base()}/{re.sub('%(?![0-9A-Fa-f]{2})', '%25', quoted)}"
+        return url, self.request_repo(url)
 
     def ref(self, text: str) -> Ref | None:
         """The item that text, a name of it or its URL, names; None for any other text."""
@@ -762,8 +785,15 @@ class GitHub:
         return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
 
     def request_repo(self, url: str) -> str | None:
-        match = re.match(re.escape(self.base()) + r"/repos/([^/?#]+/[^/?#]+)", url)
-        return match.group(1) if match else None
+        """The repo that url names, None for a URL outside /repos/.
+        Raises HostError for a URL below it whose repo is not plain <owner>/<repo>."""
+        start = f"{self.base()}/repos/"
+        if not url.startswith(start):
+            return None
+        match = re.match(rf"({layout.OWNER_REPO})(?![^/?#])", url.removeprefix(start))
+        if match is None:
+            raise HostError(f"{url} does not name its repo as <owner>/<repo>")
+        return match.group(1)
 
     def request_writes(self, url: str, method: str, data: dict[str, Any] | None) -> bool:
         if url.partition("?")[0] == f"{self.base()}/graphql":
@@ -1628,6 +1658,7 @@ class GitHub:
                 updated=issue.get("updated_at") or "",
                 url=self.html_url(issue),
                 labels=label_names(issue),
+                milestone=milestone_title(issue),
             )
         )
         # What only the issues entry holds.
@@ -1683,6 +1714,7 @@ class GitHub:
             conflicts=conflict_of(pull),
             url=self.html_url(pull),
             labels=label_names(pull),
+            milestone=milestone_title(pull),
             asked=(
                 *(login(user) for user in pull.get("requested_reviewers") or ()),
                 *(
@@ -1824,6 +1856,10 @@ class GitHub:
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
 
 
+# An answer as text, such as a job's log.
+answer_text = partial(bytes.decode, errors="replace")
+
+
 def cli_env() -> dict[str, str]:
     env = environment.copy()
     env["PATH"] = os.pathsep.join(
@@ -1842,6 +1878,10 @@ def merge_commit(pull: dict[str, Any] | None) -> str:
 def login(user: object) -> str:
     found = user.get("login") if isinstance(user, dict) else None
     return found if isinstance(found, str) and found else "ghost"
+
+
+def milestone_title(data: dict[str, Any]) -> str:
+    return (data.get("milestone") or {}).get("title") or ""
 
 
 def label_names(data: dict[str, Any]) -> tuple[str, ...]:
@@ -1865,8 +1905,8 @@ def parse_name(text: str) -> tuple[GitHub | None, str | None, int]:
     name = text.strip()
     for host in PROVIDERS:
         if found := host.ref(name):
-            by_url = host.ITEM_URL.match(name)
-            return host if by_url else None, found.repo or None, found.number
+            # Of the two forms, a URL alone has a scheme.
+            return host if "://" in name else None, found.repo or None, found.number
     raise ValueError(
         f"{text!r} does not name an issue or PR; give <n>, <owner>/<repo>#<n> or its URL"
     )
@@ -2032,8 +2072,7 @@ class Session:
 
     def read_text(self, url: str) -> str:
         """The answer of a GET of url as text, such as a job's log."""
-        read = partial(bytes.decode, errors="replace")
-        return self.request(url, "GET", None, None, read=read)[0] or ""
+        return self.request(url, "GET", None, None, read=answer_text)[0] or ""
 
     def exchange(
         self, request: Request, again: bool, read: Callable[[bytes], Any]
@@ -2107,15 +2146,41 @@ class Session:
         return [entry for entries, _ in self.paged(url, key, repo) for entry in entries]
 
     def paged(
-        self, url: str, key: str | None = None, repo: str | None = None
-    ) -> Generator[tuple[list[Any], bool]]:
+        self, url: str, key: str | None = None, repo: str | None = None, read: Decode = json.loads
+    ) -> Generator[tuple[Any, bool]]:
         """(the entries of a page, whether another page follows) of each page of a paged list,
         reading a page only when the caller asks for it.
-        key names the list inside each page's object; repo: the repo of a url that names none."""
+        key names the list inside each page's object; repo: the repo of a url that names none;
+        read: how a page is decoded, as for get."""
         next_url: str | None = url
         while next_url:
-            data, next_url = self.get(next_url, repo=repo)
+            data, next_url = self.get(next_url, repo=repo, read=read)
             yield data if key is None else data.get(key) or [], next_url is not None
+
+    def joined(self, url: str, path: str) -> str:
+        """The pages of the list at url as one JSON answer:
+        a list, or the first page's object with its one list taking the entries of every page.
+        path: what a refusal names."""
+        refusal = f"the answer of {path} has no one list to join; run it without --pages"
+        entries: list[Any] = []
+        first, key = None, None
+        for text, _ in self.paged(url, read=answer_text):
+            try:
+                data = json.loads(text or "")
+            except (ValueError, RecursionError):
+                raise HostError(refusal) from None
+            if first is None:
+                first = data
+                held = data.items() if isinstance(data, dict) else ()
+                lists = [name for name, value in held if isinstance(value, list)]
+                key = lists[0] if len(lists) == 1 else None
+            page = data if key is None else data.get(key) if isinstance(data, dict) else None
+            if not isinstance(page, list):
+                raise HostError(refusal)
+            entries += page
+        joined = entries if key is None else {**(first or {}), key: entries}
+        # A lone surrogate, which UTF-8 cannot hold, stays as its JSON escape.
+        return json.dumps(joined, ensure_ascii=False).encode(errors="backslashreplace").decode()
 
     def listed(self, repo: str, filters: Filters) -> Generator[tuple[list[Details], bool]]:
         """paged of GitHub.list_url, its entries as Details;

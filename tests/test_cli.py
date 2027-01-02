@@ -308,11 +308,26 @@ class ListOptionsTest(unittest.TestCase):
             (("issue", "--search", " "), "--search"),
             (("issue", "--limit", "0"), "--limit"),
             (("issue", "--state", "merged"), "--state"),
+            (("issue", "--author", "@me"), "'@me'"),
+            (("pr", "--author", "app/helper"), "'app/helper'"),
+            (("issue", "--assignee", "@me"), "'@me'"),
+            (("pr", "--head", "owner:feat/x"), "'owner:feat/x'"),
+            (("pr", "--base", "owner:main"), "'owner:main'"),
         ):
             with self.subTest(args=args):
                 run = epc(args[0], "list", *args[1:])
                 self.assertNotEqual(run.returncode, 0, run.stdout)
                 self.assertIn(named, run.stderr)
+
+    def test_a_list_takes_the_login_of_a_person_or_an_app_and_a_branch_with_a_slash(
+        self,
+    ) -> None:
+        args = ("pr", "list", "--author", "helper[bot]", "--assignee", "a_b-1", "--head", "feat/x")
+        read = cli.parser().parse_args([*args, "--base", "main"])
+        self.assertEqual(
+            (read.author, read.assignee, read.head, read.base),
+            ("helper[bot]", "a_b-1", "feat/x", "main"),
+        )
 
 
 class GivenTextTest(unittest.TestCase):
@@ -411,6 +426,20 @@ class ApiTest(HostCase):
         self.host.server.texts["/repos/owner/repo/log"] = "\x1b[31mred\x1b[0m line\n"
         self.assertEqual(self.api("repos/owner/repo/log"), "red line\n")
 
+    def test_what_a_url_cannot_hold_is_sent_encoded_and_the_rest_as_typed(self) -> None:
+        self.host.server.answers["/search/issues"] = []
+        for path, sent in (
+            ("search/issues?q=repo:o/r in:comments", "q=repo:o/r%20in:comments"),
+            ("search/issues?q=café", "q=caf%C3%A9"),
+            ("search/issues?q=a%20b+%C3%A9&labels[]=x,y;z!", "q=a%20b+%C3%A9&labels[]=x,y;z!"),
+            ('search/issues?q="100%"', "q=%22100%25%22"),
+            ("search/issues?q=C# #7", "q=C%23%20%237"),
+        ):
+            with self.subTest(path):
+                self.host.requests.clear()
+                self.api(path)
+                self.assertEqual(self.host.requests, [f"/search/issues?{sent}"])
+
     def test_pages_refuses_an_answer_without_one_list_and_a_refusal_gives_githubs_reason(
         self,
     ) -> None:
@@ -423,12 +452,22 @@ class ApiTest(HostCase):
         self.assertIn("Blocked for a reason", self.refused("api", "repos/owner/repo/releases"))
 
     def test_a_url_graphql_and_a_line_break_are_refused_and_nothing_is_sent(self) -> None:
+        host = self.host.url.partition("//")[2]
+        # Each form alone, and with text that is sent encoded.
         for path in (
             f"{self.host.url}/repos/{REPO}",
-            f"//{self.host.url.partition('//')[2]}/repos/{REPO}",
+            f"{self.host.url}/repos/{REPO}/é a",
+            f"//{host}/repos/{REPO}",
+            f"//{host}/é a",
             "graphql",
             "/graphql?query=x",
+            "graphql?query={ viewer }",
+            "/GraphQL/?q=é",
             f"repos/{REPO}\nreleases",
+            f"repos/{REPO}/é a\r",
+            f"repos/{REPO}\u2028releases",
+            "repos/owner/rep%6f/releases",
+            "repos/owner",
         ):
             with self.subTest(path):
                 self.refused("api", path)

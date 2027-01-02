@@ -264,10 +264,12 @@ fenced also where GitHub does not say who edited it.
 `trust` beside a text is its author's, and in `edits` that of its last editor.
 `unread` names what GitHub did not give in full."""
 LIST = """List a repo's {noun}s, newest first: the open ones, unless --state says otherwise.
-A line has the reference, the state, the author with their trust level{head}, and the title.
+A line has the reference, the state, the author with their trust level{head},
+the milestone if it has one, and the title.
 An item must meet each filter. --label and --search can stand more than once.
 Logins, labels and the words of --search match in any case,
-and each word is in the title or the description.{more}
+and each word is in the title or the description.
+To search comments: `epc api 'search/issues?q=repo:<owner>/<repo>+in:comments+<word>'`.{more}
 --json prints one JSON object a line, as `{view} --json` does,
 without {left}.
 `{view}` also names who edited a text."""
@@ -735,6 +737,14 @@ def account_login(text: str) -> str:
     return text
 
 
+def filter_login(text: str) -> str:
+    if not config.LOGIN.fullmatch(text.removesuffix("[bot]")):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a GitHub login; give <login>, or <name>[bot] for an app"
+        )
+    return text
+
+
 class Once(argparse.Action):
     """Stores an option's value, and refuses a second one, which would drop the first."""
 
@@ -754,6 +764,14 @@ def filter_value(text: str) -> str:
     if not text.strip():
         raise argparse.ArgumentTypeError("a filter takes a value")
     return text
+
+
+def filter_branch(text: str) -> str:
+    if ":" in text:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a branch; give <branch> alone, also for a fork's"
+        )
+    return filter_value(text)
 
 
 def item_limit(text: str) -> int:
@@ -791,13 +809,13 @@ def list_options(command: Command, noun: str, states: Sequence[str]) -> None:
         choices=states,
         help=f"which {noun}s; default: open",
     )
-    for flag, metavar, help, action in (
-        ("--label", "<label>", "a label it has", "append"),
-        ("--author", "<login>", "who opened it", Once),
-        ("--assignee", "<login>", "who it is assigned to", Once),
-        ("--search", "<words>", "words of its title or description", "append"),
+    for flag, metavar, help, action, kind in (
+        ("--label", "<label>", "a label it has", "append", filter_value),
+        ("--author", "<login>", "who opened it", Once, filter_login),
+        ("--assignee", "<login>", "who it is assigned to", Once, filter_login),
+        ("--search", "<words>", "words of its title or description", "append", filter_value),
     ):
-        command.argument(flag, action=action, type=filter_value, metavar=metavar, help=help)
+        command.argument(flag, action=action, type=kind, metavar=metavar, help=help)
     command.argument(
         "--limit",
         action=Once,
@@ -1336,7 +1354,7 @@ def parser() -> Root:
             command.argument("--draft", action="store_true", help="the open drafts alone")
             for flag, help in (("--base", "the branch it merges into"), ("--head", "its branch")):
                 command.argument(
-                    flag, action=Once, type=filter_value, metavar="<branch>", help=help
+                    flag, action=Once, type=filter_branch, metavar="<branch>", help=help
                 )
     command = add_command(
         pr,

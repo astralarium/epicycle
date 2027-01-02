@@ -711,6 +711,7 @@ class RefTest(unittest.TestCase):
             (f"{url}/issues/7#issuecomment-1", "owner/repo#7"),
             (url, None),
             ("repo#7", None),
+            ("https://github.com/owner/rep%6f/issues/7", None),
         ):
             with self.subTest(text):
                 ref = provider.GitHub().ref(text)

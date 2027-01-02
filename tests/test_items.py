@@ -716,6 +716,9 @@ class ListTest(HostCase):
         run = self.listed("issue")
         self.assertEqual(run.stdout, "")
         self.assertIn(REPO, run.stderr)
+        self.assertIn("'bug,ui'", self.listed("issue", "--label", "bug,ui").stderr)
+        for word in ("is:open", '"two'):
+            self.assertIn("search/issues", self.listed("issue", "--search", word).stderr)
 
     def test_a_pr_that_moves_to_the_next_page_is_listed_once(self) -> None:
         for number in range(1, 121):
@@ -737,8 +740,10 @@ class ListTest(HostCase):
         self.host.issue(REPO, 33, "alice", state="closed")
         self.host.issue(REPO, 7, "mallory", title="An issue", body="Text.")
         self.host.edit(REPO, 7, type={"name": "Bug"}, labels=[{"name": "bug"}])
+        self.host.edit(REPO, 7, milestone={"title": "01 Kit"})
         self.host.sub_issues(REPO, 33, (REPO, 7))
         self.host.pull(REPO, 8, "alice", title="A change", draft=True)
+        self.host.pulls[REPO][8]["milestone"] = {"title": "02 Next"}
         # kind, what takes a request of its own
         for kind, left in (
             ("issue", {"edits", "comments", "subs", "unread"}),
@@ -756,6 +761,10 @@ class ListTest(HostCase):
                     held, {name: value for name, value in viewed.items() if name not in left}
                 )
                 self.assertEqual(set(viewed) - set(held), left)
+                title = {"issue": "01 Kit", "pr": "02 Next"}[kind]
+                self.assertEqual(held["milestone"], title)
+                (line,) = self.listed(kind).stdout.splitlines()
+                self.assertIn(f", milestone {title}: ", line)
 
 
 NEEDS = "## Needs attention\n\n"
@@ -895,6 +904,7 @@ class ViewTest(WriteCase):
     ) -> None:
         self.host.pull(REPO, 8, "mallory", title="A \x1b title")
         self.host.edit(REPO, 8, labels=[{"name": "bug"}, {"name": "two\nlines"}])
+        self.host.pulls[REPO][8]["milestone"] = {"title": "01 Two\nlines"}
         for author, state, time in (
             ("carol", "APPROVED", T1),
             ("bob", "CHANGES_REQUESTED", T1),
@@ -922,6 +932,7 @@ class ViewTest(WriteCase):
             ],
         )
         self.assertIn("title: A \\x1b title", lines)
+        self.assertIn("milestone: 01 Two\\nlines", lines)
 
     def test_the_head_of_a_dropped_issue_gives_its_type_and_when_it_closed(self) -> None:
         self.host.issue(REPO, 7, "alice")

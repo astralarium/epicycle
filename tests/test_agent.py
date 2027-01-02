@@ -1494,6 +1494,8 @@ class ListedTest(AgentCase):
                 self.assertIn(
                     f"run `epc repo add {argument}`", str(agent.unlisted(self.ws, self.OTHER))
                 )
+        with self.subTest("no folder name is left for it"):
+            self.assertIn("../..", str(agent.unlisted(self.ws, "../..")))
 
     def test_an_unlisted_repo_takes_the_users_token_for_a_read_and_refuses_a_write_naming_epc_repo_add_but_for_an_upstream(
         self,

@@ -790,13 +790,16 @@ def unlisted(cwd: str | Path, repo: str) -> Unlisted:
     owner, name = repo.split("/", 1)
     held = {listed.lower() for listed in layout.workspace_repos(root) or {}}
     names = (name, *(f"{owner}-{name}{end}" for end in ("", *(f"-{n}" for n in range(2, 99)))))
-    free = next(
+    usable = (
         name
         for name in names
         if config.names_repo_folder(name)
         and name.lower() not in held
         and not (root / layout.PRIMARY / name).exists()
     )
+    free = next(usable, None)
+    if free is None:
+        return Unlisted(f"the workspace does not list {repo}")
     url = provider.PROVIDERS[0].git_url(repo)
     added = shlex.quote(url if free == name else f"{free}={url}")
     step = style.ask(f"run `epc repo add {added}`")

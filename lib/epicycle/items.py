@@ -41,10 +41,7 @@ if TYPE_CHECKING:
 
     from epicycle import tracking
 
-REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-# The start of a URL, and the repo that a path of the host's REST API names.
-API_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
-API_REPO = re.compile(rf"repos/({REPO.pattern})(?=[/?#]|$)")
+REPO = re.compile(layout.OWNER_REPO)
 # A commit's SHA, whole or short.
 COMMIT = re.compile(r"[0-9a-fA-F]{4,64}")
 # The Needs attention line of a feature whose draft waits for another PR,
@@ -264,6 +261,8 @@ def facts(viewed: Viewed) -> list[str]:
         lines.append(f"type: {style.escaped(details.type)}")
     if details.labels:
         lines.append(f"labels: {', '.join(map(style.escaped, details.labels))}")
+    if details.milestone:
+        lines.append(f"milestone: {style.escaped(details.milestone)}")
     if details.closed:
         word = "merged" if details.state == "merged" else "closed"
         dropped = ", not planned" if details.dropped else ""
@@ -366,6 +365,7 @@ def entry_object(details: provider.Details, trust: str) -> dict[str, Any]:
         "trust": trust,
         "assignees": list(details.assignees),
         "labels": list(details.labels),
+        "milestone": details.milestone or None,
         "parent": str(provider.Ref(*details.parent)) if details.parent else None,
         "created": details.created or None,
         "updated": details.updated or None,
@@ -479,7 +479,7 @@ def shown_item(
         if shape == "text":
             return "\n".join(render(viewed)) + "\n"
         files = session.changed_files(repo, number) if kind == "pr" else []
-        return json.dumps(as_object(viewed, files)) + "\n"
+        return json_line(as_object(viewed, files))
     except provider.HostError as error:
         raise Failure(str(error)) from None
 
@@ -520,18 +520,19 @@ def view(
     return status
 
 
-def print_objects(objects: Iterable[Mapping[str, object]], out: TextIO) -> None:
-    """Prints one JSON object a line, as --json of a read does."""
-    for held in objects:
-        print(json.dumps(held), file=out)
+def json_line(held: Mapping[str, object]) -> str:
+    """held as the line that --json of a read prints."""
+    return json.dumps(held) + "\n"
 
 
 def list_line(details: provider.Details, trust: str) -> str:
-    branch = ""
+    held = ""
     if details.kind == "pr":
-        branch = f", {'fork ' if details.fork else ''}head {style.escaped(details.head)}"
+        held = f", {'fork ' if details.fork else ''}head {style.escaped(details.head)}"
+    if details.milestone:
+        held += f", milestone {style.escaped(details.milestone)}"
     by = labelled(details.author, trust)
-    return f"{details.reference} {details.state} by {by}{branch}: {style.escaped(details.title)}"
+    return f"{details.reference} {details.state} by {by}{held}: {style.escaped(details.title)}"
 
 
 def show_list(
@@ -557,7 +558,7 @@ def show_list(
                 seen.add(item.number)
                 level = session.trust_level(repo, item.author, item.association)
                 if as_json:
-                    print_objects([entry_object(item, level)], out)
+                    out.write(json_line(entry_object(item, level)))
                 else:
                     print(list_line(item, level), file=out)
             out.flush()
@@ -570,65 +571,32 @@ def show_list(
     if not seen:
         state = "" if filters.state == "all" else f"{filters.state} "
         noun = "PR" if filters.kind == "pr" else "issue"
-        print(f"no {state}{noun} of {repo} matches", file=sys.stderr)
+        hint = ""
+        if given := next((label for label in filters.labels if "," in label), None):
+            hint = f"; {given!r} is read as one label: pass --label once for each"
+        elif given := next((word for word in filters.words if re.search('[:"]', word)), None):
+            hint = (
+                f"; --search takes {given!r} as it stands: for GitHub's own search, "
+                "run `epc api 'search/issues?q=repo:<owner>/<repo>+<query>'`"
+            )
+        print(f"no {state}{noun} of {repo} matches{hint}", file=sys.stderr)
     elif more:
         print(f"there {more} more; pass a higher --limit", file=sys.stderr)
     return 0
-
-
-def answer_text(body: bytes) -> str:
-    return body.decode(errors="replace")
-
-
-def joined_pages(session: provider.Session, url: str, path: str) -> str:
-    """The pages of the list at url as one JSON answer:
-    a list, or the first page's object with its one list taking the entries of every page.
-    path: what a refusal names."""
-    refusal = f"the answer of {path} has no one list to join; run it without --pages"
-    entries: list[Any] = []
-    first, key = None, None
-    following: str | None = url
-    while following:
-        text, following = session.get(following, read=answer_text)
-        try:
-            data = json.loads(text or "")
-        except (ValueError, RecursionError):
-            raise Failure(refusal) from None
-        if first is None:
-            first = data
-            if isinstance(data, dict):
-                lists = [name for name, value in data.items() if isinstance(value, list)]
-                key = lists[0] if len(lists) == 1 else None
-        page = data if key is None else data.get(key) if isinstance(data, dict) else None
-        if not isinstance(page, list):
-            raise Failure(refusal)
-        entries += page
-    joined = entries if key is None else {**(first or {}), key: entries}
-    # A lone surrogate, which UTF-8 cannot hold, stays as its JSON escape.
-    return json.dumps(joined, ensure_ascii=False).encode(errors="backslashreplace").decode()
 
 
 def show_api(
     path: str, pages: bool = False, cwd: str | Path = ".", out: TextIO = sys.stdout
 ) -> int:
     """Prints what the host's REST API answers to a GET of path, without escape sequences,
-    as the agents' login reads it. pages: as joined_pages gives it."""
+    as the agents' login reads it. pages: as Session.joined gives it."""
     from epicycle import agent
 
-    bare = path.removeprefix("/")
-    if "\n" in path or "\r" in path:
-        raise Failure(f"<path> has a line break: {path!r}")
-    if bare.startswith("/") or API_URL.match(bare):
-        raise Failure(f"{path!r} is not a path of GitHub's REST API, such as repos/<owner>/<repo>")
-    if re.split("[?#]", bare)[0].strip("/").lower() == "graphql":
-        raise Failure("GraphQL is not a path of GitHub's REST API")
     host = provider.PROVIDERS[0]
-    named = API_REPO.match(bare)
-    url = f"{host.base()}/{bare}"
     try:
-        tokens = agent.ReadingTokens(host, cwd, named[1] if named else None)
-        session = provider.Session(host, tokens=tokens)
-        text = joined_pages(session, url, path) if pages else session.read_text(url)
+        url, repo = host.api_path(path)
+        session = provider.Session(host, tokens=agent.ReadingTokens(host, cwd, repo))
+        text = session.joined(url, path) if pages else session.read_text(url)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     text = style.ESCAPES.sub("", text)
@@ -652,7 +620,8 @@ def job_log(session: provider.Session, repo: str, run: provider.Check) -> str:
             why = f"cannot read the log: {error}"
         else:
             left, lines = session.host.log_excerpt(log)
-            whole = f"`epc api repos/{repo}/actions/jobs/{run.job}/logs` gives the whole log"
+            path = session.host.log_url(repo, run.job).removeprefix(f"{session.host.base()}/")
+            whole = f"`epc api {path}` gives the whole log"
             note = [f"[{plural(left, 'line')} of the log left out; {whole}]"] if left else []
             return "\n".join(note + lines)
     elif run.run:
@@ -699,7 +668,7 @@ def show_checks(
             checks = session.commit_verdict(repo, sha)
         else:
             details = session.details(repo, number)
-            ref = str(provider.Ref(details.repo, details.number))
+            ref = details.reference
             if details.kind != "pr":
                 raise Failure(f"{ref} is an issue; run `epc issue view {ref}`")
             named, sha = ref, details.sha
@@ -731,7 +700,7 @@ def show_checks(
                 for at, run in enumerate(checks.runs)
             ],
         }
-        print_objects([held], out)
+        out.write(json_line(held))
         return 0
     verdict = (
         "conflicts with its base" if checks.verdict == "conflicting" else f"checks {checks.verdict}"
@@ -763,7 +732,7 @@ def rerun(
     try:
         session = provider.session_of(host, cwd)
         pull = opened(session, "pr", repo, number)
-        ref = str(provider.Ref(pull.repo, pull.number))
+        ref = pull.reference
         if pull.state not in ("open", "draft"):
             raise Failure(f"{ref} is {pull.state}; only the checks of an open PR run again")
         tracking.check_owner(session, pull)
