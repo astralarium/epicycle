@@ -1457,6 +1457,9 @@ class RemarksTest(LimitsCase):
                 command = f"gh repo edit {REPO} --enable-issues"
                 self.assertEqual((line.kind, line.command), (style.NEEDS, command))
                 self.assertIn(f"`{command}`", line.text)
+                with mock.patch.object(style, "ask", lambda step: f"ask the user to {step}"):
+                    [line] = self.remarks()
+                self.assertIn(f"ask the user to run `{command}`", line.text)
         self.host.answers[f"/repos/{REPO}"]["fork"] = False
         self.assertEqual(self.remarks(), [])
 

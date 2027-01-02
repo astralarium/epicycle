@@ -273,7 +273,7 @@ RULES = (
         (),
         EVERY,
         "opens a pull request ready for review",
-        f"add --draft, and run {READY} once the PR is ready",
+        "run `epc task finish <task> -m <message>`, which opens the feature's draft PR",
         unless=("-d", "--draft", "--dry-run"),
     ),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <pr>`", match=reads_comments),

@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, needs, decide, edit, change, ready, reply and draft."""
+"""The commands on one issue or PR, `epc issue` and `epc pr`, and their lists."""
 
 from __future__ import annotations
 
@@ -98,13 +98,18 @@ def resolve(
         repo_option = None
     if repo is not None and repo_option is not None and repo.lower() != repo_option.lower():
         raise Failure(f"{text} names {repo} but -R names {repo_option}; drop one")
-    if repo is None and repo_option is not None:
-        if not REPO.fullmatch(repo_option):
-            raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
-        host, repo = provider.PROVIDERS[0], repo_option
-    elif repo is None:
-        host, repo = default_repo(cwd)
+    if repo is None:
+        host, repo = chosen_repo(repo_option, cwd)
     return host or provider.PROVIDERS[0], repo, number
+
+
+def chosen_repo(repo_option: str | None, cwd: str | Path) -> tuple[provider.GitHub, str]:
+    """(host, owner/repo) that repo_option, the value of -R, names; default_repo without one."""
+    if repo_option is None:
+        return default_repo(cwd)
+    if not REPO.fullmatch(repo_option):
+        raise Failure(f"-R takes <owner>/<repo>, not {repo_option!r}")
+    return provider.PROVIDERS[0], repo_option
 
 
 def fence(text: str) -> list[str]:
@@ -270,6 +275,100 @@ def view(
     return 0
 
 
+def create(
+    title: str,
+    path: str | Path,
+    parent: str | None = None,
+    kind: str | None = None,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    """Opens an issue that is no feature, then puts it into the epic that parent names.
+    An open issue by a core author with this title and text is taken as posted by an earlier run.
+    kind: the issue type, left out where the repo does not offer it."""
+    from epicycle import plan
+    from epicycle import tracking
+
+    title = one_line(title, "--title", "<title>")
+    text = file_text(path, "the issue's text")
+    if tracking.makes_feature(title, text):
+        raise Failure(
+            "the title names a branch or the text has task lines; post a feature with "
+            "`epc plan add --epic <epic> <file>` or `epc plan add --backlog <file>`"
+        )
+    try:
+        host, repo = chosen_repo(repo_option, cwd)
+    except Failure as error:
+        if repo_option is not None:
+            raise
+        raise Failure(f"{str(error).split('; ')[0]}; pass -R <repo>") from None
+    try:
+        session = provider.session_of(host, cwd)
+        epic, place, subs = None, None, []
+        if parent is not None:
+            _, held_in, number = resolve(parent, repo_option, cwd, keeps=True)
+            epic = plan.open_epic(session, (held_in, number))
+            place = epic.repo, epic.number
+            subs = session.sub_issues(*place)
+        found = next(
+            (
+                other
+                for other in session.open_issues(repo)
+                if session.trusted(repo, other.author) and plan.posted_as(other, title, text, place)
+            ),
+            None,
+        )
+        if place is not None and (found is None or found.key not in {sub.key for sub in subs}):
+            plan.check_room(place, session.host.epic_room(subs), (), [None])
+        issue = found or session.create_issue(repo, title, text, kind)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    posted = "already posted" if found else "posted"
+    print(f"{issue.reference} {posted}: {title}", file=out, flush=True)
+    if epic is not None:
+        try:
+            change("issue", issue.reference, ["--parent", epic.reference], cwd=cwd, out=out)
+        except WorkspaceRefusal as error:
+            again = f"epc issue edit {fix_item(issue, cwd)} --parent {fix_item(epic, cwd)}"
+            raise Failure(f"{error}; run `{again}`") from None
+    return 0
+
+
+def comment(
+    item: str,
+    text: str | None = None,
+    file: str | Path | None = None,
+    repo_option: str | None = None,
+    cwd: str | Path = ".",
+    out: TextIO = sys.stdout,
+) -> int:
+    """Posts text, or the text of file, on the issue or PR item, open or closed,
+    whichever orchestrator owns it; prints the comment's URL."""
+    from epicycle import review
+
+    text = given_text(text, file, "comment")
+    if review.is_record(text):
+        raise Failure("the text is a review record; record the round with `epc review record`")
+    host, repo, number = resolve(item, repo_option, cwd)
+    try:
+        session = provider.session_of(host, cwd)
+        details = opened(session, None, repo, number)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    try:
+        print(session.comment(repo, number, text), file=out)
+    except provider.HostError as error:
+        if not error.unanswered:
+            raise Failure(str(error)) from None
+        view = f"epc {details.kind} view {fix_item(details, cwd)}"
+        raise Failure(
+            f"{error}; the comment may be posted: look with `{view}` "
+            "before you run the command again"
+        ) from None
+    return 0
+
+
 class Edit:
     """The body edit edit(text, *args); its ValueError becomes a refusal,
     naming reference where given.
@@ -299,6 +398,16 @@ def one_line(value: str | None, flag: str, what: str) -> str:
     return held
 
 
+def end_reason(value: str | None, what: str) -> str:
+    """The value of --reason, which an issue takes as it is: one line, and no review record."""
+    from epicycle import review
+
+    held = one_line(value, "--reason", what)
+    if review.is_record(held):
+        raise Failure("--reason is a review record; give the reason in words")
+    return held
+
+
 def read_file(path: str | Path, flag: str) -> str:
     """Refuses an unreadable file. flag: the option that takes path, after any refusal prefix."""
     try:
@@ -315,6 +424,18 @@ def file_text(path: str | Path, what: str) -> str:
     text = read_file(path, "--file")
     if not text.strip():
         raise Failure(f"--file {path} is empty; write {what} into {path}")
+    return text
+
+
+def given_text(text: str | None, file: str | Path | None, what: str) -> str:
+    """The text a command takes as <text> or from --file. what: what the text is."""
+    if (text is None) == (file is None):
+        raise Failure(f"pass the {what}'s <text> or --file <file>, not both or neither")
+    if file is not None:
+        return file_text(file, f"the {what}")
+    assert text is not None
+    if not text.strip():
+        raise Failure(f"the {what}'s text is empty; pass <text> or --file <file>")
     return text
 
 
@@ -401,15 +522,15 @@ def feature_command(verb: str, details: provider.Details, cwd: str | Path, *args
 
 def opened(
     session: provider.Session,
-    kind: str,
+    kind: str | None,
     repo: str,
     number: int,
     other: Callable[[provider.Details], Failure] | None = None,
 ) -> provider.Details:
-    """Refuses an item of another kind, as other gives or else saying which it is,
-    and an item opened by an author outside the core trust level."""
+    """Refuses an item of another kind than kind, as other gives or else saying which it is,
+    and an item opened by an author outside the core trust level. kind None takes either."""
     details = session.details(repo, number)
-    if details.kind != kind:
+    if kind is not None and details.kind != kind:
         if other is not None:
             raise other(details)
         named = "a PR" if details.kind == "pr" else "an issue"
@@ -1669,12 +1790,7 @@ def reply(
     prints the reply's URL.
     Refuses an id naming no review comment of that PR,
     and a PR whose body fails tracking.owned_body."""
-    if (text is None) == (file is None):
-        raise Failure("pass the reply's <text> or --file <file>, not both or neither")
-    text = file_text(file, "the reply") if file is not None else text
-    assert text is not None
-    if not text.strip():
-        raise Failure("the reply's text is empty; pass <text> or --file <file>")
+    text = given_text(text, file, "reply")
     host, repo, number = resolve(item, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)

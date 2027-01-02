@@ -61,9 +61,13 @@ def title_branch(title: str) -> str | None:
 
 
 def is_feature(issue: provider.Details) -> bool:
-    """Whether the title names a branch or the body has task lines,
-    which stay where the title lost the branch."""
-    return title_branch(issue.title) is not None or bool(named_lines(body.lines_of(issue.body)[0]))
+    return makes_feature(issue.title, issue.body)
+
+
+def makes_feature(title: str, text: str) -> bool:
+    """Whether an issue of this title and text is a feature: the title names a branch
+    or the text has task lines, which stay where the title lost the branch."""
+    return title_branch(title) is not None or bool(named_lines(body.lines_of(text)[0]))
 
 
 def task_lines(lines: list[str], repo: str) -> dict[layout.Task, tuple[int, fields.TaskLine]]:
@@ -1006,10 +1010,16 @@ def work_issues(
         except provider.HostError as error:
             if error.status != provider.TRANSFERRED:
                 raise
-            title = shlex.quote(f"`{branch}`: <summary>")
             assert place
             start = add_command(*place, branch)
-            fix = f"run `gh api repos/{repo}/issues -f title={title}`, then `{start}`"
+            # Without the repo in a heading, plan add takes that of the folder it runs in.
+            heading = (
+                f", its task sections headed `## {repo}#N.<k>`" if len(place[0].repos) > 1 else ""
+            )
+            fix = (
+                "run `epc plan add --backlog <file>`, <file> in the form that "
+                f"`epc plan add -h` gives{heading}, then `{start}`"
+            )
             text = f"{error}; if the feature is yours, {fix}"
             raise provider.HostError(text, error.status) from None
 
@@ -1329,8 +1339,8 @@ class Based:
                 if issue is None:
                     if issues.session.repo(own).get("has_issues") is False:
                         raise Failure(
-                            f"{own} has issues turned off; run `gh repo edit {own} --enable-issues`, "
-                            f"then `{rerun}` again"
+                            f"{own} has issues turned off; ask the user to run "
+                            f"`gh repo edit {own} --enable-issues`, then run `{rerun}` again"
                         )
                     self.lacking[repo] = issues
                     pull = open_head(issues.session, own, branch)

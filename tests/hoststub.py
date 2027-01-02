@@ -1977,6 +1977,7 @@ sys.exit(answer["status"])
             "user": user(author),
             "body": body,
             "created_at": time,
+            "html_url": f"https://github.com/{repo}/issues/{number}#issuecomment-{self.comment_ids}",
             "author_association": self.associated(repo, author),
         }
         self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)

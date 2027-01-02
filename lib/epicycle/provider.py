@@ -455,6 +455,12 @@ class HostError(Exception):
         return self.status in (TRANSFERRED, 403, 404, 410)
 
     @property
+    def unanswered(self) -> bool:
+        """Whether a write that failed so may have been made:
+        the host sent no answer, one that cannot be read, or a server error."""
+        return self.status is None or self.status >= 500
+
+    @property
     def standing(self) -> bool:
         """Whether the refusal stays until someone acts.
         A 401 does: the user's login stays refused until they log in again."""
@@ -476,6 +482,10 @@ class HostError(Exception):
 class Refused(HostError):
     """A failure that epc itself decides and that a second request does not change:
     a request it refuses to send, or an answer it cannot use."""
+
+    @property
+    def unanswered(self) -> bool:
+        return False
 
     @property
     def lasting(self) -> bool:
@@ -2548,8 +2558,11 @@ class Session:
         )[0]
         return self.host.details(repo, data, None)
 
-    def comment(self, repo: str, number: int, text: str) -> None:
-        self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})
+    def comment(self, repo: str, number: int, text: str) -> str:
+        """Posts text on the issue or PR; returns the comment's URL."""
+        return self.host.html_url(
+            self.get(self.host.new_comment_url(repo, number), "POST", {"body": text})[0]
+        )
 
     def review_thread(self, repo: str, number: int, comment: int) -> int | None:
         """The id of the first comment of the thread of review comment `comment` of the PR;

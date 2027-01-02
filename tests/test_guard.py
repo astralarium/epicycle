@@ -1378,9 +1378,7 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_gh_pr_create_t_x_b_y_and_passes_gh_pr_create_draft_t_x_and_gh_pr_create_d_b_d(
         self,
     ) -> None:
-        self.assert_blocked_naming(
-            "gh pr create -t x -b y", FEATURE, "add --draft", "`epc pr ready <pr>`"
-        )
+        self.assert_blocked_naming("gh pr create -t x -b y", FEATURE, "`epc task finish ")
         self.assert_verdicts(
             [(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]
             + [

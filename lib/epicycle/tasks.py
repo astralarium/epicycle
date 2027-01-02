@@ -1136,7 +1136,7 @@ def cancel(
     Where agents have an identity, refuses before any removal
     a feature another orchestrator owns (check_owner),
     and a feature whose Owner line stays unchecked while the agents' login is unread."""
-    reason = items.one_line(reason, "--reason", "why the task ends")
+    reason = items.end_reason(reason, "why the task ends")
     ws = worktree.load(cwd)
     task = task_named(ws, task, cwd)
     repo = task.repo

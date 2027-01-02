@@ -3064,6 +3064,165 @@ class ReadyTest(WriteCase):
         )
 
 
+class IssueCreateTest(WriteCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo", "second")
+        self.host.issue(REPO, 30, "alice", title="An epic")
+        (self.scratch / "question.md").write_text("Which one?\n")
+
+    def create(self, title: str, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
+        self.host.writes.clear()
+        command = ("issue", "create", "--title", title, "--file", "question.md", "-R", REPO)
+        run = self.epc(*command, *args, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        return run
+
+    def test_epc_issue_create_posts_the_files_text_into_the_epic(self) -> None:
+        for number, offered, kind in ((31, ("Epic",), {"name": "Epic"}), (32, (), None)):
+            with self.subTest(offered=offered):
+                self.host.issue_types(REPO, *offered)
+                title = f"Question {number}"
+                run = self.create(title, "--parent", "30", "--type", "Epic")
+                posted = self.host.issues[REPO][number]
+                self.assertEqual(
+                    (posted["title"], posted["body"], posted["type"]),
+                    (title, "Which one?\n", kind),
+                )
+                self.assertIn((REPO, number), self.host.subs[(REPO, 30)])
+                self.assertIn(f"{REPO}#{number} posted: {title}\n", run.stdout)
+
+    def test_epc_issue_create_refuses_a_feature_and_a_closed_epic_ahead_of_the_post(self) -> None:
+        self.host.issue(REPO, 20, "alice", title="A done epic", state="closed")
+        plain, tasks = "Which one?\n", "## Tasks\n\n- [ ] `#9.1` First: Planned\n"
+        for title, text, epic, named in (
+            ("`feat/x`: a feature", plain, "30", "`epc plan add --backlog <file>`"),
+            ("A feature", tasks, "30", "`epc plan add --backlog <file>`"),
+            ("A question", plain, "20", f"`epc issue edit {REPO}#20 --reopen`"),
+        ):
+            with self.subTest(title, epic=epic):
+                (self.scratch / "question.md").write_text(text)
+                run = self.create(title, "--parent", epic, ok=False)
+                self.assertIn(named, run.stderr)
+                self.assertEqual(self.host.writes, [])
+
+    def test_an_issue_that_its_epic_refuses_is_named_with_the_command_that_joins_it(self) -> None:
+        refusal = (422, {"message": "Validation Failed"})
+        self.host.server.posts[f"/repos/{REPO}/issues/30/sub_issues"] = lambda _: refusal
+        run = self.create("A question", "--parent", "30", ok=False)
+        self.assertIn(f"{REPO}#31 posted", run.stdout)
+        self.assertIn(f"`epc issue edit {REPO}#31 --parent {REPO}#30`", run.stderr)
+
+    def test_a_rerun_takes_up_the_issue_posted_before_and_puts_it_into_the_epic(self) -> None:
+        self.host.lose_answer(f"/repos/{REPO}/issues")
+        self.create("A question", "--parent", "30", ok=False)
+        self.host.server.unanswered.clear()
+        run = self.create("A question", "--parent", "30")
+        self.assertIn(f"{REPO}#31 already posted: A question\n", run.stdout)
+        self.assertEqual(sorted(self.host.issues[REPO]), [30, 31])
+        self.assertIn((REPO, 31), self.host.subs[(REPO, 30)])
+
+    def test_epc_issue_create_without_a_repo_among_several_names_the_option(self) -> None:
+        command = ("issue", "create", "--title", "A question", "--file", "question.md")
+        run = self.epc(*command, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("pass -R <repo>", run.stderr)
+
+    def test_epc_issue_create_refuses_a_full_epic_ahead_of_the_post(self) -> None:
+        done = [(REPO, number) for number in range(100, 200)]
+        for _, number in done:
+            self.host.issue(REPO, number, "alice", title=f"done {number}", state="closed")
+        self.host.sub_issues(REPO, 30, *done)
+        run = self.create("A question", "--parent", "30", ok=False)
+        self.assertIn(f"{REPO}#30 has room for 0 ", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+
+class IssueCommentTest(WriteCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.workspace("repo")
+        self.host.app(installed=[REPO])
+        self.host.feature(REPO, 10, "feat/a", owner="other[bot]")
+        self.host.issue(REPO, 7, "alice", title="A question", state="closed")
+        self.host.pull(REPO, 8, "alice", title="A change")
+
+    def comment(self, number: int, *args: str) -> subprocess.CompletedProcess[str]:
+        self.host.writes.clear()
+        env = {**self.host.app_env(), "PATH": self.path}
+        return self.epc("issue", "comment", str(number), *args, env=env)
+
+    def comments(self, number: int) -> list[Json]:
+        return self.host.answers[f"/repos/{REPO}/issues/{number}/comments"]
+
+    def test_epc_issue_comment_posts_on_an_issue_or_a_pr_and_prints_the_url(self) -> None:
+        (self.scratch / "comment.md").write_text("From a file.\n")
+        for number, args, text in (
+            (7, ("Done.",), "Done."),
+            (8, ("--file", "comment.md"), "From a file.\n"),
+            (10, ("For its owner.",), "For its owner."),
+        ):
+            with self.subTest(number):
+                run = self.comment(number, *args)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                (posted,) = self.comments(number)
+                self.assertEqual(posted["body"], text)
+                self.assertEqual(run.stdout.strip(), posted["html_url"])
+
+    def test_epc_issue_comment_says_the_comment_may_be_posted_only_without_a_refusal(
+        self,
+    ) -> None:
+        path = f"/repos/{REPO}/issues/8/comments"
+        view = "`epc pr view 8`"
+        self.host.lose_answer(path)
+        run = self.comment(8, "Done.")
+        self.assertEqual((run.returncode, len(self.comments(8))), (1, 1), run.stdout)
+        self.assertIn(view, run.stderr)
+        self.host.refuse(path, 422)
+        run = self.comment(8, "Done.")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertNotIn(view, run.stderr)
+
+    def test_a_reason_that_is_a_review_record_is_refused(self) -> None:
+        record = '<!-- epc-review {"review": "epic", "rounds": []} -->'
+        for command in (("plan", "cancel", "7"), ("task", "cancel", "repo#10.1")):
+            with self.subTest(command):
+                self.host.writes.clear()
+                run = self.epc(*command, "--reason", record, env={"PATH": self.path})
+                self.assertEqual((run.returncode, self.host.writes), (1, []), run.stdout)
+                self.assertIn("review record", run.stderr)
+
+    def test_epc_issue_comment_posts_no_review_record_and_none_on_an_outsiders_item(self) -> None:
+        self.host.issue(REPO, 9, "mallory", title="A report")
+        record = '<!-- epc-review {"review": "epic", "rounds": []} -->\n'
+        rows = (
+            (7, record, "`epc review record`"),
+            (7, f"\n\n{record}", "`epc review record`"),
+            (7, f"   {record}", "`epc review record`"),
+            (9, "Thanks.", "ask the user"),
+        )
+        for number, text, named in rows:
+            with self.subTest(number=number, text=text):
+                run = self.comment(number, text)
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(named, run.stderr)
+                self.assertEqual(self.comments(number), [])
+
+    def test_the_text_that_epc_issue_comment_takes_for_a_record_is_read_as_one(self) -> None:
+        self.host.issue(REPO, 51, "alice", title="`feat/b`: a part", state="closed")
+        self.host.issue(REPO, 50, "alice", title="An epic")
+        self.host.epic(REPO, 50, (REPO, 51))
+        found = {"kind": "defect", "text": "a slip"}
+        data = {"review": "epic", "rounds": [{"ranges": [], "findings": [found], "size": "xl"}]}
+        for at, before in enumerate(("\n\n", "   ")):
+            with self.subTest(before=before):
+                self.comments(50).clear()
+                text = f"{before}<!-- epc-review {json.dumps(data)} -->\n"
+                self.host.comment(REPO, 50, "alice", text, T1)
+                run = self.epc("issue", "edit", "50", "--close", env={"PATH": self.path})
+                self.assertIn("`epc review record owner/repo#50 --round 1", run.stderr)
+
+
 class ReplyTest(WriteCase):
     def setUp(self) -> None:
         super().setUp()
@@ -4261,6 +4420,11 @@ GIVEN = (
     ("task edit repo#7.1 --title Acme", "--title"),
     ("task edit repo#7.1 --file acme.md", "--file acme.md"),
     ("task cancel repo#7.1 --reason Acme", "--reason"),
+    ("issue create --title Acme --file file.md", "--title"),
+    ("issue create --title x --file acme.md", "--file acme.md"),
+    ("issue create --title x --file file.md --type Acme", "--type"),
+    ("issue comment 7 Acme", "<text>"),
+    ("issue comment 7 --file acme.md", "--file acme.md"),
     ("issue needs 7 Acme --ask name", "<text>"),
     ("issue needs 7 Acme --done name", "<text>"),
     ("issue needs 7 text --ask Acme", "--ask"),

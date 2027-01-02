@@ -281,6 +281,13 @@ REPLY = """Post a reply to a review comment as the agents' login, and print the 
 Give the reply as <text> or with --file <file>.
 `epc pr view` prints each comment's id.
 A reply to a reply goes in the same thread, under its first comment."""
+CREATE = """Open an issue with the title and the text of --file, and print `<issue> posted: <title>`.
+--parent <epic> makes it a sub-issue of an open epic.
+--type sets its type, where the repo has it.
+Post a feature with `epc plan add`."""
+COMMENT = """Post a comment on an issue or PR as the agents' login, and print the comment's URL.
+Give the comment as <text> or with --file <file>.
+Reply to a review comment with `epc pr reply`."""
 EDIT = """Replace one passage of {text}: the text in the --old file
 with the text in the --new file.
 To get the text, run `{read}`
@@ -1150,6 +1157,33 @@ def parser() -> Root:
             help=f"the {kind}, {ITEM_FORMS}",
         )
         repo_option(command, f"the {kind}'s repo")
+    command = add_command(
+        issue,
+        "create",
+        "Open an issue",
+        CREATE,
+        run=lambda a: epicycle.items.create(a.title, a.file, a.parent, a.type, a.repo),
+    )
+    command.text("--title", required=True, metavar="<title>", help="the issue's title")
+    command.file("--file", required=True, metavar="<file>", help="a file with the issue's text")
+    command.argument(
+        "--parent", metavar="<epic>", type=item_name, help=f"the epic it joins, {ITEM_FORMS}"
+    )
+    command.text("--type", metavar="<type>", help="its issue type, such as Epic")
+    repo_option(command, "the issue's repo, and that of an epic that names none")
+    command = add_command(
+        issue,
+        "comment",
+        "Comment on an issue or PR",
+        COMMENT,
+        run=lambda a: epicycle.items.comment(a.item, a.text, a.file, a.repo),
+    )
+    command.argument(
+        "item", metavar="<issue>|<pr>", type=item_name, help=f"the issue or PR, {ITEM_FORMS}"
+    )
+    command.text("text", nargs="?", metavar="<text>", help="the comment's text")
+    command.file("--file", metavar="<file>", help="a file with the comment's text")
+    repo_option(command, "the issue's or PR's repo")
     command = add_command(
         issue,
         "needs",

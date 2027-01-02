@@ -7,6 +7,7 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Optional
@@ -561,14 +562,25 @@ def posted_before(
     place: tuple[str, int] | None,
     branches: dict[tuple[str, str], int],
 ) -> bool:
-    """Whether an earlier run posted plan as issue: it may lack its place, and has no other."""
-    if issue.title != plan.title or (issue.parent and not is_at(issue, place)):
+    """Whether an earlier run posted plan as issue (posted_as)."""
+    fill = partial(filled, number=issue.number)
+    return posted_as(issue, plan.title, issue_text(plan, branches), place, fill)
+
+
+def posted_as(
+    issue: provider.Details,
+    title: str,
+    text: str,
+    place: tuple[str, int] | None,
+    fill: Callable[[str], str] = str,
+) -> bool:
+    """Whether issue is what an earlier run posted with title and text:
+    it may lack its place, and has no other.
+    fill: what the run has written into the text since."""
+    if issue.title != title or (issue.parent and not is_at(issue, place)):
         return False
-    expected = issue_text(plan, branches)
-    return (
-        filled(issue.body.replace("\r\n", "\n"), issue.number).rstrip()
-        == filled(expected, issue.number).rstrip()
-    )
+    held, given = (fill(part.replace("\r\n", "\n")).rstrip() for part in (issue.body, text))
+    return held == given
 
 
 def put_status(
@@ -1207,7 +1219,7 @@ def cancel(text: str, reason: str, cwd: str | Path = ".", out: TextIO = sys.stdo
     Refuses a feature whose PR merged.
     Where another open issue names the branch, the branch, its worktrees and its PR are that one's:
     the command closes the issue alone, and refuses while a task folder of the issue stands."""
-    held = items.one_line(reason, "--reason", "why the feature ends")
+    held = items.end_reason(reason, "why the feature ends")
     host, repo, number = items.resolve(text, None, cwd)
     root = layout.find_workspace(Path(cwd))
     names = epic.workspace_names(root, host)

@@ -274,6 +274,11 @@ def comments_of(session: provider.Session, holder: provider.Details) -> list[dic
     return session.pages(session.host.comments_url(holder.repo, holder.number))
 
 
+def is_record(text: str) -> bool:
+    """Whether a comment of text is a review record, which only epc review record posts."""
+    return text.lstrip().startswith(MARK)
+
+
 def held_records(review: Review) -> list[Record]:
     """The records of review by core authors, oldest first: more than one
     where two machines each posted the first round.
@@ -285,11 +290,11 @@ def held_records(review: Review) -> list[Record]:
         comments = comments_of(session, holder)
     for comment in comments:
         text = session.host.text(comment)
-        if not text.startswith(MARK):
+        if not is_record(text):
             continue
         if not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
-        match = RECORD.match(text)
+        match = RECORD.match(text.lstrip())
         try:
             data = json.loads(match.group(1)) if match else None
         except ValueError:

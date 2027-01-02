@@ -2555,7 +2555,7 @@ class TransferredTest(StepsCase):
             run = self.epc("sync", ok=False, env=env)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             for branch in branches:
-                self.assertRegex(run.stdout, rf"(?m){branch}/repo: .*{named}.*`gh api ")
+                self.assertRegex(run.stdout, rf"(?m){branch}/repo: .*{named}.*`epc plan add ")
             (line,) = [line for line in run.stdout.splitlines() if str(notes) in line]
             self.assertIn(named, line)
             self.assertTrue(notes.is_dir())
@@ -2576,15 +2576,28 @@ class TransferredTest(StepsCase):
             run = self.epc("task", "finish", "repo#18.1", "-m", "feat: w", ok=False, env=env)
             self.assertIn(named, run.stderr)
             self.assertEqual(re.findall("`(.*?)`", run.stderr), ["epc sync"])
-        for args in (("start", "feat/w"), ("take", "feat/x")):
+        for args, second in ((("start", "feat/w"), False), (("take", "feat/x"), True)):
             with self.subTest("the commands named give the branch its issue", args=args):
-                run = self.epc("feature", *args, ok=False, env=env)
+                if second:
+                    listed = self.ws / "epicycle.json"
+                    held = json.loads(listed.read_text())
+                    origin = "https://github.com/owner/lib.git"
+                    held["repos"]["lib"] = {"remotes": {"origin": origin}}
+                    listed.write_text(json.dumps(held))
+                named_repo = ("--repo", "repo") if second else ()
+                run = self.epc("feature", *args, *named_repo, ok=False, env=env)
                 self.assertEqual(run.returncode, 1, run.stdout)
-                found = re.search("`(gh api .*?<summary>')`, then `epc (.*?)`$", run.stderr)
+                pattern = "`epc (plan add .*?<file>)`.*then `epc (.*?)`$"
+                found = re.search(pattern, run.stderr)
                 assert found is not None, run.stderr
-                _, _, path, _, title = shlex.split(found[1])
-                self.assertEqual(path, "repos/owner/repo/issues")
-                self.host.create_issue("owner/repo", {"title": title.removeprefix("title=")})
+                headed = re.search(r"headed `## (\S+)#N\.<k>`", run.stderr)
+                self.assertEqual(headed and headed[1], "owner/repo" if second else None)
+                home = headed[1] if headed else ""
+                file = self.ws / f"{args[0]}.md"
+                file.write_text(
+                    f"`{args[1]}`: a feature\n\n- Base: `main`\n\n## {home}#N.1 The first\n"
+                )
+                self.epc(*shlex.split(found[1].replace("<file>", str(file))), env=env)
                 self.epc(*shlex.split(found[2]), env=env)
                 run = self.epc("next", env=env)
                 self.assertIn(f"{args[1]} (repo#", run.stdout.partition(steps.IN_PROGRESS)[2])
