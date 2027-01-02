@@ -265,7 +265,7 @@ def remarks(
     findings = []
     if data.get("has_issues") is False:
         command = f"gh repo edit {name} --enable-issues"
-        line = style.escaped(f"{name} has issues off; run `{command}`")
+        line = style.escaped(f"{name} has issues off; {style.ask(f'run `{command}`')}")
         findings.append(style.Finding(style.NEEDS, line, repo, command))
     branch = host.default_branch(data)
     if branch and not fork:
@@ -491,7 +491,7 @@ def setting_lines(name: str, missing: list[tuple[str, str]]) -> list[str]:
     lines = [
         f"with the recommended settings for {name}:",
         *(f"  - {gain}" for _, gain in missing),
-        f"  run `{command}`",
+        f"  {style.ask(f'run `{command}`')}",
     ]
     return [style.escaped(line) for line in lines]
 

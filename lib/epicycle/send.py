@@ -254,8 +254,7 @@ def ready(
         issue = tracking.read_feature(issues, branch, own)
         if issue is None:
             raise Failure(
-                f"{branch} has no open feature issue; "
-                f"run `{tracking.issue_fix(issues, own, branch)}`"
+                f"{branch} has no open feature issue; {tracking.issue_fix(issues, own, branch)}"
             )
         tracking.check_owner(session, issue)
         user = session.user

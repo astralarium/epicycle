@@ -364,7 +364,7 @@ def add(
                 f"cannot read the feature issue of {feature}: {error}; run `{again}` again"
             ) from None
         if issue is None:
-            raise Failure(f"{feature} has no open feature issue in {own}; run `{fix}`")
+            raise Failure(f"{feature} has no open feature issue in {own}; {fix}")
         branch = feature
     worktree.check_going_on(ws, repo, (session, issue, branch), "a task", again)
     if section is not None:
@@ -664,7 +664,7 @@ def waited_issue(
         raise WaitError(
             f"the title of {issue.reference} does not name a branch",
             task=waited,
-            fix=f"run `{tracking.retitle_command(issue)}`",
+            fix=tracking.retitle_step(session, issue),
         )
     return session, issue
 
@@ -1152,6 +1152,7 @@ def cancel(
         return 0
     if issue.state != "open":
         worktree.check_going_on(ws, repo, found, "a task", rerun)
+    check_owner(session, issue, rerun=rerun)
     item = tracking.fix_item(ws, issue)
     status = fields.cancelled_status(reason)
     try:
@@ -1159,7 +1160,6 @@ def cancel(
         struck(issue.body, issue.reference, task, item, status)
     except ValueError as error:
         raise Failure(str(error)) from None
-    check_owner(session, issue, rerun=rerun)
     with finishing(ws, repo, titled, task, rerun, wait=True):
         try:
             commit = worktree.landed_commit(ws, repo, titled, task, merged)

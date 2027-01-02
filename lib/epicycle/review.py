@@ -274,6 +274,11 @@ def comments_of(session: provider.Session, holder: provider.Details) -> list[dic
     return session.pages(session.host.comments_url(holder.repo, holder.number))
 
 
+def is_record(text: str) -> bool:
+    """Whether a comment of text, as Session.host.text reads it, is a review record."""
+    return text.lstrip().startswith(MARK)
+
+
 def held_records(review: Review) -> list[Record]:
     """The records of review by core authors, oldest first: more than one
     where two machines each posted the first round.
@@ -285,11 +290,11 @@ def held_records(review: Review) -> list[Record]:
         comments = comments_of(session, holder)
     for comment in comments:
         text = session.host.text(comment)
-        if not text.startswith(MARK):
+        if not is_record(text):
             continue
         if not session.trusted(holder.repo, provider.login(comment.get("user"))):
             continue
-        match = RECORD.match(text)
+        match = RECORD.match(text.lstrip())
         try:
             data = json.loads(match.group(1)) if match else None
         except ValueError:
@@ -425,7 +430,7 @@ def round_blocks(rounds: list[dict[str, Any]], view: str = "") -> list[str]:
 def write(review: Review, comment: int | None, text: str) -> None:
     session, holder = review.session, review.holder
     if comment is None:
-        session.comment(holder.repo, holder.number, text)
+        session.post_comment(holder.repo, holder.number, text)
     else:
         session.edit_comment(holder.repo, comment, text)
 
@@ -542,12 +547,26 @@ def feature_review(
     return review
 
 
+def unbranched(completed: Sequence[provider.Details]) -> Gap | None:
+    """What keeps the review of an epic from one of completed, its features that closed as
+    completed: a title that does not name a branch, by which the review finds a feature's PRs."""
+    for sub in completed:
+        if tracking.title_branch(sub.title) is None:
+            reason = f"the title of {sub.reference}, a closed feature, does not name a branch"
+            return Gap(reason, f"run `{tracking.retitle_command(sub)}`")
+    return None
+
+
 def epic_merges(session: provider.Session, held: provider.Details) -> list[provider.Details]:
-    """The merged PRs of the epic: those of its sub-issues' features."""
+    """The merged PRs of the epic: those of its sub-issues' features.
+    Refuses where unbranched names a feature, whose PRs would be left out."""
+    subs = session.sub_issues(held.repo, held.number)
+    if gap := unbranched(epic.completed(session, subs)):
+        raise Failure(f"{gap.reason}: {gap.fix}")
     return list(
         {
             pull.key: pull
-            for sub in session.sub_issues(held.repo, held.number)
+            for sub in subs
             for pull in epic.feature_pulls(session, sub)
             if pull.state == "merged"
         }.values()
@@ -636,10 +655,8 @@ def epic_spans(
                 raise Failure(
                     f"{primary} has no merge of {pull.reference}, its head {short(pull.sha)}, "
                     f"into origin/{name}: it merged into {pull.base}; bring {pull.base} into "
-                    f"{name} through its PR, reopened if it is closed, or a new one: run `gh pr "
-                    f"create --draft -R {pull.repo} -B {shlex.quote(name)} -H "
-                    f"{shlex.quote(pull.base)} -t <title> -b <body>`; once {pull.base} is in "
-                    f"origin/{name}, run `epc sync`"
+                    f"{name} through its PR, reopened if it is closed, or a new one that the "
+                    f"user opens; once {pull.base} is in origin/{name}, run `epc sync`"
                 )
             raise Failure(
                 f"{primary} has no merge of {pull.reference}, its head {short(pull.sha or '')}, into "

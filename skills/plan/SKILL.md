@@ -64,15 +64,12 @@ to write the issue files to a folder in the session scratchpad.
 
 ## Posting
 
-In a cloud session, `gh issue` and `gh pr` fail:
-use `epc`, else `gh api repos/<owner>/<repo>/…`, never the session's own GitHub tools.
-
-1. Make a new epic's issue with `gh issue create`, one issue in one repo of the workspace,
-   from `templates/epic.md.tmpl`, of type Epic where the host offers types.
+1. Make a new epic's issue with `epc issue create --type Epic -R <repo>`, one issue in one repo
+   of the workspace, from `templates/epic.md.tmpl`.
 2. Post the features in merge order with `epc plan add --epic <epic>`.
    They become the epic's sub-issues, from any repo of the workspace.
    Post a feature outside every epic with `epc plan add --backlog`.
-3. Post each question with `gh issue create --parent <epic>`, which needs gh 2.94,
+3. Post each question with `epc issue create --parent <epic> -R <repo>`,
    from `templates/question.md.tmpl`; leave out `--parent` where no epic holds it.
    Raise what the user can answer now with `epc issue needs`.
 4. Check the order of an epic's open features
@@ -92,7 +89,7 @@ and the full one closes after its last feature.
 2. Give the next epic each Decision that its features need:
    an agent reads only the Decisions of its feature's own epic.
 3. Move the full epic's open sub-issues that are no features, such as a question,
-   to the next epic with `gh issue edit <n> --parent <next epic>`:
+   to the next epic with `epc issue edit <n> --parent <next epic>`:
    they would keep the full epic open.
 4. Leave the open features where they are.
    Move one with `epc plan move` only if it belongs in the order of the next epic.

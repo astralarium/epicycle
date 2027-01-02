@@ -247,7 +247,7 @@ class PlanAddTest(unittest.TestCase):
     ) -> None:
         self.host.edit(REPO, 33, state="closed")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, f"`gh api -X PATCH repos/{REPO}/issues/33 -f state=open`")
+        self.assert_refused(run, f"`epc issue edit {REPO}#33 --reopen`")
 
     def test_a_rerun_into_an_epic_filled_meanwhile_names_the_move_of_the_issue_posted_earlier(
         self,

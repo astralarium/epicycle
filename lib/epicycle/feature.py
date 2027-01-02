@@ -326,7 +326,7 @@ def taken_locally(ws: layout.Workspace, repo: str, branch: str, based: tracking.
     held = f"{branch} of {repo} is a local branch epc did not start"
     if origin_holds(primary, branch):
         return (
-            f"{held}, with all its commits on origin; name another branch, or if the user asks, run "
+            f"{held}, with all its commits on origin; name another branch, or if the user asks, "
             f"{based.taking(repo)}"
         )
     own = git(
@@ -347,7 +347,7 @@ def taken_on_origin(ws: layout.Workspace, repo: str, branch: str, based: trackin
     primary = layout.path(ws, repo)
     if refusal := default_taken(primary, repo, branch):
         return refusal
-    take = f"run {based.taking(repo)}"
+    take = based.taking(repo)
     plain = f"{branch} exists on origin; name another branch, or if the user asks, {take}"
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -475,15 +475,19 @@ def start(
         if based.lacking:
             check_feature_name(branch)
         if based.work:
-            steps = [tracking.work_fix(issue, branch) for issue in based.work.values()]
+            steps = [
+                tracking.work_fix(based.lacking[repo].session, issue, branch)
+                for repo, issue in based.work.items()
+            ]
             for repo in chosen:
                 if opens := based.opening(repo):
                     # A title goes with a repo that lacks its issue alone.
                     away = take and has_ref(layout.path(ws, repo), f"refs/remotes/origin/{branch}")
-                    steps.append(tracking.add_command(ws, repo, branch, away, base, peers, opens))
-            steps.append(tracking.add_command(ws, ",".join(chosen), typed, take, base, peers))
-            named = "`, then `".join(steps)
-            raise Failure(f"{branch} has no open feature issue; run `{named}`")
+                    start = tracking.add_command(ws, repo, branch, away, base, peers, opens)
+                    steps.append(f"run `{start}`")
+            start = tracking.add_command(ws, ",".join(chosen), typed, take, base, peers)
+            steps.append(f"run `{start}`")
+            raise Failure(f"{branch} has no open feature issue; {tracking.in_turn(steps)}")
         if titled is not None:
             from . import plan  # plan imports this module
 
@@ -1902,7 +1906,7 @@ def check_at_work(
     if opened and not now:
         raise Failure(
             f"{own}#{opened[-1]}, the PR of {feature}, was closed meanwhile; "
-            f"ask the user to reopen it, then run `{rerun}` again"
+            f"run `epc pr edit {own}#{opened[-1]} --reopen`, then `{rerun}` again"
         )
     return [pull.number for pull in now]
 

@@ -769,6 +769,23 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
+    def test_an_epic_review_refuses_a_closed_feature_whose_title_does_not_name_a_branch(
+        self,
+    ) -> None:
+        before, _ = self.squashed(14, 15)
+        self.epic()
+        self.host.sub_issues(REPO, 33, (REPO, 14), (REPO, 12))
+        self.host.edit(REPO, 14, title="A parser")
+        record = ("record", "33", "--md", self.file("f", FINDINGS))
+        for args in (("view", "33"), record):
+            with self.subTest(args[0]):
+                line = self.refused("review", *args)
+                self.assertIn(f"`epc issue edit {REPO}#14 --title <old>", line)
+        self.host.edit(REPO, 14, title="`feat/s14`: a feature")
+        self.epc("review", *record)
+        _, data = self.record(33, "epic")
+        self.assertEqual(self.spans(data), [((before, self.head("main")),)])
+
     def test_an_epic_review_leaves_out_a_feature_moved_to_another_epic_by_hand(self) -> None:
         self.squashed(14, 15)
         self.host.edit(REPO, 15, body="- Closes #14\n- Epic: #33")
@@ -1456,7 +1473,7 @@ class ReviewRecordTest(ReviewCase):
             str(self.primary),
             "owner/repo#17",
             child[:12],
-            "`gh pr create --draft -R owner/repo -B main -H feat/y -t <title> -b <body>`",
+            "through its PR",
             "`epc sync`",
         )
         line = self.refused("review", "record", "33", "--md", self.file("f", FINDINGS))
@@ -1930,7 +1947,7 @@ class EpicReposTest(ReviewCase):
         self.assertIn("ab" * 6, line)
         self.assertIn("origin/main", line)
         self.assertIn("`epc sync`", line)
-        self.assertNotIn("gh pr create", line)
+        self.assertNotIn("through its PR", line)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_an_epic_refuses_a_merged_pr_whose_merge_the_checkout_lacks_naming_epc_sync(
@@ -1965,7 +1982,7 @@ class EpicReposTest(ReviewCase):
         self.assertIn(sha[:12], line)
         self.assertIn("origin/main", line)
         self.assertIn("`epc sync`", line)
-        self.assertNotIn("gh pr create", line)
+        self.assertNotIn("through its PR", line)
         self.assertEqual(self.host.writes, [])
 
     def one_task(self, squashed: bool) -> tuple[str, str, str]:
