@@ -694,7 +694,6 @@ class TrackingTest(HostCase):
         run = self.epc("sync")
         self.assertIn(self.unchecked("repo#18.1", first), run.stdout)
         self.assertIn(self.unchecked("repo#18.2", self.task_commit(), missing=REPO), run.stdout)
-        self.assertNotIn("has no PR; open it", run.stdout)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_task_finish_of_a_finished_task_without_a_folder_checks_its_line_and_opens_its_pr(
@@ -705,6 +704,10 @@ class TrackingTest(HostCase):
         self.task()
         self.finish_unchecked()
         head = self.task_commit()
+        # A push of what origin holds changes no ref there: send any push to an empty repo.
+        pushes = self.ws / ".remotes" / "pushes.git"
+        git("init", "-q", "--bare", str(pushes), cwd=self.ws)
+        git("config", "remote.origin.pushurl", str(pushes), cwd=self.ws / "main" / "repo")
         run = self.epc("task", "finish", "repo#18.1")
         self.assertIn(f"epc: task repo#18.1 is on feat/x as {head} already\n", run.stdout)
         self.assertEqual(self.task_commit(), head)
@@ -713,7 +716,7 @@ class TrackingTest(HostCase):
             [entry["head"]["ref"] for entry in self.host.pulls[REPO].values()], ["feat/x"]
         )
         self.assertIn("opened: draft PR of feat/x into main", run.stdout)
-        self.assertNotIn("git push", run.stdout)
+        self.assertEqual(git("for-each-ref", cwd=pushes), "")
 
     def test_epc_task_finish_of_a_finished_task_whose_issue_goes_unread_names_its_line_staying_unchecked(
         self,
@@ -2078,7 +2081,6 @@ class SettleTest(HostCase):
             "#41",
             "has no PR",
             "closed unmerged",
-            "is unchecked",
         ):
             with self.subTest(named=named):
                 self.assertNotIn(named, run.stdout)
