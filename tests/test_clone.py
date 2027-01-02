@@ -326,33 +326,26 @@ class CloneTest(CloneCase):
         ):
             with self.subTest(args=args, cwd=cwd.name):
                 check(cwd, *args)
-        # A config there makes no workspace, whatever it holds: sync would clone what it lists.
-        listed = {"repos": {"web": {"remotes": {"origin": str(remote)}}}}
-        lib = self.remote(name="web")
-        for held in (json.dumps(listed), "{"):
-            (home / "epicycle.json").write_text(held)
-            for args, command in (
-                (("sync",), "epc setup"),
-                (("doctor",), "epc setup"),
-                (("repo", "add", lib), "epc clone"),
-            ):
-                with self.subTest("a config at home", args=args, held=held):
-                    said = refusal(home, *args)
-                    self.assertIn("not in a workspace", said)
-                    self.assertIn(command, said)
-            with self.subTest("a config at home", args=("setup",), held=held):
-                check(home, "setup")
         with self.subTest("a folder below it takes a workspace"):
             run(sys.executable, "-B", EPC, "init", "ws", cwd=home, env=env)
             self.assertTrue((home / "ws" / "epicycle.json").is_file())
             shutil.rmtree(home / "ws")
-        (home / "epicycle.json").unlink()
         # A home folder that is a checkout itself, as one of dotfiles is.
         run("git", "init", "-q", "-b", "main", home, cwd=self.dir)
         git("remote", "add", "origin", str(remote), cwd=home)
         (home / "notes").mkdir()
         with self.subTest("home is a checkout, named beside --dir"):
             check(self.outside, "convert", home, "--dir", "ws")
+
+    def test_a_workspace_that_is_the_home_folder_already_stays_one(self) -> None:
+        ws = self.dir / "ws"
+        self.clone(self.configured(), "--dir", ws)
+        env = dict(self.env, HOME=str(ws.resolve()))
+        remote = self.remote(name="web")
+        for args in (("repo", "add", remote), ("sync",), ("convert", "--dry-run")):
+            with self.subTest(args=args):
+                run(sys.executable, "-B", EPC, *args, cwd=ws, env=env)
+        self.assertTrue((ws / "main" / "web" / ".git").is_dir())
 
     def test_a_home_folder_that_is_a_repository_counts_for_no_folder_below_it(self) -> None:
         home = (self.dir / "home").resolve()

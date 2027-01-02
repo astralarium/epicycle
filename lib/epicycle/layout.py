@@ -319,18 +319,18 @@ def is_home(folder: Path) -> bool:
 
 
 def check_home(folder: Path) -> None:
-    """Refuses the home folder as a new workspace."""
-    if is_home(folder):
+    """Refuses the home folder as a new workspace:
+    Claude Code reads its .claude/settings.json in every project."""
+    if is_home(folder) and not is_workspace(folder):
         raise LayoutError(f"{folder.resolve()} is your home folder; choose another folder")
 
 
 def is_workspace(folder: Path) -> bool:
-    """The home folder never is: its .claude/settings.json is the user's own.
-    A folder inside a checkout, as a fixture sits,
+    """A folder inside a checkout, as a fixture sits,
     must also hold a listed repo's primary checkout,
     or where its config cannot be read, which is refused, any primary checkout:
     commits can hold the config, but no checkout."""
-    if (folder / ".git").exists() or is_home(folder):
+    if (folder / ".git").exists():
         return False
     try:
         repos = workspace_repos(folder)

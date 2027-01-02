@@ -1384,7 +1384,7 @@ def relay(held: Path, target: Path, rerun: str) -> Plan:
 def planned(paths: Sequence[str] = (), directory: str | None = None) -> Plan:
     """The Plan of a convert of the [<name>=]<path> arguments paths, default the current directory,
     into the folder directory, where given.
-    Refuses the home folder, named or among the moves."""
+    Refuses the home folder as a new workspace, and among the moves."""
     cwd = Path.cwd()
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     flags = [] if directory is None else ["--dir", directory]
