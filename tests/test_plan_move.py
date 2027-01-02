@@ -746,7 +746,7 @@ class PlanCancelTest(InProcessCase):
                 self.host.edit(REPO, 15, state="open", title="`feat/y`: feature 15")
                 self.host.after_read(listed, lambda: self.host.edit(REPO, 15, **change))
                 line = self.refused("plan", "cancel", "13", "--reason", "x")
-                self.assertIn(f"repos/{REPO}/pulls/40 -f state=closed", line)
+                self.assertIn(f"`epc pr edit {REPO}#40 --close`", line)
                 self.assertEqual(self.entry(13)["state"], "open")
         with self.subTest(since="unchanged"):
             self.host.edit(REPO, 15, state="open", title="`feat/y`: feature 15")
